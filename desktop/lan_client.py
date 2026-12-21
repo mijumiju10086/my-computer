@@ -1,0 +1,208 @@
+"""
+PivotLink Desktop LAN Client (zero third-party dependencies, strict NO_PROXY direct TCP/UDP).
+Supports:
+- UDP 19811 LAN broadcast discovery
+- 6-digit PIN pairing & X-PivotLink-Token auth
+- Streaming binary file upload/download (no 3MB cap, no base64 overhead)
+- Bidirectional clipboard sync
+- Find-My-Phone ring trigger
+"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import socket
+import time
+import urllib.parse
+from typing import Any, Callable, Dict, List, Optional
+
+DISCOVERY_PORT = 19811
+DEFAULT_HTTP_PORT = 19810
+
+
+def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
+    """Broadcast PIVOTLINK_DISCOVER on UDP 19811 and collect responding HarmonyOS devices."""
+    found: Dict[str, Dict[str, Any]] = {}
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(0.25)
+        targets = ["255.255.255.255", "192.168.43.1", "127.0.0.1"]
+        for host in targets:
+            try:
+                sock.sendto(b"PIVOTLINK_DISCOVER", (host, DISCOVERY_PORT))
+            except OSError:
+                pass
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                data, addr = sock.recvfrom(4096)
+                payload = json.loads(data.decode("utf-8", errors="replace"))
+                if payload.get("service") == "pivotlink":
+                    ip = addr[0]
+                    port = int(payload.get("port", DEFAULT_HTTP_PORT))
+                    key = f"{ip}:{port}"
+                    found[key] = {
+                        "ip": ip,
+                        "port": port,
+                        "device": payload.get("device", "HarmonyOS Phone"),
+                        "version": payload.get("version", "0.1.0"),
+                        "geekMode": bool(payload.get("geekMode", False)),
+                    }
+            except socket.timeout:
+                continue
+            except Exception:
+                continue
+    finally:
+        sock.close()
+    return list(found.values())
+
+
+class PivotLinkClient:
+    """Direct-socket HTTP/1.1 client (bypasses Windows/macOS/Linux system proxies)."""
+
+    def __init__(self, host: str, port: int = DEFAULT_HTTP_PORT, token: str = "", timeout: float = 8.0) -> None:
+        self.host = host.strip()
+        self.port = int(port)
+        self.token = token.strip()
+        self.timeout = timeout
+
+    def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+        h: Dict[str, str] = {"Connection": "close"}
+        if self.token:
+            h["X-PivotLink-Token"] = self.token
+        if extra:
+            h.update(extra)
+        return h
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        payload: Optional[Dict[str, Any]] = None,
+        timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout or self.timeout)
+        try:
+            body_bytes = b""
+            headers = self._headers()
+            if payload is not None:
+                body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                headers["Content-Type"] = "application/json; charset=utf-8"
+                headers["Content-Length"] = str(len(body_bytes))
+            conn.request(method, path, body=body_bytes if body_bytes else None, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            try:
+                data = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                data = {"ok": False, "raw": raw}
+            data["_http_status"] = resp.status
+            return data
+        finally:
+            conn.close()
+
+    def get_info(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/info")
+
+    def pair(self, pin: str, desktop_name: Optional[str] = None) -> Dict[str, Any]:
+        name = desktop_name or socket.gethostname()
+        res = self._request_json("POST", "/api/pair", {"pin": pin.strip(), "name": name})
+        if res.get("ok") and res.get("token"):
+            self.token = str(res["token"])
+        return res
+
+    def push_clipboard(self, text: str) -> Dict[str, Any]:
+        return self._request_json("POST", "/api/clipboard", {"text": text})
+
+    def pull_clipboard(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/clipboard/latest")
+
+    def ring(self, action: str = "start", duration: int = 25, silent: bool = False) -> Dict[str, Any]:
+        return self._request_json("POST", "/api/ring", {"action": action, "duration": duration, "silent": silent})
+
+    def list_files(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/files/list")
+
+    def delete_file(self, name: str) -> Dict[str, Any]:
+        return self._request_json("POST", "/api/files/delete", {"name": name})
+
+    def wait_pc_control(self, timeout: float = 11.0) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/pc_control/wait", timeout=timeout)
+
+    def upload_file(
+        self,
+        local_path: str,
+        remote_name: Optional[str] = None,
+        on_progress: Optional[Callable[[int, int], None]] = None,
+    ) -> Dict[str, Any]:
+        """Stream a local file of arbitrary size to /api/files/upload in 64KB chunks."""
+        size = os.path.getsize(local_path)
+        filename = remote_name or os.path.basename(local_path)
+        encoded_name = urllib.parse.quote(filename)
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=60.0)
+        try:
+            conn.putrequest("POST", "/api/files/upload")
+            conn.putheader("Host", f"{self.host}:{self.port}")
+            conn.putheader("Connection", "close")
+            conn.putheader("Content-Type", "application/octet-stream")
+            conn.putheader("Content-Length", str(size))
+            conn.putheader("X-Filename", encoded_name)
+            if self.token:
+                conn.putheader("X-PivotLink-Token", self.token)
+            conn.endheaders()
+
+            sent = 0
+            with open(local_path, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    conn.send(chunk)
+                    sent += len(chunk)
+                    if on_progress:
+                        on_progress(sent, size)
+
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            data = json.loads(raw) if raw else {}
+            data["_http_status"] = resp.status
+            return data
+        finally:
+            conn.close()
+
+    def download_file(
+        self,
+        remote_name: str,
+        dest_path: str,
+        on_progress: Optional[Callable[[int, int], None]] = None,
+    ) -> Dict[str, Any]:
+        """Stream a file from /api/files/download?name=... directly to local disk."""
+        q = urllib.parse.urlencode({"name": remote_name})
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=60.0)
+        try:
+            conn.request("GET", f"/api/files/download?{q}", headers=self._headers())
+            resp = conn.getresponse()
+            if resp.status != 200:
+                body = resp.read().decode("utf-8", errors="replace")
+                return {"ok": False, "_http_status": resp.status, "error": body}
+            total = int(resp.getheader("Content-Length") or 0)
+            os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
+            got = 0
+            with open(dest_path, "wb") as out:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    got += len(chunk)
+                    if on_progress:
+                        on_progress(got, total)
+            return {"ok": True, "path": dest_path, "size": got, "_http_status": 200}
+        finally:
+            conn.close()
+
+    def list_media(self) -> Dict[str, Any]:
+        return self._request_json("GET", "/api/media/list")

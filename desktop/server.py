@@ -1,0 +1,1214 @@
+"""
+PivotLink Desktop Local Server (127.0.0.1:19800).
+Serves the modern desktop UI and bridges:
+- Instant automatic bidirectional clipboard (native UTF-16LE on Windows, zero mojibake)
+- Optional automatic file send when user presses Ctrl+C on files in Explorer
+- Drag-and-drop / Ctrl+V streaming binary file transfer (zero 3MB cap)
+- LAN discovery, 6-digit PIN pairing, Find-My-Phone ring, and live latency telemetry
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import ctypes.wintypes as wt
+import hmac
+import http.server
+import ipaddress
+import json
+import os
+import secrets
+import socket
+import socketserver
+import tempfile
+import threading
+import time
+import urllib.parse
+from typing import Any, Dict, List, Optional
+
+from clipboard_bridge import ClipboardWatcher, set_clipboard_files, set_clipboard_text
+from geek_bridge import GeekBridge
+from lan_client import DEFAULT_HTTP_PORT, PivotLinkClient, discover_devices
+from pc_control import execute_pc_command, release_all_inputs
+from pc_to_phone_input import PcToPhoneInputShare
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+PROJECT_ROOT = os.path.dirname(BASE_DIR)
+UI_FILE = os.path.join(BASE_DIR, "ui", "index.html")
+LEGACY_CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
+_LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+CONFIG_DIR = os.path.join(_LOCAL_APPDATA, "MyComputer")
+os.makedirs(CONFIG_DIR, exist_ok=True)
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+RECEIVED_DIR = os.path.join(PROJECT_ROOT, "received_files")
+SYNCED_PHOTOS_DIR = os.path.join(PROJECT_ROOT, "synced_photos")
+LOCAL_TOKEN = secrets.token_hex(24)
+SAFE_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+DANGEROUS_DESKTOP_EXTS = {
+    ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
+    ".wsf", ".hta", ".scr", ".com", ".pif", ".lnk", ".reg", ".msc", ".cpl", ".dll", ".jar",
+}
+
+
+def _is_private_or_loopback_host(host: str) -> bool:
+    h = str(host or "").strip()
+    if not h:
+        return False
+    try:
+        ip = ipaddress.ip_address(h)
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
+def _safe_unique_dest(target_dir: str, raw_name: str) -> str:
+    clean = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
+    if not clean or clean in (".", ".."):
+        clean = f"file_{int(time.time())}.bin"
+    base, ext = os.path.splitext(clean)
+    cand = os.path.join(target_dir, clean)
+    idx = 1
+    while os.path.exists(cand) or os.path.islink(cand):
+        cand = os.path.join(target_dir, f"{base} ({idx}){ext}")
+        idx += 1
+    return cand
+
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi_protect(plain: str) -> str:
+    if not plain:
+        return ""
+    if os.name != "nt":
+        return plain
+    try:
+        raw = plain.encode("utf-8")
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        blob_in = _DATA_BLOB(len(raw), buf)
+        blob_out = _DATA_BLOB()
+        if ctypes.windll.crypt32.CryptProtectData(
+            ctypes.byref(blob_in), "MyComputerToken", None, None, None, 0, ctypes.byref(blob_out)
+        ):
+            try:
+                enc = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+                return "dpapi:" + base64.b64encode(enc).decode("ascii")
+            finally:
+                ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    except Exception as e:
+        raise RuntimeError(f"DPAPI protect failed: {e}") from e
+    raise RuntimeError("DPAPI CryptProtectData returned 0")
+
+
+def _dpapi_unprotect(stored: str) -> str:
+    if not stored:
+        return ""
+    if not stored.startswith("dpapi:"):
+        return stored
+    if os.name != "nt":
+        return ""
+    try:
+        raw = base64.b64decode(stored[6:])
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        blob_in = _DATA_BLOB(len(raw), buf)
+        blob_out = _DATA_BLOB()
+        if ctypes.windll.crypt32.CryptUnprotectData(
+            ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
+        ):
+            try:
+                dec = ctypes.string_at(blob_out.pbData, blob_out.cbData)
+                return dec.decode("utf-8")
+            finally:
+                ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+    except Exception:
+        pass
+    return ""
+def _get_windows_desktop_dir() -> str:
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as k:
+                val, _ = winreg.QueryValueEx(k, "Desktop")
+                expanded = os.path.expandvars(str(val))
+                if expanded and os.path.isdir(expanded):
+                    return expanded
+        except Exception:
+            pass
+    fallback = os.path.join(os.path.expanduser("~"), "Desktop")
+    return fallback if os.path.isdir(fallback) else RECEIVED_DIR
+
+
+DESKTOP_DIR = _get_windows_desktop_dir()
+CTRL_STREAM_PORT = 19813
+CTRL_UDP_PORT = 19814
+
+os.makedirs(RECEIVED_DIR, exist_ok=True)
+os.makedirs(SYNCED_PHOTOS_DIR, exist_ok=True)
+
+
+class AppState:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.host: str = ""
+        self.port: int = DEFAULT_HTTP_PORT
+        self.token: str = ""
+        self.device_name: str = ""
+        self.online: bool = False
+        self.auth_expired: bool = False
+        self.latency_ms: Optional[float] = None
+        self.battery: Optional[int] = None
+        self.charging: bool = False
+        self.auto_clipboard: bool = True
+        self.auto_send_copied_files: bool = False
+        self.auto_receive_phone_files: bool = True
+        self.ctrl_mode: str = "usb"  # "usb" | "wifi"
+        self.ctrl_transport: str = "offline"  # "usb_tcp" | "wifi_udp" | "offline"
+        self._ctrl_sock: Optional[socket.socket] = None
+        self._pair_gen: int = 0
+        self._udp_nonce: str = ""
+        self._udp_allowed_ip: str = ""
+        self._sync_files_lock = threading.Lock()
+        self.known_phone_files: set[str] = set()
+        self.last_files_seq: int = 0
+        self.last_phone_clip_seq: int = 0
+        self._last_rediscover_ts: float = 0.0
+        self.clip_history: List[Dict[str, Any]] = []
+        self.logs: List[str] = []
+        self.load_config()
+
+        self.watcher = ClipboardWatcher(
+            on_local_text=self._on_local_clipboard,
+            on_local_files=self._on_local_files,
+            interval=0.35,
+        )
+        self.watcher.start()
+        self._poll_thread = threading.Thread(target=self._phone_poll_loop, daemon=True)
+        self._poll_thread.start()
+        self._pc_ctrl_thread = threading.Thread(target=self._pc_control_loop, daemon=True)
+        self._pc_ctrl_thread.start()
+        self._pc_udp_thread = threading.Thread(target=self._pc_udp_control_loop, daemon=True)
+        self._pc_udp_thread.start()
+
+    def log(self, msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        with self.lock:
+            self.logs.insert(0, f"[{ts}] {msg}")
+            self.logs = self.logs[:50]
+
+    def add_clip_history(self, direction: str, text: str) -> None:
+        item = {
+            "id": f"{int(time.time() * 1000)}",
+            "direction": direction,  # "pc_to_phone" | "phone_to_pc"
+            "text": text,
+            "time": time.strftime("%H:%M:%S"),
+            "length": len(text),
+        }
+        with self.lock:
+            if self.clip_history and self.clip_history[0]["text"] == text and self.clip_history[0]["direction"] == direction:
+                self.clip_history[0]["time"] = item["time"]
+                return
+            self.clip_history.insert(0, item)
+            self.clip_history = self.clip_history[:25]
+
+    def load_config(self) -> None:
+        src = CONFIG_FILE if os.path.exists(CONFIG_FILE) else LEGACY_CONFIG_FILE
+        if not os.path.exists(src):
+            return
+        try:
+            with open(src, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            self.host = str(cfg.get("host", ""))
+            self.port = int(cfg.get("port", DEFAULT_HTTP_PORT))
+            tok_enc = str(cfg.get("token_dpapi", ""))
+            self.token = _dpapi_unprotect(tok_enc) if tok_enc else str(cfg.get("token", ""))
+            self.device_name = str(cfg.get("device_name", ""))
+            self.auto_clipboard = bool(cfg.get("auto_clipboard", True))
+            self.auto_send_copied_files = bool(cfg.get("auto_send_copied_files", False))
+            self.auto_receive_phone_files = bool(cfg.get("auto_receive_phone_files", True))
+            cm = str(cfg.get("ctrl_mode", "usb")).lower()
+            self.ctrl_mode = cm if cm in ("usb", "wifi") else "usb"
+            # Seamless migration: encrypt legacy plaintext token into %LOCALAPPDATA%\MyComputer\config.json
+            if src == LEGACY_CONFIG_FILE or ("token" in cfg and cfg.get("token")):
+                self.save_config()
+        except Exception:
+            pass
+
+    def save_config(self) -> None:
+        tok_enc = _dpapi_protect(self.token) if self.token else ""
+        cfg = {
+            "host": self.host,
+            "port": self.port,
+            "token_dpapi": tok_enc,
+            "device_name": self.device_name,
+            "auto_clipboard": self.auto_clipboard,
+            "auto_send_copied_files": self.auto_send_copied_files,
+            "auto_receive_phone_files": self.auto_receive_phone_files,
+            "ctrl_mode": self.ctrl_mode,
+        }
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp_path = f"{CONFIG_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, CONFIG_FILE)
+
+    def client(self) -> Optional[PivotLinkClient]:
+        with self.lock:
+            if not self.host:
+                return None
+            return PivotLinkClient(self.host, self.port, self.token)
+
+    def _on_local_clipboard(self, text: str) -> None:
+        if not self.auto_clipboard:
+            return
+        cli = self.client()
+        if not cli or not cli.token:
+            return
+        try:
+            res = cli.push_clipboard(text)
+            if res.get("ok"):
+                self.add_clip_history("pc_to_phone", text)
+                self.log(f"电脑 Ctrl+C 已自动同步到手机 ({len(text)} 字)")
+        except Exception:
+            pass
+
+    def _on_local_files(self, paths: List[str]) -> None:
+        if not self.auto_send_copied_files:
+            return
+        cli = self.client()
+        if not cli or not cli.token:
+            return
+        for p in paths:
+            try:
+                name = os.path.basename(p)
+                size = os.path.getsize(p)
+                res = cli.upload_file(p, remote_name=name)
+                if res.get("ok"):
+                    self.log(f"复制的文件已自动秒传到手机: {name} ({size / 1024:.1f} KB)")
+            except Exception as e:
+                self.log(f"自动传文件失败 ({os.path.basename(p)}): {e}")
+
+    def _phone_poll_loop(self) -> None:
+        while True:
+            time.sleep(1.2)
+            cli = self.client()
+            if not cli or not cli.token:
+                with self.lock:
+                    self.online = False
+                    self.latency_ms = None
+                continue
+            try:
+                t0 = time.perf_counter()
+                res = cli.pull_clipboard()
+                dt = round((time.perf_counter() - t0) * 1000, 1)
+                if res.get("ok"):
+                    with self.lock:
+                        self.online = True
+                        self.auth_expired = False
+                        self.latency_ms = dt
+                        if "battery" in res and isinstance(res["battery"], int) and res["battery"] >= 0:
+                            self.battery = res["battery"]
+                        if "charging" in res:
+                            self.charging = bool(res["charging"])
+                    if self.auto_clipboard:
+                        seq = int(res.get("seq", 0))
+                        txt = str(res.get("text", ""))
+                        if seq > self.last_phone_clip_seq and txt:
+                            self.last_phone_clip_seq = seq
+                            self.watcher.note_remote_text(txt)
+                            if set_clipboard_text(txt):
+                                self.watcher.update_win_seq()
+                                self.add_clip_history("phone_to_pc", txt)
+                                self.log(f"已接收手机剪贴板 ({len(txt)} 字)")
+                    fseq = int(res.get("filesSeq", 0))
+                    if self.auto_receive_phone_files and (fseq == 0 or fseq != self.last_files_seq):
+                        self._sync_phone_files_now(cli, fseq)
+                else:
+                    with self.lock:
+                        self.online = False
+                        self.auth_expired = (res.get("_http_status") == 401)
+                        self.latency_ms = None
+            except Exception:
+                with self.lock:
+                    self.online = False
+                    self.latency_ms = None
+                # Auto-heal IP drift when switching Wi-Fi / hotspot (silent UDP rediscovery every 12s)
+                now = time.time()
+                if self.token and not self.auth_expired and (now - self._last_rediscover_ts) >= 12.0:
+                    self._last_rediscover_ts = now
+                    try:
+                        found = discover_devices(timeout=1.0)
+                        for dev in found:
+                            new_ip = str(dev.get("ip", "")).strip()
+                            new_port = int(dev.get("port", DEFAULT_HTTP_PORT))
+                            dev_name = str(dev.get("device", ""))
+                            if not new_ip or not _is_private_or_loopback_host(new_ip):
+                                continue
+                            if new_ip == self.host and new_port == self.port:
+                                continue
+                            if not self.device_name or not dev_name or dev_name != self.device_name:
+                                continue
+                            probe = PivotLinkClient(new_ip, new_port, self.token).pull_clipboard()
+                            if probe.get("ok"):
+                                with self.lock:
+                                    self.host = new_ip
+                                    self.port = new_port
+                                    self.online = True
+                                    self.auth_expired = False
+                                    self.save_config()
+                                self.log(f"检测到手机切换网络，已自动重连至 {new_ip}:{new_port}")
+                                break
+                    except Exception:
+                        pass
+
+    def _sync_phone_files_now(self, cli: Optional[PivotLinkClient] = None, fseq: int = 0) -> None:
+        cli = cli or self.client()
+        if not cli or not cli.token:
+            return
+        if not self._sync_files_lock.acquire(blocking=False):
+            return
+        try:
+            fl = cli.list_files()
+            if fl.get("ok"):
+                all_ok = True
+                for fitem in fl.get("files") or []:
+                    direction = str(fitem.get("direction", ""))
+                    if direction not in ("from_phone", "from_phone_desktop"):
+                        continue
+                    fname = str(fitem.get("name", ""))
+                    key = f"{fname}:{fitem.get('mtime', 0)}"
+                    if not fname or key in self.known_phone_files:
+                        continue
+                    ext = os.path.splitext(os.path.basename(fname))[1].lower()
+                    diverted = False
+                    if direction == "from_phone_desktop" and ext in DANGEROUS_DESKTOP_EXTS:
+                        target_dir = RECEIVED_DIR
+                        diverted = True
+                    else:
+                        target_dir = DESKTOP_DIR if direction == "from_phone_desktop" else RECEIVED_DIR
+                    dest = _safe_unique_dest(target_dir, fname)
+                    tmp_dest = dest + f".{int(time.time() * 1000)}.part"
+                    dl = cli.download_file(fname, tmp_dest)
+                    if dl.get("ok") and os.path.isfile(tmp_dest):
+                        os.replace(tmp_dest, dest)
+                        self.known_phone_files.add(key)
+                        if diverted:
+                            self.log(f"安全拦截：可执行文件已转存至 received_files 而非桌面: {os.path.basename(dest)}")
+                        elif direction == "from_phone_desktop":
+                            if os.name == "nt":
+                                try:
+                                    ctypes.windll.shell32.SHChangeNotify(0x00001000, 0x0005, target_dir, None)
+                                except Exception:
+                                    pass
+                            self.log(f"已直达电脑桌面: {os.path.basename(dest)}")
+                        else:
+                            self.log(f"自动接收手机文件: {os.path.basename(dest)}")
+                    else:
+                        all_ok = False
+                        try:
+                            if os.path.exists(tmp_dest):
+                                os.unlink(tmp_dest)
+                        except OSError:
+                            pass
+                if all_ok and fseq > 0:
+                    self.last_files_seq = fseq
+        except Exception:
+            pass
+        finally:
+            self._sync_files_lock.release()
+
+    def close_ctrl_connection(self) -> None:
+        self._udp_nonce = ""
+        self._udp_allowed_ip = ""
+        self.ctrl_transport = "offline"
+        sock = self._ctrl_sock
+        self._ctrl_sock = None
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                sock.close()
+            except Exception:
+                pass
+        release_all_inputs()
+
+    def set_ctrl_mode(self, mode: str) -> None:
+        m = "wifi" if str(mode).lower() == "wifi" else "usb"
+        self.ctrl_mode = m
+        self.save_config()
+        self.close_ctrl_connection()
+        self.log(f"触控传输模式已切换为：{'无线 Wi-Fi (UDP 极速)' if m == 'wifi' else '有线 USB (优先)'}")
+
+    def _pc_udp_control_loop(self) -> None:
+        """Ultra-low-latency fire-and-forget UDP receiver (port 19814) for wireless touchpad moves & scrolls."""
+        while True:
+            usock: Optional[socket.socket] = None
+            try:
+                usock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                usock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    usock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
+                except Exception:
+                    pass
+                usock.bind(("0.0.0.0", CTRL_UDP_PORT))
+                while True:
+                    data, addr = usock.recvfrom(512)
+                    tok = self.token
+                    nonce = self._udp_nonce
+                    allowed_ip = self._udp_allowed_ip
+                    if not tok or not nonce or not allowed_ip or self.ctrl_mode != "wifi":
+                        continue
+                    if addr[0] != allowed_ip or len(data) < 12:
+                        continue
+                    try:
+                        text = data.decode("utf-8", errors="ignore").strip()
+                        parts = text.split(" ")
+                        if len(parts) < 3 or not hmac.compare_digest(parts[0], tok[:8]):
+                            continue
+                        op = parts[1]
+                        if op == "P":
+                            if hmac.compare_digest(parts[2], nonce):
+                                cs = self._ctrl_sock
+                                if cs is not None:
+                                    try:
+                                        cs.sendall(f"UDP_OK {nonce}\n".encode("utf-8"))
+                                        self.ctrl_transport = "wifi_udp"
+                                    except Exception:
+                                        pass
+                        elif op == "M" and len(parts) >= 4:
+                            execute_pc_command({"type": "move", "dx": int(parts[2]), "dy": int(parts[3])})
+                        elif op == "S" and len(parts) >= 3:
+                            execute_pc_command({"type": "scroll", "delta": int(parts[2])})
+                        elif op == "H" and len(parts) >= 3:
+                            execute_pc_command({"type": "hscroll", "delta": int(parts[2])})
+                        elif op == "Z" and len(parts) >= 3:
+                            execute_pc_command({"type": "zoom", "delta": int(parts[2])})
+                    except (ValueError, TypeError):
+                        continue
+            except Exception:
+                time.sleep(1.0)
+            finally:
+                if usock is not None:
+                    try:
+                        usock.close()
+                    except Exception:
+                        pass
+
+    def _pc_control_loop(self) -> None:
+        """Ultra-low-latency persistent TCP_NODELAY NDJSON stream (port 19813) + Wi-Fi UDP 19814 fast-path."""
+        import subprocess
+        _fport_last = 0.0
+        while True:
+            cli = self.client()
+            if not cli or not cli.token or not self.online:
+                self.ctrl_transport = "offline"
+                time.sleep(0.5)
+                continue
+            mode = self.ctrl_mode
+            targets_to_try: List[tuple[str, bool]] = []
+            if mode == "usb":
+                try:
+                    hdc_path = GEEK.hdc_path
+                    usb_targets = [t for t in GEEK.list_targets() if ":" not in t]
+                    usb_t = usb_targets[0] if usb_targets else None
+                    if hdc_path and usb_t:
+                        now = time.time()
+                        if now - _fport_last > 15.0:
+                            subprocess.run(
+                                [hdc_path, "-t", usb_t, "fport", f"tcp:{CTRL_STREAM_PORT}", f"tcp:{CTRL_STREAM_PORT}"],
+                                capture_output=True,
+                                timeout=3,
+                                creationflags=0x08000000 if os.name == "nt" else 0,
+                            )
+                            _fport_last = now
+                        targets_to_try.append(("127.0.0.1", True))
+                except Exception:
+                    pass
+            targets_to_try.append((cli.host, False))
+
+            sock: Optional[socket.socket] = None
+            using_usb = False
+            conn_gen = self._pair_gen
+            conn_nonce = ""
+            try:
+                for connect_host, is_usb in targets_to_try:
+                    try:
+                        s = socket.create_connection((connect_host, CTRL_STREAM_PORT), timeout=2.0)
+                        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        s.settimeout(None)
+                        if is_usb:
+                            conn_nonce = ""
+                            auth_line = f"AUTH {cli.token} UDP=OFF\n"
+                        else:
+                            local_ip = s.getsockname()[0]
+                            conn_nonce = secrets.token_hex(8)
+                            auth_line = f"AUTH {cli.token} UDP={local_ip}:{CTRL_UDP_PORT} NONCE={conn_nonce}\n"
+                        s.sendall(auth_line.encode("utf-8"))
+                        rfile = s.makefile("r", encoding="utf-8", errors="replace")
+                        first = rfile.readline().strip()
+                        if first == "OK":
+                            sock = s
+                            using_usb = is_usb
+                            break
+                        rfile.close()
+                        s.close()
+                        if is_usb:
+                            _fport_last = 0.0
+                    except Exception:
+                        if is_usb:
+                            _fport_last = 0.0
+                if sock is None:
+                    self.ctrl_transport = "offline"
+                    time.sleep(0.6)
+                    continue
+                if self._pair_gen != conn_gen or not self.token:
+                    sock.close()
+                    continue
+                self._ctrl_sock = sock
+                if using_usb:
+                    self._udp_nonce = ""
+                    self._udp_allowed_ip = ""
+                    self.ctrl_transport = "usb_tcp"
+                else:
+                    self._udp_nonce = conn_nonce
+                    self._udp_allowed_ip = cli.host
+                    self.ctrl_transport = "wifi_tcp"
+                for line in rfile:
+                    if self._pair_gen != conn_gen or not self.token:
+                        break
+                    s_line = line.strip()
+                    if not s_line:
+                        continue
+                    try:
+                        cmd = json.loads(s_line)
+                        if cmd.get("type") == "files_changed":
+                            threading.Thread(target=self._sync_phone_files_now, daemon=True).start()
+                        else:
+                            execute_pc_command(cmd)
+                    except Exception:
+                        pass
+            except Exception:
+                time.sleep(0.3)
+            finally:
+                release_all_inputs()
+                if self._ctrl_sock is sock:
+                    self._ctrl_sock = None
+                    self._udp_nonce = ""
+                    self._udp_allowed_ip = ""
+                self.ctrl_transport = "offline"
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except Exception:
+                        pass
+
+
+STATE = AppState()
+GEEK = GeekBridge(SYNCED_PHOTOS_DIR)
+KVM = PcToPhoneInputShare(
+    get_hdc_and_target=lambda: (GEEK.hdc_path, GEEK.active_target()),
+    on_log=STATE.log,
+)
+KVM.start()
+
+
+class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _is_valid_host_and_origin(self) -> bool:
+        host_hdr = (self.headers.get("Host") or "").strip().lower()
+        if not host_hdr:
+            return False
+        host_only = host_hdr.split(":")[0]
+        if host_only not in ("127.0.0.1", "localhost"):
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        if origin:
+            p = urllib.parse.urlparse(origin)
+            if p.scheme != "http" or (p.hostname or "").lower() not in ("127.0.0.1", "localhost"):
+                return False
+        return True
+
+    def _is_authorized(self, qs: Dict[str, List[str]]) -> bool:
+        tok = (self.headers.get("X-Local-Token") or "").strip()
+        if not tok:
+            tok = ((qs.get("lt") or [""])[0]).strip()
+        return bool(tok) and hmac.compare_digest(tok, LOCAL_TOKEN)
+
+    def _send_json(self, status: int, data: Dict[str, Any]) -> None:
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json(self) -> Optional[Dict[str, Any]]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        if length > 2 * 1024 * 1024:
+            return None
+        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        try:
+            obj = json.loads(raw)
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            return None
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if not self._is_valid_host_and_origin():
+            self._send_json(403, {"ok": False, "error": "forbidden host or origin"})
+            return
+
+        if path in ("/", "/index.html"):
+            with open(UI_FILE, "r", encoding="utf-8") as f:
+                html = f.read()
+            meta_tag = f'<meta name="local-token" content="{LOCAL_TOKEN}">'
+            if '<meta charset="UTF-8">' in html:
+                html = html.replace('<meta charset="UTF-8">', f'<meta charset="UTF-8">\n{meta_tag}', 1)
+            else:
+                html = meta_tag + html
+            data = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            )
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if not self._is_authorized(qs):
+            self._send_json(403, {"ok": False, "error": "unauthorized local request"})
+            return
+
+        if path == "/api/state":
+            tablet_pin = ""
+            tablet_url = ""
+            tablet_peers = []
+            try:
+                from tablet_server import TABLET_PEERS, TABLET_PORT, detect_pc_lan_ip
+                tablet_pin = TABLET_PEERS.pin
+                tablet_url = f"http://{detect_pc_lan_ip()}:{TABLET_PORT}"
+                tablet_peers = TABLET_PEERS.list_public()
+            except Exception:
+                pass
+            with STATE.lock:
+                self._send_json(200, {
+                    "ok": True,
+                    "host": STATE.host,
+                    "port": STATE.port,
+                    "paired": bool(STATE.host and STATE.token),
+                    "online": STATE.online,
+                    "authExpired": STATE.auth_expired,
+                    "latencyMs": STATE.latency_ms,
+                    "battery": STATE.battery,
+                    "charging": STATE.charging,
+                    "deviceName": STATE.device_name,
+                    "autoClipboard": STATE.auto_clipboard,
+                    "autoSendCopiedFiles": STATE.auto_send_copied_files,
+                    "autoReceivePhoneFiles": STATE.auto_receive_phone_files,
+                    "ctrlMode": STATE.ctrl_mode,
+                    "ctrlTransport": STATE.ctrl_transport,
+                    "clipHistory": STATE.clip_history[:20],
+                    "receivedDir": RECEIVED_DIR,
+                    "desktopDir": DESKTOP_DIR,
+                    "syncedPhotosDir": SYNCED_PHOTOS_DIR,
+                    "kvmActive": KVM.active,
+                    "kvmEdgeEnabled": KVM.edge_enabled,
+                    "tabletPin": tablet_pin,
+                    "tabletUrl": tablet_url,
+                    "tabletPeerCount": len(tablet_peers),
+                    "connectedTablets": tablet_peers,
+                    "logs": STATE.logs[:25],
+                })
+            return
+
+        if path == "/api/discover":
+            devices = discover_devices(timeout=1.2)
+            STATE.log(f"局域网扫描完成，发现 {len(devices)} 台设备")
+            self._send_json(200, {"ok": True, "devices": devices})
+            return
+
+        if path == "/api/files":
+            cli = STATE.client()
+            if not cli or not cli.token:
+                self._send_json(400, {"ok": False, "error": "请先配对手机"})
+                return
+            try:
+                res = cli.list_files()
+                self._send_json(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/download":
+            name = (qs.get("name") or [""])[0]
+            cli = STATE.client()
+            if not cli or not cli.token or not name:
+                self._send_json(400, {"ok": False, "error": "缺少参数或未配对"})
+                return
+            dest = _safe_unique_dest(RECEIVED_DIR, name)
+            tmp_dest = dest + f".{int(time.time() * 1000)}.part"
+            try:
+                res = cli.download_file(name, tmp_dest)
+                if res.get("ok") and os.path.isfile(tmp_dest):
+                    os.replace(tmp_dest, dest)
+                    res["path"] = dest
+                    STATE.log(f"已保存到电脑: {dest}")
+                else:
+                    try:
+                        if os.path.exists(tmp_dest):
+                            os.unlink(tmp_dest)
+                    except OSError:
+                        pass
+                self._send_json(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                try:
+                    if os.path.exists(tmp_dest):
+                        os.unlink(tmp_dest)
+                except OSError:
+                    pass
+                self._send_json(502, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/open_dir":
+            try:
+                if os.name == "nt":
+                    os.startfile(RECEIVED_DIR)
+                self._send_json(200, {"ok": True, "path": RECEIVED_DIR})
+            except Exception as e:
+                self._send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/open_photos_dir":
+            try:
+                if os.name == "nt":
+                    os.startfile(SYNCED_PHOTOS_DIR)
+                self._send_json(200, {"ok": True, "path": SYNCED_PHOTOS_DIR})
+            except Exception as e:
+                self._send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/geek/status":
+            self._send_json(200, GEEK.status())
+            return
+
+        if path == "/api/geek/photos":
+            self._send_json(200, {"ok": True, "photos": GEEK.list_local_photos()})
+            return
+
+        if path == "/api/geek/photo_file":
+            name = (qs.get("name") or [""])[0]
+            thumb = (qs.get("thumb") or ["0"])[0] == "1"
+            data, mime = GEEK.get_photo_bytes(name, thumb=thumb)
+            if data is None:
+                self._send_json(404, {"ok": False, "error": "photo not found"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/geek/screen":
+            data, err = GEEK.capture_screen(max_width=400, quality=70)
+            if data is None:
+                self._send_json(502, {"ok": False, "error": err or "截屏失败"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Screen-Width", str(GEEK.screen_width))
+            self.send_header("X-Screen-Height", str(GEEK.screen_height))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/geek/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            fail_streak = 0
+            try:
+                while True:
+                    data, _err = GEEK.capture_screen(max_width=400, quality=68)
+                    if data is None:
+                        fail_streak += 1
+                        if fail_streak >= 4:
+                            break
+                        time.sleep(0.3)
+                        continue
+                    fail_streak = 0
+                    header = (
+                        b"--frame\r\n"
+                        b"Content-Type: image/jpeg\r\n"
+                        + f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
+                    )
+                    self.wfile.write(header)
+                    self.wfile.write(data)
+                    self.wfile.write(b"\r\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                pass
+            return
+
+        self._send_json(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if not self._is_valid_host_and_origin() or not self._is_authorized(qs):
+            self._send_json(403, {"ok": False, "error": "unauthorized local request"})
+            return
+
+        if path != "/api/upload":
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            clen = int(self.headers.get("Content-Length") or 0)
+            if clen > 0 and "application/json" not in ctype:
+                self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
+                return
+
+        if path == "/api/pair":
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json"})
+                return
+            host = str(body.get("host", "")).strip()
+            try:
+                port = int(body.get("port", DEFAULT_HTTP_PORT))
+            except (ValueError, TypeError):
+                self._send_json(400, {"ok": False, "error": "端口格式错误"})
+                return
+            pin = str(body.get("pin", "")).strip()
+            if not host or not pin or not (1 <= port <= 65535) or not _is_private_or_loopback_host(host):
+                self._send_json(400, {"ok": False, "error": "请输入有效的局域网 IP 和 6 位配对码"})
+                return
+            cli = PivotLinkClient(host, port)
+            try:
+                res = cli.pair(pin)
+                if res.get("ok"):
+                    with STATE.lock:
+                        STATE._pair_gen += 1
+                        STATE.close_ctrl_connection()
+                        STATE.host = host
+                        STATE.port = port
+                        STATE.token = cli.token
+                        STATE.device_name = str(res.get("device", host))
+                        STATE.online = True
+                        STATE.auth_expired = False
+                        STATE.save_config()
+                    STATE.log(f"已配对手机: {STATE.device_name} ({host}:{port})")
+                    self._send_json(200, {"ok": True, "device": STATE.device_name})
+                else:
+                    self._send_json(403, res)
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/unpair":
+            with STATE.lock:
+                STATE._pair_gen += 1
+                STATE.token = ""
+                STATE.online = False
+                STATE.auth_expired = False
+                STATE.latency_ms = None
+                STATE.close_ctrl_connection()
+                STATE.save_config()
+            STATE.log("已断开当前设备配对")
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/pin/rotate":
+            try:
+                from tablet_server import TABLET_PEERS
+                new_pin = TABLET_PEERS.rotate_pin()
+                self._send_json(200, {"ok": True, "pin": new_pin})
+            except Exception as e:
+                self._send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/settings":
+            body = self._read_json()
+            with STATE.lock:
+                if "autoClipboard" in body:
+                    STATE.auto_clipboard = bool(body["autoClipboard"])
+                    STATE.log(f"自动双向剪贴板已{'开启' if STATE.auto_clipboard else '关闭'}")
+                if "autoSendCopiedFiles" in body:
+                    STATE.auto_send_copied_files = bool(body["autoSendCopiedFiles"])
+                    STATE.log(f"复制文件自动秒传已{'开启' if STATE.auto_send_copied_files else '关闭'}")
+                if "autoReceivePhoneFiles" in body:
+                    STATE.auto_receive_phone_files = bool(body["autoReceivePhoneFiles"])
+                    STATE.log(f"自动接收手机文件已{'开启' if STATE.auto_receive_phone_files else '关闭'}")
+                if "ctrlMode" in body:
+                    STATE.set_ctrl_mode(str(body["ctrlMode"]))
+                STATE.save_config()
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/clipboard":
+            body = self._read_json()
+            text = str(body.get("text", ""))
+            cli = STATE.client()
+            if not cli or not cli.token:
+                self._send_json(400, {"ok": False, "error": "请先配对手机"})
+                return
+            try:
+                res = cli.push_clipboard(text)
+                if res.get("ok"):
+                    STATE.add_clip_history("pc_to_phone", text)
+                    STATE.log(f"已推送到手机剪贴板 ({len(text)} 字)")
+                self._send_json(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/clipboard/copy_local":
+            body = self._read_json()
+            text = str(body.get("text", ""))
+            STATE.watcher.note_remote_text(text)
+            ok = set_clipboard_text(text)
+            if ok:
+                STATE.watcher.update_win_seq()
+            self._send_json(200 if ok else 500, {"ok": ok})
+            return
+
+        if path == "/api/ring":
+            body = self._read_json()
+            if body is None or body.get("action") not in ("start", "stop"):
+                self._send_json(400, {"ok": False, "error": "invalid ring request"})
+                return
+            action = str(body["action"])
+            raw_silent = body.get("silent")
+            silent = raw_silent if isinstance(raw_silent, bool) else True
+            cli = STATE.client()
+            if not cli or not cli.token:
+                self._send_json(400, {"ok": False, "error": "请先配对手机"})
+                return
+            try:
+                if action == "start":
+                    target = GEEK.active_target()
+                    if target:
+                        # Bring My Computer to foreground so HarmonyOS MiscdeviceService allows vibration
+                        GEEK._run(["-t", target, "shell", "aa start -a EntryAbility -b com.pivotlink.harmony"], timeout=4.0)
+                        time.sleep(0.25)
+                res = cli.ring(action=action, silent=silent)
+                if action == "stop":
+                    STATE.log("已停止手机查找提醒")
+                else:
+                    STATE.log("已触发手机静音震动查找" if silent else "已触发手机响铃查找")
+                self._send_json(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/files/delete":
+            body = self._read_json()
+            name = str(body.get("name", ""))
+            cli = STATE.client()
+            if not cli or not cli.token or not name:
+                self._send_json(400, {"ok": False, "error": "缺少参数或未配对"})
+                return
+            try:
+                res = cli.delete_file(name)
+                if res.get("ok"):
+                    STATE.log(f"已删除手机端文件: {name}")
+                self._send_json(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/upload":
+            cli = STATE.client()
+            if not cli or not cli.token:
+                self._send_json(400, {"ok": False, "error": "请先配对手机"})
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            raw_name = self.headers.get("X-Filename") or f"upload_{int(time.time())}.bin"
+            filename = urllib.parse.unquote(raw_name)
+            tmp_fd, tmp_path = tempfile.mkstemp(prefix="pivotlink_")
+            try:
+                remaining = length
+                with os.fdopen(tmp_fd, "wb") as f:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        remaining -= len(chunk)
+                res = cli.upload_file(tmp_path, remote_name=filename)
+                if res.get("ok"):
+                    STATE.log(f"已发送文件到手机: {filename} ({length / 1024:.1f} KB)")
+                self._send_json(200 if res.get("ok") else 502, res)
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
+            finally:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            return
+
+        if path == "/api/geek/sync_photos":
+            body = self._read_json()
+            limit = int(body.get("limit", 12))
+            res = GEEK.sync_recent_photos(limit=limit)
+            if res.get("ok"):
+                STATE.log(f"相册增量同步完成：新增 {res.get('syncedCount', 0)} 张，跳过 {res.get('skippedCount', 0)} 张")
+            self._send_json(200 if res.get("ok") else 502, res)
+            return
+
+        if path == "/api/geek/wireless":
+            body = self._read_json()
+            ip = str(body.get("ip", "")).strip() or STATE.host
+            port = int(body.get("port", 5555))
+            pair_code = str(body.get("pairCode", "")).strip()
+            if not ip:
+                self._send_json(400, {"ok": False, "error": "请先输入手机 IP 或 IP:端口"})
+                return
+            res = GEEK.enable_wireless(ip, port, pair_code)
+            if res.get("ok"):
+                STATE.log(f"无线极客模式已连接: {res.get('addr')}")
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
+        if path == "/api/geek/copy_photo":
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json"})
+                return
+            name = os.path.basename(str(body.get("name", "")))
+            ext = os.path.splitext(name)[1].lower()
+            full = os.path.join(SYNCED_PHOTOS_DIR, name)
+            if not name or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
+                self._send_json(404, {"ok": False, "error": "照片不存在或格式不支持"})
+                return
+            ok = set_clipboard_files([full])
+            if ok:
+                STATE.watcher.update_win_seq()
+                STATE.log(f"已复制手机照片到电脑剪贴板: {name}")
+            self._send_json(200 if ok else 500, {"ok": ok})
+            return
+
+        if path == "/api/geek/open_photo":
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json"})
+                return
+            name = os.path.basename(str(body.get("name", "")))
+            ext = os.path.splitext(name)[1].lower()
+            full = os.path.join(SYNCED_PHOTOS_DIR, name)
+            if not name or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
+                self._send_json(404, {"ok": False, "error": "照片不存在或格式不支持"})
+                return
+            try:
+                if os.name == "nt":
+                    os.startfile(full)
+                self._send_json(200, {"ok": True})
+            except Exception as e:
+                self._send_json(500, {"ok": False, "error": str(e)})
+            return
+
+        if path == "/api/geek/kvm":
+            body = self._read_json()
+            if "edgeEnabled" in body:
+                KVM.set_edge_enabled(bool(body["edgeEnabled"]))
+            if "enable" in body:
+                active = KVM.set_active(bool(body["enable"]))
+            elif "edgeEnabled" not in body:
+                active = KVM.toggle()
+            else:
+                active = KVM.active
+            self._send_json(200, {"ok": True, "active": active, "edgeEnabled": KVM.edge_enabled})
+            return
+
+        if path == "/api/geek/input":
+            body = self._read_json()
+            kind = str(body.get("type", ""))
+            if kind == "click":
+                res = GEEK.touch_click(int(body.get("x", 0)), int(body.get("y", 0)))
+            elif kind == "swipe":
+                res = GEEK.touch_swipe(
+                    int(body.get("x1", 0)), int(body.get("y1", 0)),
+                    int(body.get("x2", 0)), int(body.get("y2", 0)),
+                    int(body.get("duration", 240)),
+                )
+            elif kind == "key":
+                res = GEEK.send_key(int(body.get("keycode", 0)))
+            elif kind == "text":
+                res = GEEK.input_text(str(body.get("text", "")))
+            else:
+                res = {"ok": False, "error": "unknown input type"}
+            self._send_json(200 if res.get("ok") else 502, res)
+            return
+
+        self._send_json(404, {"ok": False, "error": "not found"})
+
+
+class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+def main() -> None:
+    try:
+        import tablet_server
+        def _on_harmony_paired(host: str, port: int, token: str, device_name: str) -> None:
+            with STATE.lock:
+                STATE._pair_gen += 1
+                STATE.close_ctrl_connection()
+                STATE.host = host
+                STATE.port = port
+                STATE.token = token
+                STATE.device_name = device_name
+                STATE.online = True
+                STATE.auth_expired = False
+                STATE.save_config()
+            STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
+        tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
+        t_info = tablet_server.start_tablet_server()
+        print(f"Unified Companion Server: {t_info.get('url')} (PIN: {t_info.get('pin')})", flush=True)
+    except Exception as e:
+        print(f"Unified Companion Server skipped: {e}", flush=True)
+    port = int(os.environ.get("PIVOTLINK_UI_PORT", "19800"))
+    srv = ThreadedHTTPServer(("127.0.0.1", port), PivotLinkHandler)
+    print(f"PivotLink Desktop running at http://127.0.0.1:{port}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

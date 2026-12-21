@@ -1,0 +1,38 @@
+# Local signing keys & certificates (NEVER commit!)
+.signing-local/
+harmony/signing/
+harmony/.sign/
+harmony/.idea/
+android_tablet/build/
+*.jks
+*.apk
+*.hap
+
+# HarmonyOS build outputs & caches
+harmony/.hvigor/
+harmony/build/
+harmony/entry/build/
+harmony/oh_modules/
+harmony/local.properties
+
+# Desktop runtime data, personal files, secrets & caches
+desktop/__pycache__/
+desktop/*.pyc
+desktop/.app_profile/
+desktop/config.json
+desktop/tablet_peers.json
+desktop/tablet_pin.txt
+desktop/received_files/
+desktop/synced_photos/
+desktop/screenshots/
+desktop/*.log
+_cloud_bundle/
+received_files/
+synced_photos/
+My Computer.exe
+
+# OS / IDE junk
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak

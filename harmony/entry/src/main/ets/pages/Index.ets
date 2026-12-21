@@ -1,0 +1,3016 @@
+import { common } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
+import { pasteboard, deviceInfo } from '@kit.BasicServicesKit';
+import { picker, fileIo } from '@kit.CoreFileKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { wifiManager } from '@kit.ConnectivityKit';
+import { vibrator } from '@kit.SensorServiceKit';
+import { preferences } from '@kit.ArkData';
+import { http } from '@kit.NetworkKit';
+import { PairingManager, PairedPeer } from '../core/PairingManager';
+import { RingManager } from '../core/RingManager';
+import { KeepAliveManager } from '../core/KeepAliveManager';
+import { LanDiscovery } from '../core/LanDiscovery';
+import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServer';
+
+interface PcKeyDef {
+  label: string;
+  vk: number;
+  weight?: number;
+  mod?: string;
+}
+
+class BtnDragState {
+  fingerId: number = -1;
+  lastWinX: number = 0;
+  lastWinY: number = 0;
+  downTs: number = 0;
+  movedDist: number = 0;
+  accDx: number = 0;
+  accDy: number = 0;
+  lastMoveTs: number = 0;
+
+  reset(): void {
+    this.fingerId = -1;
+    this.lastWinX = 0;
+    this.lastWinY = 0;
+    this.downTs = 0;
+    this.movedDist = 0;
+    this.accDx = 0;
+    this.accDy = 0;
+    this.lastMoveTs = 0;
+  }
+}
+
+const PC_KB_ROW1: PcKeyDef[] = [
+  { label: 'Esc', vk: 0x1B, weight: 1.2 },
+  { label: '1', vk: 0x31 }, { label: '2', vk: 0x32 }, { label: '3', vk: 0x33 },
+  { label: '4', vk: 0x34 }, { label: '5', vk: 0x35 }, { label: '6', vk: 0x36 },
+  { label: '7', vk: 0x37 }, { label: '8', vk: 0x38 }, { label: '9', vk: 0x39 },
+  { label: '0', vk: 0x30 }, { label: '-', vk: 0xBD },
+  { label: '⌫', vk: 0x08, weight: 1.5 }
+];
+
+const PC_KB_ROW2: PcKeyDef[] = [
+  { label: 'Tab', vk: 0x09, weight: 1.3 },
+  { label: 'Q', vk: 0x51 }, { label: 'W', vk: 0x57 }, { label: 'E', vk: 0x45 },
+  { label: 'R', vk: 0x52 }, { label: 'T', vk: 0x54 }, { label: 'Y', vk: 0x59 },
+  { label: 'U', vk: 0x55 }, { label: 'I', vk: 0x49 }, { label: 'O', vk: 0x4F },
+  { label: 'P', vk: 0x50 }, { label: '[', vk: 0xDB }, { label: ']', vk: 0xDD }
+];
+
+const PC_KB_ROW3: PcKeyDef[] = [
+  { label: '中/英', vk: 0x10, weight: 1.5 },
+  { label: 'A', vk: 0x41 }, { label: 'S', vk: 0x53 }, { label: 'D', vk: 0x44 },
+  { label: 'F', vk: 0x46 }, { label: 'G', vk: 0x47 }, { label: 'H', vk: 0x48 },
+  { label: 'J', vk: 0x4A }, { label: 'K', vk: 0x4B }, { label: 'L', vk: 0x4C },
+  { label: ';', vk: 0xBA }, { label: '\'', vk: 0xDE },
+  { label: '回车', vk: 0x0D, weight: 1.6 }
+];
+
+const PC_KB_ROW4: PcKeyDef[] = [
+  { label: 'Shift', vk: 0, weight: 1.6, mod: 'shift' },
+  { label: 'Z', vk: 0x5A }, { label: 'X', vk: 0x58 }, { label: 'C', vk: 0x43 },
+  { label: 'V', vk: 0x56 }, { label: 'B', vk: 0x42 }, { label: 'N', vk: 0x4E },
+  { label: 'M', vk: 0x4D }, { label: ',', vk: 0xBC }, { label: '.', vk: 0xBE },
+  { label: '/', vk: 0xBF }, { label: '↑', vk: 0x26, weight: 1.2 }
+];
+
+const PC_KB_ROW5: PcKeyDef[] = [
+  { label: 'Ctrl', vk: 0, weight: 1.4, mod: 'ctrl' },
+  { label: 'Win', vk: 0, weight: 1.1, mod: 'win' },
+  { label: 'Alt', vk: 0, weight: 1.1, mod: 'alt' },
+  { label: '空 格', vk: 0x20, weight: 5.4 },
+  { label: '←', vk: 0x25, weight: 1.1 },
+  { label: '↓', vk: 0x28, weight: 1.1 },
+  { label: '→', vk: 0x27, weight: 1.1 }
+];
+
+@Entry
+@Component
+struct Index {
+  @State lanIp: string = '获取中...';
+  @State pinCode: string = '------';
+  @State serverRunning: boolean = false;
+  @State keepAliveOn: boolean = false;
+  @State geekMode: boolean = false;
+  @State ringing: boolean = false;
+  @State ringSilent: boolean = false;
+  @State peerCount: number = 0;
+  @State statusMsg: string = '正在启动局域网服务...';
+  @State lastClipboard: string = '';
+  @State sharedFiles: SharedFileItem[] = [];
+  @State pcTextInput: string = '';
+  @State landscapePadOpen: boolean = false;
+  @State showKbBar: boolean = false;
+  @State showMoreMenu: boolean = false;
+  @State modCtrl: boolean = false;
+  @State modShift: boolean = false;
+  @State modAlt: boolean = false;
+  @State modWin: boolean = false;
+  @State pressedKeyLabel: string = '';
+  @State leftBtnDown: boolean = false;
+  @State rightBtnDown: boolean = false;
+  @State padHudText: string = '';
+  @State transferBannerVisible: boolean = false;
+  @State transferBannerOk: boolean = true;
+  @State transferBannerTitle: string = '';
+  @State transferBannerDetail: string = '';
+  @State transferBannerTime: string = '';
+  @State darkMode: boolean = false;
+  @State showSettings: boolean = false;
+  @State pairedPeers: PairedPeer[] = [];
+  @State selectedPeerId: string = '';
+  @State gamepadOpen: boolean = false;
+  @State gpLeftKnobX: number = 0;
+  @State gpLeftKnobY: number = 0;
+  @State gpRightKnobX: number = 0;
+  @State gpRightKnobY: number = 0;
+  @State gpActiveBtns: string = '';
+  @State pcHostInput: string = '192.168.43.10';
+  @State pcPinInput: string = '';
+  @State pcPairBusy: boolean = false;
+  @State showAddPcModal: boolean = false;
+  @State connectedPcName: string = '';
+  @StorageProp('incomingShareSeq') @Watch('onIncomingShare') incomingShareSeq: number = 0;
+  @StorageProp('statusBarHeightPx') statusBarHeightPx: number = 0;
+  @StorageProp('navBarHeightPx') navBarHeightPx: number = 0;
+
+  private lastProcessedShareSeq: number = 0;
+  private lastTouchX: number = 0;
+  private lastTouchY: number = 0;
+  private downTouchX: number = 0;
+  private downTouchY: number = 0;
+  private downTouchTs: number = 0;
+  private maxTouchCount: number = 0;
+  private movedDist: number = 0;
+  private lastMoveTs: number = 0;
+  private accDx: number = 0;
+  private accDy: number = 0;
+  private multiStartX: number = 0;
+  private multiStartY: number = 0;
+  private multiLastX: number = 0;
+  private multiLastY: number = 0;
+  private lastPinchDist: number = 0;
+  private accScrollX: number = 0;
+  private accScrollY: number = 0;
+  private accPinch: number = 0;
+  private twoFingerMode: string = 'none';
+  private multiGestureFired: boolean = false;
+  private lastTapUpTs: number = 0;
+  private padDragArmed: boolean = false;
+  private padDragActive: boolean = false;
+
+  // Independent Left/Right button drag tracking (P0-08: supports simultaneous L+R press)
+  private leftBtnDrag: BtnDragState = new BtnDragState();
+  private rightBtnDrag: BtnDragState = new BtnDragState();
+  private leftHoldCount: number = 0;
+
+  // Built-in PC keyboard hold-modifier & auto-repeat timers (P0-09: fingerId + slide-out + watchdog)
+  private modComboUsed: boolean = false;
+  private modCtrlFinger: number = -1;
+  private modShiftFinger: number = -1;
+  private modAltFinger: number = -1;
+  private modWinFinger: number = -1;
+  private repeatDelayTimer: number = -1;
+  private repeatIntervalTimer: number = -1;
+  private activeRepeatVk: number = -1;
+  private activeRepeatFinger: number = -1;
+  private repeatTickCount: number = 0;
+  private repeatStartTs: number = 0;
+  private padHudTimer: number = -1;
+
+  private pairing: PairingManager = new PairingManager();
+  private ring: RingManager = new RingManager();
+  private keepAlive: KeepAliveManager = new KeepAliveManager();
+  private discovery: LanDiscovery = new LanDiscovery();
+  private server: LinkServer = new LinkServer(this.pairing, this.ring);
+  private themePrefs: preferences.Preferences | undefined = undefined;
+  private gpLeftFinger: number = -1;
+  private gpRightFinger: number = -1;
+  private gpLastStickTs: number = 0;
+  private gpActiveSet: Set<string> = new Set<string>();
+
+  aboutToAppear(): void {
+    this.pinCode = this.pairing.getPin();
+    this.lanIp = this.detectLanIp();
+    this.loadThemePreference();
+    this.ring.setListener((isRinging: boolean, isSilent: boolean) => {
+      this.ringing = isRinging;
+      this.ringSilent = isSilent;
+    });
+    this.server.setEvents({
+      onPeerCountChange: (count: number) => {
+        this.peerCount = count;
+        this.pairedPeers = this.pairing.getPeers();
+        this.pinCode = this.pairing.getPin();
+      },
+      onFileListChange: (files: SharedFileItem[]) => {
+        this.sharedFiles = files;
+      },
+      onClipboardReceived: (text: string) => {
+        this.lastClipboard = text;
+      },
+      onLog: (msg: string) => {
+        this.statusMsg = msg;
+      }
+    });
+    this.bootServices();
+  }
+
+  aboutToDisappear(): void {
+    this.releaseAllTouchpadInputs();
+    if (this.gamepadOpen) {
+      this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
+    }
+    this.ring.stopRing();
+    this.discovery.stop();
+    this.server.stop();
+  }
+
+  private async bootServices(): Promise<void> {
+    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    const filesDir: string = ctx ? ctx.filesDir : '/data/storage/el2/base/haps/entry/files';
+    const devName: string = deviceInfo.marketName || 'HarmonyOS Phone';
+
+    const ok: boolean = await this.server.start(filesDir, devName, DEFAULT_HTTP_PORT);
+    this.serverRunning = ok;
+    this.sharedFiles = this.server.listFiles();
+    this.refreshPeers();
+
+    this.discovery.configure(devName, DEFAULT_HTTP_PORT, this.geekMode);
+    await this.discovery.start();
+
+    if (ctx) {
+      this.keepAliveOn = await this.keepAlive.start(ctx);
+    }
+    this.processIncomingShares();
+  }
+
+  private formatNowHm(): string {
+    const d: Date = new Date();
+    const hh: string = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
+    const mm: string = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
+    const ss: string = d.getSeconds() < 10 ? `0${d.getSeconds()}` : `${d.getSeconds()}`;
+    return `${hh}:${mm}:${ss}`;
+  }
+
+  private showTransferFeedback(ok: boolean, title: string, detail: string): void {
+    this.transferBannerOk = ok;
+    this.transferBannerTitle = title;
+    this.transferBannerDetail = detail;
+    this.transferBannerTime = this.formatNowHm();
+    this.transferBannerVisible = true;
+    this.hapticBubble('key');
+  }
+
+  private onIncomingShare(): void {
+    this.processIncomingShares();
+  }
+
+  private processIncomingShares(): void {
+    const seq: number = AppStorage.get<number>('incomingShareSeq') ?? 0;
+    if (seq <= 0 || seq === this.lastProcessedShareSeq || !this.serverRunning) {
+      return;
+    }
+    const uris: string[] | undefined = AppStorage.get<string[]>('incomingShareUris');
+    if (!uris || uris.length === 0) {
+      return;
+    }
+    this.lastProcessedShareSeq = seq;
+    if (this.landscapePadOpen) {
+      this.setLandscapeMode(false);
+    }
+    const names: string[] = this.copyUrisToSharedDir(uris, 'from_phone_desktop');
+    if (names.length > 0) {
+      this.sharedFiles = this.server.listFiles();
+      this.server.notifyFilesChanged();
+      const summary: string = names.length === 1 ? names[0] : `${names[0]} 等 ${names.length} 个文件`;
+      this.statusMsg = `已接收分享：${summary}`;
+      if (this.peerCount > 0) {
+        this.showTransferFeedback(true, '已发送到电脑', `${summary} · 电脑端将自动保存至接收目录`);
+      } else {
+        this.showTransferFeedback(true, '文件已就绪，等待电脑连接', `${summary} · 电脑连上局域网后会自动接收`);
+      }
+    } else {
+      this.statusMsg = '无法读取该分享文件';
+      this.showTransferFeedback(false, '接收分享文件失败', '未能读取外部应用传入的文件，请尝试在应用内点击「发送文件」重新选择');
+    }
+  }
+
+  private loadThemePreference(): void {
+    try {
+      const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+      if (ctx) {
+        this.themePrefs = preferences.getPreferencesSync(ctx, { name: 'my_computer_ui' });
+        const saved: preferences.ValueType = this.themePrefs.getSync('darkMode', false);
+        this.darkMode = Boolean(saved);
+        const savedHost: string = String(this.themePrefs.getSync('lastPcHost', '') ?? '');
+        const savedName: string = String(this.themePrefs.getSync('lastPcName', '') ?? '');
+        if (savedHost.length > 0) {
+          this.pcHostInput = savedHost;
+        }
+        if (savedName.length > 0) {
+          this.connectedPcName = savedName;
+        }
+        this.applyWindowTheme();
+      }
+    } catch (_e) {
+    }
+  }
+
+  private toggleTheme(): void {
+    this.darkMode = !this.darkMode;
+    this.hapticBubble('key');
+    this.applyWindowTheme();
+    try {
+      if (this.themePrefs) {
+        this.themePrefs.putSync('darkMode', this.darkMode);
+        this.themePrefs.flush();
+      }
+    } catch (_e) {
+    }
+  }
+
+  private applyWindowTheme(): void {
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        const bg: string = this.bgSurface();
+        const barFg: string = this.darkMode ? '#FFFFFF' : '#16191E';
+        win.setWindowBackgroundColor(bg);
+        win.setWindowSystemBarProperties({
+          statusBarColor: '#00000000',
+          statusBarContentColor: barFg,
+          navigationBarColor: '#00000000',
+          navigationBarContentColor: barFg
+        });
+      }
+    } catch (_e) {
+    }
+  }
+
+  private bgSurface(): string { return this.darkMode ? '#101216' : '#FCFCFD'; }
+  private bgInset(): string { return this.darkMode ? '#1B1E24' : '#F1F2F4'; }
+  private bgInput(): string { return this.darkMode ? '#15181D' : '#ECEEF1'; }
+  private bgBtn(): string { return this.darkMode ? '#22262E' : '#FFFFFF'; }
+  private bgBtnActive(): string { return this.darkMode ? '#EFF1F4' : '#16191E'; }
+  private fgBtnActive(): string { return this.darkMode ? '#101216' : '#FCFCFD'; }
+  private fgInk(): string { return this.darkMode ? '#EFF1F4' : '#16191E'; }
+  private fgSub(): string { return this.darkMode ? '#B0B7C3' : '#454C55'; }
+  private fgMuted(): string { return this.darkMode ? '#7F8896' : '#5F6771'; }
+  private lineColor(): string { return this.darkMode ? '#262B34' : '#E1E4E9'; }
+  private lineSubtle(): string { return this.darkMode ? '#1F242C' : '#ECEEF1'; }
+  private lineStrong(): string { return this.darkMode ? '#353C49' : '#D3D7DD'; }
+  private signalColor(): string { return this.darkMode ? '#E8263F' : '#CF0A2C'; }
+  private signalSoft(): string { return this.darkMode ? '#2E1A1E' : '#FDF2F4'; }
+  private signalBorder(): string { return this.darkMode ? '#592931' : '#F3C7CF'; }
+  private okColor(): string { return this.darkMode ? '#3FA96B' : '#1E7A46'; }
+  private okSoft(): string { return this.darkMode ? '#17261D' : '#F2F8F4'; }
+  private okBorder(): string { return this.darkMode ? '#284D37' : '#CBE5D4'; }
+
+  private setLandscapeMode(enable: boolean): void {
+    this.landscapePadOpen = enable;
+    if (!enable) {
+      this.showKbBar = false;
+      this.releaseAllTouchpadInputs();
+    }
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.PORTRAIT);
+        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
+      }
+    } catch (_e) {
+    }
+    this.applyWindowTheme();
+  }
+
+  private detectLanIp(): string {
+    try {
+      const info: wifiManager.IpInfo = wifiManager.getIpInfo();
+      const ip: number = info.ipAddress;
+      if (ip !== 0) {
+        return `${(ip >>> 24) & 255}.${(ip >>> 16) & 255}.${(ip >>> 8) & 255}.${ip & 255}`;
+      }
+    } catch (_e) {
+    }
+    return '热点 192.168.43.1 或同 Wi-Fi';
+  }
+
+  private copyUrisToSharedDir(uris: string[], direction: string = 'from_phone'): string[] {
+    const destDir: string = this.server.getFilesDir();
+    const savedNames: string[] = [];
+    for (let i = 0; i < uris.length; i++) {
+      const uri: string = uris[i];
+      const parts: string[] = uri.split('/');
+      let rawName: string = parts.length > 0 ? parts[parts.length - 1] : `share_${Date.now()}_${i}`;
+      try {
+        rawName = decodeURIComponent(rawName);
+      } catch (_e) {
+      }
+      const cleanName: string = rawName.replace(/[\\/:*?"<>|]/g, '_') || `share_${Date.now()}_${i}`;
+      const dest: string = `${destDir}/${cleanName}`;
+      try {
+        const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+        const dstFile: fileIo.File = fileIo.openSync(
+          dest,
+          fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
+        );
+        try {
+          const buf: ArrayBuffer = new ArrayBuffer(65536);
+          let off: number = 0;
+          while (true) {
+            const n: number = fileIo.readSync(srcFile.fd, buf, { offset: off });
+            if (n <= 0) {
+              break;
+            }
+            fileIo.writeSync(dstFile.fd, buf.slice(0, n));
+            off += n;
+          }
+          this.server.markFileOrigin(cleanName, direction);
+          savedNames.push(cleanName);
+        } finally {
+          fileIo.closeSync(srcFile.fd);
+          fileIo.closeSync(dstFile.fd);
+        }
+      } catch (_e) {
+      }
+    }
+    return savedNames;
+  }
+
+  private async pickDocsToPC(): Promise<void> {
+    try {
+      const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker();
+      const uris: string[] = await docPicker.select({ maxSelectNumber: 9 });
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      const added: string[] = this.copyUrisToSharedDir(uris, 'from_phone_desktop');
+      this.sharedFiles = this.server.listFiles();
+      this.server.notifyFilesChanged();
+      if (added.length > 0) {
+        const summary: string = added.length === 1 ? added[0] : `${added[0]} 等 ${added.length} 个文件`;
+        this.statusMsg = `已直传 ${added.length} 个文件到电脑`;
+        this.showTransferFeedback(true, this.peerCount > 0 ? '已发送到电脑' : '文件已就绪，等待电脑连接', summary);
+      }
+    } catch (err) {
+      this.statusMsg = `选文件取消: ${String(err)}`;
+    }
+  }
+
+  private async pickPhotosToPC(): Promise<void> {
+    try {
+      const photoPicker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
+      const opts: photoAccessHelper.PhotoSelectOptions = new photoAccessHelper.PhotoSelectOptions();
+      opts.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_VIDEO_TYPE;
+      opts.maxSelectNumber = 9;
+      const result: photoAccessHelper.PhotoSelectResult = await photoPicker.select(opts);
+      if (!result || !result.photoUris || result.photoUris.length === 0) {
+        return;
+      }
+      const added: string[] = this.copyUrisToSharedDir(result.photoUris, 'from_phone_desktop');
+      this.sharedFiles = this.server.listFiles();
+      this.server.notifyFilesChanged();
+      if (added.length > 0) {
+        const summary: string = added.length === 1 ? added[0] : `${added[0]} 等 ${added.length} 项媒体`;
+        this.statusMsg = `已直传 ${added.length} 张照片/视频到电脑`;
+        this.showTransferFeedback(true, this.peerCount > 0 ? '照片已发送到电脑' : '照片已就绪，等待电脑连接', summary);
+      }
+    } catch (err) {
+      this.statusMsg = `选相册取消: ${String(err)}`;
+    }
+  }
+
+  private async exportFileToSystem(name: string): Promise<void> {
+    try {
+      const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker();
+      const opts: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+      opts.newFileNames = [name];
+      const uris: string[] = await docPicker.save(opts);
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      const srcPath: string = `${this.server.getFilesDir()}/${name}`;
+      const srcFile: fileIo.File = fileIo.openSync(srcPath, fileIo.OpenMode.READ_ONLY);
+      const dstFile: fileIo.File = fileIo.openSync(uris[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      try {
+        const buf: ArrayBuffer = new ArrayBuffer(65536);
+        let off: number = 0;
+        while (true) {
+          const n: number = fileIo.readSync(srcFile.fd, buf, { offset: off });
+          if (n <= 0) {
+            break;
+          }
+          fileIo.writeSync(dstFile.fd, buf.slice(0, n));
+          off += n;
+        }
+      } finally {
+        fileIo.closeSync(srcFile.fd);
+        fileIo.closeSync(dstFile.fd);
+      }
+      this.statusMsg = `已导出到系统文件: ${name}`;
+    } catch (err) {
+      this.statusMsg = `导出取消或失败: ${String(err)}`;
+    }
+  }
+
+  private formatSize(bytes: number): string {
+    if (bytes < 1024) {
+      return `${bytes} B`;
+    }
+    if (bytes < 1024 * 1024) {
+      return `${(bytes / 1024).toFixed(1)} KB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  private refreshPeers(): void {
+    this.pairedPeers = this.pairing.getPeers();
+    this.peerCount = this.pairedPeers.length;
+  }
+
+  private async postPairHarmony(url: string, payload: string): Promise<string> {
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(url, {
+        method: http.RequestMethod.POST,
+        header: { 'Content-Type': 'application/json' },
+        extraData: payload,
+        connectTimeout: 2500,
+        readTimeout: 3500
+      });
+      if (resp.responseCode === 200) {
+        const bodyStr: string = typeof resp.result === 'string' ? resp.result : '';
+        try {
+          const parsed: Record<string, Object> = JSON.parse(bodyStr) as Record<string, Object>;
+          if (parsed['ok']) {
+            return `OK:${String(parsed['pcName'] ?? 'Windows PC')}`;
+          }
+          return `ERR:${String(parsed['error'] ?? '配对失败')}`;
+        } catch (_je) {
+          return 'OK:Windows PC';
+        }
+      }
+      if (resp.responseCode === 403) {
+        return 'ERR:配对码错误，请核对电脑端显示的 6 位数字';
+      }
+      return `NET:HTTP ${resp.responseCode}`;
+    } catch (_e) {
+      return 'NET:无法连接电脑地址';
+    } finally {
+      req.destroy();
+    }
+  }
+
+  private async pairWithPcByPin(): Promise<void> {
+    const pin: string = this.pcPinInput.trim();
+    if (!/^\d{6}$/.test(pin)) {
+      this.statusMsg = '请输入电脑端显示的 6 位数字配对码';
+      return;
+    }
+    if (this.pcPairBusy) {
+      return;
+    }
+    this.pcPairBusy = true;
+    this.statusMsg = '正在连接电脑...';
+    this.hapticBubble('key');
+
+    const rawHost: string = this.pcHostInput.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    const candidates: string[] = [];
+    if (rawHost.length > 0) {
+      candidates.push(rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`);
+    }
+    if (!candidates.includes('http://127.0.0.1:19801')) {
+      candidates.push('http://127.0.0.1:19801');
+    }
+    if (!candidates.includes('http://192.168.43.10:19801')) {
+      candidates.push('http://192.168.43.10:19801');
+    }
+
+    const peer: PairedPeer = this.pairing.registerPcPeer('Windows PC');
+    const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
+      ? deviceInfo.marketName
+      : 'HarmonyOS 手机';
+    const payload: string = JSON.stringify({
+      pin: pin,
+      token: peer.token,
+      deviceName: devName,
+      phoneIp: this.lanIp && this.lanIp.includes('.') ? this.lanIp : '',
+      phonePort: DEFAULT_HTTP_PORT
+    });
+
+    let lastErr: string = '无法连接电脑，请确认电脑端已启动';
+    let okPc: string = '';
+    for (let i = 0; i < candidates.length; i++) {
+      const res: string = await this.postPairHarmony(`${candidates[i]}/api/pair_harmony`, payload);
+      if (res.startsWith('OK:')) {
+        okPc = res.substring(3);
+        break;
+      }
+      if (res.startsWith('ERR:')) {
+        lastErr = res.substring(4);
+        break;
+      }
+      lastErr = res.substring(4);
+    }
+
+    if (okPc.length > 0) {
+      this.pcPinInput = '';
+      this.connectedPcName = okPc;
+      this.pairedPeers = this.pairing.getPeers();
+      this.peerCount = this.pairedPeers.length;
+      this.statusMsg = `已连接电脑：${okPc}`;
+      this.showAddPcModal = false;
+      try {
+        if (this.themePrefs) {
+          this.themePrefs.putSync('lastPcHost', this.pcHostInput.trim());
+          this.themePrefs.putSync('lastPcName', okPc);
+          this.themePrefs.flush();
+        }
+      } catch (_pe) {
+      }
+      this.hapticBubble('click');
+    } else {
+      this.pairing.revokePeer(peer.id);
+      this.pairedPeers = this.pairing.getPeers();
+      this.peerCount = this.pairedPeers.length;
+      this.statusMsg = lastErr;
+    }
+    this.pcPairBusy = false;
+  }
+
+  private formatPairedTime(ts: number): string {
+    if (!ts || ts <= 0) {
+      return '已认证';
+    }
+    const d: Date = new Date(ts);
+    const m: number = d.getMonth() + 1;
+    const day: number = d.getDate();
+    const hh: string = d.getHours() < 10 ? `0${d.getHours()}` : `${d.getHours()}`;
+    const mm: string = d.getMinutes() < 10 ? `0${d.getMinutes()}` : `${d.getMinutes()}`;
+    return `${d.getFullYear()}-${m < 10 ? '0' + m : m}-${day < 10 ? '0' + day : day} ${hh}:${mm}`;
+  }
+
+  private setGamepadMode(enable: boolean): void {
+    this.gamepadOpen = enable;
+    if (enable) {
+      this.landscapePadOpen = false;
+      this.showSettings = false;
+    } else {
+      this.gpLeftFinger = -1;
+      this.gpRightFinger = -1;
+      this.gpLeftKnobX = 0;
+      this.gpLeftKnobY = 0;
+      this.gpRightKnobX = 0;
+      this.gpRightKnobY = 0;
+      this.gpActiveSet.clear();
+      this.gpActiveBtns = '';
+      this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
+    }
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.PORTRAIT);
+        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
+      }
+    } catch (_e) {
+    }
+    this.applyWindowTheme();
+  }
+
+  private isGpActive(name: string): boolean {
+    return this.gpActiveBtns.indexOf(`|${name}|`) >= 0;
+  }
+
+  private syncGpActiveState(): void {
+    let s: string = '|';
+    this.gpActiveSet.forEach((v: string) => {
+      s += `${v}|`;
+    });
+    this.gpActiveBtns = s;
+  }
+
+  private handleGpBtnTouch(btn: string, ev: TouchEvent): void {
+    if (ev.type === TouchType.Down) {
+      if (!this.gpActiveSet.has(btn)) {
+        this.gpActiveSet.add(btn);
+        this.syncGpActiveState();
+        this.hapticBubble('key');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', btn: btn, state: 'down' }));
+      }
+    } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      if (this.gpActiveSet.has(btn)) {
+        this.gpActiveSet.delete(btn);
+        this.syncGpActiveState();
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', btn: btn, state: 'up' }));
+      }
+    }
+  }
+
+  private handleGpTriggerTouch(trig: 'lt' | 'rt', ev: TouchEvent): void {
+    const key: string = trig.toUpperCase();
+    if (ev.type === TouchType.Down) {
+      if (!this.gpActiveSet.has(key)) {
+        this.gpActiveSet.add(key);
+        this.syncGpActiveState();
+        this.hapticBubble('click');
+        if (trig === 'lt') {
+          this.server.enqueuePcCommand('{"type":"gamepad","lt":1.0}');
+        } else {
+          this.server.enqueuePcCommand('{"type":"gamepad","rt":1.0}');
+        }
+      }
+    } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      if (this.gpActiveSet.has(key)) {
+        this.gpActiveSet.delete(key);
+        this.syncGpActiveState();
+        if (trig === 'lt') {
+          this.server.enqueuePcCommand('{"type":"gamepad","lt":0.0}');
+        } else {
+          this.server.enqueuePcCommand('{"type":"gamepad","rt":0.0}');
+        }
+      }
+    }
+  }
+
+  private handleGpStickTouch(side: 'left' | 'right', radius: number, ev: TouchEvent): void {
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+    const isLeft: boolean = side === 'left';
+    const curFinger: number = isLeft ? this.gpLeftFinger : this.gpRightFinger;
+
+    if (ev.type === TouchType.Down) {
+      if (curFinger !== -1) {
+        return;
+      }
+      const p: TouchObject | undefined = changed ?? ((ev.touches && ev.touches.length > 0) ? ev.touches[0] : undefined);
+      if (!p) {
+        return;
+      }
+      if (isLeft) {
+        this.gpLeftFinger = p.id;
+      } else {
+        this.gpRightFinger = p.id;
+      }
+      this.updateGpStickPos(side, p.x, p.y, radius, true);
+      return;
+    }
+
+    if (ev.type === TouchType.Move) {
+      if (curFinger === -1 || !ev.touches) {
+        return;
+      }
+      let p: TouchObject | undefined = undefined;
+      for (let i = 0; i < ev.touches.length; i++) {
+        if (ev.touches[i].id === curFinger) {
+          p = ev.touches[i];
+          break;
+        }
+      }
+      if (p) {
+        this.updateGpStickPos(side, p.x, p.y, radius, false);
+      }
+      return;
+    }
+
+    if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      if (ev.type === TouchType.Up && changed && curFinger !== -1 && changed.id !== curFinger) {
+        return;
+      }
+      if (isLeft) {
+        this.gpLeftFinger = -1;
+        this.gpLeftKnobX = 0;
+        this.gpLeftKnobY = 0;
+        this.server.enqueuePcCommand('{"type":"gamepad","lx":0,"ly":0}');
+      } else {
+        this.gpRightFinger = -1;
+        this.gpRightKnobX = 0;
+        this.gpRightKnobY = 0;
+        this.server.enqueuePcCommand('{"type":"gamepad","rx":0,"ry":0}');
+      }
+    }
+  }
+
+  private updateGpStickPos(side: 'left' | 'right', localX: number, localY: number, radius: number, force: boolean): void {
+    const dx: number = localX - radius;
+    const dy: number = localY - radius;
+    const maxR: number = radius * 0.72;
+    const dist: number = Math.sqrt(dx * dx + dy * dy);
+    let clampedX: number = dx;
+    let clampedY: number = dy;
+    if (dist > maxR && dist > 0) {
+      clampedX = (dx / dist) * maxR;
+      clampedY = (dy / dist) * maxR;
+    }
+    const normDist: number = Math.min(1.0, Math.sqrt(clampedX * clampedX + clampedY * clampedY) / maxR);
+    let nx: number = 0;
+    let ny: number = 0;
+    // 8% anti-drift radial deadzone with smooth rescaling
+    if (normDist >= 0.08) {
+      const scaled: number = (normDist - 0.08) / 0.92;
+      const rawDirX: number = (clampedX / maxR) / normDist;
+      const rawDirY: number = (-clampedY / maxR) / normDist;
+      nx = Math.round(rawDirX * scaled * 100) / 100;
+      ny = Math.round(rawDirY * scaled * 100) / 100;
+    }
+
+    if (side === 'left') {
+      this.gpLeftKnobX = clampedX;
+      this.gpLeftKnobY = clampedY;
+    } else {
+      this.gpRightKnobX = clampedX;
+      this.gpRightKnobY = clampedY;
+    }
+
+    if (force) {
+      this.hapticBubble('key');
+    }
+    const now: number = Date.now();
+    if (!force && now - this.gpLastStickTs < 12) {
+      return;
+    }
+    this.gpLastStickTs = now;
+    if (side === 'left') {
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', lx: nx, ly: ny }));
+    } else {
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', rx: nx, ry: ny }));
+    }
+  }
+
+  onBackPress(): boolean {
+    if (this.showSettings) {
+      this.showSettings = false;
+      return true;
+    }
+    if (this.gamepadOpen) {
+      this.setGamepadMode(false);
+      return true;
+    }
+    if (this.landscapePadOpen) {
+      this.setLandscapeMode(false);
+      return true;
+    }
+    return false;
+  }
+
+  private hapticBubble(style: 'key' | 'click' | 'release' | 'gesture'): void {
+    // Bubble-pop tactile feedback using usage:'touch' so it works silently in library Mute/DND mode.
+    try {
+      let effectId: string = 'haptic.effect.soft';
+      let intensity: number = 50;
+      let fallbackMs: number = 14;
+      if (style === 'click') {
+        effectId = 'haptic.effect.sharp';
+        intensity = 82;
+        fallbackMs = 20;
+      } else if (style === 'release') {
+        effectId = 'haptic.effect.soft';
+        intensity = 42;
+        fallbackMs = 10;
+      } else if (style === 'gesture') {
+        effectId = 'haptic.effect.sharp';
+        intensity = 90;
+        fallbackMs = 24;
+      } else {
+        effectId = 'haptic.effect.soft';
+        intensity = 48;
+        fallbackMs = 12;
+      }
+      vibrator.startVibration(
+        { type: 'preset', effectId: effectId, count: 1, intensity: intensity },
+        { usage: 'touch' }
+      ).catch(() => {
+        vibrator.startVibration(
+          { type: 'time', duration: fallbackMs },
+          { usage: 'touch' }
+        ).catch(() => {});
+      });
+    } catch (_e) {
+    }
+  }
+
+  private showPadHud(msg: string): void {
+    this.padHudText = msg;
+    if (this.padHudTimer !== -1) {
+      clearTimeout(this.padHudTimer);
+      this.padHudTimer = -1;
+    }
+    this.padHudTimer = setTimeout(() => {
+      this.padHudText = '';
+      this.padHudTimer = -1;
+    }, 900);
+  }
+
+  private stopKeyRepeat(): void {
+    if (this.repeatDelayTimer !== -1) {
+      clearTimeout(this.repeatDelayTimer);
+      this.repeatDelayTimer = -1;
+    }
+    if (this.repeatIntervalTimer !== -1) {
+      clearInterval(this.repeatIntervalTimer);
+      this.repeatIntervalTimer = -1;
+    }
+    this.activeRepeatVk = -1;
+  }
+
+  private releaseAllTouchpadInputs(): void {
+    this.stopKeyRepeat();
+    if (this.padHudTimer !== -1) {
+      clearTimeout(this.padHudTimer);
+      this.padHudTimer = -1;
+    }
+    this.padHudText = '';
+    this.pressedKeyLabel = '';
+    this.showMoreMenu = false;
+    this.modCtrl = false;
+    this.modShift = false;
+    this.modAlt = false;
+    this.modWin = false;
+    this.modComboUsed = false;
+    this.modCtrlFinger = -1;
+    this.modShiftFinger = -1;
+    this.modAltFinger = -1;
+    this.modWinFinger = -1;
+    this.activeRepeatFinger = -1;
+    const hadHeldBtn: boolean = this.leftBtnDown || this.rightBtnDown || this.padDragActive || this.leftHoldCount > 0;
+    this.leftBtnDown = false;
+    this.rightBtnDown = false;
+    this.leftHoldCount = 0;
+    this.leftBtnDrag.reset();
+    this.rightBtnDrag.reset();
+    this.padDragArmed = false;
+    this.padDragActive = false;
+    this.maxTouchCount = 0;
+    this.twoFingerMode = 'none';
+    this.multiGestureFired = false;
+    if (hadHeldBtn) {
+      this.server.enqueuePcCommand('{"type":"release_all"}');
+    }
+  }
+
+  private pressLeftLogical(): void {
+    this.leftHoldCount += 1;
+    if (this.leftHoldCount === 1) {
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+    }
+  }
+
+  private releaseLeftLogical(): void {
+    if (this.leftHoldCount > 0) {
+      this.leftHoldCount -= 1;
+      if (this.leftHoldCount === 0) {
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+      }
+    }
+  }
+
+  private handleMouseBtnTouch(button: string, ev: TouchEvent): void {
+    const isLeft: boolean = button === 'left';
+    const st: BtnDragState = isLeft ? this.leftBtnDrag : this.rightBtnDrag;
+    const now: number = Date.now();
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+
+    if (ev.type === TouchType.Down) {
+      const alreadyDown: boolean = isLeft ? this.leftBtnDown : this.rightBtnDown;
+      if (alreadyDown) {
+        return;
+      }
+      if (isLeft) {
+        this.leftBtnDown = true;
+      } else {
+        this.rightBtnDown = true;
+      }
+      st.reset();
+      st.downTs = now;
+      const p: TouchObject | undefined = changed ?? ((ev.touches && ev.touches.length > 0) ? ev.touches[0] : undefined);
+      if (p) {
+        st.fingerId = p.id;
+        st.lastWinX = p.windowX;
+        st.lastWinY = p.windowY;
+      }
+      this.hapticBubble('click');
+      if (isLeft) {
+        this.pressLeftLogical();
+      } else {
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+      }
+      return;
+    }
+
+    if (ev.type === TouchType.Move) {
+      const active: boolean = isLeft ? this.leftBtnDown : this.rightBtnDown;
+      if (!active) {
+        return;
+      }
+      let p: TouchObject | undefined = undefined;
+      if (ev.touches) {
+        for (let i = 0; i < ev.touches.length; i++) {
+          if (ev.touches[i].id === st.fingerId) {
+            p = ev.touches[i];
+            break;
+          }
+        }
+      }
+      if (!p) {
+        return;
+      }
+      const rawDx: number = p.windowX - st.lastWinX;
+      const rawDy: number = p.windowY - st.lastWinY;
+      st.lastWinX = p.windowX;
+      st.lastWinY = p.windowY;
+      if (Math.abs(rawDx) > 180 || Math.abs(rawDy) > 180) {
+        return;
+      }
+      const dist: number = Math.sqrt(rawDx * rawDx + rawDy * rawDy);
+      st.movedDist += dist;
+      // Allow long-press or deliberate slide on the Left/Right button itself to drag-select / drag-window
+      if (st.movedDist < 6 && (now - st.downTs) < 160) {
+        return;
+      }
+      const gain: number = dist > 14 ? 2.6 : (dist > 6 ? 2.0 : 1.5);
+      st.accDx += rawDx * gain;
+      st.accDy += rawDy * gain;
+      if ((st.lastMoveTs === 0 || now - st.lastMoveTs >= 6) &&
+        (Math.abs(st.accDx) >= 1 || Math.abs(st.accDy) >= 1)) {
+        const sendX: number = Math.round(st.accDx);
+        const sendY: number = Math.round(st.accDy);
+        st.accDx -= sendX;
+        st.accDy -= sendY;
+        st.lastMoveTs = now;
+        if (sendX !== 0 || sendY !== 0) {
+          this.server.sendFastMove(sendX, sendY);
+        }
+      }
+      return;
+    }
+
+    if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      if (ev.type === TouchType.Up && changed && st.fingerId !== -1 && changed.id !== st.fingerId) {
+        return;
+      }
+      if (Math.abs(st.accDx) >= 1 || Math.abs(st.accDy) >= 1) {
+        const sendX: number = Math.round(st.accDx);
+        const sendY: number = Math.round(st.accDy);
+        st.accDx = 0;
+        st.accDy = 0;
+        if (sendX !== 0 || sendY !== 0) {
+          this.server.sendFastMove(sendX, sendY);
+        }
+      }
+      st.reset();
+      const wasDown: boolean = isLeft ? this.leftBtnDown : this.rightBtnDown;
+      if (wasDown) {
+        if (isLeft) {
+          this.leftBtnDown = false;
+          this.hapticBubble('release');
+          this.releaseLeftLogical();
+        } else {
+          this.rightBtnDown = false;
+          this.hapticBubble('release');
+          this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+        }
+      }
+    }
+  }
+
+  private computeCentroid(touches: TouchObject[]): number[] {
+    let sx: number = 0;
+    let sy: number = 0;
+    const n: number = touches.length;
+    for (let i = 0; i < n; i++) {
+      sx += touches[i].x;
+      sy += touches[i].y;
+    }
+    return n > 0 ? [sx / n, sy / n] : [0, 0];
+  }
+
+  private handlePadTouch(event: TouchEvent): void {
+    const changed: TouchObject | undefined = (event.changedTouches && event.changedTouches.length > 0) ? event.changedTouches[0] : undefined;
+    if (changed) {
+      if ((this.leftBtnDrag.fingerId !== -1 && changed.id === this.leftBtnDrag.fingerId) ||
+        (this.rightBtnDrag.fingerId !== -1 && changed.id === this.rightBtnDrag.fingerId)) {
+        return;
+      }
+    }
+    const rawTouches: TouchObject[] = event.touches ? event.touches : [];
+    const touches: TouchObject[] = [];
+    for (let i = 0; i < rawTouches.length; i++) {
+      const t: TouchObject = rawTouches[i];
+      if ((this.leftBtnDrag.fingerId !== -1 && t.id === this.leftBtnDrag.fingerId) ||
+        (this.rightBtnDrag.fingerId !== -1 && t.id === this.rightBtnDrag.fingerId)) {
+        continue;
+      }
+      touches.push(t);
+    }
+    const count: number = touches.length;
+    const now: number = Date.now();
+
+    if (event.type === TouchType.Cancel) {
+      if (this.padDragActive) {
+        this.padDragActive = false;
+        this.releaseLeftLogical();
+      }
+      this.padDragArmed = false;
+      this.maxTouchCount = 0;
+      this.twoFingerMode = 'none';
+      this.multiGestureFired = false;
+      this.accDx = 0;
+      this.accDy = 0;
+      return;
+    }
+
+    if (count === 0) {
+      return;
+    }
+    const p0: TouchObject = touches[0];
+
+    if (event.type === TouchType.Down) {
+      if (count === 1) {
+        this.downTouchX = p0.x;
+        this.downTouchY = p0.y;
+        this.lastTouchX = p0.x;
+        this.lastTouchY = p0.y;
+        this.downTouchTs = now;
+        this.maxTouchCount = 1;
+        this.movedDist = 0;
+        this.accDx = 0;
+        this.accDy = 0;
+        this.accScrollX = 0;
+        this.accScrollY = 0;
+        this.accPinch = 0;
+        this.twoFingerMode = 'none';
+        this.multiGestureFired = false;
+        this.lastMoveTs = 0;
+        // Double-tap-and-drag arming (2nd tap within 260ms)
+        this.padDragArmed = (now - this.lastTapUpTs) < 260;
+        this.padDragActive = false;
+      } else if (count >= 2) {
+        if (this.padDragActive) {
+          this.padDragActive = false;
+          this.releaseLeftLogical();
+        }
+        this.padDragArmed = false;
+        if (count > this.maxTouchCount) {
+          this.maxTouchCount = count;
+          const c: number[] = this.computeCentroid(touches);
+          this.multiStartX = c[0];
+          this.multiStartY = c[1];
+          this.multiLastX = c[0];
+          this.multiLastY = c[1];
+          this.accScrollX = 0;
+          this.accScrollY = 0;
+          this.accPinch = 0;
+          this.twoFingerMode = 'none';
+          this.multiGestureFired = false;
+          if (count === 2) {
+            const dx01: number = touches[1].x - touches[0].x;
+            const dy01: number = touches[1].y - touches[0].y;
+            this.lastPinchDist = Math.sqrt(dx01 * dx01 + dy01 * dy01);
+          }
+        }
+      }
+      return;
+    }
+
+    if (event.type === TouchType.Move) {
+      if (count >= 3) {
+        if (count > this.maxTouchCount) {
+          this.maxTouchCount = count;
+          const cInit: number[] = this.computeCentroid(touches);
+          this.multiStartX = cInit[0];
+          this.multiStartY = cInit[1];
+          this.multiLastX = cInit[0];
+          this.multiLastY = cInit[1];
+          this.multiGestureFired = false;
+        }
+        const c: number[] = this.computeCentroid(touches);
+        const totalDx: number = c[0] - this.multiStartX;
+        const totalDy: number = c[1] - this.multiStartY;
+        const stepDist: number = Math.sqrt(
+          (c[0] - this.multiLastX) * (c[0] - this.multiLastX) +
+          (c[1] - this.multiLastY) * (c[1] - this.multiLastY)
+        );
+        this.multiLastX = c[0];
+        this.multiLastY = c[1];
+        this.movedDist += stepDist;
+
+        if (!this.multiGestureFired && (Math.abs(totalDx) >= 44 || Math.abs(totalDy) >= 44)) {
+          this.multiGestureFired = true;
+          this.hapticBubble('gesture');
+          const horizontal: boolean = Math.abs(totalDx) > Math.abs(totalDy);
+          if (this.maxTouchCount >= 4) {
+            if (horizontal) {
+              if (totalDx < 0) {
+                this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'desk_right' }));
+                this.showPadHud('四指左滑 · 下一个桌面');
+              } else {
+                this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'desk_left' }));
+                this.showPadHud('四指右滑 · 上一个桌面');
+              }
+            } else if (totalDy < 0) {
+              this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'task_view' }));
+              this.showPadHud('四指上滑 · 多任务视图');
+            } else {
+              this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'desktop' }));
+              this.showPadHud('四指下滑 · 显示桌面');
+            }
+          } else {
+            // 3-finger Windows 11 Precision Touchpad gestures
+            if (horizontal) {
+              if (totalDx > 0) {
+                this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'alt_tab' }));
+                this.showPadHud('三指右滑 · 切换应用');
+              } else {
+                this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'alt_shift_tab' }));
+                this.showPadHud('三指左滑 · 上一个应用');
+              }
+            } else if (totalDy < 0) {
+              this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'task_view' }));
+              this.showPadHud('三指上滑 · 多任务视图');
+            } else {
+              this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'desktop' }));
+              this.showPadHud('三指下滑 · 显示桌面');
+            }
+          }
+        }
+        return;
+      }
+
+      if (count === 2) {
+        if (this.maxTouchCount >= 3) {
+          return;
+        }
+        this.maxTouchCount = 2;
+        const p1: TouchObject = touches[1];
+        const midX: number = (p0.x + p1.x) * 0.5;
+        const midY: number = (p0.y + p1.y) * 0.5;
+        const sdx: number = midX - this.multiLastX;
+        const sdy: number = midY - this.multiLastY;
+        this.multiLastX = midX;
+        this.multiLastY = midY;
+
+        const curDist: number = Math.sqrt((p1.x - p0.x) * (p1.x - p0.x) + (p1.y - p0.y) * (p1.y - p0.y));
+        const dPinch: number = this.lastPinchDist > 0 ? (curDist - this.lastPinchDist) : 0;
+        this.lastPinchDist = curDist;
+
+        this.movedDist += Math.sqrt(sdx * sdx + sdy * sdy) + Math.abs(dPinch) * 0.5;
+        this.accScrollX += sdx;
+        this.accScrollY += sdy;
+        this.accPinch += dPinch;
+
+        if (this.twoFingerMode === 'none') {
+          if (Math.abs(this.accPinch) >= 18 && Math.abs(this.accPinch) > Math.abs(this.accScrollY) * 1.15 && Math.abs(this.accPinch) > Math.abs(this.accScrollX) * 1.15) {
+            this.twoFingerMode = 'pinch';
+          } else if (Math.abs(this.accScrollY) >= 10 && Math.abs(this.accScrollY) >= Math.abs(this.accScrollX)) {
+            this.twoFingerMode = 'scroll_v';
+          } else if (Math.abs(this.accScrollX) >= 14 && Math.abs(this.accScrollX) > Math.abs(this.accScrollY) * 1.2) {
+            this.twoFingerMode = 'scroll_h';
+          }
+        }
+
+        if (this.twoFingerMode === 'pinch') {
+          if (Math.abs(this.accPinch) >= 16) {
+            const zDelta: number = this.accPinch > 0 ? 120 : -120;
+            this.accPinch = 0;
+            this.server.sendFastZoom(zDelta);
+          }
+        } else if (this.twoFingerMode === 'scroll_h') {
+          if (Math.abs(this.accScrollX) >= 12) {
+            const hDelta: number = Math.round(-this.accScrollX * 5);
+            this.accScrollX = 0;
+            this.server.sendFastHScroll(hDelta);
+          }
+        } else if (this.twoFingerMode === 'scroll_v') {
+          if (Math.abs(this.accScrollY) >= 10) {
+            const vDelta: number = Math.round(this.accScrollY * 6);
+            this.accScrollY = 0;
+            if (this.modCtrl) {
+              this.modComboUsed = true;
+              this.server.sendFastZoom(vDelta);
+            } else {
+              this.server.sendFastScroll(vDelta);
+            }
+          }
+        }
+        return;
+      }
+
+      // Single-finger move (guard against residual finger lift from 2/3/4-finger gestures)
+      if (this.maxTouchCount >= 2) {
+        return;
+      }
+      const rawDx: number = p0.x - this.lastTouchX;
+      const rawDy: number = p0.y - this.lastTouchY;
+      this.lastTouchX = p0.x;
+      this.lastTouchY = p0.y;
+      // Guard against 180-degree landscape flip coordinate teleport (P1-21)
+      if (Math.abs(rawDx) > 180 || Math.abs(rawDy) > 180) {
+        return;
+      }
+      const dist: number = Math.sqrt(rawDx * rawDx + rawDy * rawDy);
+      this.movedDist += dist;
+
+      // Engage double-tap-and-drag once finger moves slightly
+      if (this.padDragArmed && !this.padDragActive && this.movedDist >= 6) {
+        this.padDragActive = true;
+        this.hapticBubble('click');
+        this.pressLeftLogical();
+        this.showPadHud('拖拽选中中');
+      }
+
+      const gain: number = dist > 14 ? 2.8 : (dist > 6 ? 2.1 : 1.5);
+      this.accDx += rawDx * gain;
+      this.accDy += rawDy * gain;
+      if ((this.lastMoveTs === 0 || now - this.lastMoveTs >= 6) && (Math.abs(this.accDx) >= 1 || Math.abs(this.accDy) >= 1)) {
+        const sendX: number = Math.round(this.accDx);
+        const sendY: number = Math.round(this.accDy);
+        this.accDx -= sendX;
+        this.accDy -= sendY;
+        this.lastMoveTs = now;
+        if (sendX !== 0 || sendY !== 0) {
+          this.server.sendFastMove(sendX, sendY);
+        }
+      }
+      return;
+    }
+
+    if (event.type === TouchType.Up) {
+      if (this.maxTouchCount === 1 && (Math.abs(this.accDx) >= 1 || Math.abs(this.accDy) >= 1)) {
+        const sendX: number = Math.round(this.accDx);
+        const sendY: number = Math.round(this.accDy);
+        this.accDx = 0;
+        this.accDy = 0;
+        if (sendX !== 0 || sendY !== 0) {
+          this.server.sendFastMove(sendX, sendY);
+        }
+      }
+      if (this.padDragActive && count <= 1) {
+        this.padDragActive = false;
+        this.padDragArmed = false;
+        this.releaseLeftLogical();
+        this.maxTouchCount = 0;
+        return;
+      }
+
+      // Only fire taps when the last finger lifts off
+      if (count <= 1) {
+        const elapsed: number = now - this.downTouchTs;
+        if (!this.multiGestureFired && this.twoFingerMode === 'none') {
+          if (this.maxTouchCount >= 4 && elapsed < 280 && this.movedDist < 22) {
+            this.hapticBubble('gesture');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'notif_center' }));
+            this.showPadHud('四指轻点 · 通知中心');
+          } else if (this.maxTouchCount === 3 && elapsed < 260 && this.movedDist < 18) {
+            this.hapticBubble('gesture');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'win_search' }));
+            this.showPadHud('三指轻点 · Windows 搜索');
+          } else if (this.maxTouchCount === 2 && elapsed < 240 && this.movedDist < 14) {
+            this.hapticBubble('click');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
+          } else if (this.maxTouchCount === 1 && elapsed < 230 && this.movedDist < 10 && !this.leftBtnDown && !this.rightBtnDown) {
+            this.hapticBubble('key');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
+            this.lastTapUpTs = now;
+          }
+        }
+        this.padDragArmed = false;
+        this.maxTouchCount = 0;
+        this.twoFingerMode = 'none';
+        this.multiGestureFired = false;
+      }
+    }
+  }
+
+  private isKeyPressedVisual(k: PcKeyDef): boolean {
+    if (k.mod === 'ctrl') { return this.modCtrl; }
+    if (k.mod === 'shift') { return this.modShift; }
+    if (k.mod === 'alt') { return this.modAlt; }
+    if (k.mod === 'win') { return this.modWin; }
+    return this.pressedKeyLabel === k.label;
+  }
+
+  private sendKeyWithActiveMods(vk: number): void {
+    const mods: string[] = [];
+    if (this.modCtrl) { mods.push('ctrl'); }
+    if (this.modShift) { mods.push('shift'); }
+    if (this.modAlt) { mods.push('alt'); }
+    if (this.modWin) { mods.push('win'); }
+    if (mods.length > 0) {
+      this.modComboUsed = true;
+    }
+    this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: vk, mods: mods }));
+  }
+
+  private handlePcKeyTouch(k: PcKeyDef, ev: TouchEvent): void {
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+    const p0: TouchObject | undefined = changed ?? ((ev.touches && ev.touches.length > 0) ? ev.touches[0] : undefined);
+    const fid: number = p0 ? p0.id : -1;
+
+    if (k.mod) {
+      if (ev.type === TouchType.Down) {
+        this.modComboUsed = false;
+        this.hapticBubble('key');
+        if (k.mod === 'ctrl') { this.modCtrl = true; this.modCtrlFinger = fid; }
+        else if (k.mod === 'shift') { this.modShift = true; this.modShiftFinger = fid; }
+        else if (k.mod === 'alt') { this.modAlt = true; this.modAltFinger = fid; }
+        else if (k.mod === 'win') { this.modWin = true; this.modWinFinger = fid; }
+      } else if (ev.type === TouchType.Move) {
+        const expectedFid: number = k.mod === 'ctrl' ? this.modCtrlFinger :
+          (k.mod === 'shift' ? this.modShiftFinger : (k.mod === 'alt' ? this.modAltFinger : this.modWinFinger));
+        if (p0 && expectedFid !== -1 && p0.id === expectedFid &&
+          (p0.x < -14 || p0.y < -14 || p0.x > 180 || p0.y > 56)) {
+          if (k.mod === 'ctrl') { this.modCtrl = false; this.modCtrlFinger = -1; }
+          else if (k.mod === 'shift') { this.modShift = false; this.modShiftFinger = -1; }
+          else if (k.mod === 'alt') { this.modAlt = false; this.modAltFinger = -1; }
+          else if (k.mod === 'win') { this.modWin = false; this.modWinFinger = -1; }
+        }
+      } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+        const expectedFid: number = k.mod === 'ctrl' ? this.modCtrlFinger :
+          (k.mod === 'shift' ? this.modShiftFinger : (k.mod === 'alt' ? this.modAltFinger : this.modWinFinger));
+        if (ev.type === TouchType.Up && expectedFid !== -1 && fid !== -1 && fid !== expectedFid) {
+          return;
+        }
+        const tapWinSolo: boolean = (k.mod === 'win' && this.modWin && !this.modComboUsed && ev.type === TouchType.Up);
+        if (k.mod === 'ctrl') { this.modCtrl = false; this.modCtrlFinger = -1; }
+        else if (k.mod === 'shift') { this.modShift = false; this.modShiftFinger = -1; }
+        else if (k.mod === 'alt') { this.modAlt = false; this.modAltFinger = -1; }
+        else if (k.mod === 'win') { this.modWin = false; this.modWinFinger = -1; }
+        if (tapWinSolo) {
+          this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 0x5B, mods: [] }));
+        }
+      }
+      return;
+    }
+
+    if (ev.type === TouchType.Down) {
+      this.pressedKeyLabel = k.label;
+      this.hapticBubble('key');
+      this.sendKeyWithActiveMods(k.vk);
+      // Enable real PC keyboard long-press auto-repeat (Backspace ⌫, Arrows, Space, Enter, letters/digits)
+      const repeatable: boolean = k.vk !== 0x1B && k.vk !== 0x10;
+      if (repeatable) {
+        this.stopKeyRepeat();
+        this.activeRepeatVk = k.vk;
+        this.activeRepeatFinger = fid;
+        this.repeatTickCount = 0;
+        this.repeatStartTs = Date.now();
+        const targetVk: number = k.vk;
+        this.repeatDelayTimer = setTimeout(() => {
+          this.repeatDelayTimer = -1;
+          if (this.activeRepeatVk !== targetVk) {
+            return;
+          }
+          this.repeatIntervalTimer = setInterval(() => {
+            if (this.activeRepeatVk !== targetVk || (Date.now() - this.repeatStartTs) > 12000) {
+              this.stopKeyRepeat();
+              return;
+            }
+            this.repeatTickCount += 1;
+            if (this.repeatTickCount % 3 === 1) {
+              this.hapticBubble('release');
+            }
+            this.sendKeyWithActiveMods(targetVk);
+          }, 55);
+        }, 340);
+      }
+      return;
+    }
+
+    if (ev.type === TouchType.Move) {
+      if (this.activeRepeatVk === k.vk && p0 &&
+        (this.activeRepeatFinger === -1 || p0.id === this.activeRepeatFinger) &&
+        (p0.x < -16 || p0.y < -16 || p0.x > 260 || p0.y > 60)) {
+        if (this.pressedKeyLabel === k.label) {
+          this.pressedKeyLabel = '';
+        }
+        this.stopKeyRepeat();
+        this.activeRepeatFinger = -1;
+      }
+      return;
+    }
+
+    if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      if (ev.type === TouchType.Up && this.activeRepeatFinger !== -1 && fid !== -1 && fid !== this.activeRepeatFinger) {
+        return;
+      }
+      if (this.pressedKeyLabel === k.label) {
+        this.pressedKeyLabel = '';
+      }
+      if (this.activeRepeatVk === k.vk) {
+        this.stopKeyRepeat();
+        this.activeRepeatFinger = -1;
+      }
+    }
+  }
+
+  private getKeyShortcutHint(k: PcKeyDef): string {
+    if (k.mod) {
+      return '';
+    }
+    if (this.modCtrl && !this.modAlt && !this.modWin) {
+      if (k.vk === 0x43) { return '复制'; }
+      if (k.vk === 0x56) { return '粘贴'; }
+      if (k.vk === 0x58) { return '剪切'; }
+      if (k.vk === 0x41) { return '全选'; }
+      if (k.vk === 0x5A) { return '撤销'; }
+      if (k.vk === 0x59) { return '重做'; }
+      if (k.vk === 0x53) { return '保存'; }
+      if (k.vk === 0x46) { return '查找'; }
+      if (k.vk === 0x57) { return '关闭'; }
+      if (k.vk === 0x54) { return '新标签'; }
+      if (k.vk === 0x4E) { return '新建'; }
+      if (k.vk === 0x52) { return '刷新'; }
+      if (k.vk === 0x50) { return '打印'; }
+    } else if (this.modWin && !this.modCtrl && !this.modAlt) {
+      if (k.vk === 0x44) { return '桌面'; }
+      if (k.vk === 0x45) { return '文件'; }
+      if (k.vk === 0x4C) { return '锁屏'; }
+      if (k.vk === 0x56) { return '剪贴板'; }
+      if (k.vk === 0x53) { return '搜索'; }
+      if (k.vk === 0x09) { return '任务'; }
+    }
+    return '';
+  }
+
+  private getKeyDisplayLabel(k: PcKeyDef): string {
+    const hint: string = this.getKeyShortcutHint(k);
+    return hint.length > 0 ? hint : k.label;
+  }
+
+  @Builder
+  buildPcKeyboardRow(keys: PcKeyDef[]) {
+    Row({ space: 4 }) {
+      ForEach(keys, (k: PcKeyDef) => {
+        Text(this.getKeyDisplayLabel(k))
+          .layoutWeight(k.weight ?? 1)
+          .height(34)
+          .textAlign(TextAlign.Center)
+          .fontSize(this.getKeyDisplayLabel(k).length > 2 ? 10 : (this.getKeyShortcutHint(k).length > 0 ? 12 : 13))
+          .fontWeight(this.getKeyShortcutHint(k).length > 0 || k.vk === 0x0D ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor(this.isKeyPressedVisual(k) || k.vk === 0x0D
+            ? this.fgBtnActive()
+            : (this.getKeyShortcutHint(k).length > 0 ? this.signalColor() : this.fgInk()))
+          .backgroundColor(this.isKeyPressedVisual(k) || k.vk === 0x0D
+            ? this.bgBtnActive()
+            : (this.getKeyShortcutHint(k).length > 0 ? this.signalSoft() : this.bgBtn()))
+          .borderRadius(6)
+          .border({
+            width: 0.5,
+            color: this.isKeyPressedVisual(k) || k.vk === 0x0D
+              ? this.bgBtnActive()
+              : (this.getKeyShortcutHint(k).length > 0 ? this.signalBorder() : this.lineStrong())
+          })
+          .onTouch((ev: TouchEvent) => {
+            this.handlePcKeyTouch(k, ev);
+          })
+      }, (k: PcKeyDef) => `${k.label}_${k.vk}`)
+    }
+    .width('100%')
+  }
+
+  private runMoreAction(actionName: string): void {
+    this.hapticBubble('key');
+    this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: actionName }));
+    this.showMoreMenu = false;
+  }
+
+  @Builder
+  buildLandscapeTouchpad() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Column({ space: 0 }) {
+        // Built-in Full Landscape PC QWERTY Keyboard on TOP (Directly drives Windows Chinese/English IME via real VK scan codes)
+        if (this.showKbBar) {
+          Column({ space: 4 }) {
+            this.buildPcKeyboardRow(PC_KB_ROW1)
+            this.buildPcKeyboardRow(PC_KB_ROW2)
+            this.buildPcKeyboardRow(PC_KB_ROW3)
+            this.buildPcKeyboardRow(PC_KB_ROW4)
+            this.buildPcKeyboardRow(PC_KB_ROW5)
+          }
+          .width('100%')
+          .padding({ left: 10, right: 10, top: 8, bottom: 6 })
+          .backgroundColor(this.bgInset())
+          .border({ width: { bottom: 0.5 }, color: this.lineColor() })
+        }
+
+        // Full-Screen Immersive Touchpad Area below keyboard (matches Home light/dark theme)
+        Stack() {
+          Column() {
+            Text(this.padHudText.length > 0
+              ? this.padHudText
+              : (this.showKbBar
+                ? '下方触控区 · 右侧左右键 · 按住 Ctrl 显示快捷键提示'
+                : '单指移动/双击拖拽 · 双指滚轮/缩放/右键 · 三指多任务/桌面 · 四指虚拟桌面'))
+              .fontSize(11)
+              .fontColor(this.padHudText.length > 0 ? this.signalColor() : this.fgMuted())
+              .padding({ right: this.showKbBar ? 74 : 0 })
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .backgroundColor(this.bgSurface())
+          .onTouch((event: TouchEvent) => {
+            this.handlePadTouch(event);
+          })
+
+          // Embedded Top-Center PC Keyboard Toggle Pill + Top-Right "更多" when keyboard is open (so keyboard top-right key is never covered!)
+          Column() {
+            Stack({ alignContent: Alignment.Center }) {
+              Text(this.showKbBar ? '⌃ 收起键盘' : '⌨ 键盘')
+                .height(30)
+                .padding({ left: 16, right: 16 })
+                .textAlign(TextAlign.Center)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor(this.showKbBar ? this.bgBtnActive() : this.bgInset())
+                .fontColor(this.showKbBar ? this.fgBtnActive() : this.fgInk())
+                .borderRadius(15)
+                .border({ width: 0.5, color: this.showKbBar ? this.bgBtnActive() : this.lineStrong() })
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.releaseAllTouchpadInputs();
+                  this.showKbBar = !this.showKbBar;
+                })
+                .hitTestBehavior(HitTestMode.Block)
+
+              if (this.showKbBar) {
+                Row({ space: 6 }) {
+                  if (this.ringing) {
+                    Text('停止查找')
+                      .height(30)
+                      .padding({ left: 10, right: 10 })
+                      .textAlign(TextAlign.Center)
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .backgroundColor(this.signalColor())
+                      .fontColor('#FFFFFF')
+                      .borderRadius(15)
+                      .onClick(() => {
+                        this.ring.stopRing();
+                      })
+                      .hitTestBehavior(HitTestMode.Block)
+                  }
+                  Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
+                    .height(30)
+                    .padding({ left: 12, right: 12 })
+                    .textAlign(TextAlign.Center)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .backgroundColor(this.showMoreMenu ? this.bgBtnActive() : this.bgInset())
+                    .fontColor(this.showMoreMenu ? this.fgBtnActive() : this.fgInk())
+                    .borderRadius(15)
+                    .border({ width: 0.5, color: this.showMoreMenu ? this.bgBtnActive() : this.lineStrong() })
+                    .onClick(() => {
+                      this.hapticBubble('key');
+                      this.showMoreMenu = !this.showMoreMenu;
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+                }
+                .width('100%')
+                .justifyContent(FlexAlign.End)
+                .padding({ right: 10 })
+                .hitTestBehavior(HitTestMode.Transparent)
+              }
+            }
+            .width('100%')
+            .margin({ top: this.showKbBar ? 6 : 10 })
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Start)
+          .alignItems(HorizontalAlign.Center)
+          .hitTestBehavior(HitTestMode.Transparent)
+
+          // Embedded Bottom-Center Left/Right Buttons when keyboard is closed
+          if (!this.showKbBar) {
+            Column() {
+              Row({ space: 2 }) {
+                Text('左键')
+                  .layoutWeight(1)
+                  .height(42)
+                  .textAlign(TextAlign.Center)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .backgroundColor(this.leftBtnDown ? this.bgBtnActive() : this.bgBtn())
+                  .fontColor(this.leftBtnDown ? this.fgBtnActive() : this.fgInk())
+                  .borderRadius({ topLeft: 10, bottomLeft: 10, topRight: 3, bottomRight: 3 })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleMouseBtnTouch('left', ev);
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+
+                Text('右键')
+                  .layoutWeight(1)
+                  .height(42)
+                  .textAlign(TextAlign.Center)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .backgroundColor(this.rightBtnDown ? this.bgBtnActive() : this.bgBtn())
+                  .fontColor(this.rightBtnDown ? this.fgBtnActive() : this.fgInk())
+                  .borderRadius({ topLeft: 3, bottomLeft: 3, topRight: 10, bottomRight: 10 })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleMouseBtnTouch('right', ev);
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+              }
+              .width('58%')
+              .padding(3)
+              .margin({ bottom: 14 })
+              .backgroundColor(this.bgInset())
+              .borderRadius(13)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .hitTestBehavior(HitTestMode.Default)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .alignItems(HorizontalAlign.Center)
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+
+          // Embedded Far-Right Left/Right Buttons when keyboard is open
+          if (this.showKbBar) {
+            Column() {
+              Column({ space: 2 }) {
+                Text('左键')
+                  .width('100%')
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.Center)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .backgroundColor(this.leftBtnDown ? this.bgBtnActive() : this.bgBtn())
+                  .fontColor(this.leftBtnDown ? this.fgBtnActive() : this.fgInk())
+                  .borderRadius({ topLeft: 9, topRight: 9, bottomLeft: 2, bottomRight: 2 })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleMouseBtnTouch('left', ev);
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+
+                Text('右键')
+                  .width('100%')
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.Center)
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .backgroundColor(this.rightBtnDown ? this.bgBtnActive() : this.bgBtn())
+                  .fontColor(this.rightBtnDown ? this.fgBtnActive() : this.fgInk())
+                  .borderRadius({ topLeft: 2, topRight: 2, bottomLeft: 9, bottomRight: 9 })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleMouseBtnTouch('right', ev);
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+              }
+              .width(64)
+              .height('76%')
+              .padding(3)
+              .margin({ top: 8, right: 8 })
+              .backgroundColor(this.bgInset())
+              .borderRadius(11)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .hitTestBehavior(HitTestMode.Default)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.End)
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+        }
+        .layoutWeight(1)
+        .width('100%')
+      }
+      .width('100%')
+      .height('100%')
+
+      // Floating "更多" Menu Popover (backdrop + interactive card; never use HitTestMode.Block on parent container!)
+      if (this.showMoreMenu) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor(this.darkMode ? '#66000000' : '#3316191E')
+            .onClick(() => {
+              this.showMoreMenu = false;
+            })
+            .hitTestBehavior(HitTestMode.Block)
+
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              Button('复制')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgInk()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('ctrl_c'))
+              Button('粘贴')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgInk()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('ctrl_v'))
+            }.width('100%')
+
+            Row({ space: 6 }) {
+              Button('全选')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgSub()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('ctrl_a'))
+              Button('撤销')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgSub()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('ctrl_z'))
+            }.width('100%')
+
+            Row({ space: 6 }) {
+              Button('播放/暂停')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgSub()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('play_pause'))
+              Button('静音')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgSub()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('vol_mute'))
+            }.width('100%')
+
+            Row({ space: 6 }) {
+              Button('回桌面')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.bgInset()).fontColor(this.fgSub()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+                .onClick(() => this.runMoreAction('desktop'))
+              Button('锁屏')
+                .layoutWeight(1).height(34).fontSize(12)
+                .backgroundColor(this.signalSoft()).fontColor(this.signalColor()).borderRadius(8)
+                .border({ width: 0.5, color: this.signalBorder() })
+                .onClick(() => this.runMoreAction('lock'))
+            }.width('100%')
+
+            Button('退出横屏触控板')
+              .width('100%').height(36).fontSize(12).fontWeight(FontWeight.Medium)
+              .backgroundColor(this.bgBtnActive()).fontColor(this.fgBtnActive()).borderRadius(9)
+              .onClick(() => {
+                this.showMoreMenu = false;
+                this.setLandscapeMode(false);
+              })
+          }
+          .width(228)
+          .padding(10)
+          .margin({ top: 46, right: 10 })
+          .backgroundColor(this.bgSurface())
+          .borderRadius(14)
+          .border({ width: 0.5, color: this.lineStrong() })
+          .hitTestBehavior(HitTestMode.Default)
+          .onClick(() => {
+            // Absorb clicks on card padding without dismissing menu
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .zIndex(20)
+      }
+
+      // Floating Top-Right "更多" only when keyboard is closed (when keyboard is open, it sits cleanly in the lower touchpad bar)
+      if (!this.showKbBar) {
+        Row({ space: 6 }) {
+          if (this.ringing) {
+            Text('停止查找')
+              .height(30)
+              .padding({ left: 12, right: 12 })
+              .textAlign(TextAlign.Center)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(this.signalColor())
+              .fontColor('#FFFFFF')
+              .borderRadius(15)
+              .onClick(() => {
+                this.ring.stopRing();
+              })
+              .hitTestBehavior(HitTestMode.Block)
+          }
+
+          Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
+            .height(30)
+            .padding({ left: 12, right: 12 })
+            .textAlign(TextAlign.Center)
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .backgroundColor(this.showMoreMenu ? this.bgBtnActive() : this.bgInset())
+            .fontColor(this.showMoreMenu ? this.fgBtnActive() : this.fgInk())
+            .borderRadius(15)
+            .border({ width: 0.5, color: this.showMoreMenu ? this.bgBtnActive() : this.lineStrong() })
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.showMoreMenu = !this.showMoreMenu;
+            })
+            .hitTestBehavior(HitTestMode.Block)
+        }
+        .margin({ top: 10, right: 10 })
+        .hitTestBehavior(HitTestMode.Transparent)
+        .zIndex(30)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.bgSurface())
+  }
+
+  @Builder
+  buildGamepadView() {
+    Column({ space: 0 }) {
+      // Top Shoulder Bar: Wide LT/LB | View · Title · Menu · Exit | Wide RB/RT
+      Row({ space: 8 }) {
+        Row({ space: 8 }) {
+          Text('LT')
+            .width(86).height(42).textAlign(TextAlign.Center).fontSize(13).fontWeight(FontWeight.Bold)
+            .backgroundColor(this.isGpActive('LT') ? this.signalColor() : this.bgBtn())
+            .fontColor(this.isGpActive('LT') ? '#FFFFFF' : this.fgInk())
+            .borderRadius(10).border({ width: 1.2, color: this.isGpActive('LT') ? this.signalColor() : this.lineStrong() })
+            .onTouch((ev: TouchEvent) => this.handleGpTriggerTouch('lt', ev))
+          Text('LB')
+            .width(74).height(38).textAlign(TextAlign.Center).fontSize(12.5).fontWeight(FontWeight.Medium)
+            .backgroundColor(this.isGpActive('LB') ? this.bgBtnActive() : this.bgBtn())
+            .fontColor(this.isGpActive('LB') ? this.fgBtnActive() : this.fgInk())
+            .borderRadius(9).border({ width: 1, color: this.lineStrong() })
+            .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('LB', ev))
+        }
+
+        Blank()
+
+        Row({ space: 6 }) {
+          Text('View')
+            .height(30).padding({ left: 10, right: 10 }).textAlign(TextAlign.Center).fontSize(11)
+            .backgroundColor(this.isGpActive('BACK') ? this.bgBtnActive() : this.bgInset())
+            .fontColor(this.isGpActive('BACK') ? this.fgBtnActive() : this.fgSub())
+            .borderRadius(15).border({ width: 0.5, color: this.lineStrong() })
+            .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('BACK', ev))
+          Text('Xbox 360 手柄')
+            .fontSize(11.5).fontWeight(FontWeight.Medium).fontColor(this.fgMuted())
+            .padding({ left: 4, right: 4 })
+          Text('Menu')
+            .height(30).padding({ left: 10, right: 10 }).textAlign(TextAlign.Center).fontSize(11)
+            .backgroundColor(this.isGpActive('START') ? this.bgBtnActive() : this.bgInset())
+            .fontColor(this.isGpActive('START') ? this.fgBtnActive() : this.fgSub())
+            .borderRadius(15).border({ width: 0.5, color: this.lineStrong() })
+            .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('START', ev))
+          Text('退出')
+            .height(30).padding({ left: 12, right: 12 }).textAlign(TextAlign.Center).fontSize(11).fontWeight(FontWeight.Medium)
+            .backgroundColor(this.signalSoft()).fontColor(this.signalColor())
+            .borderRadius(15).border({ width: 0.5, color: this.signalBorder() })
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.setGamepadMode(false);
+            })
+        }
+
+        Blank()
+
+        Row({ space: 8 }) {
+          Text('RB')
+            .width(74).height(38).textAlign(TextAlign.Center).fontSize(12.5).fontWeight(FontWeight.Medium)
+            .backgroundColor(this.isGpActive('RB') ? this.bgBtnActive() : this.bgBtn())
+            .fontColor(this.isGpActive('RB') ? this.fgBtnActive() : this.fgInk())
+            .borderRadius(9).border({ width: 1, color: this.lineStrong() })
+            .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('RB', ev))
+          Text('RT')
+            .width(86).height(42).textAlign(TextAlign.Center).fontSize(13).fontWeight(FontWeight.Bold)
+            .backgroundColor(this.isGpActive('RT') ? this.signalColor() : this.bgBtn())
+            .fontColor(this.isGpActive('RT') ? '#FFFFFF' : this.fgInk())
+            .borderRadius(10).border({ width: 1.2, color: this.isGpActive('RT') ? this.signalColor() : this.lineStrong() })
+            .onTouch((ev: TouchEvent) => this.handleGpTriggerTouch('rt', ev))
+        }
+      }
+      .width('100%')
+      .padding({ left: 18, right: 18, top: 8, bottom: 8 })
+      .border({ width: { bottom: 0.5 }, color: this.lineColor() })
+
+      // Handheld-Ergonomic Deck:
+      // Left: L-Stick (top-outer) + D-Pad (bottom-inner) + LS
+      // Right: ABXY (top-outer) + R-Stick (bottom-inner) + RS
+      Row({ space: 0 }) {
+        Column({ space: 6 }) {
+          Row() {
+            Stack() {
+              Column()
+                .width(134).height(134).borderRadius(67)
+                .backgroundColor(this.bgInset())
+                .border({ width: 1.5, color: this.lineStrong() })
+              Row().width(96).height(1).backgroundColor(this.lineStrong())
+              Column().width(1).height(96).backgroundColor(this.lineStrong())
+              Column()
+                .width(72).height(72).borderRadius(36)
+                .border({ width: 0.8, color: this.lineColor() })
+              Column() {
+                Text('L').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.fgBtnActive())
+              }
+              .width(56).height(56).borderRadius(28)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor(this.bgBtnActive())
+              .translate({ x: this.gpLeftKnobX, y: this.gpLeftKnobY })
+            }
+            .width(134).height(134)
+            .onTouch((ev: TouchEvent) => this.handleGpStickTouch('left', 67, ev))
+
+            Blank()
+          }
+          .width('100%')
+          .padding({ left: 12 })
+
+          Row({ space: 12 }) {
+            Blank()
+            Text('LS')
+              .width(38).height(34).textAlign(TextAlign.Center).fontSize(11).fontWeight(FontWeight.Medium)
+              .backgroundColor(this.isGpActive('LS') ? this.bgBtnActive() : this.bgInset())
+              .fontColor(this.isGpActive('LS') ? this.fgBtnActive() : this.fgSub())
+              .borderRadius(17).border({ width: 0.8, color: this.lineStrong() })
+              .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('LS', ev))
+
+            Column({ space: 3 }) {
+              Text('▲')
+                .width(42).height(36).textAlign(TextAlign.Center).fontSize(12)
+                .backgroundColor(this.isGpActive('UP') ? this.bgBtnActive() : this.bgBtn())
+                .fontColor(this.isGpActive('UP') ? this.fgBtnActive() : this.fgInk())
+                .borderRadius(8).border({ width: 1, color: this.lineStrong() })
+                .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('UP', ev))
+              Row({ space: 3 }) {
+                Text('◀')
+                  .width(42).height(36).textAlign(TextAlign.Center).fontSize(12)
+                  .backgroundColor(this.isGpActive('LEFT') ? this.bgBtnActive() : this.bgBtn())
+                  .fontColor(this.isGpActive('LEFT') ? this.fgBtnActive() : this.fgInk())
+                  .borderRadius(8).border({ width: 1, color: this.lineStrong() })
+                  .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('LEFT', ev))
+                Column().width(28).height(36)
+                Text('▶')
+                  .width(42).height(36).textAlign(TextAlign.Center).fontSize(12)
+                  .backgroundColor(this.isGpActive('RIGHT') ? this.bgBtnActive() : this.bgBtn())
+                  .fontColor(this.isGpActive('RIGHT') ? this.fgBtnActive() : this.fgInk())
+                  .borderRadius(8).border({ width: 1, color: this.lineStrong() })
+                  .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('RIGHT', ev))
+              }
+              Text('▼')
+                .width(42).height(36).textAlign(TextAlign.Center).fontSize(12)
+                .backgroundColor(this.isGpActive('DOWN') ? this.bgBtnActive() : this.bgBtn())
+                .fontColor(this.isGpActive('DOWN') ? this.fgBtnActive() : this.fgInk())
+                .borderRadius(8).border({ width: 1, color: this.lineStrong() })
+                .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('DOWN', ev))
+            }
+            .alignItems(HorizontalAlign.Center)
+          }
+          .width('100%')
+          .padding({ right: 16 })
+          .alignItems(VerticalAlign.Bottom)
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .justifyContent(FlexAlign.SpaceEvenly)
+
+        Column() {
+          Row().width(1).height(110).backgroundColor(this.lineColor())
+        }
+        .justifyContent(FlexAlign.Center)
+        .height('100%')
+
+        Column({ space: 6 }) {
+          Row() {
+            Blank()
+            Column({ space: 4 }) {
+              Text('Y')
+                .width(48).height(48).textAlign(TextAlign.Center).fontSize(16).fontWeight(FontWeight.Bold)
+                .backgroundColor(this.isGpActive('Y') ? '#D99B00' : this.bgBtn())
+                .fontColor(this.isGpActive('Y') ? '#FFFFFF' : '#C88B00')
+                .borderRadius(24).border({ width: 1.6, color: this.isGpActive('Y') ? '#D99B00' : this.lineStrong() })
+                .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('Y', ev))
+              Row({ space: 30 }) {
+                Text('X')
+                  .width(48).height(48).textAlign(TextAlign.Center).fontSize(16).fontWeight(FontWeight.Bold)
+                  .backgroundColor(this.isGpActive('X') ? '#2563EB' : this.bgBtn())
+                  .fontColor(this.isGpActive('X') ? '#FFFFFF' : '#2563EB')
+                  .borderRadius(24).border({ width: 1.6, color: this.isGpActive('X') ? '#2563EB' : this.lineStrong() })
+                  .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('X', ev))
+                Text('B')
+                  .width(48).height(48).textAlign(TextAlign.Center).fontSize(16).fontWeight(FontWeight.Bold)
+                  .backgroundColor(this.isGpActive('B') ? this.signalColor() : this.bgBtn())
+                  .fontColor(this.isGpActive('B') ? '#FFFFFF' : this.signalColor())
+                  .borderRadius(24).border({ width: 1.6, color: this.isGpActive('B') ? this.signalColor() : this.lineStrong() })
+                  .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('B', ev))
+              }
+              Text('A')
+                .width(48).height(48).textAlign(TextAlign.Center).fontSize(16).fontWeight(FontWeight.Bold)
+                .backgroundColor(this.isGpActive('A') ? this.okColor() : this.bgBtn())
+                .fontColor(this.isGpActive('A') ? '#FFFFFF' : this.okColor())
+                .borderRadius(24).border({ width: 1.6, color: this.isGpActive('A') ? this.okColor() : this.lineStrong() })
+                .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('A', ev))
+            }
+            .alignItems(HorizontalAlign.Center)
+          }
+          .width('100%')
+          .padding({ right: 16 })
+
+          Row({ space: 12 }) {
+            Stack() {
+              Column()
+                .width(120).height(120).borderRadius(60)
+                .backgroundColor(this.bgInset())
+                .border({ width: 1.5, color: this.lineStrong() })
+              Row().width(86).height(1).backgroundColor(this.lineStrong())
+              Column().width(1).height(86).backgroundColor(this.lineStrong())
+              Column()
+                .width(64).height(64).borderRadius(32)
+                .border({ width: 0.8, color: this.lineColor() })
+              Column() {
+                Text('R').fontSize(14).fontWeight(FontWeight.Bold).fontColor(this.fgBtnActive())
+              }
+              .width(50).height(50).borderRadius(25)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor(this.bgBtnActive())
+              .translate({ x: this.gpRightKnobX, y: this.gpRightKnobY })
+            }
+            .width(120).height(120)
+            .onTouch((ev: TouchEvent) => this.handleGpStickTouch('right', 60, ev))
+
+            Text('RS')
+              .width(38).height(34).textAlign(TextAlign.Center).fontSize(11).fontWeight(FontWeight.Medium)
+              .backgroundColor(this.isGpActive('RS') ? this.bgBtnActive() : this.bgInset())
+              .fontColor(this.isGpActive('RS') ? this.fgBtnActive() : this.fgSub())
+              .borderRadius(17).border({ width: 0.8, color: this.lineStrong() })
+              .onTouch((ev: TouchEvent) => this.handleGpBtnTouch('RS', ev))
+
+            Blank()
+          }
+          .width('100%')
+          .padding({ left: 16 })
+          .alignItems(VerticalAlign.Bottom)
+        }
+        .layoutWeight(1)
+        .height('100%')
+        .justifyContent(FlexAlign.SpaceEvenly)
+      }
+      .layoutWeight(1)
+      .width('100%')
+      .padding({ left: 10, right: 10, top: 4, bottom: 6 })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.bgSurface())
+  }
+
+  @Builder
+  buildSettingsOverlay() {
+    Column() {
+      // Settings Header
+      Row({ space: 10 }) {
+        Text('设置')
+          .fontSize(22)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.fgInk())
+        Blank()
+        Button({ type: ButtonType.Normal }) {
+          Image(this.darkMode ? $r('app.media.ic_close_dark') : $r('app.media.ic_close'))
+            .width(16)
+            .height(16)
+        }
+        .width(34)
+        .height(34)
+        .backgroundColor(this.bgInset())
+        .borderRadius(17)
+        .border({ width: 0.5, color: this.lineColor() })
+        .onClick(() => {
+          this.showSettings = false;
+        })
+      }
+      .width('100%')
+      .padding({
+        left: 20,
+        right: 20,
+        top: this.statusBarHeightPx > 0 ? px2vp(this.statusBarHeightPx) + 12 : 44,
+        bottom: 14
+      })
+      .border({ width: { bottom: 0.5 }, color: this.lineColor() })
+
+      Scroll() {
+        Column({ space: 20 }) {
+          // Section 1: Trusted Devices (One-time auth per device)
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Image(this.darkMode ? $r('app.media.ic_laptop_dark') : $r('app.media.ic_laptop'))
+                .width(16)
+                .height(16)
+              Text(`已连接与已信任设备 (${this.pairedPeers.length})`)
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.fgInk())
+            }.width('100%')
+
+            Text('每台设备仅需输入一次 6 位配对码完成认证，之后在同一局域网下将自动免密重连。点击任意设备可查看详情或撤销信任。')
+              .fontSize(12)
+              .fontColor(this.fgMuted())
+              .lineHeight(18)
+              .width('100%')
+
+            if (this.pairedPeers.length === 0) {
+              Column({ space: 4 }) {
+                Text('暂无已认证设备')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgSub())
+                Text('在主页输入电脑端显示的 6 位配对码连接后，设备会自动保存在这里')
+                  .fontSize(12)
+                  .fontColor(this.fgMuted())
+              }
+              .width('100%')
+              .padding(16)
+              .backgroundColor(this.bgInset())
+              .borderRadius(10)
+              .border({ width: 0.5, color: this.lineColor() })
+              .alignItems(HorizontalAlign.Start)
+            } else {
+              Column({ space: 8 }) {
+                ForEach(this.pairedPeers, (peer: PairedPeer) => {
+                  Column({ space: 8 }) {
+                    Row({ space: 10 }) {
+                      Row()
+                        .width(8)
+                        .height(8)
+                        .borderRadius(4)
+                        .backgroundColor(this.okColor())
+                      Column({ space: 2 }) {
+                        Text(peer.name || 'Windows PC')
+                          .fontSize(14)
+                          .fontWeight(FontWeight.Medium)
+                          .fontColor(this.fgInk())
+                        Text(`首次认证：${this.formatPairedTime(peer.pairedAt)}`)
+                          .fontSize(11.5)
+                          .fontColor(this.fgMuted())
+                      }
+                      .alignItems(HorizontalAlign.Start)
+                      .layoutWeight(1)
+
+                      Text(this.selectedPeerId === peer.id ? '收起' : '详情')
+                        .fontSize(12)
+                        .fontColor(this.fgSub())
+                    }
+                    .width('100%')
+                    .onClick(() => {
+                      this.selectedPeerId = this.selectedPeerId === peer.id ? '' : peer.id;
+                    })
+
+                    if (this.selectedPeerId === peer.id) {
+                      Column({ space: 8 }) {
+                        Row() {
+                          Text('认证状态').fontSize(12).fontColor(this.fgMuted())
+                          Blank()
+                          Text('已一次认证 · 支持自动重连').fontSize(12).fontColor(this.okColor())
+                        }.width('100%')
+                        Row() {
+                          Text('设备标识').fontSize(12).fontColor(this.fgMuted())
+                          Blank()
+                          Text(peer.id).fontSize(12).fontColor(this.fgSub())
+                        }.width('100%')
+                        Button('移除该设备信任')
+                          .width('100%')
+                          .height(34)
+                          .fontSize(12.5)
+                          .fontWeight(FontWeight.Medium)
+                          .backgroundColor(this.signalSoft())
+                          .fontColor(this.signalColor())
+                          .borderRadius(8)
+                          .border({ width: 0.5, color: this.signalBorder() })
+                          .onClick(() => {
+                            this.pairing.revokePeer(peer.id);
+                            this.selectedPeerId = '';
+                            this.refreshPeers();
+                            this.statusMsg = `已移除设备信任：${peer.name}`;
+                          })
+                      }
+                      .width('100%')
+                      .padding({ top: 8 })
+                      .border({ width: { top: 0.5 }, color: this.lineColor() })
+                    }
+                  }
+                  .width('100%')
+                  .padding(14)
+                  .backgroundColor(this.bgInset())
+                  .borderRadius(10)
+                  .border({ width: 0.5, color: this.lineColor() })
+                }, (peer: PairedPeer) => peer.id)
+              }.width('100%')
+            }
+          }.width('100%')
+
+          // Section 2: Privacy Statement
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Image(this.darkMode ? $r('app.media.ic_shield_dark') : $r('app.media.ic_shield'))
+                .width(16)
+                .height(16)
+              Text('隐私声明')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.fgInk())
+            }.width('100%')
+
+            Column({ space: 10 }) {
+              Column({ space: 3 }) {
+                Text('1. 纯局域网直连，零云端中转')
+                  .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.fgInk())
+                Text('My Computer 所有文件传输、剪贴板同步、触控板与游戏手柄指令均仅在当前 Wi-Fi 或热点局域网内点对点传输，不经过任何第三方或云端服务器，无需注册登录账号。')
+                  .fontSize(12).fontColor(this.fgSub()).lineHeight(18)
+              }.alignItems(HorizontalAlign.Start).width('100%')
+
+              Column({ space: 3 }) {
+                Text('2. 本地单向哈希认证')
+                  .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.fgInk())
+                Text('每台已信任设备的会话凭证仅以 SHA-256 哈希形式保存在本机应用沙盒内，您可随时在上方设备列表中单独撤销任意设备的连接权限。')
+                  .fontSize(12).fontColor(this.fgSub()).lineHeight(18)
+              }.alignItems(HorizontalAlign.Start).width('100%')
+
+              Column({ space: 3 }) {
+                Text('3. 权限最小化与零数据采集')
+                  .fontSize(13).fontWeight(FontWeight.Medium).fontColor(this.fgInk())
+                Text('本应用不采集、不上传任何设备识别码、位置信息或行为日志。剪贴板仅在您主动点击系统安全粘贴按钮时读取；文件与相册仅访问您主动选择或分享的内容。')
+                  .fontSize(12).fontColor(this.fgSub()).lineHeight(18)
+              }.alignItems(HorizontalAlign.Start).width('100%')
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor(this.bgInset())
+            .borderRadius(10)
+            .border({ width: 0.5, color: this.lineColor() })
+          }.width('100%')
+        }
+        .padding({
+          left: 20,
+          right: 20,
+          top: 18,
+          bottom: this.navBarHeightPx > 0 ? px2vp(this.navBarHeightPx) + 28 : 36
+        })
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.bgSurface())
+  }
+
+  @Builder
+  buildAddPcOverlay() {
+    Column() {
+      Row() {
+        Text('添加电脑')
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.fgInk())
+        Blank()
+        Button({ type: ButtonType.Normal }) {
+          Image(this.darkMode ? $r('app.media.ic_close_dark') : $r('app.media.ic_close'))
+            .width(15)
+            .height(15)
+        }
+        .width(32)
+        .height(32)
+        .backgroundColor(this.bgInset())
+        .borderRadius(16)
+        .border({ width: 0.5, color: this.lineColor() })
+        .onClick(() => {
+          this.showAddPcModal = false;
+        })
+      }
+      .width('100%')
+      .padding({
+        left: 20,
+        right: 20,
+        top: this.statusBarHeightPx > 0 ? px2vp(this.statusBarHeightPx) + 12 : 44,
+        bottom: 14
+      })
+
+      Column({ space: 14 }) {
+        Text('在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。')
+          .fontSize(13)
+          .fontColor(this.fgSub())
+          .lineHeight(20)
+          .width('100%')
+
+        Column({ space: 6 }) {
+          Text('电脑局域网地址')
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.fgSub())
+            .width('100%')
+          TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.43.10）' })
+            .height(44)
+            .fontSize(14.5)
+            .fontColor(this.fgInk())
+            .placeholderColor(this.fgMuted())
+            .backgroundColor(this.bgInset())
+            .borderRadius(10)
+            .border({ width: 0.5, color: this.lineStrong() })
+            .padding({ left: 12, right: 12 })
+            .onChange((v: string) => {
+              this.pcHostInput = v;
+            })
+        }
+
+        Column({ space: 6 }) {
+          Text('电脑端 6 位配对码')
+            .fontSize(12.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.fgSub())
+            .width('100%')
+          TextInput({ text: this.pcPinInput, placeholder: '输入 6 位数字配对码' })
+            .type(InputType.Number)
+            .maxLength(6)
+            .height(48)
+            .fontSize(20)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.fgInk())
+            .placeholderColor(this.fgMuted())
+            .backgroundColor(this.bgInset())
+            .borderRadius(10)
+            .border({ width: 0.5, color: this.lineStrong() })
+            .padding({ left: 14, right: 14 })
+            .onChange((v: string) => {
+              this.pcPinInput = v;
+            })
+            .onSubmit(() => {
+              this.pairWithPcByPin();
+            })
+        }
+
+        Button({ type: ButtonType.Normal }) {
+          Text(this.pcPairBusy ? '正在配对连接...' : '确认配对并连接')
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.fgBtnActive())
+        }
+        .width('100%')
+        .height(46)
+        .backgroundColor(this.bgBtnActive())
+        .borderRadius(10)
+        .enabled(!this.pcPairBusy)
+        .onClick(() => {
+          this.pairWithPcByPin();
+        })
+
+        if (this.statusMsg.length > 0) {
+          Text(this.statusMsg)
+            .fontSize(12.5)
+            .fontColor(this.signalColor())
+            .width('100%')
+        }
+      }
+      .width('100%')
+      .padding({ left: 20, right: 20, top: 8 })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.bgSurface())
+  }
+
+  build() {
+    if (this.gamepadOpen) {
+      this.buildGamepadView()
+    } else if (this.landscapePadOpen) {
+      this.buildLandscapeTouchpad()
+    } else if (this.showSettings) {
+      this.buildSettingsOverlay()
+    } else if (this.showAddPcModal) {
+      this.buildAddPcOverlay()
+    } else {
+    Column() {
+      // Top Header (Seamless full-screen surface following light/dark theme)
+      Column() {
+        // Header Bar: Settings (Top-Left) | Brand Motif & Status (Center) | Theme Toggle (Top-Right)
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Normal }) {
+            Image(this.darkMode ? $r('app.media.ic_settings_dark') : $r('app.media.ic_settings'))
+              .width(16)
+              .height(16)
+          }
+          .width(32)
+          .height(32)
+          .backgroundColor(this.bgInset())
+          .borderRadius(16)
+          .border({ width: 0.5, color: this.lineColor() })
+          .onClick(() => {
+            this.hapticBubble('key');
+            this.refreshPeers();
+            this.selectedPeerId = '';
+            this.showSettings = true;
+          })
+
+          Row({ space: 0 }) {
+            Row()
+              .width(6)
+              .height(6)
+              .borderRadius(3)
+              .backgroundColor(this.signalColor())
+            Row()
+              .width(18)
+              .height(2)
+              .backgroundColor(this.signalColor())
+            Row()
+              .width(6)
+              .height(6)
+              .borderRadius(3)
+              .border({ width: 1.6, color: this.signalColor() })
+              .backgroundColor(this.bgSurface())
+          }
+
+          Blank()
+
+          Button({ type: ButtonType.Normal }) {
+            Text('+ 添加电脑')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgBtnActive())
+          }
+          .height(32)
+          .padding({ left: 12, right: 12 })
+          .backgroundColor(this.bgBtnActive())
+          .borderRadius(16)
+          .onClick(() => {
+            this.hapticBubble('key');
+            this.showAddPcModal = true;
+          })
+
+          Button({ type: ButtonType.Normal }) {
+            Image(this.darkMode ? $r('app.media.ic_sun_dark') : $r('app.media.ic_moon'))
+              .width(16)
+              .height(16)
+          }
+          .width(32)
+          .height(32)
+          .backgroundColor(this.bgInset())
+          .borderRadius(16)
+          .border({ width: 0.5, color: this.lineColor() })
+          .onClick(() => {
+            this.toggleTheme();
+          })
+        }
+        .width('100%')
+
+        Column({ space: 3 }) {
+          Text('My Computer')
+            .fontSize(28)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(this.fgInk())
+          Text(`${this.lanIp}:${DEFAULT_HTTP_PORT} · ${this.keepAliveOn ? '后台保活中' : '前台模式'}`)
+            .fontSize(12.5)
+            .fontColor(this.fgMuted())
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .margin({ top: 10 })
+      }
+      .width('100%')
+      .padding({
+        left: 20,
+        right: 20,
+        top: this.statusBarHeightPx > 0 ? px2vp(this.statusBarHeightPx) + 12 : 44,
+        bottom: 14
+      })
+
+      // Ring Alert Banner
+      if (this.ringing) {
+        Row() {
+          Text(this.ringSilent ? '电脑正在震动查找此设备' : '电脑正在响铃查找此设备')
+            .fontSize(14)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#FFFFFF')
+          Blank()
+          Button('停止')
+            .fontSize(12)
+            .backgroundColor('#FFFFFF')
+            .fontColor(this.signalColor())
+            .height(30)
+            .onClick(() => {
+              this.ring.stopRing();
+            })
+        }
+        .width('90%')
+        .padding(14)
+        .margin({ bottom: 12 })
+        .backgroundColor(this.signalColor())
+        .borderRadius(10)
+      }
+
+      // Transfer / WeChat Share Feedback Banner
+      if (this.transferBannerVisible) {
+        Row({ space: 10 }) {
+          Row()
+            .width(3.5)
+            .height(40)
+            .borderRadius(2)
+            .backgroundColor(this.transferBannerOk ? this.okColor() : this.signalColor())
+
+          Image(this.transferBannerOk ? $r('app.media.ic_check_ok') : $r('app.media.ic_alert_err'))
+            .width(20)
+            .height(20)
+
+          Column({ space: 2 }) {
+            Row({ space: 6 }) {
+              Text(this.transferBannerTitle)
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.transferBannerOk ? this.okColor() : this.signalColor())
+              Text(this.transferBannerTime)
+                .fontSize(11)
+                .fontColor(this.fgMuted())
+            }
+            Text(this.transferBannerDetail)
+              .fontSize(12)
+              .fontColor(this.fgSub())
+              .maxLines(2)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+
+          Text('知道了')
+            .fontSize(12)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.fgInk())
+            .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+            .onClick(() => {
+              this.transferBannerVisible = false;
+            })
+        }
+        .width('90%')
+        .padding({ left: 12, right: 10, top: 10, bottom: 10 })
+        .margin({ bottom: 12 })
+        .backgroundColor(this.transferBannerOk ? this.okSoft() : this.signalSoft())
+        .borderRadius(10)
+        .border({ width: 0.5, color: this.transferBannerOk ? this.okBorder() : this.signalBorder() })
+      }
+
+      Scroll() {
+        Column({ space: 0 }) {
+          // Primary CTA Row: Landscape Touchpad + Xbox 360 Gamepad Mode
+          Row({ space: 8 }) {
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 8 }) {
+                Image(this.darkMode ? $r('app.media.ic_touchpad_on_light') : $r('app.media.ic_touchpad_on_ink'))
+                  .width(18)
+                  .height(18)
+                Text('横屏触控板')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgBtnActive())
+              }
+            }
+            .layoutWeight(1.45)
+            .height(50)
+            .backgroundColor(this.bgBtnActive())
+            .borderRadius(10)
+            .onClick(() => this.setLandscapeMode(true))
+
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 6 }) {
+                Image(this.darkMode ? $r('app.media.ic_gamepad_dark') : $r('app.media.ic_gamepad'))
+                  .width(17)
+                  .height(17)
+                Text('手柄模式')
+                  .fontSize(14)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+              }
+            }
+            .layoutWeight(1)
+            .height(50)
+            .backgroundColor(this.bgBtn())
+            .borderRadius(10)
+            .border({ width: 1, color: this.lineStrong() })
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.setGamepadMode(true);
+            })
+          }
+          .width('100%')
+
+          // Quick Type-to-PC Row
+          Row({ space: 8 }) {
+            TextInput({ text: this.pcTextInput, placeholder: '输入文字直接键入电脑...' })
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(13.5)
+              .fontColor(this.fgInk())
+              .placeholderColor(this.fgMuted())
+              .backgroundColor(this.bgInput())
+              .borderRadius(8)
+              .border({ width: 0.5, color: this.lineColor() })
+              .onChange((val: string) => {
+                this.pcTextInput = val;
+              })
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 5 }) {
+                Image(this.darkMode ? $r('app.media.ic_send_dark') : $r('app.media.ic_send'))
+                  .width(14)
+                  .height(14)
+                Text('发送')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+              }
+            }
+            .height(40)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor(this.bgBtn())
+            .borderRadius(8)
+            .border({ width: 1, color: this.lineStrong() })
+            .onClick(() => {
+              if (this.pcTextInput.length > 0) {
+                this.server.enqueuePcCommand(JSON.stringify({ type: 'text', text: this.pcTextInput }));
+                this.statusMsg = `已发送 (${this.pcTextInput.length} 字)`;
+                this.showTransferFeedback(true, '文字已发送到电脑', this.pcTextInput);
+                this.pcTextInput = '';
+              }
+            })
+          }
+          .width('100%')
+          .margin({ top: 10, bottom: 18 })
+
+          // Prominent Connected Device Status Banner (default to last connected PC)
+          Row({ space: 10 }) {
+            Row()
+              .width(10)
+              .height(10)
+              .borderRadius(5)
+              .backgroundColor(this.peerCount > 0 ? this.okColor() : this.fgMuted())
+
+            Column({ space: 2 }) {
+              Text(this.peerCount > 0
+                ? `当前已连接：${this.connectedPcName.length > 0 ? this.connectedPcName : (this.pairedPeers.length > 0 ? this.pairedPeers[this.pairedPeers.length - 1].name : 'Windows PC')}`
+                : '暂未连接电脑')
+                .fontSize(14.5)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.peerCount > 0
+                ? `${this.pcHostInput} · 默认自动重连上次电脑`
+                : '点右上角「+ 添加电脑」输入电脑 6 位配对码')
+                .fontSize(11.5)
+                .fontColor(this.peerCount > 0 ? this.okColor() : this.fgMuted())
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            Text(this.peerCount > 0 ? '切换' : '连接')
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgInk())
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .backgroundColor(this.bgBtn())
+              .borderRadius(8)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.showAddPcModal = true;
+              })
+          }
+          .width('100%')
+          .padding({ left: 14, right: 12, top: 12, bottom: 12 })
+          .backgroundColor(this.peerCount > 0 ? this.okSoft() : this.bgInset())
+          .borderRadius(12)
+          .border({ width: 1, color: this.peerCount > 0 ? this.okBorder() : this.lineColor() })
+          .margin({ bottom: 14 })
+
+          // Hairline Section 1: Clipboard Sync
+          Column({ space: 10 }) {
+            Row() {
+              Column({ space: 2 }) {
+                Row({ space: 6 }) {
+                  Image(this.darkMode ? $r('app.media.ic_clipboard_dark') : $r('app.media.ic_clipboard'))
+                    .width(15)
+                    .height(15)
+                  Text('剪贴板')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                }
+                Text('点右侧按钮把手机剪贴板推送到电脑')
+                  .fontSize(12)
+                  .fontColor(this.fgMuted())
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+              PasteButton({
+                icon: PasteIconStyle.LINES,
+                text: PasteDescription.PASTE,
+                buttonType: ButtonType.Capsule
+              })
+                .height(36)
+                .backgroundColor(this.bgBtnActive())
+                .fontColor(this.fgBtnActive())
+                .iconColor(this.fgBtnActive())
+                .onClick((_event: ClickEvent, result: PasteButtonOnClickResult) => {
+                  if (result === PasteButtonOnClickResult.SUCCESS) {
+                    try {
+                      const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+                      const data: pasteboard.PasteData = pb.getDataSync();
+                      const txt: string = data.getPrimaryText();
+                      if (txt && txt.length > 0) {
+                        this.server.pushPhoneClipboard(txt);
+                        this.lastClipboard = txt;
+                        this.showTransferFeedback(true, '剪贴板已推送到电脑', txt);
+                      } else {
+                        this.statusMsg = '当前剪贴板无纯文本内容';
+                      }
+                    } catch (err) {
+                      this.statusMsg = `读取剪贴板失败: ${String(err)}`;
+                    }
+                  }
+                })
+            }.width('100%')
+
+            if (this.lastClipboard.length > 0) {
+              Column() {
+                Text(this.lastClipboard)
+                  .fontSize(12.5)
+                  .fontColor(this.fgSub())
+                  .maxLines(3)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+              }
+              .width('100%')
+              .padding(10)
+              .backgroundColor(this.bgInset())
+              .borderRadius(8)
+              .border({ width: 0.5, color: this.lineColor() })
+              .alignItems(HorizontalAlign.Start)
+            }
+          }
+          .width('100%')
+          .padding({ top: 16, bottom: 16 })
+          .border({ width: { top: 0.5 }, color: this.lineColor() })
+
+          // Hairline Section 2: Files & Photos
+          Column({ space: 12 }) {
+            Row() {
+              Row({ space: 6 }) {
+                Image(this.darkMode ? $r('app.media.ic_file_dark') : $r('app.media.ic_file'))
+                  .width(15)
+                  .height(15)
+                Text(`文件 (${this.sharedFiles.length})`)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+              }
+              Blank()
+              Text('支持微信「用其他应用打开」直传')
+                .fontSize(11.5)
+                .fontColor(this.fgMuted())
+            }.width('100%')
+
+            Row({ space: 10 }) {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 6 }) {
+                  Image(this.darkMode ? $r('app.media.ic_photo_dark') : $r('app.media.ic_photo'))
+                    .width(15)
+                    .height(15)
+                  Text('发送相册')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                }
+              }
+              .height(38)
+              .layoutWeight(1)
+              .backgroundColor(this.bgBtn())
+              .borderRadius(8)
+              .border({ width: 1, color: this.lineStrong() })
+              .onClick(() => {
+                this.pickPhotosToPC();
+              })
+
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 6 }) {
+                  Image(this.darkMode ? $r('app.media.ic_file_dark') : $r('app.media.ic_file'))
+                    .width(15)
+                    .height(15)
+                  Text('发送文件')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                }
+              }
+              .height(38)
+              .layoutWeight(1)
+              .backgroundColor(this.bgBtn())
+              .borderRadius(8)
+              .border({ width: 1, color: this.lineStrong() })
+              .onClick(() => {
+                this.pickDocsToPC();
+              })
+            }.width('100%')
+
+            if (this.sharedFiles.length === 0) {
+              Text('暂无文件记录，电脑发来或从微信打开的文件会出现在这里')
+                .fontSize(12)
+                .fontColor(this.fgMuted())
+                .width('100%')
+            } else {
+              ForEach(this.sharedFiles.slice(0, 12), (item: SharedFileItem) => {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Text(item.name)
+                      .fontSize(13.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.fgInk())
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text(`${item.direction === 'from_pc' ? '来自电脑' : '已发往电脑'} · ${this.formatSize(item.size)}`)
+                      .fontSize(11.5)
+                      .fontColor(this.fgMuted())
+                  }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+                  Button({ type: ButtonType.Normal }) {
+                    Row({ space: 4 }) {
+                      Image(this.darkMode ? $r('app.media.ic_export_dark') : $r('app.media.ic_export'))
+                        .width(12)
+                        .height(12)
+                      Text('导出')
+                        .fontSize(11.5)
+                        .fontColor(this.fgInk())
+                    }
+                  }
+                  .height(28)
+                  .padding({ left: 9, right: 9 })
+                  .backgroundColor(this.bgBtn())
+                  .borderRadius(6)
+                  .border({ width: 1, color: this.lineStrong() })
+                  .onClick(() => {
+                    this.exportFileToSystem(item.name);
+                  })
+
+                  Button({ type: ButtonType.Normal }) {
+                    Image($r('app.media.ic_trash'))
+                      .width(13)
+                      .height(13)
+                  }
+                  .height(28)
+                  .width(30)
+                  .backgroundColor(this.signalSoft())
+                  .borderRadius(6)
+                  .border({ width: 0.5, color: this.signalBorder() })
+                  .onClick(() => {
+                    this.server.deleteLocalFile(item.name);
+                  })
+                }
+                .width('100%')
+                .padding({ top: 10, bottom: 10 })
+                .border({ width: { bottom: 0.5 }, color: this.lineSubtle() })
+              }, (item: SharedFileItem) => `${item.name}_${item.mtime}`)
+            }
+          }
+          .width('100%')
+          .padding({ top: 16, bottom: 16 })
+          .border({ width: { top: 0.5 }, color: this.lineColor() })
+
+          // Hairline Section 3: Wireless Debug Mode
+          Row() {
+            Column({ space: 2 }) {
+              Row({ space: 6 }) {
+                Image(this.darkMode ? $r('app.media.ic_wifi_dark') : $r('app.media.ic_wifi'))
+                  .width(15)
+                  .height(15)
+                Text('无线调试增强')
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+              }
+              Text('开启后配合电脑端使用投屏反控与相册同步')
+                .fontSize(12)
+                .fontColor(this.fgMuted())
+            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+
+            Toggle({ type: ToggleType.Switch, isOn: this.geekMode })
+              .selectedColor(this.bgBtnActive())
+              .onChange((isOn: boolean) => {
+                this.geekMode = isOn;
+                this.server.setGeekMode(isOn);
+                this.discovery.configure(deviceInfo.marketName || 'HarmonyOS Phone', DEFAULT_HTTP_PORT, isOn);
+                this.statusMsg = isOn ? '已开启无线调试增强' : '已切回标准模式';
+              })
+          }
+          .width('100%')
+          .padding({ top: 16, bottom: 16 })
+          .border({ width: { top: 0.5 }, color: this.lineColor() })
+        }
+        .padding({
+          left: 20,
+          right: 20,
+          bottom: this.navBarHeightPx > 0 ? px2vp(this.navBarHeightPx) + 24 : 32
+        })
+      }
+      .layoutWeight(1)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(this.bgSurface())
+    }
+  }
+}

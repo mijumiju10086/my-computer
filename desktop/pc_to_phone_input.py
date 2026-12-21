@@ -1,0 +1,467 @@
+"""
+PC -> Phone Shared Keyboard & Mouse (KVM) via Win32 LL hooks + HarmonyOS uinput.
+SAFETY FIRST:
+- Seamless edge-crossing is OFF by default so the PC cursor can never be accidentally hijacked.
+- Calls SetProcessDPIAware() so screen bounds match physical WH_MOUSE_LL coordinates on HiDPI laptops.
+- Zero global mouse/keyboard hooks are kept active while idle (only installed when active or edge-mode enabled).
+- Press Esc, F12, or Ctrl+Alt+M at any time to release immediately back to Windows.
+- Includes an automatic watchdog that releases control if HDC disconnects.
+"""
+from __future__ import annotations
+
+import ctypes
+import ctypes.wintypes as wt
+import os
+import platform
+import queue
+import subprocess
+import threading
+import time
+from typing import Callable, Optional
+
+IS_WINDOWS = platform.system() == "Windows"
+_CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+VK_TO_OHOS = {
+    0x08: 2055,  # Backspace
+    0x09: 2049,  # Tab
+    0x0D: 2054,  # Enter
+    0x1B: 2,     # Esc (also releases KVM)
+    0x20: 2050,  # Space
+    0x25: 2014,  # Left
+    0x26: 2012,  # Up
+    0x27: 2015,  # Right
+    0x28: 2013,  # Down
+    0x24: 1,     # Home
+    0x2E: 2071,  # Delete
+    0xBD: 2056,  # -
+    0xBB: 2057,  # =
+    0xDB: 2058,  # [
+    0xDD: 2059,  # ]
+    0xDC: 2060,  # \
+    0xBA: 2061,  # ;
+    0xDE: 2062,  # '
+    0xBC: 2064,  # ,
+    0xBE: 2065,  # .
+    0xBF: 2063,  # /
+}
+for _i in range(10):
+    VK_TO_OHOS[0x30 + _i] = 2000 + _i
+for _i in range(26):
+    VK_TO_OHOS[0x41 + _i] = 2017 + _i
+
+
+if IS_WINDOWS:
+    user32 = ctypes.windll.user32
+    try:
+        # Ensure physical pixels match WH_MOUSE_LL MSLLHOOKSTRUCT.pt on 125%/150%/200% DPI screens
+        user32.SetProcessDPIAware()
+    except Exception:
+        pass
+
+    WH_KEYBOARD_LL = 13
+    WH_MOUSE_LL = 14
+    WM_KEYDOWN = 0x0100
+    WM_KEYUP = 0x0101
+    WM_SYSKEYDOWN = 0x0104
+    WM_SYSKEYUP = 0x0105
+    WM_MOUSEMOVE = 0x0200
+    WM_LBUTTONDOWN = 0x0201
+    WM_LBUTTONUP = 0x0202
+    WM_RBUTTONDOWN = 0x0204
+    WM_RBUTTONUP = 0x0205
+    WM_MBUTTONDOWN = 0x0207
+    WM_MOUSEWHEEL = 0x020A
+    WM_HOTKEY = 0x0312
+    WM_APP_SYNC_HOOKS = 0x8001
+    MOD_ALT = 0x0001
+    MOD_CONTROL = 0x0002
+
+    ULONG_PTR = ctypes.c_uint64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_uint32
+    LRESULT = ctypes.c_int64 if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_long
+    HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wt.WPARAM, wt.LPARAM)
+
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", wt.LONG), ("y", wt.LONG)]
+
+    class MSLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("pt", POINT),
+            ("mouseData", wt.DWORD),
+            ("flags", wt.DWORD),
+            ("time", wt.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    class KBDLLHOOKSTRUCT(ctypes.Structure):
+        _fields_ = [
+            ("vkCode", wt.DWORD),
+            ("scanCode", wt.DWORD),
+            ("flags", wt.DWORD),
+            ("time", wt.DWORD),
+            ("dwExtraInfo", ULONG_PTR),
+        ]
+
+    user32.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wt.HINSTANCE, wt.DWORD]
+    user32.SetWindowsHookExW.restype = wt.HHOOK
+    user32.UnhookWindowsHookEx.argtypes = [wt.HHOOK]
+    user32.UnhookWindowsHookEx.restype = wt.BOOL
+    user32.CallNextHookEx.argtypes = [wt.HHOOK, ctypes.c_int, wt.WPARAM, wt.LPARAM]
+    user32.CallNextHookEx.restype = LRESULT
+    user32.RegisterHotKey.argtypes = [wt.HWND, ctypes.c_int, wt.UINT, wt.UINT]
+    user32.RegisterHotKey.restype = wt.BOOL
+    user32.PostThreadMessageW.argtypes = [wt.DWORD, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user32.PostThreadMessageW.restype = wt.BOOL
+    user32.GetCursorPos.argtypes = [ctypes.POINTER(POINT)]
+    user32.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+    user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+    user32.GetAsyncKeyState.restype = ctypes.c_short
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+
+
+class PcToPhoneInputShare:
+    """Safe, DPI-aware KVM forwarding from Windows PC to HarmonyOS phone."""
+
+    def __init__(
+        self,
+        get_hdc_and_target: Callable[[], tuple[str, Optional[str]]],
+        on_log: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        self._get_hdc_and_target = get_hdc_and_target
+        self._on_log = on_log
+        self.active: bool = False
+        # SAFE DEFAULT: OFF until explicitly enabled by user
+        self.edge_enabled: bool = False
+        self.edge_side: str = "right"
+        self._cmd_q: "queue.Queue[str]" = queue.Queue(maxsize=256)
+        self._shell_proc: Optional[subprocess.Popen] = None
+        self._hdc_ready: bool = False
+        self._cached_hdc: str = ""
+        self._cached_target: Optional[str] = None
+        self._hook_tid: int = 0
+
+        self._screen_w: int = 1920
+        self._screen_h: int = 1080
+        self._phone_w: int = 1280
+        self._phone_h: int = 2832
+        self._phone_x: float = 24.0
+        self._phone_y: float = 900.0
+
+        self._anchor_x: int = 960
+        self._anchor_y: int = 540
+        self._last_move_flush: float = 0.0
+        self._last_active_input: float = 0.0
+        self._edge_hits: int = 0
+        self._last_edge_ts: float = 0.0
+        self._last_switch_ts: float = 0.0
+        self._started = False
+
+    def start(self) -> None:
+        if not IS_WINDOWS or self._started:
+            return
+        self._started = True
+        self._refresh_screen_metrics()
+        threading.Thread(target=self._hdc_probe_loop, daemon=True).start()
+        threading.Thread(target=self._sender_loop, daemon=True).start()
+        threading.Thread(target=self._hook_thread, daemon=True).start()
+
+    def _refresh_screen_metrics(self) -> None:
+        if not IS_WINDOWS:
+            return
+        try:
+            w = int(user32.GetSystemMetrics(0))
+            h = int(user32.GetSystemMetrics(1))
+            if w > 0 and h > 0:
+                self._screen_w = w
+                self._screen_h = h
+        except Exception:
+            pass
+
+    def _sync_hooks(self) -> None:
+        if IS_WINDOWS and self._hook_tid:
+            try:
+                user32.PostThreadMessageW(self._hook_tid, WM_APP_SYNC_HOOKS, 0, 0)
+            except Exception:
+                pass
+
+    def _hdc_probe_loop(self) -> None:
+        while True:
+            try:
+                hdc_path, target = self._get_hdc_and_target()
+                self._cached_hdc = hdc_path or ""
+                self._cached_target = target
+                self._hdc_ready = bool(hdc_path and target)
+                self._refresh_screen_metrics()
+                # Safety watchdog: auto-release if HDC vanishes or idle > 90s
+                if self.active:
+                    if not self._hdc_ready:
+                        self.set_active(False, via_edge=False, reason="HDC 已断开，自动归还电脑鼠标")
+                    elif (time.perf_counter() - self._last_active_input) > 90.0:
+                        self.set_active(False, via_edge=False, reason="空闲超时，自动归还电脑鼠标")
+            except Exception:
+                self._hdc_ready = False
+                if self.active:
+                    self.set_active(False, via_edge=False, reason="检测异常，自动归还电脑鼠标")
+            time.sleep(1.5)
+
+    def _log(self, msg: str) -> None:
+        if self._on_log:
+            self._on_log(msg)
+
+    def _open_shell(self) -> Optional[subprocess.Popen]:
+        if self._shell_proc and self._shell_proc.poll() is None:
+            return self._shell_proc
+        hdc_path = self._cached_hdc
+        target = self._cached_target
+        if not hdc_path or not target:
+            hdc_path, target = self._get_hdc_and_target()
+        if not hdc_path or not target:
+            return None
+        try:
+            self._shell_proc = subprocess.Popen(
+                [hdc_path, "-t", target, "shell"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return self._shell_proc
+        except Exception:
+            return None
+
+    def _close_shell(self) -> None:
+        if self._shell_proc:
+            try:
+                self._shell_proc.terminate()
+            except Exception:
+                pass
+            self._shell_proc = None
+
+    def _enqueue(self, cmd: str) -> None:
+        try:
+            self._cmd_q.put_nowait(cmd)
+        except queue.Full:
+            try:
+                self._cmd_q.get_nowait()
+                self._cmd_q.put_nowait(cmd)
+            except Exception:
+                pass
+
+    def _sender_loop(self) -> None:
+        while True:
+            cmd = self._cmd_q.get()
+            proc = self._open_shell()
+            if not proc or not proc.stdin:
+                if self.active:
+                    self.set_active(False, via_edge=False, reason="HDC 通道失败，自动归还电脑鼠标")
+                continue
+            try:
+                proc.stdin.write((cmd + "\n").encode("utf-8"))
+                proc.stdin.flush()
+            except Exception:
+                self._close_shell()
+
+    def set_edge_enabled(self, enabled: bool) -> bool:
+        self.edge_enabled = bool(enabled)
+        self._edge_hits = 0
+        self._sync_hooks()
+        self._log(
+            f"已开启边缘穿越键鼠共享（物理屏幕 {self._screen_w}x{self._screen_h}，按 Esc/F12 随时退出）"
+            if self.edge_enabled
+            else "已关闭边缘自动穿越（安全模式：不挂载全局鼠标钩子，可按 Ctrl+Alt+M 手动开启）"
+        )
+        return self.edge_enabled
+
+    def set_active(self, enable: bool, via_edge: bool = False, entry_y_ratio: float = 0.5, reason: str = "") -> bool:
+        if not IS_WINDOWS:
+            return False
+        now = time.perf_counter()
+        if enable:
+            if not self._hdc_ready:
+                hdc_path, target = self._get_hdc_and_target()
+                self._cached_hdc, self._cached_target = hdc_path or "", target
+                self._hdc_ready = bool(hdc_path and target)
+            if not self._hdc_ready:
+                if not via_edge:
+                    self._log("开启键鼠控手机失败：未检测到 HDC 设备")
+                self.active = False
+                self._sync_hooks()
+                return False
+            self._refresh_screen_metrics()
+            pt = POINT()
+            user32.GetCursorPos(ctypes.byref(pt))
+            if via_edge:
+                self._anchor_x = max(10, self._screen_w - 4) if self.edge_side == "right" else 4
+                self._anchor_y = max(10, min(self._screen_h - 10, pt.y))
+                self._phone_x = 24.0 if self.edge_side == "right" else float(self._phone_w - 24)
+                self._phone_y = max(40.0, min(float(self._phone_h - 40), entry_y_ratio * self._phone_h))
+            else:
+                self._anchor_x = max(20, min(self._screen_w - 20, pt.x))
+                self._anchor_y = max(20, min(self._screen_h - 20, pt.y))
+                self._phone_x = self._phone_w * 0.5
+                self._phone_y = self._phone_h * 0.5
+            self._edge_hits = 0
+            self._last_switch_ts = now
+            self._last_active_input = now
+            self.active = True
+            self._sync_hooks()
+            self._enqueue(f"uinput -M -m {int(self._phone_x)} {int(self._phone_y)}")
+            self._log("已切入手机键鼠控制（按 Esc / F12 / 鼠标中键 或 Ctrl+Alt+M 立刻切回电脑）")
+            return True
+        else:
+            was_active = self.active
+            self.active = False
+            self._edge_hits = 0
+            self._last_switch_ts = now
+            self._sync_hooks()
+            if was_active:
+                # Always restore cursor clearly inside screen bounds
+                ret_x = int(max(80, min(self._screen_w - 80, self._screen_w - 120 if via_edge else self._screen_w // 2)))
+                ret_y = int(max(80, min(self._screen_h - 80, (self._phone_y / max(1, self._phone_h)) * self._screen_h if via_edge else self._screen_h // 2)))
+                user32.SetCursorPos(ret_x, ret_y)
+                self._log(reason or "已切回电脑键鼠控制")
+            return False
+
+    def toggle(self) -> bool:
+        return self.set_active(not self.active, via_edge=False)
+
+    def _hook_thread(self) -> None:
+        self._hook_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+        user32.RegisterHotKey(None, 1, MOD_CONTROL | MOD_ALT, 0x4D)
+        h_mouse: Optional[wt.HHOOK] = None
+        h_kb: Optional[wt.HHOOK] = None
+
+        def mouse_cb(nCode: int, wParam: int, lParam: int) -> int:
+            try:
+                if nCode >= 0:
+                    ms = ctypes.cast(lParam, ctypes.POINTER(MSLLHOOKSTRUCT)).contents
+                    now = time.perf_counter()
+
+                    if not self.active:
+                        if (
+                            wParam == WM_MOUSEMOVE
+                            and self.edge_enabled
+                            and self._hdc_ready
+                            and (now - self._last_switch_ts) > 0.6
+                        ):
+                            hit_edge = (
+                                (self.edge_side == "right" and ms.pt.x >= self._screen_w - 2)
+                                or (self.edge_side == "left" and ms.pt.x <= 1)
+                            )
+                            if hit_edge:
+                                self._edge_hits = (self._edge_hits + 1) if (now - self._last_edge_ts <= 0.25) else 1
+                                self._last_edge_ts = now
+                                if self._edge_hits >= 5:
+                                    ratio = max(0.05, min(0.95, ms.pt.y / max(1, self._screen_h)))
+                                    self.set_active(True, via_edge=True, entry_y_ratio=ratio)
+                                    return 1
+                            else:
+                                self._edge_hits = 0
+                        return user32.CallNextHookEx(None, nCode, wParam, lParam)
+
+                    # Fail-safe: middle click always releases back to PC immediately
+                    if wParam == WM_MBUTTONDOWN:
+                        self.set_active(False, via_edge=False, reason="鼠标中键已切回电脑")
+                        return 1
+
+                    self._last_active_input = now
+                    if wParam == WM_MOUSEMOVE:
+                        dx = ms.pt.x - self._anchor_x
+                        dy = ms.pt.y - self._anchor_y
+                        if dx != 0 or dy != 0:
+                            self._phone_x += dx * 1.4
+                            self._phone_y = max(0.0, min(float(self._phone_h), self._phone_y + dy * 1.4))
+                            if self.edge_enabled and (now - self._last_switch_ts) > 0.35:
+                                if self.edge_side == "right" and self._phone_x < -20.0 and dx < 0:
+                                    self.set_active(False, via_edge=True)
+                                    return 1
+                                if self.edge_side == "left" and self._phone_x > (self._phone_w + 20.0) and dx > 0:
+                                    self.set_active(False, via_edge=True)
+                                    return 1
+                            self._phone_x = max(0.0, min(float(self._phone_w), self._phone_x))
+                            if now - self._last_move_flush >= 0.016:
+                                self._enqueue(f"uinput -M -m {int(self._phone_x)} {int(self._phone_y)}")
+                                self._last_move_flush = now
+                        return 1
+                    if wParam == WM_LBUTTONDOWN:
+                        self._enqueue("uinput -M -d 0")
+                        return 1
+                    if wParam == WM_LBUTTONUP:
+                        self._enqueue("uinput -M -u 0")
+                        return 1
+                    if wParam == WM_RBUTTONDOWN:
+                        self._enqueue("uinput -M -d 1")
+                        return 1
+                    if wParam == WM_RBUTTONUP:
+                        self._enqueue("uinput -M -u 1")
+                        return 1
+                    if wParam == WM_MOUSEWHEEL:
+                        delta = ctypes.c_short((ms.mouseData >> 16) & 0xFFFF).value
+                        step = -3 if delta > 0 else 3
+                        self._enqueue(f"uinput -M -s {step}")
+                        return 1
+            except Exception:
+                # Never trap cursor on unexpected error
+                self.active = False
+            return user32.CallNextHookEx(None, nCode, wParam, lParam)
+
+        def kb_cb(nCode: int, wParam: int, lParam: int) -> int:
+            try:
+                if nCode >= 0 and self.active:
+                    kb = ctypes.cast(lParam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                    vk = int(kb.vkCode)
+                    # Instant escapes: Esc (0x1B), F12 (0x7B), Ctrl+Alt+M
+                    if vk in (0x1B, 0x7B) and wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                        self.set_active(False, via_edge=False, reason="快捷键已切回电脑")
+                        return 1
+                    ctrl_down = (user32.GetAsyncKeyState(0x11) & 0x8000) != 0
+                    alt_down = (user32.GetAsyncKeyState(0x12) & 0x8000) != 0
+                    if vk == 0x4D and ctrl_down and alt_down:
+                        if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                            self.set_active(False, via_edge=False)
+                        return 1
+                    ohos = VK_TO_OHOS.get(vk)
+                    if ohos is not None:
+                        self._last_active_input = time.perf_counter()
+                        if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                            self._enqueue(f"uinput -K -d {ohos}")
+                        elif wParam in (WM_KEYUP, WM_SYSKEYUP):
+                            self._enqueue(f"uinput -K -u {ohos}")
+                        return 1
+            except Exception:
+                self.active = False
+            return user32.CallNextHookEx(None, nCode, wParam, lParam)
+
+        m_proc = HOOKPROC(mouse_cb)
+        k_proc = HOOKPROC(kb_cb)
+
+        def apply_hooks() -> None:
+            nonlocal h_mouse, h_kb
+            need_mouse = self.active or self.edge_enabled
+            need_kb = self.active
+            if need_mouse and not h_mouse:
+                h_mouse = user32.SetWindowsHookExW(WH_MOUSE_LL, m_proc, None, 0)
+            elif not need_mouse and h_mouse:
+                user32.UnhookWindowsHookEx(h_mouse)
+                h_mouse = None
+            if need_kb and not h_kb:
+                h_kb = user32.SetWindowsHookExW(WH_KEYBOARD_LL, k_proc, None, 0)
+            elif not need_kb and h_kb:
+                user32.UnhookWindowsHookEx(h_kb)
+                h_kb = None
+
+        apply_hooks()
+        msg = wt.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+            if msg.message == WM_HOTKEY and msg.wParam == 1:
+                self.toggle()
+            elif msg.message == WM_APP_SYNC_HOOKS:
+                apply_hooks()
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+        if h_mouse:
+            user32.UnhookWindowsHookEx(h_mouse)
+        if h_kb:
+            user32.UnhookWindowsHookEx(h_kb)

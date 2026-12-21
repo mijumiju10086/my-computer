@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "My Computer 跨端互联主模块" },
+    { "name": "EntryAbility_desc", "value": "My Computer 主入口" },
+    { "name": "EntryAbility_label", "value": "My Computer" }
+  ]
+}

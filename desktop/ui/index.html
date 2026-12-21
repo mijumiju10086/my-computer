@@ -1,0 +1,1510 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Computer</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FCFCFD' stroke='%23D3D7DD' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='16' r='3.5' fill='%23CF0A2C'/%3E%3Cline x1='12.5' y1='16' x2='19.5' y2='16' stroke='%23CF0A2C' stroke-width='2.2'/%3E%3Ccircle cx='23' cy='16' r='3.5' fill='%23FCFCFD' stroke='%23CF0A2C' stroke-width='2.2'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --bg: #E9EBEE;
+    --sidebar: #F4F5F7;
+    --surface: #FCFCFD;
+    --surface-2: #F1F2F4;
+    --inset: #F1F2F4;
+    --hover: #E6E8EC;
+    --border: #E1E4E9;
+    --border-strong: #D3D7DD;
+    --signal: #CF0A2C;
+    --signal-soft: #FBE9EC;
+    --signal-border: #F2C3CC;
+    --accent: #16191E;
+    --accent-2: #CF0A2C;
+    --accent-soft: #ECEEF1;
+    --green: #1E7A46;
+    --green-soft: #EAF5EE;
+    --green-border: #C4E3CF;
+    --red: #CF0A2C;
+    --red-soft: #FBE9EC;
+    --text: #16191E;
+    --text-2: #454C55;
+    --muted: #5F6771;
+    --ink-btn-bg: #16191E;
+    --ink-btn-fg: #FCFCFD;
+    --ink-btn-hover: #2A2F38;
+    --input-bg: #FFFFFF;
+    --log-bg: #F4F5F7;
+    --log-fg: #454C55;
+    --toast-bg: #16191E;
+    --toast-fg: #FCFCFD;
+    --radius: 10px;
+  }
+  html[data-theme="dark"] {
+    --bg: #101216;
+    --sidebar: #15181D;
+    --surface: #1B1E24;
+    --surface-2: #22262E;
+    --inset: #13161B;
+    --hover: #282D37;
+    --border: #262B34;
+    --border-strong: #353C49;
+    --signal: #E8263F;
+    --signal-soft: rgba(232, 38, 63, 0.14);
+    --signal-border: rgba(232, 38, 63, 0.32);
+    --accent: #EFF1F4;
+    --accent-2: #E8263F;
+    --accent-soft: rgba(255, 255, 255, 0.08);
+    --green: #3FA96B;
+    --green-soft: rgba(63, 169, 107, 0.14);
+    --green-border: rgba(63, 169, 107, 0.30);
+    --red: #E8263F;
+    --red-soft: rgba(232, 38, 63, 0.14);
+    --text: #EFF1F4;
+    --text-2: #B0B7C3;
+    --muted: #7F8896;
+    --ink-btn-bg: #EFF1F4;
+    --ink-btn-fg: #101216;
+    --ink-btn-hover: #FFFFFF;
+    --input-bg: #13161B;
+    --log-bg: #121419;
+    --log-fg: #A1A9B7;
+    --toast-bg: #252A33;
+    --toast-fg: #EFF1F4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+    transition: background 0.18s ease, color 0.18s ease;
+  }
+
+  /* Sidebar */
+  .sidebar {
+    width: 276px;
+    flex-shrink: 0;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 16px 14px;
+    gap: 12px;
+    overflow-y: auto;
+  }
+  .brand {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px;
+  }
+  .brand-left { display: flex; flex-direction: column; gap: 4px; }
+  .brand-motif {
+    display: inline-flex; align-items: center; gap: 0;
+  }
+  .brand-motif .dot-solid {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--signal);
+  }
+  .brand-motif .line-link {
+    width: 22px; height: 2px; background: var(--signal);
+  }
+  .brand-motif .dot-ring {
+    width: 7px; height: 7px; border-radius: 50%;
+    border: 1.8px solid var(--signal); background: var(--sidebar);
+  }
+  .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1.15; }
+  .brand span { font-size: 11px; color: var(--muted); display: block; }
+  .theme-btn {
+    width: 32px; height: 32px; border-radius: 8px;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    color: var(--text-2); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    flex-shrink: 0;
+  }
+  .theme-btn:hover { background: var(--hover); color: var(--text); }
+  .theme-btn svg { width: 15px; height: 15px; }
+
+  /* Device Hero Card */
+  .device-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+    flex-shrink: 0;
+  }
+  .dev-top { display: flex; align-items: center; gap: 11px; }
+  .phone-icon {
+    width: 36px; height: 44px; border-radius: 8px;
+    background: var(--inset); border: 1px solid var(--border-strong);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    color: var(--text-2);
+  }
+  .dev-meta { min-width: 0; flex: 1; }
+  .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .dev-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .bat-pill {
+    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px;
+    background: var(--green-soft); color: var(--green); border: 1px solid var(--green-border);
+    flex-shrink: 0; display: none;
+  }
+  .bat-pill.low { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
+  .dev-sub { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+  .pulse {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0;
+  }
+  .pulse.on { background: var(--green); }
+  .dev-actions { display: grid; grid-template-columns: 1fr 1fr 0.62fr; gap: 5px; }
+  .dev-actions .btn.sm { padding: 5px 5px; font-size: 11.5px; }
+
+  /* Channel-Track Nav (v4 signature) */
+  .nav {
+    display: flex; flex-direction: column; gap: 2px; flex-shrink: 0;
+    position: relative; padding-left: 16px;
+  }
+  .nav::before {
+    content: "";
+    position: absolute; left: 6px; top: 15px; bottom: 15px; width: 1.5px;
+    background: var(--border-strong);
+  }
+  .nav-btn {
+    display: flex; align-items: center; gap: 9px;
+    padding: 8px 10px; border-radius: 8px;
+    background: transparent; border: 1px solid transparent;
+    color: var(--text-2); font-size: 13px; font-weight: 500;
+    cursor: pointer; text-align: left; transition: background 0.14s, color 0.14s, border-color 0.14s;
+    position: relative;
+  }
+  .nav-btn::before {
+    content: "";
+    position: absolute; left: -13px; top: 50%; transform: translateY(-50%);
+    width: 7px; height: 7px; border-radius: 50%;
+    background: var(--sidebar); border: 1.5px solid var(--border-strong);
+    transition: background 0.14s, border-color 0.14s, transform 0.14s;
+  }
+  .nav-btn:hover { background: var(--hover); color: var(--text); }
+  .nav-btn:hover::before { border-color: var(--text-2); }
+  .nav-btn.active {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .nav-btn.active::before {
+    background: var(--signal);
+    border-color: var(--signal);
+    transform: translateY(-50%) scale(1.12);
+  }
+  .nav-btn svg { width: 15px; height: 15px; opacity: 0.78; flex-shrink: 0; }
+  .nav-btn.active svg { color: var(--signal); opacity: 1; }
+
+  /* Quick toggles at bottom of sidebar */
+  .sidebar-footer {
+    margin-top: auto;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 11px;
+    display: flex; flex-direction: column; gap: 9px;
+    flex-shrink: 0;
+  }
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 12px; font-weight: 500; color: var(--text); cursor: pointer;
+  }
+  .toggle-row small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); margin-top: 1px; }
+  .switch {
+    position: relative; width: 34px; height: 19px; flex-shrink: 0;
+  }
+  .switch input { opacity: 0; width: 0; height: 0; }
+  .slider {
+    position: absolute; inset: 0; background: var(--border-strong); border-radius: 999px; transition: 0.18s;
+  }
+  .slider::before {
+    content: ""; position: absolute; left: 2.5px; top: 2.5px; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--surface); transition: 0.18s;
+  }
+  .switch input:checked + .slider { background: var(--ink-btn-bg); }
+  .switch input:checked + .slider::before { transform: translateX(15px); background: var(--ink-btn-fg); }
+
+  /* Main Area */
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 26px 32px;
+    gap: 16px;
+    background: var(--bg);
+  }
+  .page-head {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+    padding-bottom: 12px; border-bottom: 1px solid var(--border);
+  }
+  .page-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+  .page-head p { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+
+  .tab { display: none; flex-direction: column; gap: 14px; max-width: 1060px; width: 100%; }
+  .tab.active { display: flex; }
+
+  /* Stat strip */
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .stat {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 13px 16px;
+  }
+  .stat-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .stat-val { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; margin-top: 5px; display: flex; align-items: center; gap: 6px; color: var(--text); }
+
+  /* Cards */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .card-head h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
+  .card-head h3 svg { width: 15px; height: 15px; color: var(--muted); }
+  .badge {
+    font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 6px;
+    background: var(--inset); color: var(--text-2); border: 1px solid var(--border);
+  }
+  .badge.pc { background: var(--accent-soft); color: var(--text); border-color: var(--border-strong); }
+  .badge.phone { background: var(--green-soft); color: var(--green); border-color: var(--green-border); }
+
+  /* Dropzone */
+  .dropzone {
+    border: 1.5px dashed var(--border-strong);
+    background: var(--inset);
+    border-radius: 10px;
+    padding: 30px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .dropzone:hover, .dropzone.over {
+    border-color: var(--signal);
+    background: var(--signal-soft);
+  }
+  .dropzone svg { color: var(--text-2); }
+  .dropzone-title { font-size: 13.5px; font-weight: 600; color: var(--text); margin-top: 8px; }
+  .dropzone-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  /* Inputs & Buttons */
+  .row { display: flex; gap: 8px; align-items: center; }
+  input[type="text"], textarea {
+    width: 100%; background: var(--input-bg); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 8px;
+    padding: 8px 12px; font-size: 13px; outline: none; font-family: inherit;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  input[type="text"]:focus, textarea:focus { border-color: var(--text); }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+    background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
+    cursor: pointer; white-space: nowrap; transition: background 0.14s, border-color 0.14s, color 0.14s;
+  }
+  .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+  .btn:hover { background: var(--hover); border-color: var(--border-strong); }
+  .btn.primary {
+    background: var(--ink-btn-bg); color: var(--ink-btn-fg); border-color: var(--ink-btn-bg); font-weight: 500;
+  }
+  .btn.primary:hover { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
+  .btn.danger {
+    background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border);
+  }
+  .btn.danger:hover { background: var(--signal); color: #FFFFFF; border-color: var(--signal); }
+  .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .btn.sm svg { width: 13px; height: 13px; }
+
+  /* Lists */
+  .list { display: flex; flex-direction: column; gap: 0; }
+  .list-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 11px 12px; border-radius: 8px;
+    background: transparent; border-bottom: 1px solid var(--border);
+    transition: background 0.14s;
+  }
+  .list-item:last-child { border-bottom: none; }
+  .list-item:hover { background: var(--inset); }
+  .clip-item { flex-direction: column; align-items: stretch; gap: 7px; }
+  .clip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .clip-body {
+    font-size: 13px; color: var(--text); line-height: 1.5;
+    white-space: pre-wrap; word-break: break-word; max-height: 92px; overflow: hidden;
+  }
+  .file-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; color: var(--text); }
+  .muted { color: var(--muted); font-size: 12px; }
+  .empty { text-align: center; padding: 26px 20px; color: var(--muted); font-size: 12.5px; }
+
+  .logs {
+    font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; color: var(--log-fg);
+    background: var(--log-bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px; max-height: 180px; overflow-y: auto; line-height: 1.7;
+  }
+
+  /* Toast */
+  .toasts {
+    position: fixed; right: 20px; bottom: 20px; z-index: 999;
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+  }
+  .toast {
+    background: var(--toast-bg); color: var(--toast-fg);
+    border: 1px solid var(--border-strong);
+    border-left: 3px solid var(--green);
+    border-radius: 8px; padding: 10px 14px; font-size: 12.5px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.22);
+    animation: slideIn 0.18s ease-out;
+  }
+  .toast.err { border-left-color: var(--signal); }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* Photo Gallery */
+  .photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 12px;
+  }
+  .photo-card {
+    background: var(--inset); border: 1px solid var(--border); border-radius: 10px;
+    overflow: hidden; cursor: pointer; transition: border-color 0.14s, transform 0.14s;
+  }
+  .photo-card:hover { border-color: var(--text-2); transform: translateY(-1px); }
+  .photo-thumb {
+    width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; background: var(--bg);
+  }
+  .photo-meta { padding: 8px 10px; background: var(--surface); }
+  .photo-name { font-size: 11.5px; font-weight: 500; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .photo-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+
+  /* Mirror & Remote Control */
+  .mirror-layout { display: grid; grid-template-columns: 310px 1fr; gap: 18px; align-items: start; }
+  .phone-shell {
+    background: #16191E; border: 1px solid var(--border-strong); border-radius: 28px;
+    padding: 12px 10px 14px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    box-shadow: 0 14px 36px rgba(22, 25, 30, 0.18);
+  }
+  .phone-notch { width: 48px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.22); }
+  .screen-wrap {
+    width: 280px; aspect-ratio: 1280 / 2832; background: #000000; border-radius: 20px;
+    overflow: hidden; position: relative; border: 1px solid rgba(255,255,255,0.08);
+    display: flex; align-items: center; justify-content: center; user-select: none; cursor: crosshair;
+  }
+  .screen-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+  .screen-empty { color: #9CA3AF; font-size: 12px; text-align: center; padding: 16px; }
+  .phone-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
+  .phone-keys .btn { background: #262B34; color: #EFF1F4; border-color: #353C49; }
+  .phone-keys .btn:hover { background: #353C49; }
+
+  /* Lightbox */
+  .lightbox {
+    position: fixed; inset: 0; background: rgba(16, 18, 22, 0.86); backdrop-filter: blur(10px);
+    z-index: 1000; display: none; align-items: center; justify-content: center; flex-direction: column; gap: 12px; padding: 24px;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 90vw; max-height: 82vh; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.65); }
+</style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <div class="brand">
+    <div class="brand-left">
+      <div class="brand-motif" aria-hidden="true">
+        <span class="dot-solid"></span>
+        <span class="line-link"></span>
+        <span class="dot-ring"></span>
+      </div>
+      <h1>My Computer</h1>
+      <span>双端对位 · 局域网直连</span>
+    </div>
+    <button id="themeToggleBtn" class="theme-btn" title="切换浅色 / 深色模式" onclick="toggleTheme()">
+      <svg id="themeIconSun" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+    </button>
+  </div>
+
+  <div class="device-card">
+    <div class="dev-top">
+      <div class="phone-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="5" y="2" width="14" height="20" rx="2.5"/>
+          <path d="M12 18h.01"/>
+        </svg>
+      </div>
+      <div class="dev-meta">
+        <div class="dev-name-row">
+          <div id="sideDevName" class="dev-name">未连接设备</div>
+          <span id="sideBattery" class="bat-pill"></span>
+        </div>
+        <div class="dev-sub">
+          <span id="sideDot" class="pulse"></span>
+          <span id="sideStatus">点击下方配对手机</span>
+        </div>
+      </div>
+    </div>
+    <div class="dev-actions">
+      <button class="btn sm" title="图书馆/安静场景：仅震动不发声" onclick="triggerRing('start', true)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><rect width="8" height="14" x="8" y="5" rx="1"/></svg>
+        震动
+      </button>
+      <button class="btn sm danger" title="大音量警报铃声 + 震动" onclick="triggerRing('start', false)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+        响铃
+      </button>
+      <button class="btn sm" onclick="triggerRing('stop', false)">停止</button>
+    </div>
+  </div>
+
+  <nav class="nav">
+    <button class="nav-btn active" data-tab="home" onclick="switchTab('home', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      概览与秒传
+    </button>
+    <button class="nav-btn" data-tab="clip" onclick="switchTab('clip', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/></svg>
+      剪贴板流
+    </button>
+    <button class="nav-btn" data-tab="files" onclick="switchTab('files', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+      文件中心
+    </button>
+    <button class="nav-btn" data-tab="photos" onclick="switchTab('photos', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      相册同步
+    </button>
+    <button class="nav-btn" data-tab="mirror" onclick="switchTab('mirror', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+      投屏反控
+    </button>
+    <button class="nav-btn" data-tab="pair" onclick="switchTab('pair', this)">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      设备与日志
+    </button>
+  </nav>
+
+  <div class="sidebar-footer">
+    <label class="toggle-row">
+      <span>自动同步剪贴板<small>电脑 Ctrl+C 直接秒到手机</small></span>
+      <span class="switch">
+        <input id="autoClip" type="checkbox" onchange="updateSettings()" />
+        <span class="slider"></span>
+      </span>
+    </label>
+    <label class="toggle-row">
+      <span>复制文件自动秒传<small>资源管理器 Ctrl+C 文件直传</small></span>
+      <span class="switch">
+        <input id="autoFiles" type="checkbox" onchange="updateSettings()" />
+        <span class="slider"></span>
+      </span>
+    </label>
+    <label class="toggle-row">
+      <span>自动接收手机文件<small>手机发来的照片/文件自动保存</small></span>
+      <span class="switch">
+        <input id="autoRecv" type="checkbox" onchange="updateSettings()" />
+        <span class="slider"></span>
+      </span>
+    </label>
+    <label class="toggle-row">
+      <span>边缘滑入键鼠共享<small>右边缘滑入手机 · Esc/F12切回</small></span>
+      <span class="switch">
+        <input id="edgeKvm" type="checkbox" onchange="toggleEdgeKvm()" />
+        <span class="slider"></span>
+      </span>
+    </label>
+    <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;padding-top:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span>触控传输模式</span>
+        <small id="ctrlTransportBadge" style="color:var(--accent);font-weight:600;">检测中</small>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+        <button id="btnModeUsb" class="btn sm" onclick="setCtrlMode('usb')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>
+          有线 USB
+        </button>
+        <button id="btnModeWifi" class="btn sm" onclick="setCtrlMode('wifi')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
+          无线 Wi-Fi
+        </button>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<main class="main">
+  <!-- TAB 1: HOME -->
+  <section id="tab-home" class="tab active">
+    <div class="page-head">
+      <div>
+        <h2>概览</h2>
+        <p>管理设备连接、剪贴板同步与文件互传</p>
+      </div>
+      <button class="btn primary" onclick="switchTab('pair', document.querySelector('[data-tab=pair]')); scanDevices()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
+        扫描设备
+      </button>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">连接延迟</div>
+        <div id="statLatency" class="stat-val">-- ms</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">剪贴板同步</div>
+        <div id="statClipMode" class="stat-val">自动同步</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">最近记录</div>
+        <div id="statClipCount" class="stat-val">0 条</div>
+      </div>
+    </div>
+
+    <div class="card" style="border-color:var(--line-strong);">
+      <div class="card-head">
+        <h3>当前已连接设备</h3>
+        <span id="connectedSummaryBadge" class="badge">检测中...</span>
+      </div>
+      <div id="connectedDevicesRow" style="display:flex;flex-wrap:wrap;gap:10px;padding:2px 0;">
+        <div class="muted" style="font-size:13px;">正在检测已连接的手机与平板...</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>本机配对码（手机 / 平板通用）</h3>
+        <span id="tabletPeerBadge" class="badge">手机或平板输入此码连接</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+        <div>
+          <div id="tabletPinVal" style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;color:var(--text);">------</div>
+          <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">http://192.168.43.10:19801</div>
+        </div>
+        <div class="row">
+          <button class="btn sm" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('tabletPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
+          <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          发送文件到手机
+        </h3>
+        <span class="badge">拖拽 / 点击 / Ctrl+V</span>
+      </div>
+      <div id="dropzone" class="dropzone" onclick="document.getElementById('filePicker').click()">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+        <div class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
+        <div id="uploadStatus" class="dropzone-sub">局域网直传，不经过云端</div>
+        <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>最近剪贴板</h3>
+        <button class="btn sm" onclick="switchTab('clip', document.querySelector('[data-tab=clip]'))">查看全部</button>
+      </div>
+      <div id="homeClipList" class="list">
+        <div class="empty">暂无记录，复制一段文字即可自动同步</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2: CLIPBOARD -->
+  <section id="tab-clip" class="tab">
+    <div class="page-head">
+      <div>
+        <h2>剪贴板</h2>
+        <p>电脑与手机双向文本同步记录</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <textarea id="clipInput" rows="2" placeholder="也可以直接在这里输入文本手动推送到手机..."></textarea>
+        <button class="btn primary" style="height:58px;padding:0 18px" onclick="sendManualClip()">推送到手机</button>
+      </div>
+    </div>
+    <div id="fullClipList" class="list"></div>
+  </section>
+
+  <!-- TAB 3: FILES -->
+  <section id="tab-files" class="tab">
+    <div class="page-head">
+      <div>
+        <h2>手机文件中心</h2>
+        <p>查看已传到手机或手机分享出来的文件，一键流式拉取到电脑本地</p>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="openLocalDir()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>
+          打开接收目录
+        </button>
+        <button class="btn primary" onclick="refreshFiles()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+          刷新列表
+        </button>
+      </div>
+    </div>
+    <div class="card">
+      <div id="fileList" class="list">
+        <div class="empty">点击右上角「刷新列表」拉取手机文件。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 4: PHOTO SYNC (GEEK MODE) -->
+  <section id="tab-photos" class="tab">
+    <div class="page-head">
+      <div>
+        <h2>相册无感增量同步 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
+        <p>直连鸿蒙系统相册增量拉取原图到本地 synced_photos，跳过已同步照片，支持缩略图网格与原图预览</p>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="openPhotosDir()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>
+          打开相册目录
+        </button>
+        <button id="btnSync12" class="btn primary" onclick="syncPhotos(12)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          同步最新 12 张
+        </button>
+        <button id="btnSync30" class="btn" onclick="syncPhotos(30)">最新 30 张</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h3>已同步到电脑的照片</h3>
+        <span id="photoGeekBadge" class="badge">正在检测极客通道...</span>
+      </div>
+      <div id="photoGrid" class="photo-grid">
+        <div class="empty" style="grid-column:1/-1">点击右上角「同步最新 12 张」增量拉取 Mate 80 最新照片与截图。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 5: LIVE SCREEN & REMOTE CONTROL (GEEK MODE) -->
+  <section id="tab-mirror" class="tab">
+    <div class="page-head">
+      <div>
+        <h2>实时画面预览与键鼠反控 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
+        <p>点击屏幕即触控点击，按住拖动即滑动；全程静音无干扰</p>
+      </div>
+      <div class="row">
+        <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          开启实时刷新
+        </button>
+        <button class="btn" onclick="refreshMirrorOnce()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          刷新一帧
+        </button>
+      </div>
+    </div>
+    <div class="mirror-layout">
+      <div class="phone-shell">
+        <div class="phone-notch"></div>
+        <div id="screenWrap" class="screen-wrap">
+          <img id="phoneScreen" style="display:none" alt="手机画面" />
+          <div id="screenEmpty" class="screen-empty">点击「开启实时刷新」或「刷新一帧」查看手机屏幕</div>
+        </div>
+        <div class="phone-keys">
+          <button class="btn sm" onclick="sendGeekKey(2)">返回</button>
+          <button class="btn sm" onclick="sendGeekKey(1)">桌面</button>
+          <button class="btn sm" onclick="sendGeekKey(18)">电源</button>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="card">
+          <div class="card-head">
+            <h3>极客通道状态（USB / 无线调试）</h3>
+            <span id="mirrorGeekBadge" class="badge">检测中...</span>
+          </div>
+          <p class="muted" style="line-height:1.6">插着数据线时留空直接点「开启无线极客连接」，开启 5555 端口后拔线也能继续无线反控；或同 Wi-Fi 下填写手机无线调试显示的 IP:端口。</p>
+          <div class="row">
+            <input id="wirelessIp" type="text" placeholder="IP 或 IP:端口（插线时留空自动连 5555）" />
+            <input id="wirelessPairCode" type="text" maxlength="6" style="max-width:130px" placeholder="配对码(可选)" />
+            <button class="btn primary" onclick="enableWirelessGeek()">开启无线极客连接</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>电脑键盘直输手机</h3></div>
+          <div class="row">
+            <input id="geekTextInput" type="text" placeholder="输入英文/数字直接键入手机输入框，按回车发送..." onkeydown="if(event.key==='Enter')sendGeekText()" />
+            <button class="btn primary" onclick="sendGeekText()">直输</button>
+          </div>
+          <div class="row">
+            <button class="btn sm" onclick="sendGeekKey(2054)">回车 Enter</button>
+            <button class="btn sm" onclick="sendGeekKey(2055)">退格 Backspace</button>
+            <button class="btn sm" onclick="pushGeekTextAsClipboard()">中文走剪贴板推送</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 6: PAIR & LOGS -->
+  <section id="tab-pair" class="tab">
+    <div class="page-head">
+      <div>
+        <h2>设备配对与运行日志</h2>
+        <p>电脑统一出码，鸿蒙手机与安卓平板输入此 6 位配对码即可免密直连</p>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="rotateUnifiedPin()">刷新配对码</button>
+        <button class="btn danger" onclick="unpairDevice()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg>
+          断开手机配对
+        </button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h3>本机配对码（所有非电脑端输入此码）</h3>
+        <span class="badge">一次性 6 位数字 · 每次配对后自动轮换</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:6px 0;">
+        <div>
+          <div id="pairTabPinVal" style="font-size:36px;font-weight:700;letter-spacing:8px;font-family:Consolas,monospace;color:var(--text);">------</div>
+          <div id="pairTabUrlVal" style="font-size:13px;color:var(--muted);margin-top:4px;">电脑地址：http://192.168.43.10:19801</div>
+        </div>
+        <div class="row">
+          <button class="btn primary" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('pairTabPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
+          <button class="btn" onclick="rotateUnifiedPin()">刷新配对码</button>
+        </div>
+      </div>
+      <div style="font-size:12.5px;color:var(--muted);margin-top:6px;">打开鸿蒙手机或安卓平板上的 My Computer，在主页输入上方 6 位配对码即可自动连接本机，电脑端无需输入任何配对码。</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>实时日志</h3></div>
+      <div id="logs" class="logs">就绪。</div>
+    </div>
+  </section>
+</main>
+
+<div id="toasts" class="toasts"></div>
+<div id="lightbox" class="lightbox" onclick="if(event.target===this)this.classList.remove('open')">
+  <img id="lightboxImg" src="" alt="原图预览" />
+  <div class="row" style="gap:10px">
+    <span id="lightboxCaption" class="muted"></span>
+    <button class="btn sm primary" onclick="copySyncedPhoto(currentLightboxPhoto)">复制图片（可直接粘贴微信/Word）</button>
+    <button class="btn sm" onclick="openSyncedPhoto(currentLightboxPhoto)">系统看图打开</button>
+    <button class="btn sm" onclick="document.getElementById('lightbox').classList.remove('open')">关闭</button>
+  </div>
+</div>
+
+<script>
+const LOCAL_TOKEN = (document.querySelector('meta[name="local-token"]')?.content || '').trim();
+const _origFetch = window.fetch.bind(window);
+window.fetch = function(input, init) {
+  const url = typeof input === 'string' ? input : (input && input.url) || '';
+  if (url.startsWith('/api/')) {
+    const opts = Object.assign({}, init);
+    const hdrs = new Headers(opts.headers || {});
+    if (LOCAL_TOKEN) hdrs.set('X-Local-Token', LOCAL_TOKEN);
+    opts.headers = hdrs;
+    return _origFetch(input, opts);
+  }
+  return _origFetch(input, init);
+};
+function authUrl(url) {
+  if (!LOCAL_TOKEN) return url;
+  return url + (url.includes('?') ? '&' : '?') + 'lt=' + encodeURIComponent(LOCAL_TOKEN);
+}
+let lastClipHtml = '';
+
+function toast(msg, isErr = false) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err' : '');
+  el.textContent = msg;
+  document.getElementById('toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 260); }, 2800);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+function switchTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  if (btn) btn.classList.add('active');
+  if (name === 'files') refreshFiles();
+  if (name === 'photos') { refreshGeekStatus(); loadLocalPhotos(); }
+  if (name === 'mirror') { refreshGeekStatus(); }
+  else { stopMirrorLoop(false); }
+}
+
+function renderClipCards(items, limit) {
+  const slice = limit ? items.slice(0, limit) : items;
+  if (!slice.length) return '<div class="empty">暂无剪贴板同步记录。现在在电脑按一次 Ctrl+C 试试！</div>';
+  return slice.map((it, idx) => {
+    const isPc = it.direction === 'pc_to_phone';
+    return `
+      <div class="list-item clip-item">
+        <div class="clip-top">
+          <div class="row">
+            <span class="badge ${isPc ? 'pc' : 'phone'}">${isPc ? '电脑 → 手机' : '手机 → 电脑'}</span>
+            <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
+          </div>
+          <div class="row">
+            <button class="btn sm" onclick="copyHistory(${idx})">复制</button>
+            <button class="btn sm" onclick="repushHistory(${idx})">重发手机</button>
+          </div>
+        </div>
+        <div class="clip-body">${escapeHtml(it.text)}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+let currentClipHistory = [];
+
+async function copyHistory(idx) {
+  const it = currentClipHistory[idx];
+  if (!it) return;
+  const r = await fetch('/api/clipboard/copy_local', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ text: it.text })
+  });
+  const d = await r.json();
+  toast(d.ok ? '已复制到电脑剪贴板' : '复制失败', !d.ok);
+}
+
+async function repushHistory(idx) {
+  const it = currentClipHistory[idx];
+  if (!it) return;
+  const r = await fetch('/api/clipboard', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ text: it.text })
+  });
+  const d = await r.json();
+  toast(d.ok ? '已重新推送到手机' : (d.error || '推送失败'), !d.ok);
+  refreshState();
+}
+
+async function refreshState() {
+  try {
+    const r = await fetch('/api/state');
+    const d = await r.json();
+    const dot = document.getElementById('sideDot');
+    const devName = document.getElementById('sideDevName');
+    const status = document.getElementById('sideStatus');
+    const bat = document.getElementById('sideBattery');
+
+    if (d.paired) {
+      devName.textContent = d.deviceName || d.host;
+      dot.className = d.online ? 'pulse on' : 'pulse';
+      if (d.online) {
+        status.textContent = `${d.host} · ${d.latencyMs != null ? d.latencyMs + ' ms' : '在线'}`;
+        status.style.color = '';
+        status.onclick = null;
+      } else if (d.authExpired) {
+        status.textContent = '配对已失效 · 点此重配';
+        status.style.color = '#fbbf24';
+        status.style.cursor = 'pointer';
+        status.onclick = () => switchTab('pair', document.querySelector('[data-tab=pair]'));
+      } else {
+        status.textContent = `${d.host} · 离线`;
+        status.style.color = '';
+        status.onclick = null;
+      }
+      if (d.online && d.battery != null && d.battery >= 0) {
+        bat.style.display = 'inline-block';
+        bat.textContent = (d.charging ? '⚡' : '') + d.battery + '%';
+        bat.className = 'bat-pill' + (d.battery <= 20 && !d.charging ? ' low' : '');
+      } else {
+        bat.style.display = 'none';
+      }
+    } else {
+      devName.textContent = '未连接设备';
+      dot.className = 'pulse';
+      status.textContent = '请先配对鸿蒙手机';
+      bat.style.display = 'none';
+    }
+
+    document.getElementById('statLatency').textContent = d.online && d.latencyMs != null ? `${d.latencyMs} ms` : '-- ms';
+    const pinEl = document.getElementById('tabletPinVal');
+    const urlEl = document.getElementById('tabletUrlVal');
+    const cntEl = document.getElementById('tabletPeerBadge');
+    const pPinEl = document.getElementById('pairTabPinVal');
+    const pUrlEl = document.getElementById('pairTabUrlVal');
+    if (pinEl) pinEl.textContent = d.tabletPin || '------';
+    if (urlEl) urlEl.textContent = d.tabletUrl || 'http://192.168.43.10:19801';
+    if (pPinEl) pPinEl.textContent = d.tabletPin || '------';
+    if (pUrlEl) pUrlEl.textContent = '电脑地址：' + (d.tabletUrl || 'http://192.168.43.10:19801');
+    if (cntEl) cntEl.textContent = `已连手机 ${d.paired ? 1 : 0} · 平板 ${d.tabletPeerCount || 0}`;
+    const connRow = document.getElementById('connectedDevicesRow');
+    const connBadge = document.getElementById('connectedSummaryBadge');
+    if (connRow) {
+      const chips = [];
+      let onlineTotal = 0;
+      if (d.paired) {
+        const isOn = !!d.online;
+        if (isOn) onlineTotal++;
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--line)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--bg-inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>手机 · ${escapeHtml(d.deviceName || d.host || 'HarmonyOS 手机')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span></div>`);
+      }
+      const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
+      for (const t of tabs) {
+        const isOn = !!t.online;
+        if (isOn) onlineTotal++;
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--line)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--bg-inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(t.name || 'Android 平板')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '已信任'}</span></div>`);
+      }
+      if (!chips.length) {
+        connRow.innerHTML = '<div class="muted" style="font-size:13px;">暂未连接手机或平板，请在手机/平板右上角点「+ 添加电脑」输入下方 6 位配对码。</div>';
+      } else {
+        connRow.innerHTML = chips.join('');
+      }
+      if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台设备在线` : '等待设备连接';
+    }
+    document.getElementById('statClipMode').textContent = d.autoClipboard ? '全自动无感' : '手动推送';
+    document.getElementById('autoClip').checked = !!d.autoClipboard;
+    document.getElementById('autoFiles').checked = !!d.autoSendCopiedFiles;
+    document.getElementById('autoRecv').checked = d.autoReceivePhoneFiles !== false;
+    document.getElementById('edgeKvm').checked = !!d.kvmEdgeEnabled;
+    const cm = d.ctrlMode || 'usb';
+    document.getElementById('btnModeUsb').className = cm === 'usb' ? 'btn sm primary' : 'btn sm';
+    document.getElementById('btnModeWifi').className = cm === 'wifi' ? 'btn sm primary' : 'btn sm';
+    const trMap = { usb_tcp: 'USB 有线直连', wifi_udp: 'Wi-Fi UDP 极速', wifi_tcp: 'Wi-Fi 极速直连', offline: '未连接' };
+    document.getElementById('ctrlTransportBadge').textContent = trMap[d.ctrlTransport] || '检测中';
+
+    currentClipHistory = d.clipHistory || [];
+    document.getElementById('statClipCount').textContent = `${currentClipHistory.length} 条`;
+    const newClipKey = JSON.stringify(currentClipHistory.map(x => x.id + x.time));
+    if (newClipKey !== lastClipHtml) {
+      lastClipHtml = newClipKey;
+      document.getElementById('homeClipList').innerHTML = renderClipCards(currentClipHistory, 4);
+      document.getElementById('fullClipList').innerHTML = renderClipCards(currentClipHistory, 0);
+    }
+
+    document.getElementById('logs').innerHTML = (d.logs || []).map(x => `<div>${escapeHtml(x)}</div>`).join('') || '就绪。';
+  } catch (e) {}
+}
+
+async function updateSettings() {
+  const autoClipboard = document.getElementById('autoClip').checked;
+  const autoSendCopiedFiles = document.getElementById('autoFiles').checked;
+  const autoReceivePhoneFiles = document.getElementById('autoRecv').checked;
+  await fetch('/api/settings', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ autoClipboard, autoSendCopiedFiles, autoReceivePhoneFiles })
+  });
+  toast('同步设置已更新');
+  refreshState();
+}
+
+async function toggleEdgeKvm() {
+  const edgeEnabled = document.getElementById('edgeKvm').checked;
+  await fetch('/api/geek/kvm', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ edgeEnabled })
+  });
+  toast(edgeEnabled ? '已开启边缘滑入键鼠共享（按 Esc / F12 随时切回）' : '已关闭边缘滑入键鼠共享');
+  refreshState();
+}
+
+async function setCtrlMode(ctrlMode) {
+  await fetch('/api/settings', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ ctrlMode })
+  });
+  toast(ctrlMode === 'wifi' ? '已切换：无线 Wi-Fi (UDP 极速直推)' : '已切换：有线 USB 优先');
+  setTimeout(refreshState, 250);
+}
+
+async function scanDevices() {
+  document.getElementById('devList').innerHTML = '<div class="empty">正在扫描局域网设备...</div>';
+  const r = await fetch('/api/discover');
+  const d = await r.json();
+  const list = d.devices || [];
+  if (!list.length) {
+    document.getElementById('devList').innerHTML = '<div class="empty">未发现设备，请确认手机端 My Computer 已打开并处于同一局域网/热点。</div>';
+    toast('未发现设备', true);
+  } else {
+    document.getElementById('devList').innerHTML = list.map(dev => `
+      <div class="list-item">
+        <div>
+          <div style="font-size:13.5px;font-weight:600">${escapeHtml(dev.device)}</div>
+          <div class="muted">${escapeHtml(dev.ip)}:${dev.port}</div>
+        </div>
+        <button class="btn sm primary" data-pick-ip="${escapeHtml(dev.ip)}">填入 IP</button>
+      </div>
+    `).join('');
+    toast(`发现 ${list.length} 台鸿蒙设备`);
+  }
+  refreshState();
+}
+
+async function pairDevice() {
+  const host = document.getElementById('ipInput').value.trim();
+  const pin = document.getElementById('pinInput').value.trim();
+  const r = await fetch('/api/pair', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ host, pin })
+  });
+  const d = await r.json();
+  if (d.ok) {
+    toast(`配对成功：${d.device}`);
+    document.getElementById('pinInput').value = '';
+    refreshState();
+    refreshFiles();
+  } else {
+    toast(d.error || '配对码错误或连接失败', true);
+  }
+}
+
+async function unpairDevice() {
+  await fetch('/api/unpair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+  toast('已断开手机配对');
+  refreshState();
+}
+
+async function rotateUnifiedPin() {
+  try {
+    const r = await fetch('/api/pin/rotate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
+    const d = await r.json();
+    if (d.ok && d.pin) {
+      toast('已刷新本机配对码：' + d.pin);
+      refreshState();
+    }
+  } catch (e) {
+    toast('刷新配对码失败', true);
+  }
+}
+
+async function sendManualClip() {
+  const el = document.getElementById('clipInput');
+  const text = el.value;
+  if (!text) return;
+  const r = await fetch('/api/clipboard', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ text })
+  });
+  const d = await r.json();
+  if (d.ok) { toast('已推送到手机剪贴板'); el.value = ''; refreshState(); }
+  else toast(d.error || '推送失败', true);
+}
+
+async function triggerRing(action, silent = false) {
+  const r = await fetch('/api/ring', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ action, silent })
+  });
+  const d = await r.json();
+  if (d.ok) {
+    if (action === 'start') toast(silent ? '已触发手机仅震动查找（静音）' : '已触发手机响铃查找');
+    else toast('已停止查找提示');
+  } else {
+    toast(d.error || '触发失败，请先配对', true);
+  }
+  refreshState();
+}
+
+async function uploadFiles(files) {
+  const status = document.getElementById('uploadStatus');
+  for (const file of files) {
+    status.textContent = `正在流式秒传：${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
+    const r = await fetch('/api/upload', {
+      method: 'POST',
+      headers: { 'X-Filename': encodeURIComponent(file.name) },
+      body: file
+    });
+    const d = await r.json();
+    if (d.ok) {
+      status.textContent = `已完成秒传：${file.name}`;
+      toast(`已发送到手机：${file.name}`);
+    } else {
+      status.textContent = `传输失败：${d.error || '未知错误'}`;
+      toast(d.error || '传输失败', true);
+    }
+  }
+  refreshState();
+}
+
+async function refreshFiles() {
+  const r = await fetch('/api/files');
+  const d = await r.json();
+  const list = d.files || [];
+  document.getElementById('fileList').innerHTML = !list.length
+    ? '<div class="empty">手机共享目录暂无文件。</div>'
+    : list.map(f => {
+      const fromPhone = f.direction === 'from_phone';
+      return `
+      <div class="list-item">
+        <span class="badge ${fromPhone ? 'phone' : 'pc'}">${fromPhone ? '手机发来' : '来自电脑'}</span>
+        <div class="file-name">${escapeHtml(f.name)}</div>
+        <span class="muted">${f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB'}</span>
+        <button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}">拉取到电脑</button>
+        <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}">删除</button>
+      </div>
+    `;
+    }).join('');
+}
+
+async function downloadFile(name) {
+  const r = await fetch('/api/download?name=' + encodeURIComponent(name));
+  const d = await r.json();
+  if (d.ok) toast(`已保存到电脑：${name}`);
+  else toast(d.error || '下载失败', true);
+  refreshState();
+}
+
+async function deleteRemoteFile(name) {
+  const r = await fetch('/api/files/delete', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ name })
+  });
+  const d = await r.json();
+  if (d.ok) {
+    toast(`已删除手机端文件：${name}`);
+    refreshFiles();
+  } else {
+    toast(d.error || '删除失败', true);
+  }
+}
+
+async function openLocalDir() {
+  await fetch('/api/open_dir');
+}
+
+async function openPhotosDir() {
+  await fetch('/api/open_photos_dir');
+}
+
+// --- Geek Mode: Photo Sync & Live Mirror ---
+let geekScreenW = 1280;
+let geekScreenH = 2832;
+let mirrorRunning = false;
+let mirrorTimer = null;
+
+async function refreshGeekStatus() {
+  try {
+    const r = await fetch('/api/geek/status');
+    const d = await r.json();
+    const label = d.connected
+      ? `已连接 · ${d.activeTarget}${d.wifiTargets && d.wifiTargets.length ? ' (含无线)' : ' (USB)'}`
+      : '未检测到 HDC 设备';
+    const cls = d.connected ? 'badge phone' : 'badge';
+    const b1 = document.getElementById('photoGeekBadge');
+    const b2 = document.getElementById('mirrorGeekBadge');
+    if (b1) { b1.textContent = label; b1.className = cls; }
+    if (b2) { b2.textContent = label; b2.className = cls; }
+    if (d.screenWidth) geekScreenW = d.screenWidth;
+    if (d.screenHeight) geekScreenH = d.screenHeight;
+  } catch (e) {}
+}
+
+async function loadLocalPhotos() {
+  const r = await fetch('/api/geek/photos');
+  const d = await r.json();
+  renderPhotoGrid(d.photos || []);
+}
+
+function renderPhotoGrid(photos) {
+  const grid = document.getElementById('photoGrid');
+  if (!photos.length) {
+    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">本地相册目录暂无照片，点击右上角「同步最新 12 张」即可无感拉取。</div>';
+    return;
+  }
+  grid.innerHTML = photos.map(p => {
+    const enc = encodeURIComponent(p.name);
+    const sz = p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + ' MB' : (p.size / 1024).toFixed(0) + ' KB';
+    return `
+      <div class="photo-card" data-photo-name="${escapeHtml(p.name)}">
+        <img class="photo-thumb" loading="lazy" src="${authUrl('/api/geek/photo_file?name=' + enc + '&thumb=1')}" alt="${escapeHtml(p.name)}" />
+        <div class="photo-meta">
+          <div class="photo-name">${escapeHtml(p.name)}</div>
+          <div class="photo-sub">${escapeHtml(p.time)} · ${sz}</div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+let currentLightboxPhoto = '';
+
+function openLightbox(name) {
+  currentLightboxPhoto = name;
+  document.getElementById('lightboxImg').src = authUrl('/api/geek/photo_file?name=' + encodeURIComponent(name));
+  document.getElementById('lightboxCaption').textContent = name;
+  document.getElementById('lightbox').classList.add('open');
+}
+
+async function copySyncedPhoto(name) {
+  if (!name) return;
+  const r = await fetch('/api/geek/copy_photo', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ name })
+  });
+  const d = await r.json();
+  toast(d.ok ? `已复制 ${name}，可直接 Ctrl+V 粘贴到微信/Word` : (d.error || '复制失败'), !d.ok);
+}
+
+async function openSyncedPhoto(name) {
+  if (!name) return;
+  await fetch('/api/geek/open_photo', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ name })
+  });
+}
+
+async function syncPhotos(limit) {
+  const btn = document.getElementById(limit > 12 ? 'btnSync30' : 'btnSync12');
+  const old = btn.textContent;
+  btn.textContent = '同步中...';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/geek/sync_photos', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ limit })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast(`同步完成：新增 ${d.syncedCount} 张，跳过 ${d.skippedCount} 张`);
+      renderPhotoGrid(d.localPhotos || []);
+    } else {
+      toast(d.error || '相册同步失败', true);
+    }
+  } finally {
+    btn.textContent = old;
+    btn.disabled = false;
+    refreshState();
+  }
+}
+
+async function enableWirelessGeek() {
+  const ip = document.getElementById('wirelessIp').value.trim();
+  const pairCode = (document.getElementById('wirelessPairCode')?.value || '').trim();
+  const r = await fetch('/api/geek/wireless', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ ip, port: 5555, pairCode })
+  });
+  const d = await r.json();
+  if (d.ok) {
+    toast(`无线极客模式已就绪：${d.addr}`);
+    refreshGeekStatus();
+  } else {
+    toast(d.error || d.output || '无线连接失败', true);
+  }
+}
+
+async function refreshMirrorOnce() {
+  try {
+    const r = await fetch('/api/geek/screen?t=' + Date.now());
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      document.getElementById('screenEmpty').textContent = err.error || '无法获取画面';
+      document.getElementById('screenEmpty').style.display = 'block';
+      document.getElementById('phoneScreen').style.display = 'none';
+      return false;
+    }
+    const w = parseInt(r.headers.get('X-Screen-Width') || '1280', 10);
+    const h = parseInt(r.headers.get('X-Screen-Height') || '2832', 10);
+    if (w > 0 && h > 0) { geekScreenW = w; geekScreenH = h; }
+    const blob = await r.blob();
+    const img = document.getElementById('phoneScreen');
+    const oldUrl = img.dataset.objUrl;
+    const url = URL.createObjectURL(blob);
+    img.src = url;
+    img.dataset.objUrl = url;
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+    img.style.display = 'block';
+    document.getElementById('screenEmpty').style.display = 'none';
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function stopMirrorLoop(keepSnapshot = true) {
+  mirrorRunning = false;
+  if (mirrorTimer) { clearTimeout(mirrorTimer); mirrorTimer = null; }
+  const img = document.getElementById('phoneScreen');
+  if (img && img.src && img.src.includes('/api/geek/stream')) {
+    img.src = '';
+    if (keepSnapshot) refreshMirrorOnce();
+  }
+  const btn = document.getElementById('btnMirrorToggle');
+  if (btn) btn.textContent = '开启实时刷新';
+}
+
+function toggleMirrorLoop() {
+  if (mirrorRunning) {
+    stopMirrorLoop();
+    toast('已暂停实时画面预览');
+  } else {
+    mirrorRunning = true;
+    const btn = document.getElementById('btnMirrorToggle');
+    if (btn) btn.textContent = '暂停实时刷新';
+    const img = document.getElementById('phoneScreen');
+    const empty = document.getElementById('screenEmpty');
+    const oldUrl = img.dataset.objUrl;
+    if (oldUrl) { URL.revokeObjectURL(oldUrl); delete img.dataset.objUrl; }
+    img.onerror = () => {
+      if (!mirrorRunning) return;
+      stopMirrorLoop();
+      empty.textContent = '实时画面连接中断，请确认 USB 或无线调试已连接';
+      empty.style.display = 'block';
+      img.style.display = 'none';
+    };
+    img.src = authUrl('/api/geek/stream?t=' + Date.now());
+    img.style.display = 'block';
+    empty.style.display = 'none';
+  }
+}
+
+async function sendGeekInput(payload) {
+  const r = await fetch('/api/geek/input', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify(payload)
+  });
+  const d = await r.json();
+  if (!d.ok) toast(d.error || '操控失败', true);
+  else if (!mirrorRunning) setTimeout(refreshMirrorOnce, 220);
+}
+
+function sendGeekKey(keycode) {
+  sendGeekInput({ type: 'key', keycode });
+}
+
+async function sendGeekText() {
+  const el = document.getElementById('geekTextInput');
+  const text = el.value;
+  if (!text) return;
+  await sendGeekInput({ type: 'text', text });
+  el.value = '';
+  toast('已键入到手机');
+}
+
+async function pushGeekTextAsClipboard() {
+  const el = document.getElementById('geekTextInput');
+  const text = el.value;
+  if (!text) return;
+  const r = await fetch('/api/clipboard', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ text })
+  });
+  const d = await r.json();
+  if (d.ok) { toast('已推送到手机剪贴板，直接在手机粘贴即可'); el.value = ''; }
+  else toast(d.error || '推送失败', true);
+}
+
+// Mouse click & drag-swipe on phone screen
+let dragStart = null;
+const sw = document.getElementById('screenWrap');
+sw.addEventListener('mousedown', e => {
+  const rect = sw.getBoundingClientRect();
+  dragStart = {
+    x: Math.round(((e.clientX - rect.left) / rect.width) * geekScreenW),
+    y: Math.round(((e.clientY - rect.top) / rect.height) * geekScreenH),
+    t: Date.now()
+  };
+});
+sw.addEventListener('mouseup', e => {
+  if (!dragStart) return;
+  const rect = sw.getBoundingClientRect();
+  const x2 = Math.round(((e.clientX - rect.left) / rect.width) * geekScreenW);
+  const y2 = Math.round(((e.clientY - rect.top) / rect.height) * geekScreenH);
+  const dist = Math.hypot(x2 - dragStart.x, y2 - dragStart.y);
+  if (dist < 24) {
+    sendGeekInput({ type: 'click', x: x2, y: y2 });
+  } else {
+    sendGeekInput({ type: 'swipe', x1: dragStart.x, y1: dragStart.y, x2, y2, duration: Math.min(800, Math.max(150, Date.now() - dragStart.t)) });
+  }
+  dragStart = null;
+});
+
+// Drag & drop
+const dz = document.getElementById('dropzone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+dz.addEventListener('drop', e => {
+  e.preventDefault(); dz.classList.remove('over');
+  if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+});
+
+// Global Ctrl+V paste support (files / screenshots / text)
+window.addEventListener('paste', async e => {
+  if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+  const files = items.filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+  if (files.length) {
+    e.preventDefault();
+    uploadFiles(files);
+    return;
+  }
+  const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+  if (text) {
+    const r = await fetch('/api/clipboard', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ text })
+    });
+    const d = await r.json();
+    if (d.ok) { toast('已将粘贴内容推送到手机'); refreshState(); }
+  }
+});
+
+// Delegated safe event handlers (no inline onclick XSS)
+document.getElementById('devList').addEventListener('click', e => {
+  const btn = e.target.closest('[data-pick-ip]');
+  if (!btn) return;
+  document.getElementById('ipInput').value = btn.dataset.pickIp || '';
+  document.getElementById('pinInput').focus();
+  toast('已填入 IP，请输入 6 位配对码');
+});
+document.getElementById('fileList').addEventListener('click', e => {
+  const btn = e.target.closest('[data-file-action]');
+  if (!btn) return;
+  const name = btn.dataset.fileName || '';
+  if (!name) return;
+  if (btn.dataset.fileAction === 'download') downloadFile(name);
+  else if (btn.dataset.fileAction === 'delete') deleteRemoteFile(name);
+});
+document.getElementById('photoGrid').addEventListener('click', e => {
+  const card = e.target.closest('[data-photo-name]');
+  if (!card) return;
+  const name = card.dataset.photoName || '';
+  if (name) openLightbox(name);
+});
+
+function applyTheme(theme) {
+  const isDark = theme === 'dark';
+  if (isDark) document.documentElement.setAttribute('data-theme', 'dark');
+  else document.documentElement.removeAttribute('data-theme');
+  const sun = document.getElementById('themeIconSun');
+  const moon = document.getElementById('themeIconMoon');
+  if (sun) sun.style.display = isDark ? 'block' : 'none';
+  if (moon) moon.style.display = isDark ? 'none' : 'block';
+  try { localStorage.setItem('mycomputer_theme', isDark ? 'dark' : 'light'); } catch (e) {}
+}
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+  applyTheme(cur === 'dark' ? 'light' : 'dark');
+}
+try {
+  const savedTheme = localStorage.getItem('mycomputer_theme');
+  if (savedTheme === 'dark') applyTheme('dark');
+} catch (e) {}
+
+refreshState();
+setInterval(refreshState, 2000);
+</script>
+</body>
+</html>

@@ -1,0 +1,402 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace MyComputerApp
+{
+    internal static class Program
+    {
+        private const string MutexName = "MyComputer_Standalone_Tray_v1";
+        private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string RunRegName = "MyComputer";
+        private const int ServerPort = 19800;
+        private const string AppUrl = "http://127.0.0.1:19800";
+
+        [STAThread]
+        private static void Main(string[] args)
+        {
+            bool createdNew;
+            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            {
+                bool silentStart = false;
+                foreach (string a in args)
+                {
+                    if (string.Equals(a, "--silent-start", StringComparison.OrdinalIgnoreCase))
+                    {
+                        silentStart = true;
+                    }
+                }
+
+                if (!createdNew)
+                {
+                    if (!silentStart)
+                    {
+                        LaunchAppWindow();
+                    }
+                    return;
+                }
+
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new TrayContext(silentStart));
+            }
+        }
+
+        internal static string GetRootDir()
+        {
+            return Path.GetDirectoryName(Application.ExecutablePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+        }
+
+        internal static void LaunchAppWindow()
+        {
+            try
+            {
+                string profileDir = Path.Combine(GetRootDir(), "desktop", ".app_profile");
+                Directory.CreateDirectory(profileDir);
+
+                string edgeArgs = string.Format(
+                    "--app={0} --user-data-dir=\"{1}\" --window-size=1120,760",
+                    AppUrl,
+                    profileDir
+                );
+
+                string[] edgeCandidates = new string[]
+                {
+                    @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                    @"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+                };
+
+                foreach (string edge in edgeCandidates)
+                {
+                    if (File.Exists(edge))
+                    {
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = edge,
+                            Arguments = edgeArgs,
+                            UseShellExecute = false
+                        });
+                        return;
+                    }
+                }
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = AppUrl,
+                    UseShellExecute = true
+                });
+            }
+            catch
+            {
+            }
+        }
+
+        internal static bool IsPortListening(int port)
+        {
+            try
+            {
+                using (TcpClient c = new TcpClient())
+                {
+                    IAsyncResult ar = c.BeginConnect("127.0.0.1", port, null, null);
+                    bool ok = ar.AsyncWaitHandle.WaitOne(250);
+                    if (ok && c.Connected)
+                    {
+                        c.EndConnect(ar);
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        internal static string HttpRequest(string method, string path, string jsonBody)
+        {
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(AppUrl + path);
+                req.Method = method;
+                req.Timeout = 5000;
+                req.Proxy = null;
+                if (jsonBody != null)
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(jsonBody);
+                    req.ContentType = "application/json; charset=utf-8";
+                    req.ContentLength = bytes.Length;
+                    using (Stream s = req.GetRequestStream())
+                    {
+                        s.Write(bytes, 0, bytes.Length);
+                    }
+                }
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                {
+                    return sr.ReadToEnd();
+                }
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        internal static bool IsAutoStartEnabled()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunRegKey, false))
+                {
+                    return key != null && key.GetValue(RunRegName) != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static void SetAutoStart(bool enable)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunRegKey, true))
+                {
+                    if (key == null) return;
+                    if (enable)
+                    {
+                        string val = string.Format("\"{0}\" --silent-start", Application.ExecutablePath);
+                        key.SetValue(RunRegName, val);
+                    }
+                    else
+                    {
+                        key.DeleteValue(RunRegName, false);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private class TrayContext : ApplicationContext
+        {
+            private readonly NotifyIcon _tray;
+            private readonly System.Windows.Forms.Timer _statusTimer;
+            private readonly ToolStripMenuItem _statusItem;
+            private readonly ToolStripMenuItem _autoStartItem;
+            private Process _serverProc;
+
+            public TrayContext(bool silentStart)
+            {
+                EnsureServerRunning();
+
+                ContextMenuStrip menu = new ContextMenuStrip();
+                _statusItem = new ToolStripMenuItem("My Computer · 正在连接...");
+                _statusItem.Enabled = false;
+                menu.Items.Add(_statusItem);
+                menu.Items.Add(new ToolStripSeparator());
+
+                ToolStripMenuItem openItem = new ToolStripMenuItem("打开 My Computer");
+                openItem.Font = new Font(openItem.Font, FontStyle.Bold);
+                openItem.Click += (s, e) => LaunchAppWindow();
+                menu.Items.Add(openItem);
+
+                ToolStripMenuItem edgeKvmItem = new ToolStripMenuItem("边缘穿越键鼠共享（默认关，Esc/F12退出）");
+                edgeKvmItem.CheckOnClick = true;
+                edgeKvmItem.Checked = false;
+                edgeKvmItem.Click += (s, e) =>
+                {
+                    bool en = edgeKvmItem.Checked;
+                    ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/geek/kvm", en ? "{\"edgeEnabled\":true}" : "{\"edgeEnabled\":false}"));
+                };
+                menu.Items.Add(edgeKvmItem);
+
+                ToolStripMenuItem kvmItem = new ToolStripMenuItem("手动切换键鼠控手机（Ctrl+Alt+M）");
+                kvmItem.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/geek/kvm", "{}"));
+                menu.Items.Add(kvmItem);
+
+                ToolStripMenuItem vibrateItem = new ToolStripMenuItem("震动查找手机（静音）");
+                vibrateItem.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/ring", "{\"action\":\"start\",\"silent\":true}"));
+                menu.Items.Add(vibrateItem);
+
+                ToolStripMenuItem syncPhotoItem = new ToolStripMenuItem("一键同步最新 12 张照片");
+                syncPhotoItem.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/geek/sync_photos", "{\"limit\":12}"));
+                menu.Items.Add(syncPhotoItem);
+
+                menu.Items.Add(new ToolStripSeparator());
+
+                ToolStripMenuItem recvDirItem = new ToolStripMenuItem("打开接收文件目录");
+                recvDirItem.Click += (s, e) => OpenFolder(Path.Combine(GetRootDir(), "received_files"));
+                menu.Items.Add(recvDirItem);
+
+                ToolStripMenuItem photoDirItem = new ToolStripMenuItem("打开同步相册目录");
+                photoDirItem.Click += (s, e) => OpenFolder(Path.Combine(GetRootDir(), "synced_photos"));
+                menu.Items.Add(photoDirItem);
+
+                menu.Items.Add(new ToolStripSeparator());
+
+                _autoStartItem = new ToolStripMenuItem("开机自动启动");
+                _autoStartItem.CheckOnClick = true;
+                _autoStartItem.Checked = IsAutoStartEnabled();
+                _autoStartItem.Click += (s, e) => SetAutoStart(_autoStartItem.Checked);
+                menu.Items.Add(_autoStartItem);
+
+                ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 My Computer");
+                exitItem.Click += (s, e) => ExitCleanly();
+                menu.Items.Add(exitItem);
+
+                Icon appIcon = LoadAppIcon();
+                _tray = new NotifyIcon
+                {
+                    Icon = appIcon,
+                    Text = "My Computer · 鸿蒙跨端互联",
+                    ContextMenuStrip = menu,
+                    Visible = true
+                };
+                _tray.DoubleClick += (s, e) => LaunchAppWindow();
+
+                _statusTimer = new System.Windows.Forms.Timer { Interval = 4000 };
+                _statusTimer.Tick += (s, e) => RefreshTrayStatus();
+                _statusTimer.Start();
+                RefreshTrayStatus();
+
+                if (!silentStart)
+                {
+                    LaunchAppWindow();
+                }
+            }
+
+            private Icon LoadAppIcon()
+            {
+                try
+                {
+                    string ico = Path.Combine(GetRootDir(), "desktop", "MyComputer.ico");
+                    if (File.Exists(ico))
+                    {
+                        return new Icon(ico);
+                    }
+                    return Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+                }
+                catch
+                {
+                    return SystemIcons.Application;
+                }
+            }
+
+            private void EnsureServerRunning()
+            {
+                if (IsPortListening(ServerPort))
+                {
+                    return;
+                }
+                string root = GetRootDir();
+                string serverPy = Path.Combine(root, "desktop", "server.py");
+                if (!File.Exists(serverPy))
+                {
+                    return;
+                }
+                string py = File.Exists(@"D:\Python310\pythonw.exe") ? @"D:\Python310\pythonw.exe" : "pythonw.exe";
+                try
+                {
+                    _serverProc = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = py,
+                        Arguments = string.Format("\"{0}\"", serverPy),
+                        WorkingDirectory = Path.Combine(root, "desktop"),
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    });
+                    for (int i = 0; i < 20; i++)
+                    {
+                        if (IsPortListening(ServerPort)) break;
+                        Thread.Sleep(150);
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            private void RefreshTrayStatus()
+            {
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    string json = HttpRequest("GET", "/api/state", null);
+                    if (string.IsNullOrEmpty(json)) return;
+                    bool online = json.Contains("\"online\": true") || json.Contains("\"online\":true");
+                    bool authExpired = json.Contains("\"authExpired\": true") || json.Contains("\"authExpired\":true");
+                    Match mDev = Regex.Match(json, "\"deviceName\"\\s*:\\s*\"([^\"]+)\"");
+                    Match mBat = Regex.Match(json, "\"battery\"\\s*:\\s*(\\d+)");
+                    string dev = mDev.Success ? mDev.Groups[1].Value : "未配对设备";
+                    string label;
+                    if (online)
+                    {
+                        string batStr = mBat.Success ? (" · " + mBat.Groups[1].Value + "%") : "";
+                        label = dev + " · 在线" + batStr;
+                    }
+                    else if (authExpired)
+                    {
+                        label = dev + " · 配对失效";
+                    }
+                    else
+                    {
+                        label = dev + " · 离线";
+                    }
+                    string tip = "My Computer - " + label;
+                    if (tip.Length > 63) tip = tip.Substring(0, 63);
+                    try
+                    {
+                        if (_tray != null) _tray.Text = tip;
+                        if (_statusItem != null && _statusItem.Owner != null && !_statusItem.Owner.IsDisposed)
+                        {
+                            _statusItem.Owner.BeginInvoke((Action)(() => _statusItem.Text = label));
+                        }
+                    }
+                    catch
+                    {
+                    }
+                });
+            }
+
+            private void OpenFolder(string path)
+            {
+                try
+                {
+                    Directory.CreateDirectory(path);
+                    Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+                }
+                catch
+                {
+                }
+            }
+
+            private void ExitCleanly()
+            {
+                try
+                {
+                    _statusTimer.Stop();
+                    _tray.Visible = false;
+                    _tray.Dispose();
+                    if (_serverProc != null && !_serverProc.HasExited)
+                    {
+                        _serverProc.Kill();
+                    }
+                }
+                catch
+                {
+                }
+                Application.Exit();
+            }
+        }
+    }
+}

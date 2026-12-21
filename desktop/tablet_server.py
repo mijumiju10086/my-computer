@@ -1,0 +1,381 @@
+"""
+My Computer — Android Tablet / Cross-Platform LAN Companion Server (Port 19801).
+Provides a full-screen PWA for Android tablets (Top Virtual PC Keyboard + Bottom Large
+Precision Touchpad, Xbox 360 Virtual Gamepad, Clipboard Sync, File Upload, Settings & Privacy)
+with one-time 6-digit PIN authentication and persistent SHA-256 trusted device tokens.
+"""
+
+import hashlib
+import http.server
+import json
+import os
+import secrets
+import socket
+import socketserver
+import threading
+import time
+import urllib.parse
+from typing import Any, Dict, List, Optional
+
+from clipboard_bridge import get_clipboard_text, set_clipboard_text
+from pc_control import execute_pc_command
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
+ICON_FILE = os.path.abspath(
+    os.path.join(BASE_DIR, "..", "harmony", "AppScope", "resources", "base", "media", "app_icon.png")
+)
+PEERS_FILE = os.path.join(BASE_DIR, "tablet_peers.json")
+PIN_FILE = os.path.join(BASE_DIR, "tablet_pin.txt")
+RECEIVED_DIR = os.path.join(BASE_DIR, "received_files")
+os.makedirs(RECEIVED_DIR, exist_ok=True)
+
+
+def _sha256(s: str) -> str:
+    return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def detect_pc_lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("8.8.8.8", 80))
+            ip = s.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+        finally:
+            s.close()
+    except Exception:
+        pass
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
+class TabletPeerStore:
+    def __init__(self, path: str) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._peers: List[Dict[str, Any]] = []
+        self.pin: str = ""
+        self._rotate_pin()
+        self._load()
+
+    def _rotate_pin(self) -> None:
+        self.pin = f"{secrets.randbelow(900000) + 100000}"
+        try:
+            with open(PIN_FILE, "w", encoding="utf-8") as f:
+                f.write(self.pin)
+        except Exception:
+            pass
+
+    def _load(self) -> None:
+        try:
+            if os.path.exists(self._path):
+                with open(self._path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    self._peers = data
+        except Exception:
+            self._peers = []
+
+    def _save(self) -> None:
+        try:
+            with open(self._path, "w", encoding="utf-8") as f:
+                json.dump(self._peers, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    def verify_token(self, token: str) -> bool:
+        if not token:
+            return False
+        h = _sha256(token)
+        now = int(time.time())
+        with self._lock:
+            for p in self._peers:
+                if p.get("tokenHash") == h:
+                    p["lastSeen"] = now
+                    return True
+            return False
+
+    def pair(self, pin: str, device_name: str) -> Optional[str]:
+        with self._lock:
+            if pin.strip() != self.pin:
+                return None
+            token = secrets.token_hex(24)
+            peer_id = f"tab_{secrets.token_hex(4)}"
+            now = int(time.time())
+            self._peers.append({
+                "id": peer_id,
+                "name": (device_name or "Android 平板")[:48],
+                "tokenHash": _sha256(token),
+                "pairedAt": now,
+                "lastSeen": now,
+            })
+            self._peers = self._peers[-12:]
+            self._save()
+            self._rotate_pin()
+            return token
+
+    def rotate_pin(self) -> str:
+        with self._lock:
+            self._rotate_pin()
+            return self.pin
+
+    def verify_and_consume_pin(self, pin: str) -> bool:
+        with self._lock:
+            if not pin or pin.strip() != self.pin:
+                return False
+            self._rotate_pin()
+            return True
+
+    def list_public(self) -> List[Dict[str, Any]]:
+        now = int(time.time())
+        with self._lock:
+            return [
+                {
+                    "id": p.get("id", ""),
+                    "name": p.get("name", "Android 设备"),
+                    "pairedAt": p.get("pairedAt", 0),
+                    "lastSeen": p.get("lastSeen", 0),
+                    "online": (now - int(p.get("lastSeen", 0))) <= 90,
+                }
+                for p in self._peers
+            ]
+
+    def revoke(self, peer_id: str) -> bool:
+        with self._lock:
+            before = len(self._peers)
+            self._peers = [p for p in self._peers if p.get("id") != peer_id]
+            if len(self._peers) != before:
+                self._save()
+                return True
+            return False
+
+
+TABLET_PEERS = TabletPeerStore(PEERS_FILE)
+TABLET_PORT = int(os.environ.get("PIVOTLINK_TABLET_PORT", "19801"))
+ON_HARMONY_PAIRED = None
+
+
+class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class TabletHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_cors(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token")
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _send_json(self, status: int, data: Dict[str, Any]) -> None:
+        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._send_cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _read_json(self) -> Dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0 or length > 2 * 1024 * 1024:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        try:
+            obj = json.loads(raw)
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    def _authed(self) -> bool:
+        tok = (self.headers.get("X-Tablet-Token") or "").strip()
+        return TABLET_PEERS.verify_token(tok)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path in ("/", "/tablet", "/index.html"):
+            if not os.path.exists(TABLET_UI_FILE):
+                self._send_json(404, {"ok": False, "error": "tablet ui missing"})
+                return
+            with open(TABLET_UI_FILE, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/manifest.json":
+            manifest = {
+                "name": "My Computer",
+                "short_name": "My Computer",
+                "start_url": "/",
+                "display": "fullscreen",
+                "orientation": "landscape",
+                "background_color": "#FCFCFD",
+                "theme_color": "#16191E",
+                "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}],
+            }
+            self._send_json(200, manifest)
+            return
+
+        if path == "/icon.png" and os.path.exists(ICON_FILE):
+            with open(ICON_FILE, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if not self._authed():
+            self._send_json(401, {"ok": False, "error": "unauthorized"})
+            return
+
+        if path == "/api/ping":
+            self._send_json(200, {"ok": True, "pcName": socket.gethostname()})
+            return
+
+        if path == "/api/peers":
+            self._send_json(200, {"ok": True, "peers": TABLET_PEERS.list_public()})
+            return
+
+        if path == "/api/clipboard":
+            self._send_json(200, {"ok": True, "text": get_clipboard_text() or ""})
+            return
+
+        if path == "/api/files":
+            items = []
+            try:
+                for fn in os.listdir(RECEIVED_DIR):
+                    fp = os.path.join(RECEIVED_DIR, fn)
+                    if os.path.isfile(fp):
+                        st = os.stat(fp)
+                        items.append({"name": fn, "size": st.st_size, "mtime": int(st.st_mtime)})
+                items.sort(key=lambda x: x["mtime"], reverse=True)
+            except Exception:
+                pass
+            self._send_json(200, {"ok": True, "files": items[:20]})
+            return
+
+        self._send_json(404, {"ok": False, "error": "not found"})
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        if path == "/api/pair":
+            body = self._read_json()
+            token = TABLET_PEERS.pair(str(body.get("pin", "")), str(body.get("deviceName", "")))
+            if not token:
+                self._send_json(403, {"ok": False, "error": "配对码错误，请核对电脑端显示的 6 位数字"})
+                return
+            self._send_json(200, {"ok": True, "token": token, "pcName": socket.gethostname()})
+            return
+
+        if path == "/api/pair_harmony":
+            body = self._read_json()
+            pin = str(body.get("pin", "")).strip()
+            token = str(body.get("token", "")).strip()
+            device_name = str(body.get("deviceName", "")).strip() or "HarmonyOS 手机"
+            raw_ip = str(body.get("phoneIp", "")).strip()
+            client_ip = str(self.client_address[0] if self.client_address else "").strip()
+            phone_ip = raw_ip if (raw_ip and raw_ip not in ("0.0.0.0", "127.0.0.1")) else client_ip
+            try:
+                phone_port = int(body.get("phonePort", 19788))
+            except (ValueError, TypeError):
+                phone_port = 19788
+            if not token or len(token) < 16 or not phone_ip:
+                self._send_json(400, {"ok": False, "error": "缺少设备凭证或地址"})
+                return
+            if not TABLET_PEERS.verify_and_consume_pin(pin):
+                self._send_json(403, {"ok": False, "error": "配对码错误，请核对电脑端显示的 6 位数字"})
+                return
+            if callable(ON_HARMONY_PAIRED):
+                try:
+                    ON_HARMONY_PAIRED(phone_ip, phone_port, token, device_name)
+                except Exception as e:
+                    self._send_json(500, {"ok": False, "error": str(e)})
+                    return
+            self._send_json(200, {"ok": True, "pcName": socket.gethostname()})
+            return
+
+        if not self._authed():
+            self._send_json(401, {"ok": False, "error": "unauthorized"})
+            return
+
+        if path == "/api/cmd":
+            body = self._read_json()
+            ok = execute_pc_command(body)
+            self._send_json(200, {"ok": ok})
+            return
+
+        if path == "/api/clipboard":
+            body = self._read_json()
+            txt = str(body.get("text", ""))
+            if txt:
+                set_clipboard_text(txt)
+            self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/upload":
+            raw_name = (qs.get("name") or [f"tablet_{int(time.time())}"])[0]
+            clean = os.path.basename(urllib.parse.unquote(raw_name)).replace(":", "_") or f"tablet_{int(time.time())}"
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 500 * 1024 * 1024:
+                self._send_json(400, {"ok": False, "error": "invalid size"})
+                return
+            dest = os.path.join(RECEIVED_DIR, clean)
+            remaining = length
+            with open(dest, "wb") as out:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    remaining -= len(chunk)
+            self._send_json(200, {"ok": True, "saved": clean})
+            return
+
+        if path == "/api/peers/revoke":
+            body = self._read_json()
+            ok = TABLET_PEERS.revoke(str(body.get("id", "")))
+            self._send_json(200, {"ok": ok})
+            return
+
+        self._send_json(404, {"ok": False, "error": "not found"})
+
+
+def start_tablet_server() -> Dict[str, Any]:
+    """Start the Android Tablet LAN Companion server on 0.0.0.0:19801 in a daemon thread."""
+    lan_ip = detect_pc_lan_ip()
+    try:
+        srv = _ThreadedLANServer(("0.0.0.0", TABLET_PORT), TabletHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        return {"ok": True, "url": f"http://{lan_ip}:{TABLET_PORT}", "pin": TABLET_PEERS.pin, "port": TABLET_PORT}
+    except Exception as e:
+        return {"ok": False, "error": str(e), "url": f"http://{lan_ip}:{TABLET_PORT}", "pin": TABLET_PEERS.pin}

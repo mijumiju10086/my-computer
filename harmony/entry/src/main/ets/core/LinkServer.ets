@@ -1,0 +1,1062 @@
+import { socket } from '@kit.NetworkKit';
+import { fileIo } from '@kit.CoreFileKit';
+import { pasteboard, batteryInfo } from '@kit.BasicServicesKit';
+import { util } from '@kit.ArkTS';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { PairingManager, PairedPeer } from './PairingManager';
+import { RingManager } from './RingManager';
+
+const DOMAIN: number = 0x0001;
+const TAG: string = 'PivotLinkHTTP';
+export const DEFAULT_HTTP_PORT: number = 19810;
+export const DEFAULT_CTRL_PORT: number = 19813;
+
+export interface SharedFileItem {
+  name: string;
+  size: number;
+  mtime: number;
+  direction: string; // 'from_pc' | 'from_phone'
+}
+
+export interface ClipboardSnapshot {
+  text: string;
+  updatedAt: number;
+  seq: number;
+}
+
+interface PairRequest {
+  pin?: string;
+  name?: string;
+}
+
+interface ClipboardRequest {
+  text?: string;
+}
+
+interface RingRequest {
+  action?: string;
+  duration?: number;
+  silent?: boolean;
+}
+
+interface DeleteFileRequest {
+  name?: string;
+}
+
+interface ConnState {
+  headerDone: boolean;
+  method: string;
+  path: string;
+  query: string;
+  headers: Map<string, string>;
+  contentLength: number;
+  receivedBodyBytes: number;
+  headerBuf: Uint8Array;
+  bodyChunks: Uint8Array[];
+  isStreamingUpload: boolean;
+  uploadFd: number;
+  uploadPath: string;
+  uploadFilename: string;
+  closed: boolean;
+}
+
+export interface ServerEvents {
+  onPeerCountChange: (count: number) => void;
+  onFileListChange: (files: SharedFileItem[]) => void;
+  onClipboardReceived: (text: string) => void;
+  onLog: (msg: string) => void;
+}
+
+/**
+ * Streaming binary HTTP/1.1 LAN server for PivotLink (port 19810).
+ * - /api/info includes real-time battery SOC & charging status.
+ * - /api/files/upload streams raw binary chunks directly to disk via fileIo (zero 3MB cap).
+ * - /api/files/delete removes a shared file cleanly.
+ */
+export class LinkServer {
+  private server: socket.TCPSocketServer | null = null;
+  private ctrlServer: socket.TCPSocketServer | null = null;
+  private ctrlClient: socket.TCPSocketConnection | null = null;
+  private udpCtrl: socket.UDPSocket | null = null;
+  private udpTargetHost: string = '';
+  private udpTargetPort: number = 0;
+  private udpTokenPrefix: string = '';
+  private udpNonce: string = '';
+  private udpVerified: boolean = false;
+  private utf8Decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
+  private utf8Encoder: util.TextEncoder = new util.TextEncoder();
+  private pairing: PairingManager;
+  private ring: RingManager;
+  private baseDir: string = '';
+  private deviceName: string = 'HarmonyOS Phone';
+  private geekMode: boolean = false;
+  private phoneClipboard: ClipboardSnapshot = { text: '', updatedAt: 0, seq: 0 };
+  private filesSeq: number = 1;
+  private originMap: Map<string, string> = new Map<string, string>();
+  private pcCmdQueue: string[] = [];
+  private pcWaitClient: socket.TCPSocketConnection | null = null;
+  private pcWaitTimer: number = -1;
+  private events?: ServerEvents;
+
+  constructor(pairing: PairingManager, ring: RingManager) {
+    this.pairing = pairing;
+    this.ring = ring;
+    this.pairing.setOnRevoke(() => {
+      this.disconnectActiveControl();
+    });
+  }
+
+  public disconnectActiveControl(): void {
+    this.udpVerified = false;
+    this.udpTargetHost = '';
+    this.udpTargetPort = 0;
+    this.udpTokenPrefix = '';
+    this.udpNonce = '';
+    this.pcCmdQueue = [];
+    if (this.ctrlClient !== null) {
+      const c: socket.TCPSocketConnection = this.ctrlClient;
+      this.ctrlClient = null;
+      try {
+        c.close().catch(() => {});
+      } catch (_e) {
+      }
+    }
+    if (this.pcWaitClient !== null) {
+      const w: socket.TCPSocketConnection = this.pcWaitClient;
+      this.pcWaitClient = null;
+      if (this.pcWaitTimer !== -1) {
+        clearTimeout(this.pcWaitTimer);
+        this.pcWaitTimer = -1;
+      }
+      this.sendJson(w, 401, '{"ok":false,"error":"revoked"}');
+    }
+  }
+
+  public setEvents(events: ServerEvents): void {
+    this.events = events;
+  }
+
+  public setGeekMode(enabled: boolean): void {
+    this.geekMode = enabled;
+  }
+
+  public isGeekMode(): boolean {
+    return this.geekMode;
+  }
+
+  public markFileOrigin(name: string, direction: string): void {
+    this.originMap.set(name, direction);
+    this.filesSeq += 1;
+  }
+
+  public deleteLocalFile(name: string): boolean {
+    const safe: string = this.sanitizeFilename(name);
+    const full: string = `${this.baseDir}/${safe}`;
+    try {
+      fileIo.unlinkSync(full);
+      this.originMap.delete(safe);
+      this.filesSeq += 1;
+      if (this.events) {
+        this.events.onFileListChange(this.listFiles());
+      }
+      this.emitLog(`已删除文件: ${safe}`);
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  public pushPhoneClipboard(text: string): ClipboardSnapshot {
+    this.phoneClipboard = {
+      text: text,
+      updatedAt: Date.now(),
+      seq: this.phoneClipboard.seq + 1
+    };
+    this.emitLog(`剪贴板已推送到电脑 (${text.length} 字)`);
+    return this.phoneClipboard;
+  }
+
+  public sendFastMove(dx: number, dy: number): void {
+    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
+      try {
+        this.udpCtrl.send({
+          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+          data: `${this.udpTokenPrefix} M ${dx} ${dy}`
+        }).catch(() => {});
+        return;
+      } catch (_e) {
+      }
+    }
+    this.enqueuePcCommand(`{"type":"move","dx":${dx},"dy":${dy}}`);
+  }
+
+  public sendFastScroll(delta: number): void {
+    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
+      try {
+        this.udpCtrl.send({
+          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+          data: `${this.udpTokenPrefix} S ${delta}`
+        }).catch(() => {});
+        return;
+      } catch (_e) {
+      }
+    }
+    this.enqueuePcCommand(`{"type":"scroll","delta":${delta}}`);
+  }
+
+  public sendFastHScroll(delta: number): void {
+    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
+      try {
+        this.udpCtrl.send({
+          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+          data: `${this.udpTokenPrefix} H ${delta}`
+        }).catch(() => {});
+        return;
+      } catch (_e) {
+      }
+    }
+    this.enqueuePcCommand(`{"type":"hscroll","delta":${delta}}`);
+  }
+
+  public sendFastZoom(delta: number): void {
+    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
+      try {
+        this.udpCtrl.send({
+          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+          data: `${this.udpTokenPrefix} Z ${delta}`
+        }).catch(() => {});
+        return;
+      } catch (_e) {
+      }
+    }
+    this.enqueuePcCommand(`{"type":"zoom","delta":${delta}}`);
+  }
+
+  private isLowPriorityCmd(cmdJson: string): boolean {
+    return cmdJson.indexOf('"type":"move"') >= 0 ||
+      cmdJson.indexOf('"type":"scroll"') >= 0 ||
+      cmdJson.indexOf('"type":"hscroll"') >= 0 ||
+      cmdJson.indexOf('"type":"zoom"') >= 0;
+  }
+
+  public enqueuePcCommand(cmdJson: string): void {
+    if (this.ctrlClient !== null) {
+      try {
+        this.ctrlClient.send({ data: `${cmdJson}\n` }).catch(() => {
+          this.ctrlClient = null;
+          this.udpVerified = false;
+        });
+        return;
+      } catch (_e) {
+        this.ctrlClient = null;
+        this.udpVerified = false;
+      }
+    }
+    this.pcCmdQueue.push(cmdJson);
+    if (this.pcCmdQueue.length > 64) {
+      let dropped: boolean = false;
+      for (let i = 0; i < this.pcCmdQueue.length - 1; i++) {
+        if (this.isLowPriorityCmd(this.pcCmdQueue[i])) {
+          this.pcCmdQueue.splice(i, 1);
+          dropped = true;
+          break;
+        }
+      }
+      if (!dropped && this.pcCmdQueue.length > 128) {
+        this.pcCmdQueue.shift();
+      }
+    }
+    this.flushPcWaiter();
+  }
+
+  public notifyFilesChanged(): void {
+    this.enqueuePcCommand('{"type":"files_changed"}');
+  }
+
+  private flushPcWaiter(): void {
+    if (this.pcWaitClient === null || this.pcCmdQueue.length === 0) {
+      return;
+    }
+    const client: socket.TCPSocketConnection = this.pcWaitClient;
+    this.pcWaitClient = null;
+    if (this.pcWaitTimer !== -1) {
+      clearTimeout(this.pcWaitTimer);
+      this.pcWaitTimer = -1;
+    }
+    const batch: string[] = this.pcCmdQueue.splice(0, this.pcCmdQueue.length);
+    this.sendJson(client, 200, `{"ok":true,"commands":[${batch.join(',')}]}`);
+  }
+
+  public getFilesDir(): string {
+    return this.baseDir;
+  }
+
+  public listFiles(): SharedFileItem[] {
+    const items: SharedFileItem[] = [];
+    if (this.baseDir.length === 0) {
+      return items;
+    }
+    try {
+      const names: string[] = fileIo.listFileSync(this.baseDir);
+      for (let i = 0; i < names.length; i++) {
+        const name: string = names[i];
+        const full: string = `${this.baseDir}/${name}`;
+        try {
+          const st: fileIo.Stat = fileIo.statSync(full);
+          if (st.isFile()) {
+            items.push({
+              name: name,
+              size: st.size,
+              mtime: st.mtime * 1000,
+              direction: this.originMap.get(name) ?? 'from_phone'
+            });
+          }
+        } catch (_e) {
+        }
+      }
+      items.sort((a: SharedFileItem, b: SharedFileItem) => b.mtime - a.mtime);
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'listFiles error: %{public}s', String(err));
+    }
+    return items;
+  }
+
+  public async start(filesDir: string, deviceName: string, port: number = DEFAULT_HTTP_PORT): Promise<boolean> {
+    if (this.server !== null) {
+      return true;
+    }
+    this.baseDir = `${filesDir}/pivotlink_files`;
+    this.deviceName = deviceName;
+    this.pairing.initStorage(filesDir);
+    if (this.events) {
+      this.events.onPeerCountChange(this.pairing.getPeers().length);
+    }
+    try {
+      if (!fileIo.accessSync(this.baseDir)) {
+        fileIo.mkdirSync(this.baseDir);
+      }
+    } catch (_e) {
+      try {
+        fileIo.mkdirSync(this.baseDir);
+      } catch (_e2) {
+      }
+    }
+
+    try {
+      const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
+      await srv.listen({ address: '0.0.0.0', port: port, family: 1 });
+      srv.on('connect', (client: socket.TCPSocketConnection) => {
+        this.handleConnection(client);
+      });
+      this.server = srv;
+      this.startCtrlStreamServer(DEFAULT_CTRL_PORT);
+      this.emitLog(`局域网服务已启动 :${port}`);
+      return true;
+    } catch (err) {
+      hilog.error(DOMAIN, TAG, 'LinkServer start failed: %{public}s', String(err));
+      this.emitLog(`服务启动失败: ${String(err)}`);
+      return false;
+    }
+  }
+
+  private async startCtrlStreamServer(ctrlPort: number): Promise<void> {
+    if (this.ctrlServer !== null) {
+      return;
+    }
+    try {
+      const csrv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
+      await csrv.listen({ address: '0.0.0.0', port: ctrlPort, family: 1 });
+      try {
+        await csrv.setExtraOptions({ TCPNoDelay: true });
+      } catch (_e) {
+      }
+      csrv.on('connect', (client: socket.TCPSocketConnection) => {
+        let authed: boolean = false;
+        let authBuf: string = '';
+        client.on('message', (info: socket.SocketMessageInfo) => {
+          const chunk: string = this.utf8Decoder.decodeToString(new Uint8Array(info.message));
+          if (authed) {
+            if (this.ctrlClient === client && this.udpNonce.length > 0 &&
+              chunk.indexOf(`UDP_OK ${this.udpNonce}`) >= 0) {
+              this.udpVerified = true;
+            }
+            return;
+          }
+          authBuf += chunk;
+          const nl: number = authBuf.indexOf('\n');
+          if (nl < 0) {
+            return;
+          }
+          const line: string = authBuf.substring(0, nl).trim();
+          let token: string = '';
+          let udpSpec: string = '';
+          let udpNonce: string = '';
+          if (line.startsWith('AUTH ')) {
+            const parts: string[] = line.substring(5).trim().split(' ');
+            token = parts.length > 0 ? parts[0].trim() : '';
+            for (let i = 1; i < parts.length; i++) {
+              if (parts[i].startsWith('UDP=')) {
+                udpSpec = parts[i].substring(4).trim();
+              } else if (parts[i].startsWith('NONCE=')) {
+                udpNonce = parts[i].substring(6).trim();
+              }
+            }
+          }
+          if (token.length > 0 && this.pairing.verifyToken(token)) {
+            authed = true;
+            if (this.ctrlClient !== null && this.ctrlClient !== client) {
+              try {
+                this.ctrlClient.close();
+              } catch (_e) {
+              }
+            }
+            this.ctrlClient = client;
+            this.configureUdpFastPath(token, udpSpec, udpNonce);
+            client.send({ data: 'OK\n' }).catch(() => {});
+          } else {
+            client.send({ data: 'ERR\n' }).finally(() => {
+              client.close().catch(() => {});
+            });
+          }
+        });
+        client.on('close', () => {
+          if (this.ctrlClient === client) {
+            this.ctrlClient = null;
+            this.udpVerified = false;
+            this.udpNonce = '';
+            this.udpTargetHost = '';
+            this.udpTargetPort = 0;
+            this.pcCmdQueue = [];
+          }
+        });
+        client.on('error', () => {
+          if (this.ctrlClient === client) {
+            this.ctrlClient = null;
+            this.udpVerified = false;
+            this.udpNonce = '';
+            this.udpTargetHost = '';
+            this.udpTargetPort = 0;
+            this.pcCmdQueue = [];
+          }
+        });
+      });
+      this.ctrlServer = csrv;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'CtrlStreamServer start failed: %{public}s', String(err));
+    }
+  }
+
+  private sendUdpProbe(): void {
+    if (this.udpCtrl === null || this.udpTargetPort <= 0 || this.udpTargetHost.length === 0 || this.udpNonce.length === 0) {
+      return;
+    }
+    try {
+      this.udpCtrl.send({
+        address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+        data: `${this.udpTokenPrefix} P ${this.udpNonce}`
+      }).catch(() => {});
+    } catch (_e) {
+    }
+  }
+
+  private configureUdpFastPath(token: string, udpSpec: string, nonce: string): void {
+    this.udpVerified = false;
+    this.udpNonce = '';
+    if (udpSpec.length === 0 || udpSpec === 'OFF' || nonce.length < 8) {
+      this.udpTargetHost = '';
+      this.udpTargetPort = 0;
+      this.udpTokenPrefix = '';
+      return;
+    }
+    const colon: number = udpSpec.lastIndexOf(':');
+    if (colon <= 0) {
+      this.udpTargetHost = '';
+      this.udpTargetPort = 0;
+      return;
+    }
+    const host: string = udpSpec.substring(0, colon).trim();
+    const port: number = parseInt(udpSpec.substring(colon + 1).trim(), 10);
+    if (host.length === 0 || isNaN(port) || port < 1 || port > 65535) {
+      this.udpTargetHost = '';
+      this.udpTargetPort = 0;
+      return;
+    }
+    this.udpTargetHost = host;
+    this.udpTargetPort = port;
+    this.udpTokenPrefix = token.substring(0, 8);
+    this.udpNonce = nonce;
+    if (this.udpCtrl === null) {
+      try {
+        const u: socket.UDPSocket = socket.constructUDPSocketInstance();
+        u.bind({ address: '0.0.0.0', port: 0, family: 1 }).then(() => {
+          this.sendUdpProbe();
+          setTimeout(() => { this.sendUdpProbe(); }, 180);
+        }).catch(() => {});
+        this.udpCtrl = u;
+      } catch (_e) {
+      }
+    } else {
+      this.sendUdpProbe();
+      setTimeout(() => { this.sendUdpProbe(); }, 180);
+    }
+  }
+
+  public stop(): void {
+    if (this.udpCtrl !== null) {
+      try {
+        this.udpCtrl.close();
+      } catch (_e) {
+      }
+      this.udpCtrl = null;
+    }
+    this.udpTargetHost = '';
+    this.udpTargetPort = 0;
+    if (this.ctrlClient !== null) {
+      try {
+        this.ctrlClient.close();
+      } catch (_e) {
+      }
+      this.ctrlClient = null;
+    }
+    if (this.ctrlServer !== null) {
+      try {
+        this.ctrlServer.off('connect');
+      } catch (_e) {
+      }
+      this.ctrlServer = null;
+    }
+    if (this.server !== null) {
+      try {
+        this.server.off('connect');
+      } catch (_e) {
+      }
+      this.server = null;
+    }
+  }
+
+  private getBatteryLevel(): number {
+    try {
+      return batteryInfo.batterySOC;
+    } catch (_e) {
+      return -1;
+    }
+  }
+
+  private isCharging(): boolean {
+    try {
+      return batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.ENABLE ||
+        batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.FULL;
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  private handleConnection(client: socket.TCPSocketConnection): void {
+    const st: ConnState = {
+      headerDone: false,
+      method: '',
+      path: '',
+      query: '',
+      headers: new Map<string, string>(),
+      contentLength: 0,
+      receivedBodyBytes: 0,
+      headerBuf: new Uint8Array(0),
+      bodyChunks: [],
+      isStreamingUpload: false,
+      uploadFd: -1,
+      uploadPath: '',
+      uploadFilename: '',
+      closed: false
+    };
+
+    client.on('message', (info: socket.SocketMessageInfo) => {
+      if (st.closed) {
+        return;
+      }
+      const chunk: Uint8Array = new Uint8Array(info.message);
+      this.onData(client, st, chunk);
+    });
+
+    client.on('close', () => {
+      this.cleanupUpload(st, false);
+      st.closed = true;
+    });
+
+    client.on('error', () => {
+      this.cleanupUpload(st, false);
+      st.closed = true;
+    });
+  }
+
+  private onData(client: socket.TCPSocketConnection, st: ConnState, chunk: Uint8Array): void {
+    if (!st.headerDone) {
+      st.headerBuf = this.concatBytes(st.headerBuf, chunk);
+      const sep: number = this.findHeaderEnd(st.headerBuf);
+      if (sep < 0) {
+        if (st.headerBuf.length > 32768) {
+          this.sendJson(client, 431, '{"ok":false,"error":"headers too large"}');
+          st.closed = true;
+        }
+        return;
+      }
+
+      const headerBytes: Uint8Array = st.headerBuf.slice(0, sep);
+      const remainder: Uint8Array = st.headerBuf.slice(sep + 4);
+      st.headerBuf = new Uint8Array(0);
+      st.headerDone = true;
+
+      const headerText: string = this.utf8Decoder.decodeToString(headerBytes);
+      const lines: string[] = headerText.split('\r\n');
+      if (lines.length === 0) {
+        this.sendJson(client, 400, '{"ok":false,"error":"bad request"}');
+        st.closed = true;
+        return;
+      }
+      const reqParts: string[] = lines[0].split(' ');
+      st.method = reqParts.length > 0 ? reqParts[0].toUpperCase() : 'GET';
+      const rawTarget: string = reqParts.length > 1 ? reqParts[1] : '/';
+      const qIdx: number = rawTarget.indexOf('?');
+      if (qIdx >= 0) {
+        st.path = rawTarget.substring(0, qIdx);
+        st.query = rawTarget.substring(qIdx + 1);
+      } else {
+        st.path = rawTarget;
+        st.query = '';
+      }
+
+      for (let i = 1; i < lines.length; i++) {
+        const colon: number = lines[i].indexOf(':');
+        if (colon > 0) {
+          const k: string = lines[i].substring(0, colon).trim().toLowerCase();
+          const v: string = lines[i].substring(colon + 1).trim();
+          st.headers.set(k, v);
+        }
+      }
+
+      const clStr: string = st.headers.get('content-length') ?? '0';
+      st.contentLength = parseInt(clStr, 10);
+      if (isNaN(st.contentLength) || st.contentLength < 0) {
+        st.contentLength = 0;
+      }
+
+      if (st.method === 'POST' && st.path === '/api/files/upload') {
+        if (!this.isAuthorized(st)) {
+          this.sendJson(client, 401, '{"ok":false,"error":"unauthorized"}');
+          st.closed = true;
+          return;
+        }
+        const rawName: string = st.headers.get('x-filename') ?? `file_${Date.now()}.bin`;
+        const safeName: string = this.sanitizeFilename(this.safeDecodeURIComponent(rawName));
+        const dest: string = `${this.baseDir}/${safeName}`;
+        try {
+          const f: fileIo.File = fileIo.openSync(
+            dest,
+            fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
+          );
+          st.isStreamingUpload = true;
+          st.uploadFd = f.fd;
+          st.uploadPath = dest;
+          st.uploadFilename = safeName;
+        } catch (err) {
+          this.sendJson(client, 500, JSON.stringify({ ok: false, error: `open failed: ${String(err)}` }));
+          st.closed = true;
+          return;
+        }
+      }
+
+      if (remainder.length > 0) {
+        this.consumeBody(client, st, remainder);
+      } else if (st.contentLength === 0) {
+        this.finishRequest(client, st);
+      }
+      return;
+    }
+
+    this.consumeBody(client, st, chunk);
+  }
+
+  private consumeBody(client: socket.TCPSocketConnection, st: ConnState, chunk: Uint8Array): void {
+    const remaining: number = st.contentLength - st.receivedBodyBytes;
+    const slice: Uint8Array = chunk.length > remaining ? chunk.slice(0, remaining) : chunk;
+    if (st.isStreamingUpload && st.uploadFd >= 0) {
+      try {
+        fileIo.writeSync(st.uploadFd, slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength));
+      } catch (err) {
+        this.cleanupUpload(st, false);
+        this.sendJson(client, 500, JSON.stringify({ ok: false, error: `write failed: ${String(err)}` }));
+        st.closed = true;
+        return;
+      }
+    } else {
+      if (st.receivedBodyBytes + slice.length > 2 * 1024 * 1024) {
+        this.sendJson(client, 413, '{"ok":false,"error":"payload too large"}');
+        st.closed = true;
+        return;
+      }
+      st.bodyChunks.push(slice);
+    }
+
+    st.receivedBodyBytes += slice.length;
+    if (st.receivedBodyBytes >= st.contentLength) {
+      this.finishRequest(client, st);
+    }
+  }
+
+  private finishRequest(client: socket.TCPSocketConnection, st: ConnState): void {
+    if (st.closed) {
+      return;
+    }
+    if (st.method === 'OPTIONS') {
+      this.sendJson(client, 200, '{"ok":true}');
+      st.closed = true;
+      return;
+    }
+
+    if (st.isStreamingUpload) {
+      this.cleanupUpload(st, true);
+      this.originMap.set(st.uploadFilename, 'from_pc');
+      this.emitLog(`收到电脑文件: ${st.uploadFilename} (${st.receivedBodyBytes} B)`);
+      if (this.events) {
+        this.events.onFileListChange(this.listFiles());
+      }
+      this.sendJson(client, 200, JSON.stringify({
+        ok: true,
+        name: st.uploadFilename,
+        size: st.receivedBodyBytes
+      }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'GET' && st.path === '/api/info') {
+      this.sendJson(client, 200, JSON.stringify({
+        ok: true,
+        service: 'pivotlink',
+        version: '0.2.0',
+        device: this.deviceName,
+        battery: this.getBatteryLevel(),
+        charging: this.isCharging(),
+        geekMode: this.geekMode,
+        pairedCount: this.pairing.getPeers().length,
+        ringing: this.ring.isRinging()
+      }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'POST' && st.path === '/api/pair') {
+      const bodyStr: string = this.decodeBody(st.bodyChunks);
+      let req: PairRequest = {};
+      try {
+        req = JSON.parse(bodyStr) as PairRequest;
+      } catch (_e) {
+      }
+      const peer: PairedPeer | null = this.pairing.pairWithPin(req.pin ?? '', req.name ?? 'Desktop');
+      if (peer === null) {
+        this.sendJson(client, 403, '{"ok":false,"error":"invalid pin"}');
+      } else {
+        this.emitLog(`新设备已配对: ${peer.name}`);
+        if (this.events) {
+          this.events.onPeerCountChange(this.pairing.getPeers().length);
+        }
+        this.sendJson(client, 200, JSON.stringify({
+          ok: true,
+          token: peer.token,
+          device: this.deviceName
+        }));
+      }
+      st.closed = true;
+      return;
+    }
+
+    if (!this.isAuthorized(st)) {
+      this.sendJson(client, 401, '{"ok":false,"error":"unauthorized"}');
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'POST' && st.path === '/api/clipboard') {
+      const bodyStr: string = this.decodeBody(st.bodyChunks);
+      let req: ClipboardRequest = {};
+      try {
+        req = JSON.parse(bodyStr) as ClipboardRequest;
+      } catch (_e) {
+      }
+      const text: string = req.text ?? '';
+      try {
+        const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
+        const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+        pb.setDataSync(data);
+        this.emitLog(`已同步电脑剪贴板 (${text.length} 字)`);
+        if (this.events) {
+          this.events.onClipboardReceived(text);
+        }
+        this.sendJson(client, 200, JSON.stringify({ ok: true, length: text.length }));
+      } catch (err) {
+        this.sendJson(client, 500, JSON.stringify({ ok: false, error: String(err) }));
+      }
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'GET' && st.path === '/api/pc_control/wait') {
+      if (this.pcCmdQueue.length > 0) {
+        const batch: string[] = this.pcCmdQueue.splice(0, this.pcCmdQueue.length);
+        this.sendJson(client, 200, `{"ok":true,"commands":[${batch.join(',')}]}`);
+        st.closed = true;
+        return;
+      }
+      if (this.pcWaitClient !== null) {
+        const prev: socket.TCPSocketConnection = this.pcWaitClient;
+        this.pcWaitClient = null;
+        if (this.pcWaitTimer !== -1) {
+          clearTimeout(this.pcWaitTimer);
+          this.pcWaitTimer = -1;
+        }
+        this.sendJson(prev, 200, '{"ok":true,"commands":[]}');
+      }
+      this.pcWaitClient = client;
+      this.pcWaitTimer = setTimeout(() => {
+        if (this.pcWaitClient === client) {
+          this.pcWaitClient = null;
+          this.pcWaitTimer = -1;
+          this.sendJson(client, 200, '{"ok":true,"commands":[]}');
+        }
+      }, 8000);
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'GET' && st.path === '/api/clipboard/latest') {
+      this.sendJson(client, 200, JSON.stringify({
+        ok: true,
+        text: this.phoneClipboard.text,
+        updatedAt: this.phoneClipboard.updatedAt,
+        seq: this.phoneClipboard.seq,
+        filesSeq: this.filesSeq,
+        battery: this.getBatteryLevel(),
+        charging: this.isCharging()
+      }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'POST' && st.path === '/api/ring') {
+      const bodyStr: string = this.decodeBody(st.bodyChunks);
+      let req: RingRequest | null = null;
+      try {
+        const parsed: Object = JSON.parse(bodyStr) as Object;
+        if (parsed !== null && typeof parsed === 'object') {
+          req = parsed as RingRequest;
+        }
+      } catch (_e) {
+        req = null;
+      }
+      if (req === null || (req.action !== 'start' && req.action !== 'stop')) {
+        this.sendJson(client, 400, '{"ok":false,"error":"invalid ring request"}');
+        st.closed = true;
+        return;
+      }
+      if (req.action === 'stop') {
+        this.ring.stopRing();
+        this.emitLog('查找提醒已停止');
+      } else {
+        const silent: boolean = req.silent === false ? false : true;
+        const dur: number = (typeof req.duration === 'number' && Number.isFinite(req.duration)) ? req.duration : 25;
+        this.ring.startRing(dur, silent);
+        this.emitLog(silent ? '电脑触发了静音震动查找' : '电脑触发了响铃查找');
+      }
+      this.sendJson(client, 200, JSON.stringify({ ok: true, ringing: this.ring.isRinging() }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'GET' && st.path === '/api/files/list') {
+      this.sendJson(client, 200, JSON.stringify({ ok: true, files: this.listFiles() }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'POST' && st.path === '/api/files/delete') {
+      const bodyStr: string = this.decodeBody(st.bodyChunks);
+      let req: DeleteFileRequest = {};
+      try {
+        req = JSON.parse(bodyStr) as DeleteFileRequest;
+      } catch (_e) {
+      }
+      const ok: boolean = this.deleteLocalFile(req.name ?? '');
+      this.sendJson(client, ok ? 200 : 404, JSON.stringify({ ok: ok }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'GET' && st.path === '/api/files/download') {
+      const name: string = this.sanitizeFilename(this.getQueryParam(st.query, 'name'));
+      const full: string = `${this.baseDir}/${name}`;
+      this.sendFile(client, full, name);
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'GET' && st.path === '/api/media/list') {
+      if (!this.geekMode) {
+        this.sendJson(client, 403, JSON.stringify({
+          ok: false,
+          code: 'geek_mode_required',
+          error: '请在手机端开启「极客增强模式」以启用无感相册增量同步'
+        }));
+      } else {
+        this.sendJson(client, 200, JSON.stringify({
+          ok: true,
+          geekMode: true,
+          items: []
+        }));
+      }
+      st.closed = true;
+      return;
+    }
+
+    this.sendJson(client, 404, '{"ok":false,"error":"not found"}');
+    st.closed = true;
+  }
+
+  private sendFile(client: socket.TCPSocketConnection, fullPath: string, name: string): void {
+    try {
+      const st: fileIo.Stat = fileIo.statSync(fullPath);
+      const size: number = st.size;
+      const head: string =
+        `HTTP/1.1 200 OK\r\n` +
+        `Content-Type: application/octet-stream\r\n` +
+        `Content-Disposition: attachment; filename="${name}"\r\n` +
+        `Content-Length: ${size}\r\n` +
+        `Connection: close\r\n\r\n`;
+      const f: fileIo.File = fileIo.openSync(fullPath, fileIo.OpenMode.READ_ONLY);
+      client.send({ data: head }).then(async () => {
+        try {
+          const buf: ArrayBuffer = new ArrayBuffer(65536);
+          let offset: number = 0;
+          while (offset < size) {
+            const readLen: number = fileIo.readSync(f.fd, buf, { offset: offset });
+            if (readLen <= 0) {
+              break;
+            }
+            await client.send({ data: buf.slice(0, readLen) });
+            offset += readLen;
+          }
+        } finally {
+          fileIo.closeSync(f.fd);
+          client.close().catch(() => {});
+        }
+      }).catch(() => {
+        try {
+          fileIo.closeSync(f.fd);
+        } catch (_e) {
+        }
+        client.close().catch(() => {});
+      });
+    } catch (_err) {
+      this.sendJson(client, 404, '{"ok":false,"error":"file not found"}');
+    }
+  }
+
+  private sendJson(client: socket.TCPSocketConnection, status: number, body: string): void {
+    const bodyBytes: Uint8Array = this.utf8Encoder.encodeInto(body);
+    const reason: string = status === 200 ? 'OK' : (status === 401 ? 'Unauthorized' : 'Error');
+    const resp: string =
+      `HTTP/1.1 ${status} ${reason}\r\n` +
+      `Content-Type: application/json; charset=utf-8\r\n` +
+      `Access-Control-Allow-Origin: *\r\n` +
+      `Access-Control-Allow-Headers: *\r\n` +
+      `Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n` +
+      `Content-Length: ${bodyBytes.length}\r\n` +
+      `Connection: close\r\n\r\n` +
+      body;
+    client.send({ data: resp }).then(() => {
+      client.close().catch(() => {});
+    }).catch(() => {
+      client.close().catch(() => {});
+    });
+  }
+
+  private isAuthorized(st: ConnState): boolean {
+    const tok: string = st.headers.get('x-pivotlink-token') ?? '';
+    return this.pairing.verifyToken(tok);
+  }
+
+  private cleanupUpload(st: ConnState, keepFile: boolean): void {
+    if (st.uploadFd >= 0) {
+      try {
+        fileIo.closeSync(st.uploadFd);
+      } catch (_e) {
+      }
+      st.uploadFd = -1;
+      if (!keepFile && st.uploadPath.length > 0) {
+        try {
+          fileIo.unlinkSync(st.uploadPath);
+        } catch (_e) {
+        }
+      }
+    }
+  }
+
+  private findHeaderEnd(buf: Uint8Array): number {
+    for (let i = 0; i <= buf.length - 4; i++) {
+      if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+    const out: Uint8Array = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+
+  private decodeBody(chunks: Uint8Array[]): string {
+    let total: number = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      total += chunks[i].length;
+    }
+    const merged: Uint8Array = new Uint8Array(total);
+    let offset: number = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      merged.set(chunks[i], offset);
+      offset += chunks[i].length;
+    }
+    return this.utf8Decoder.decodeToString(merged);
+  }
+
+  private getQueryParam(query: string, key: string): string {
+    const pairs: string[] = query.split('&');
+    for (let i = 0; i < pairs.length; i++) {
+      const idx: number = pairs[i].indexOf('=');
+      if (idx > 0 && pairs[i].substring(0, idx) === key) {
+        return this.safeDecodeURIComponent(pairs[i].substring(idx + 1));
+      }
+    }
+    return '';
+  }
+
+  private safeDecodeURIComponent(s: string): string {
+    try {
+      return decodeURIComponent(s);
+    } catch (_e) {
+      return s;
+    }
+  }
+
+  private sanitizeFilename(name: string): string {
+    const cleaned: string = name.replace(/[\\/:*?"<>|]/g, '_').replace(/\.\./g, '_').trim();
+    return cleaned.length > 0 ? cleaned : `file_${Date.now()}.bin`;
+  }
+
+  private emitLog(msg: string): void {
+    hilog.info(DOMAIN, TAG, '%{public}s', msg);
+    if (this.events) {
+      this.events.onLog(msg);
+    }
+  }
+}

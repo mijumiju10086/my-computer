@@ -1,0 +1,1140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#FCFCFD">
+<title>My Computer</title>
+<style>
+  :root {
+    --bg: #FCFCFD; --inset: #F1F2F4; --input: #ECEEF1; --btn: #FFFFFF;
+    --btn-active: #16191E; --btn-active-fg: #FCFCFD;
+    --ink: #16191E; --sub: #454C55; --muted: #5F6771;
+    --line: #E1E4E9; --line-strong: #CFD4DC;
+    --signal: #CF0A2C; --signal-soft: #FDF2F4; --signal-border: #F3C7CF;
+    --ok: #1E7A46; --ok-soft: #F2F8F4;
+  }
+  [data-theme="dark"] {
+    --bg: #101216; --inset: #1B1E24; --input: #15181D; --btn: #22262E;
+    --btn-active: #EFF1F4; --btn-active-fg: #101216;
+    --ink: #EFF1F4; --sub: #B0B7C3; --muted: #7F8896;
+    --line: #262B34; --line-strong: #353C49;
+    --signal: #E8263F; --signal-soft: #2E1A1E; --signal-border: #592931;
+    --ok: #3FA96B; --ok-soft: #17261D;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans", "PingFang SC", sans-serif;
+    touch-action: none;
+  }
+  .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: var(--bg); }
+  .screen.active { display: flex; }
+
+  /* HOME SCREEN */
+  .home-header { padding: 14px 28px 10px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
+  .header-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+  .motif { display: inline-flex; align-items: center; }
+  .motif .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
+  .motif .bar { width: 18px; height: 2px; background: var(--signal); }
+  .motif .ring { width: 7px; height: 7px; border-radius: 50%; border: 1.8px solid var(--signal); background: var(--bg); }
+  .spacer { flex: 1; }
+  .status-pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
+    background: var(--inset); border: 1px solid var(--line); border-radius: 999px;
+    font-size: 12.5px; font-weight: 500; color: var(--sub); cursor: pointer;
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .status-dot.ok { background: var(--ok); }
+  .icon-btn {
+    width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--inset); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; padding: 0; flex-shrink: 0;
+  }
+  .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .title-block { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .app-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+  .app-sub { font-size: 12.5px; color: var(--muted); }
+  .home-scroll {
+    flex: 1; overflow-y: auto; padding: 4px 28px 28px; touch-action: pan-y;
+    display: flex; flex-direction: column; gap: 12px;
+    max-width: 1120px; width: 100%; margin: 0 auto;
+  }
+  .cta-row { display: flex; gap: 10px; width: 100%; }
+  .cta-primary {
+    flex: 1.45; height: 54px; border-radius: 12px; border: none;
+    background: var(--btn-active); color: var(--btn-active-fg);
+    font-size: 15.5px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .cta-secondary {
+    flex: 1; height: 54px; border-radius: 12px; border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink);
+    font-size: 15px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .cta-primary svg, .cta-secondary svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .quick-type-row { display: flex; gap: 8px; width: 100%; }
+  .text-in {
+    flex: 1; height: 42px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-strong);
+    background: var(--input); color: var(--ink); font-size: 14px; outline: none;
+    user-select: text; -webkit-user-select: text;
+  }
+  .btn {
+    height: 42px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink); font-size: 13.5px; font-weight: 500; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn.primary { background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active); }
+  .btn.danger { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
+  .cards-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .card {
+    background: var(--inset); border: 1px solid var(--line); border-radius: 12px;
+    padding: 15px 16px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card.full { grid-column: 1 / -1; }
+  .card-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-sub { font-size: 12.5px; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .clip-box {
+    padding: 10px 12px; background: var(--btn); border: 1px solid var(--line);
+    border-radius: 8px; font-size: 13px; color: var(--sub); white-space: pre-wrap; word-break: break-all;
+    max-height: 92px; overflow-y: auto; user-select: text; -webkit-user-select: text;
+  }
+
+  /* FULL-SCREEN KEYBOARD + TRACKPAD (No Topbar, Shifted Up, Larger Trackpad) */
+  #screen-deck { background: var(--bg); padding: 6px 20px 10px; gap: 8px; }
+  .kb-wrap {
+    flex: 55; min-height: 0; padding: 8px 10px;
+    border-radius: 14px; background: var(--inset); border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .kb-wrap.collapsed { display: none; }
+  .kb-row { display: flex; gap: 6px; width: 100%; flex: 1; min-height: 0; }
+  .kb-row.fn-row { flex: 0.54; }
+  .key {
+    position: relative; height: 100%; min-height: 28px;
+    border-radius: 9px; border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink);
+    font-size: 16px; font-weight: 500; box-shadow: 0 2px 0 var(--line-strong);
+    display: flex; align-items: center; justify-content: center; cursor: pointer;
+    touch-action: none; transition: background 0.05s, transform 0.04s;
+  }
+  .kb-row.fn-row .key { font-size: 12px; font-weight: 600; border-radius: 7px; color: var(--sub); }
+  .key.fn-key { font-size: 13.5px; color: var(--sub); }
+  .key .sub-lbl {
+    position: absolute; top: 3px; left: 7px;
+    font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1; pointer-events: none;
+  }
+  .key.active, .key.enter-key {
+    background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
+    box-shadow: none; transform: translateY(1px);
+  }
+  .key.active .sub-lbl, .key.enter-key .sub-lbl { color: var(--btn-active-fg); opacity: 0.72; }
+  .key.hint { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); font-weight: 600; }
+
+  .pad-deck { flex: 45; min-height: 0; display: flex; flex-direction: row; align-items: stretch; gap: 14px; }
+  .pad-deck.expanded { flex: 1; padding-top: 6px; }
+  .palm-rest {
+    flex: 1; min-width: 0; display: flex; flex-direction: column;
+    justify-content: flex-end; gap: 8px; padding: 4px 2px; touch-action: none;
+  }
+  .palm-rest.left { align-items: flex-start; }
+  .palm-rest.right { align-items: flex-end; }
+  .palm-hint { font-size: 11px; color: var(--muted); line-height: 1.45; opacity: 0.85; pointer-events: none; }
+  .trackpad-shell {
+    width: min(700px, 56%); height: 100%; flex-shrink: 0;
+    display: flex; flex-direction: column;
+    background: var(--inset); border: 1.5px solid var(--line-strong);
+    border-radius: 16px; overflow: hidden;
+  }
+  .pad-deck.expanded .trackpad-shell { width: min(980px, 80%); }
+  .pill-btn {
+    border: 1px solid var(--line-strong); background: var(--inset); color: var(--ink);
+    font-size: 12px; font-weight: 500; padding: 7px 14px; border-radius: 999px; cursor: pointer;
+  }
+  .pill-btn.active { background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active); }
+  .pad-surface { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; position: relative; touch-action: none; }
+  .pad-hud { font-size: 12px; color: var(--muted); pointer-events: none; text-align: center; padding: 0 16px; }
+  .pad-hud.accent { color: var(--signal); font-weight: 600; }
+  .mouse-btns { display: flex; height: 40px; flex-shrink: 0; border-top: 1px solid var(--line-strong); background: var(--btn); }
+  .mbtn {
+    flex: 1; height: 100%; border: none; background: transparent; color: var(--sub);
+    font-size: 12.5px; font-weight: 500; display: flex; align-items: center; justify-content: center; touch-action: none;
+  }
+  .mbtn + .mbtn { border-left: 1px solid var(--line-strong); }
+  .mbtn.active { background: var(--btn-active); color: var(--btn-active-fg); }
+
+  /* FULL-SCREEN GAMEPAD */
+  .gp-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .gp-shoulders { display: flex; gap: 8px; }
+  .gp-trig {
+    width: 96px; height: 42px; border-radius: 9px; border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink); font-size: 13px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; touch-action: none;
+  }
+  .gp-trig.active { background: var(--signal); color: #FFF; border-color: var(--signal); }
+  .gp-trig.bumper.active { background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active); }
+  .gp-main { flex: 1; display: flex; align-items: stretch; justify-content: space-between; padding: 12px 32px 20px; gap: 24px; }
+  .gp-side { flex: 1; display: flex; flex-direction: column; justify-content: space-evenly; gap: 12px; }
+  .gp-row-left { display: flex; align-items: flex-end; justify-content: flex-start; gap: 18px; }
+  .gp-row-right { display: flex; align-items: flex-end; justify-content: flex-end; gap: 18px; }
+  .stick-base {
+    width: 164px; height: 164px; border-radius: 50%; background: var(--inset);
+    border: 2px solid var(--line-strong); position: relative; display: flex; align-items: center; justify-content: center; touch-action: none;
+  }
+  .stick-base::before, .stick-base::after { content: ""; position: absolute; background: var(--line-strong); pointer-events: none; }
+  .stick-base::before { width: 72%; height: 1px; }
+  .stick-base::after { height: 72%; width: 1px; }
+  .stick-knob {
+    width: 62px; height: 62px; border-radius: 50%; background: var(--btn-active); color: var(--btn-active-fg);
+    display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 15px; pointer-events: none; will-change: transform;
+  }
+  .dpad { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(3, 46px); gap: 5px; }
+  .dpad-btn {
+    border-radius: 9px; border: 1px solid var(--line-strong); background: var(--btn); color: var(--ink);
+    display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; touch-action: none;
+  }
+  .dpad-btn.active { background: var(--btn-active); color: var(--btn-active-fg); }
+  .abxy { display: grid; grid-template-columns: repeat(3, 54px); grid-template-rows: repeat(3, 54px); gap: 6px; }
+  .face-btn {
+    border-radius: 50%; border: 2px solid var(--line-strong); background: var(--btn);
+    display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; touch-action: none;
+  }
+  .face-btn.y { color: #C88B00; } .face-btn.y.active { background: #D99B00; color: #FFF; border-color: #D99B00; }
+  .face-btn.x { color: #2563EB; } .face-btn.x.active { background: #2563EB; color: #FFF; border-color: #2563EB; }
+  .face-btn.b { color: var(--signal); } .face-btn.b.active { background: var(--signal); color: #FFF; border-color: var(--signal); }
+  .face-btn.a { color: var(--ok); } .face-btn.a.active { background: var(--ok); color: #FFF; border-color: var(--ok); }
+
+  /* MODALS & TOAST */
+  .modal-bg { position: fixed; inset: 0; background: rgba(16,18,22,0.55); z-index: 50; display: none; align-items: center; justify-content: center; padding: 18px; }
+  .modal-bg.show { display: flex; }
+  .modal { width: min(520px, 100%); max-height: 88vh; overflow-y: auto; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 14px; padding: 20px; touch-action: pan-y; }
+  .peer-item { padding: 12px; border-radius: 10px; background: var(--inset); border: 1px solid var(--line); margin-bottom: 8px; }
+  .peer-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+  .peer-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: none; font-size: 12.5px; color: var(--sub); }
+  .peer-item.open .peer-detail { display: block; }
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: var(--btn-active); color: var(--btn-active-fg);
+    padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+    z-index: 99; opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div class="screen active" id="screen-home">
+  <div class="home-header">
+    <div class="header-row">
+      <button class="icon-btn" id="btnSettings" title="设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
+      <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
+      <div class="spacer"></div>
+      <button class="btn primary" id="btnAddPc" style="height:34px;padding:0 14px;border-radius:999px;font-size:12.5px;">+ 添加电脑</button>
+      <button class="icon-btn" id="btnTheme" title="切换深浅色"><svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+    </div>
+    <div class="title-block">
+      <div class="app-title">My Computer</div>
+      <div class="app-sub" id="homeSub">平板伴侣 · 局域网直连</div>
+    </div>
+  </div>
+  <div class="home-scroll">
+    <div id="connBanner" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-radius:12px;border:1px solid var(--line-strong);background:var(--inset);margin-bottom:14px;">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <span class="status-dot" id="statusDot" style="width:10px;height:10px;flex-shrink:0;"></span>
+        <div style="min-width:0;">
+          <div id="connTitle" style="font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">正在连接上次电脑...</div>
+          <div id="statusText" style="font-size:12px;color:var(--muted);margin-top:2px;">自动重连上次设备 · 局域网直连</div>
+        </div>
+      </div>
+      <div class="row" style="flex-shrink:0;">
+        <button class="btn" id="btnBannerRetry" style="height:34px;padding:0 12px;font-size:12.5px;">重连</button>
+        <button class="btn primary" id="btnBannerSwitch" style="height:34px;padding:0 12px;font-size:12.5px;">切换电脑</button>
+      </div>
+    </div>
+    <div class="cta-row">
+      <button class="cta-primary" id="btnOpenDeck">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
+        <span>全屏键盘与触控板</span>
+      </button>
+      <button class="cta-secondary" id="btnOpenGamepad">
+        <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
+        <span>手柄模式</span>
+      </button>
+    </div>
+    <div class="quick-type-row">
+      <input class="text-in" id="typeInput" placeholder="输入文字直接键入电脑...">
+      <button class="btn primary" id="btnTypeSend">发送</button>
+    </div>
+    <div class="cards-grid">
+      <div class="card full">
+        <div class="card-title"><span>电脑快捷控制</span><span style="font-size:12px;color:var(--muted);">一键远程操作电脑</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button class="btn" data-act="ime_switch" style="height:36px;padding:0 12px;font-size:12.5px;">切换中英</button>
+          <button class="btn" data-act="play_pause" style="height:36px;padding:0 12px;font-size:12.5px;">播放/暂停</button>
+          <button class="btn" data-act="vol_down" style="height:36px;padding:0 12px;font-size:12.5px;">音量 -</button>
+          <button class="btn" data-act="vol_up" style="height:36px;padding:0 12px;font-size:12.5px;">音量 +</button>
+          <button class="btn" data-act="vol_mute" style="height:36px;padding:0 12px;font-size:12.5px;">静音</button>
+          <button class="btn" data-act="desktop" style="height:36px;padding:0 12px;font-size:12.5px;">显示桌面</button>
+          <button class="btn" data-act="task_view" style="height:36px;padding:0 12px;font-size:12.5px;">任务视图</button>
+          <button class="btn" data-act="ppt_prev" style="height:36px;padding:0 12px;font-size:12.5px;">PPT 上一页</button>
+          <button class="btn" data-act="ppt_next" style="height:36px;padding:0 12px;font-size:12.5px;">PPT 下一页</button>
+          <button class="btn" data-act="lock" style="height:36px;padding:0 12px;font-size:12.5px;color:var(--signal);">锁屏</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>剪贴板同步</span><div class="row"><button class="btn" id="btnPullClip" style="height:34px;padding:0 12px;font-size:12.5px;">拉取</button><button class="btn primary" id="btnPushClip" style="height:34px;padding:0 12px;font-size:12.5px;">推送</button></div></div>
+        <div class="card-sub">局域网直连双向同步，不经过云端</div>
+        <div class="clip-box" id="clipPreview">暂无剪贴板记录</div>
+      </div>
+      <div class="card">
+        <div class="card-title"><span>照片与文件 (<span id="fileCountNum">0</span>)</span><button class="btn" id="btnRefreshFiles" style="height:30px;padding:0 10px;font-size:12px;">刷新</button></div>
+        <div class="card-sub">上传后自动保存到电脑接收目录</div>
+        <div class="row">
+          <input type="file" id="filePicker" multiple style="display:none">
+          <input type="file" id="photoPicker" accept="image/*,video/*" multiple style="display:none">
+          <button class="btn primary" id="btnPickPhoto" style="flex:1;">选择相册照片</button>
+          <button class="btn" id="btnPickFile" style="flex:1;">选择任意文件</button>
+        </div>
+        <div id="uploadLog" style="font-size:12.5px;color:var(--muted);"></div>
+        <div id="filesList" style="display:flex;flex-direction:column;gap:6px;max-height:130px;overflow-y:auto;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="screen-deck">
+  <div class="kb-wrap" id="kbWrap"></div>
+  <div class="pad-deck" id="padDeck">
+    <div class="palm-rest left">
+      <button class="pill-btn" id="btnDeckBack">← 返回主页</button>
+      <div class="palm-hint">左/右掌托防误触区<br>双指滚动 · 双指缩放</div>
+    </div>
+    <div class="trackpad-shell">
+      <div class="pad-surface" id="padSurface"><div class="pad-hud" id="padHud">精准触控板 · 轻点左键 · 双指轻点右键</div></div>
+      <div class="mouse-btns"><div class="mbtn" id="mBtnLeft">左键</div><div class="mbtn" id="mBtnRight">右键</div></div>
+    </div>
+    <div class="palm-rest right">
+      <button class="pill-btn" id="btnToggleKb">纯触控板</button>
+      <button class="pill-btn" id="btnDeckMore">⋯ 快捷</button>
+      <button class="pill-btn" id="btnDeckTheme">深浅色</button>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="screen-gamepad">
+  <div class="gp-bar">
+    <div class="gp-shoulders"><div class="gp-trig" data-trig="lt">LT</div><div class="gp-trig bumper" data-btn="LB">LB</div></div>
+    <div class="row"><button class="pill-btn" id="btnGpBack">← 返回</button><div class="pill-btn" data-btn="BACK">View</div><span style="font-size:12.5px;color:var(--muted);padding:0 4px;">Xbox 360 手柄</span><div class="pill-btn" data-btn="START">Menu</div></div>
+    <div class="gp-shoulders"><div class="gp-trig bumper" data-btn="RB">RB</div><div class="gp-trig" data-trig="rt">RT</div></div>
+  </div>
+  <div class="gp-main">
+    <div class="gp-side">
+      <div class="gp-row-left" style="padding-left:16px;"><div class="stick-base" id="stickL"><div class="stick-knob" id="knobL">L</div></div></div>
+      <div class="gp-row-right" style="padding-right:28px;">
+        <div class="dpad-btn" data-btn="LS" style="width:46px;height:38px;border-radius:19px;font-size:11px;color:var(--sub);">LS</div>
+        <div class="dpad"><div></div><div class="dpad-btn" data-btn="UP">▲</div><div></div><div class="dpad-btn" data-btn="LEFT">◀</div><div></div><div class="dpad-btn" data-btn="RIGHT">▶</div><div></div><div class="dpad-btn" data-btn="DOWN">▼</div><div></div></div>
+      </div>
+    </div>
+    <div style="width:1px;background:var(--line);margin:24px 0;"></div>
+    <div class="gp-side">
+      <div class="gp-row-right" style="padding-right:16px;"><div class="abxy"><div></div><div class="face-btn y" data-btn="Y">Y</div><div></div><div class="face-btn x" data-btn="X">X</div><div></div><div class="face-btn b" data-btn="B">B</div><div></div><div class="face-btn a" data-btn="A">A</div><div></div></div></div>
+      <div class="gp-row-left" style="padding-left:28px;"><div class="stick-base" id="stickR" style="width:146px;height:146px;"><div class="stick-knob" id="knobR" style="width:56px;height:56px;">R</div></div><div class="dpad-btn" data-btn="RS" style="width:46px;height:38px;border-radius:19px;font-size:11px;color:var(--sub);">RS</div></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="addPcModal">
+  <div class="modal">
+    <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">添加电脑</span><button class="btn" id="btnCloseAddPc" style="height:32px;padding:0 12px;">关闭</button></div>
+    <div style="font-size:13px;color:var(--sub);margin-bottom:14px;line-height:1.55;">在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。</div>
+    <div style="font-size:13px;font-weight:600;margin-bottom:6px;">电脑地址</div>
+    <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.43.10:19801）" style="width:100%;margin-bottom:12px;">
+    <div style="font-size:13px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
+    <div class="row" style="margin-bottom:10px;">
+      <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位数字配对码" style="flex:1;letter-spacing:4px;text-align:center;font-weight:700;font-size:16px;">
+      <button class="btn primary" id="btnPairSubmit">配对连接</button>
+    </div>
+    <div class="row" style="justify-content:space-between;margin-top:8px;">
+      <div id="pairErr" style="font-size:12.5px;color:var(--signal);"></div>
+      <button class="btn" id="btnRetryConn" style="height:32px;padding:0 12px;font-size:12.5px;">重新探测</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="deckMoreModal">
+  <div class="modal" style="width:min(420px,100%);">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px;"><span style="font-size:16px;font-weight:700;">快捷操作</span><button class="btn" id="btnCloseDeckMore" style="height:30px;padding:0 10px;font-size:12px;">关闭</button></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
+      <button class="btn" data-act="ctrl_c" style="height:38px;font-size:12.5px;">复制</button>
+      <button class="btn" data-act="ctrl_v" style="height:38px;font-size:12.5px;">粘贴</button>
+      <button class="btn" data-act="ctrl_z" style="height:38px;font-size:12.5px;">撤销</button>
+      <button class="btn" data-act="ctrl_a" style="height:38px;font-size:12.5px;">全选</button>
+      <button class="btn" data-act="ime_switch" style="height:38px;font-size:12.5px;">切换中英</button>
+      <button class="btn" data-act="desktop" style="height:38px;font-size:12.5px;">显示桌面</button>
+      <button class="btn" data-act="task_view" style="height:38px;font-size:12.5px;">任务视图</button>
+      <button class="btn" data-act="vol_mute" style="height:38px;font-size:12.5px;">静音</button>
+      <button class="btn" data-act="lock" style="height:38px;font-size:12.5px;color:var(--signal);">锁屏</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="settingsModal">
+  <div class="modal">
+    <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">设置</span><button class="btn" id="btnCloseSettings" style="height:32px;padding:0 12px;">关闭</button></div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">设备名称</div>
+    <div class="row" style="margin-bottom:16px;"><input class="text-in" id="deviceNameIn" placeholder="设备名称" value="Xiaomi Pad 5 Pro"></div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">每台设备只需配对一次即可自动免密重连。</div>
+    <div id="peersList" style="margin-bottom:18px;"></div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:8px;">隐私声明</div>
+    <div class="card" style="margin-bottom:0;font-size:12.5px;line-height:1.65;color:var(--sub);">
+      <div><strong>1. 纯局域网直连：</strong>所有键盘、触控、手柄、剪贴板与文件均仅在当前局域网或本地隧道直连电脑，不经过云端，无需账号。</div>
+      <div><strong>2. 本地单向哈希认证：</strong>凭证仅以 SHA-256 哈希保存在电脑本地，随时可移除设备信任。</div>
+      <div><strong>3. 零数据采集：</strong>不收集设备标识、位置或使用行为。</div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const KEY_TOKEN = 'mc_tablet_token';
+  const KEY_URL = 'mc_tablet_url';
+  const KEY_THEME = 'mc_tablet_theme';
+  const KEY_DEVNAME = 'mc_tablet_devname';
+  const KEY_PCNAME = 'mc_tablet_pcname';
+
+  let token = localStorage.getItem(KEY_TOKEN) || '';
+  let serverBase = localStorage.getItem(KEY_URL) || '';
+  if (!serverBase) {
+    serverBase = (location.protocol === 'http:' || location.protocol === 'https:')
+      ? location.origin
+      : 'http://127.0.0.1:19801';
+  }
+  let authed = false;
+  let pcName = localStorage.getItem(KEY_PCNAME) || '';
+  let currentScreen = 'home';
+  let kbExpanded = true;
+  let darkMode = localStorage.getItem(KEY_THEME) === 'dark';
+
+  const vib = (ms = 12) => {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
+        window.AndroidBridge.vibrate(ms);
+      } else if (navigator.vibrate) {
+        navigator.vibrate(ms);
+      }
+    } catch (_) {}
+  };
+
+  let toastTimer = null;
+  const showToast = (msg) => {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  };
+
+  const applyTheme = () => {
+    document.documentElement.setAttribute('data-theme', darkMode ? 'dark' : 'light');
+    localStorage.setItem(KEY_THEME, darkMode ? 'dark' : 'light');
+    $('themeIcon').innerHTML = darkMode
+      ? '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>'
+      : '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>';
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setTheme === 'function') {
+        window.AndroidBridge.setTheme(darkMode);
+      }
+    } catch (_) {}
+  };
+  applyTheme();
+
+  const toggleTheme = () => {
+    vib(10);
+    darkMode = !darkMode;
+    applyTheme();
+  };
+  $('btnTheme').addEventListener('click', toggleTheme);
+  $('btnDeckTheme').addEventListener('click', toggleTheme);
+
+  const showScreen = (name) => {
+    if (currentScreen === 'gamepad' && name !== 'gamepad') {
+      sendCmd({ type: 'gamepad', disconnect: true });
+    }
+    if (currentScreen === 'deck' && name !== 'deck') {
+      if (typeof stopAllKeyRepeats === 'function') stopAllKeyRepeats();
+      sendCmd({ type: 'release_all' });
+    }
+    currentScreen = name;
+    ['home', 'deck', 'gamepad'].forEach((s) => {
+      $('screen-' + s).classList.toggle('active', s === name);
+    });
+  };
+
+  window.__onNativeBack = () => {
+    if ($('deckMoreModal').classList.contains('show')) {
+      $('deckMoreModal').classList.remove('show');
+      return true;
+    }
+    if ($('addPcModal').classList.contains('show')) {
+      $('addPcModal').classList.remove('show');
+      return true;
+    }
+    if ($('settingsModal').classList.contains('show')) {
+      $('settingsModal').classList.remove('show');
+      return true;
+    }
+    if (currentScreen !== 'home') {
+      showScreen('home');
+      return true;
+    }
+    return false;
+  };
+
+  $('btnOpenDeck').addEventListener('click', () => { vib(14); showScreen('deck'); });
+  $('btnOpenGamepad').addEventListener('click', () => { vib(14); showScreen('gamepad'); });
+  $('btnDeckBack').addEventListener('click', () => { vib(10); showScreen('home'); });
+  $('btnGpBack').addEventListener('click', () => { vib(10); showScreen('home'); });
+
+  const cleanBase = (u) => String(u || '').trim().replace(/\/+$/, '');
+  const apiUrl = (path) => cleanBase(serverBase) + path;
+
+  const setStatus = (state, text) => {
+    const dot = $('statusDot');
+    const banner = $('connBanner');
+    dot.className = 'status-dot' + (state === 'ok' ? ' ok' : state === 'warn' ? ' warn' : '');
+    if (state === 'ok') {
+      $('connTitle').textContent = '已连接：' + (pcName || '我的电脑');
+      $('statusText').textContent = cleanBase(serverBase).replace(/^https?:\/\//, '') + ' · 局域网直连';
+      banner.style.borderColor = 'var(--ok)';
+      $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · 局域网直连';
+    } else if (state === 'warn') {
+      $('connTitle').textContent = '已发现电脑（待配对）';
+      $('statusText').textContent = text || '点击右上角「+ 添加电脑」输入 6 位配对码';
+      banner.style.borderColor = 'var(--signal)';
+      $('homeSub').textContent = '已发现电脑 · 点击右上角「+ 添加电脑」配对';
+    } else {
+      $('connTitle').textContent = text || (pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
+      $('statusText').textContent = '确认电脑端已启动后点「重连」或「切换电脑」';
+      banner.style.borderColor = 'var(--line-strong)';
+      $('homeSub').textContent = '离线浏览模式 · 连接电脑后即可控制';
+    }
+  };
+
+  const openAddPcModal = () => {
+    vib(10);
+    $('pairErr').textContent = '';
+    $('serverUrlIn').value = serverBase;
+    $('addPcModal').classList.add('show');
+    setTimeout(() => { try { $('pinInput').focus(); } catch (_) {} }, 80);
+  };
+  $('btnAddPc').addEventListener('click', openAddPcModal);
+  $('btnBannerSwitch').addEventListener('click', openAddPcModal);
+  $('btnCloseAddPc').addEventListener('click', () => $('addPcModal').classList.remove('show'));
+  $('addPcModal').addEventListener('click', (e) => { if (e.target === $('addPcModal')) $('addPcModal').classList.remove('show'); });
+
+  const fetchWithTimeout = (url, opts = {}, ms = 2500) => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), ms);
+    return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(t));
+  };
+
+  const probeOne = async (base) => {
+    const b = cleanBase(base);
+    if (!b) return { ok: false, reachable: false };
+    try {
+      const r = await fetchWithTimeout(b + '/api/ping', {
+        headers: token ? { 'X-Tablet-Token': token } : {}
+      }, 2200);
+      if (r.status === 200) {
+        const j = await r.json();
+        return { ok: true, reachable: true, authed: true, pcName: j.pcName || '', base: b };
+      }
+      if (r.status === 401) {
+        return { ok: true, reachable: true, authed: false, base: b };
+      }
+    } catch (_) {}
+    return { ok: false, reachable: false, base: b };
+  };
+
+  let filesLoadedOnce = false;
+  const detectAndAuth = async (silent = false) => {
+    if (!silent) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
+    const candidates = [];
+    const inputVal = cleanBase($('serverUrlIn').value);
+    if (inputVal) candidates.push(inputVal);
+    if (serverBase && !candidates.includes(cleanBase(serverBase))) candidates.push(cleanBase(serverBase));
+    if (!candidates.includes('http://127.0.0.1:19801')) candidates.push('http://127.0.0.1:19801');
+    if (!candidates.includes('http://192.168.43.10:19801')) candidates.push('http://192.168.43.10:19801');
+
+    let firstReachable = null;
+    for (const c of candidates) {
+      const res = await probeOne(c);
+      if (res.reachable) {
+        if (res.authed) {
+          serverBase = res.base;
+          localStorage.setItem(KEY_URL, serverBase);
+          $('serverUrlIn').value = serverBase;
+          authed = true;
+          pcName = res.pcName || pcName || '我的电脑';
+          localStorage.setItem(KEY_PCNAME, pcName);
+          setStatus('ok', '已连接 ' + pcName);
+          $('pairErr').textContent = '';
+          if (!filesLoadedOnce) { filesLoadedOnce = true; loadFiles(); }
+          return true;
+        }
+        if (!firstReachable) firstReachable = res;
+      }
+    }
+    if (firstReachable) {
+      serverBase = firstReachable.base;
+      localStorage.setItem(KEY_URL, serverBase);
+      $('serverUrlIn').value = serverBase;
+      authed = false;
+      setStatus('warn', '点击右上角「+ 添加电脑」输入 6 位配对码');
+      return false;
+    }
+    authed = false;
+    setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
+    return false;
+  };
+
+  $('serverUrlIn').value = serverBase;
+  $('deviceNameIn').value = localStorage.getItem(KEY_DEVNAME) || 'Xiaomi Pad 5 Pro';
+  $('deviceNameIn').addEventListener('change', () => {
+    localStorage.setItem(KEY_DEVNAME, $('deviceNameIn').value.trim() || 'Xiaomi Pad 5 Pro');
+  });
+
+  const doPair = async () => {
+    const pin = $('pinInput').value.trim();
+    const urlIn = cleanBase($('serverUrlIn').value);
+    if (urlIn) {
+      serverBase = urlIn;
+      localStorage.setItem(KEY_URL, serverBase);
+    }
+    if (!/^\d{6}$/.test(pin)) {
+      $('pairErr').textContent = '请输入电脑端「概览」页显示的 6 位数字配对码';
+      return;
+    }
+    $('pairErr').textContent = '正在配对...';
+    try {
+      const r = await fetchWithTimeout(apiUrl('/api/pair'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, deviceName: $('deviceNameIn').value.trim() || 'Xiaomi Pad 5 Pro' })
+      }, 4000);
+      const j = await r.json();
+      if (r.ok && j.ok && j.token) {
+        token = j.token;
+        pcName = j.pcName || '我的电脑';
+        authed = true;
+        localStorage.setItem(KEY_TOKEN, token);
+        localStorage.setItem(KEY_PCNAME, pcName);
+        $('pinInput').value = '';
+        $('pairErr').textContent = '';
+        $('addPcModal').classList.remove('show');
+        setStatus('ok', '已连接 ' + pcName);
+        vib(25);
+        showToast('配对成功，已连接 ' + pcName);
+        filesLoadedOnce = true;
+        loadFiles();
+      } else {
+        $('pairErr').textContent = j.error || '配对失败，请检查配对码';
+      }
+    } catch (_) {
+      $('pairErr').textContent = '无法连接电脑地址，请先点「重新探测」或核对电脑端地址';
+    }
+  };
+
+  $('btnPairSubmit').addEventListener('click', doPair);
+  $('pinInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') doPair(); });
+  const retryConn = async () => {
+    vib(10);
+    const ok = await detectAndAuth(false);
+    showToast(ok ? ('已连接 ' + pcName) : '探测完成，如需配对请点「+ 添加电脑」');
+  };
+  $('btnRetryConn').addEventListener('click', retryConn);
+  $('btnBannerRetry').addEventListener('click', retryConn);
+
+  const sendCmd = (payload) => {
+    if (!authed) return;
+    fetch(apiUrl('/api/cmd'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
+      body: JSON.stringify(payload),
+      keepalive: true
+    }).then((r) => {
+      if (r.status === 401) {
+        authed = false;
+        setStatus('warn', '凭证已失效');
+      }
+    }).catch(() => {});
+  };
+
+  // Quick text input
+  const sendQuickText = () => {
+    const v = $('typeInput').value;
+    if (!v) return;
+    if (!authed) { showToast('请先在下方配对电脑'); return; }
+    vib(12);
+    sendCmd({ type: 'text', text: v });
+    $('typeInput').value = '';
+    showToast('已键入电脑');
+  };
+  $('btnTypeSend').addEventListener('click', sendQuickText);
+  $('typeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendQuickText(); });
+
+  // Clipboard
+  $('btnPullClip').addEventListener('click', async () => {
+    if (!authed) { showToast('请先配对电脑'); return; }
+    vib(10);
+    try {
+      const r = await fetch(apiUrl('/api/clipboard'), { headers: { 'X-Tablet-Token': token } });
+      const j = await r.json();
+      if (j.ok) {
+        const txt = j.text || '';
+        $('clipPreview').textContent = txt || '（电脑剪贴板为空）';
+        if (txt && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt).catch(() => {});
+        }
+        showToast(txt ? '已拉取电脑剪贴板' : '电脑剪贴板为空');
+      }
+    } catch (_) { showToast('拉取失败'); }
+  });
+
+  $('btnPushClip').addEventListener('click', async () => {
+    if (!authed) { showToast('请先配对电脑'); return; }
+    vib(10);
+    let txt = '';
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        txt = await navigator.clipboard.readText();
+      }
+    } catch (_) {}
+    if (!txt) txt = $('typeInput').value.trim();
+    if (!txt) { showToast('剪贴板为空，可在上方输入框粘贴后点推送'); return; }
+    try {
+      await fetch(apiUrl('/api/clipboard'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
+        body: JSON.stringify({ text: txt })
+      });
+      $('clipPreview').textContent = txt;
+      showToast('已推送到电脑剪贴板');
+    } catch (_) { showToast('推送失败'); }
+  });
+
+  // Quick PC actions (Home + Deck popover)
+  document.querySelectorAll('[data-act]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
+      vib(12);
+      sendCmd({ type: 'action', name: el.getAttribute('data-act') });
+      if (el.closest('#deckMoreModal')) $('deckMoreModal').classList.remove('show');
+    });
+  });
+  $('btnDeckMore').addEventListener('click', () => { vib(10); $('deckMoreModal').classList.add('show'); });
+  $('btnCloseDeckMore').addEventListener('click', () => $('deckMoreModal').classList.remove('show'));
+  $('deckMoreModal').addEventListener('click', (e) => { if (e.target === $('deckMoreModal')) $('deckMoreModal').classList.remove('show'); });
+
+  // Recent files list & upload
+  const fmtBytes = (n) => {
+    if (!n || n < 1024) return (n || 0) + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    return (n / 1048576).toFixed(1) + ' MB';
+  };
+  const escHtml = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const loadFiles = async () => {
+    const list = $('filesList');
+    if (!authed) {
+      $('fileCountNum').textContent = '0';
+      list.innerHTML = '';
+      return;
+    }
+    try {
+      const r = await fetchWithTimeout(apiUrl('/api/files'), { headers: { 'X-Tablet-Token': token } }, 3000);
+      const j = await r.json();
+      const files = j.files || [];
+      $('fileCountNum').textContent = String(files.length);
+      if (!files.length) {
+        list.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无最近接收文件</div>';
+        return;
+      }
+      list.innerHTML = files.slice(0, 12).map((f) => {
+        const dt = f.mtime ? new Date(f.mtime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inset);font-size:12px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(f.name)}</span><span style="color:var(--muted);flex-shrink:0;">${fmtBytes(f.size)} · ${dt}</span></div>`;
+      }).join('');
+    } catch (_) {}
+  };
+  $('btnRefreshFiles').addEventListener('click', () => { vib(10); loadFiles(); });
+
+  const uploadFiles = async (files) => {
+    if (!files || !files.length) return;
+    if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
+    let okCnt = 0;
+    for (const f of files) {
+      $('uploadLog').textContent = '正在上传: ' + f.name + '...';
+      try {
+        const r = await fetch(apiUrl('/api/upload?name=' + encodeURIComponent(f.name)), {
+          method: 'POST',
+          headers: { 'X-Tablet-Token': token },
+          body: f
+        });
+        const j = await r.json();
+        if (j.ok) okCnt++;
+      } catch (_) {}
+    }
+    $('uploadLog').textContent = `已完成 ${okCnt}/${files.length} 个文件传输`;
+    showToast(`已发送 ${okCnt} 个文件到电脑`);
+    loadFiles();
+  };
+  $('btnPickPhoto').addEventListener('click', () => $('photoPicker').click());
+  $('btnPickFile').addEventListener('click', () => $('filePicker').click());
+  $('photoPicker').addEventListener('change', (e) => { uploadFiles(e.target.files); e.target.value = ''; });
+  $('filePicker').addEventListener('change', (e) => { uploadFiles(e.target.files); e.target.value = ''; });
+
+  // Settings & trusted peers
+  const loadPeers = async () => {
+    const list = $('peersList');
+    if (!authed) {
+      $('peerCountNum').textContent = '0';
+      list.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">连接电脑后可查看与管理已信任设备</div>';
+      return;
+    }
+    try {
+      const r = await fetch(apiUrl('/api/peers'), { headers: { 'X-Tablet-Token': token } });
+      const j = await r.json();
+      const peers = j.peers || [];
+      $('peerCountNum').textContent = String(peers.length);
+      if (!peers.length) {
+        list.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">暂无已配对设备</div>';
+        return;
+      }
+      list.innerHTML = peers.map((p) => {
+        const dt = p.pairedAt ? new Date(p.pairedAt * 1000).toLocaleString() : '未知时间';
+        return `<div class="peer-item"><div class="peer-head"><strong>${p.name || 'Android 设备'}</strong><span style="font-size:12px;color:var(--muted);">展开 ▾</span></div><div class="peer-detail"><div style="margin-bottom:8px;">配对时间：${dt}</div><button class="btn" data-revoke="${p.id}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除设备信任</button></div></div>`;
+      }).join('');
+      list.querySelectorAll('.peer-head').forEach((h) => {
+        h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
+      });
+      list.querySelectorAll('[data-revoke]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const id = b.getAttribute('data-revoke');
+          await fetch(apiUrl('/api/peers/revoke'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
+            body: JSON.stringify({ id })
+          });
+          showToast('已移除设备信任');
+          loadPeers();
+        });
+      });
+    } catch (_) {
+      list.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">读取设备列表失败</div>';
+    }
+  };
+  $('btnSettings').addEventListener('click', () => { vib(10); $('settingsModal').classList.add('show'); loadPeers(); });
+  $('btnCloseSettings').addEventListener('click', () => $('settingsModal').classList.remove('show'));
+  $('settingsModal').addEventListener('click', (e) => { if (e.target === $('settingsModal')) $('settingsModal').classList.remove('show'); });
+
+  // 6-row Full Laptop Keyboard (shifted slightly up, authentic proportions)
+  const KB_ROWS = [
+    [
+      { l: 'Esc', vk: 0x1B, w: 1.15, f: 1 }, { l: 'F1', vk: 0x70, w: 1, f: 1 }, { l: 'F2', vk: 0x71, w: 1, f: 1 },
+      { l: 'F3', vk: 0x72, w: 1, f: 1 }, { l: 'F4', vk: 0x73, w: 1, f: 1 }, { l: 'F5', vk: 0x74, w: 1, f: 1 },
+      { l: 'F6', vk: 0x75, w: 1, f: 1 }, { l: 'F7', vk: 0x76, w: 1, f: 1 }, { l: 'F8', vk: 0x77, w: 1, f: 1 },
+      { l: 'F9', vk: 0x78, w: 1, f: 1 }, { l: 'F10', vk: 0x79, w: 1, f: 1 }, { l: 'F11', vk: 0x7A, w: 1, f: 1 },
+      { l: 'F12', vk: 0x7B, w: 1, f: 1 }, { l: 'Del', vk: 0x2E, w: 1.25, f: 1 }
+    ],
+    [
+      { l: '`', s: '~', vk: 0xC0, w: 1 }, { l: '1', s: '!', vk: 0x31, w: 1 }, { l: '2', s: '@', vk: 0x32, w: 1 },
+      { l: '3', s: '#', vk: 0x33, w: 1 }, { l: '4', s: '$', vk: 0x34, w: 1 }, { l: '5', s: '%', vk: 0x35, w: 1 },
+      { l: '6', s: '^', vk: 0x36, w: 1 }, { l: '7', s: '&', vk: 0x37, w: 1 }, { l: '8', s: '*', vk: 0x38, w: 1 },
+      { l: '9', s: '(', vk: 0x39, w: 1 }, { l: '0', s: ')', vk: 0x30, w: 1 }, { l: '-', s: '_', vk: 0xBD, w: 1 },
+      { l: '=', s: '+', vk: 0xBB, w: 1 }, { l: '⌫', vk: 0x08, w: 1.85, fn: 1 }
+    ],
+    [
+      { l: 'Tab', vk: 0x09, w: 1.45, fn: 1 }, { l: 'Q', vk: 0x51, w: 1 }, { l: 'W', vk: 0x57, w: 1 },
+      { l: 'E', vk: 0x45, w: 1 }, { l: 'R', vk: 0x52, w: 1 }, { l: 'T', vk: 0x54, w: 1 }, { l: 'Y', vk: 0x59, w: 1 },
+      { l: 'U', vk: 0x55, w: 1 }, { l: 'I', vk: 0x49, w: 1 }, { l: 'O', vk: 0x4F, w: 1 }, { l: 'P', vk: 0x50, w: 1 },
+      { l: '[', s: '{', vk: 0xDB, w: 1 }, { l: ']', s: '}', vk: 0xDD, w: 1 }, { l: '\\', s: '|', vk: 0xDC, w: 1.4 }
+    ],
+    [
+      { l: 'Caps', vk: 0x14, w: 1.7, fn: 1 }, { l: 'A', vk: 0x41, w: 1 }, { l: 'S', vk: 0x53, w: 1 },
+      { l: 'D', vk: 0x44, w: 1 }, { l: 'F', vk: 0x46, w: 1 }, { l: 'G', vk: 0x47, w: 1 }, { l: 'H', vk: 0x48, w: 1 },
+      { l: 'J', vk: 0x4A, w: 1 }, { l: 'K', vk: 0x4B, w: 1 }, { l: 'L', vk: 0x4C, w: 1 },
+      { l: ';', s: ':', vk: 0xBA, w: 1 }, { l: "'", s: '"', vk: 0xDE, w: 1 }, { l: 'Enter', vk: 0x0D, w: 2.15, fn: 1 }
+    ],
+    [
+      { l: 'Shift', mod: 'shift', w: 2.15, fn: 1 }, { l: 'Z', vk: 0x5A, w: 1 }, { l: 'X', vk: 0x58, w: 1 },
+      { l: 'C', vk: 0x43, w: 1 }, { l: 'V', vk: 0x56, w: 1 }, { l: 'B', vk: 0x42, w: 1 }, { l: 'N', vk: 0x4E, w: 1 },
+      { l: 'M', vk: 0x4D, w: 1 }, { l: ',', s: '<', vk: 0xBC, w: 1 }, { l: '.', s: '>', vk: 0xBE, w: 1 },
+      { l: '/', s: '?', vk: 0xBF, w: 1 }, { l: '▲', vk: 0x26, w: 1, fn: 1 }, { l: 'Shift', mod: 'shift', w: 1.7, fn: 1 }
+    ],
+    [
+      { l: 'Ctrl', mod: 'ctrl', w: 1.35, fn: 1 }, { l: 'Win', mod: 'win', w: 1.15, fn: 1 },
+      { l: 'Alt', mod: 'alt', w: 1.15, fn: 1 }, { l: 'Space', vk: 0x20, w: 5.5 },
+      { l: 'Alt', mod: 'alt', w: 1.15, fn: 1 }, { l: 'Ctrl', mod: 'ctrl', w: 1.15, fn: 1 },
+      { l: '◀', vk: 0x25, w: 1, fn: 1 }, { l: '▼', vk: 0x28, w: 1, fn: 1 }, { l: '▶', vk: 0x27, w: 1, fn: 1 }
+    ]
+  ];
+
+  const activeMods = new Set();
+  const refreshModStyles = () => {
+    document.querySelectorAll('.key[data-mod]').forEach((el) => {
+      el.classList.toggle('mod-on', activeMods.has(el.getAttribute('data-mod')));
+    });
+  };
+
+  const activeKeyCleanups = new Set();
+  const stopAllKeyRepeats = () => {
+    activeKeyCleanups.forEach((fn) => { try { fn(); } catch (_) {} });
+    activeKeyCleanups.clear();
+  };
+  window.addEventListener('blur', stopAllKeyRepeats);
+
+  const kbWrap = $('kbWrap');
+  KB_ROWS.forEach((row, idx) => {
+    const rEl = document.createElement('div');
+    rEl.className = 'kb-row' + (idx === 0 ? ' fn-row' : '');
+    row.forEach((k) => {
+      const b = document.createElement('div');
+      b.className = 'key' + (k.fn || k.f ? ' fn' : '');
+      b.style.flex = String(k.w || 1);
+      if (k.mod) b.setAttribute('data-mod', k.mod);
+      b.innerHTML = k.s ? `<span class="sub">${k.s}</span><span>${k.l}</span>` : `<span>${k.l}</span>`;
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      let repeatDelay = null;
+      let repeatInterval = null;
+      let heldPid = null;
+
+      const stopRepeat = () => {
+        if (repeatDelay) { clearTimeout(repeatDelay); repeatDelay = null; }
+        if (repeatInterval) { clearInterval(repeatInterval); repeatInterval = null; }
+        heldPid = null;
+        b.classList.remove('down');
+        activeKeyCleanups.delete(stopRepeat);
+      };
+
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        stopRepeat();
+        heldPid = e.pointerId;
+        try { b.setPointerCapture(e.pointerId); } catch (_) {}
+        b.classList.add('down');
+        vib(10);
+        if (k.mod) {
+          if (activeMods.has(k.mod)) activeMods.delete(k.mod);
+          else activeMods.add(k.mod);
+          refreshModStyles();
+        } else {
+          const mods = Array.from(activeMods);
+          sendCmd({ type: 'key', vk: k.vk, mods });
+          if (mods.length) { activeMods.clear(); refreshModStyles(); }
+          activeKeyCleanups.add(stopRepeat);
+          repeatDelay = setTimeout(() => {
+            repeatDelay = null;
+            repeatInterval = setInterval(() => {
+              sendCmd({ type: 'key', vk: k.vk, mods });
+            }, 55);
+          }, 360);
+        }
+      });
+
+      const onUp = (e) => {
+        if (heldPid !== null && e.pointerId !== undefined && e.pointerId !== heldPid) return;
+        stopRepeat();
+      };
+      b.addEventListener('pointerup', onUp);
+      b.addEventListener('pointercancel', onUp);
+      b.addEventListener('lostpointercapture', stopRepeat);
+      rEl.appendChild(b);
+    });
+    kbWrap.appendChild(rEl);
+  });
+
+  $('btnToggleKb').addEventListener('click', () => {
+    vib(10);
+    kbExpanded = !kbExpanded;
+    kbWrap.classList.toggle('hidden', !kbExpanded);
+    $('padDeck').classList.toggle('expanded', !kbExpanded);
+    $('btnToggleKb').textContent = kbExpanded ? '纯触控板' : '展开键盘';
+    $('btnToggleKb').classList.toggle('active', !kbExpanded);
+  });
+
+  // Precision Trackpad
+  const pad = $('padSurface');
+  const hud = $('padHud');
+  const pointers = new Map();
+  let startTime = 0, movedDist = 0, maxFingers = 0, lastPinch = 0, moveAccX = 0, moveAccY = 0, scrollAcc = 0;
+  let hudTimer = null;
+  const setHud = (t, accent = false) => {
+    hud.textContent = t;
+    hud.className = 'pad-hud' + (accent ? ' accent' : '');
+    clearTimeout(hudTimer);
+    if (accent) hudTimer = setTimeout(() => setHud('精准触控板 · 轻点左键 · 双指轻点右键', false), 1200);
+  };
+
+  pad.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    pad.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 1) { startTime = Date.now(); movedDist = 0; maxFingers = 1; }
+    if (pointers.size > maxFingers) maxFingers = pointers.size;
+    if (pointers.size === 2) {
+      const pts = Array.from(pointers.values());
+      lastPinch = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    }
+  });
+
+  pad.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    e.preventDefault();
+    const prev = pointers.get(e.pointerId);
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    movedDist += Math.hypot(dx, dy);
+
+    if (pointers.size === 1) {
+      moveAccX += dx * 1.45;
+      moveAccY += dy * 1.45;
+      const sx = Math.trunc(moveAccX), sy = Math.trunc(moveAccY);
+      if (sx || sy) {
+        moveAccX -= sx; moveAccY -= sy;
+        sendCmd({ type: 'move', dx: sx, dy: sy });
+      }
+    } else if (pointers.size === 2) {
+      const pts = Array.from(pointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const pinchDelta = dist - lastPinch;
+      if (Math.abs(pinchDelta) > 18) {
+        lastPinch = dist;
+        sendCmd({ type: 'zoom', delta: pinchDelta > 0 ? 120 : -120 });
+        setHud(pinchDelta > 0 ? '双指放大' : '双指缩小', true);
+      } else {
+        scrollAcc += dy;
+        if (Math.abs(scrollAcc) >= 12) {
+          const step = Math.trunc(scrollAcc * 4);
+          scrollAcc = 0;
+          sendCmd({ type: 'scroll', delta: step });
+        }
+      }
+    }
+  });
+
+  const endPointer = (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    if (pointers.size === 0) {
+      const dt = Date.now() - startTime;
+      if (dt < 240 && movedDist < 14) {
+        vib(10);
+        if (maxFingers === 1) { sendCmd({ type: 'click', button: 'left' }); setHud('左键单击', true); }
+        else if (maxFingers === 2) { sendCmd({ type: 'click', button: 'right' }); setHud('右键菜单', true); }
+      }
+      moveAccX = moveAccY = scrollAcc = 0;
+    }
+  };
+  pad.addEventListener('pointerup', endPointer);
+  pad.addEventListener('pointercancel', endPointer);
+
+  const bindMouseBtn = (el, btn) => {
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.classList.add('active'); vib(12);
+      sendCmd({ type: 'mouse_btn', button: btn, state: 'down' });
+    });
+    const rel = (e) => {
+      if (!el.classList.contains('active')) return;
+      e.preventDefault(); el.classList.remove('active');
+      sendCmd({ type: 'mouse_btn', button: btn, state: 'up' });
+    };
+    el.addEventListener('pointerup', rel);
+    el.addEventListener('pointercancel', rel);
+  };
+  bindMouseBtn($('mBtnLeft'), 'left');
+  bindMouseBtn($('mBtnRight'), 'right');
+
+  // Gamepad buttons, triggers & dual sticks
+  document.querySelectorAll('[data-btn]').forEach((el) => {
+    const btn = el.getAttribute('data-btn');
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.classList.add('active'); vib(12);
+      sendCmd({ type: 'gamepad', btn, state: 'down' });
+    });
+    const rel = () => {
+      if (!el.classList.contains('active')) return;
+      el.classList.remove('active');
+      sendCmd({ type: 'gamepad', btn, state: 'up' });
+    };
+    el.addEventListener('pointerup', rel);
+    el.addEventListener('pointercancel', rel);
+  });
+
+  document.querySelectorAll('[data-trig]').forEach((el) => {
+    const trig = el.getAttribute('data-trig');
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); el.classList.add('active'); vib(14);
+      sendCmd({ type: 'gamepad', [trig]: 1.0 });
+    });
+    const rel = () => {
+      if (!el.classList.contains('active')) return;
+      el.classList.remove('active');
+      sendCmd({ type: 'gamepad', [trig]: 0.0 });
+    };
+    el.addEventListener('pointerup', rel);
+    el.addEventListener('pointercancel', rel);
+  });
+
+  const bindStick = (baseEl, knobEl, xKey, yKey) => {
+    let pid = null, lastSent = 0;
+    const update = (clientX, clientY, force = false) => {
+      const r = baseEl.getBoundingClientRect();
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const maxR = r.width * 0.34;
+      let dx = clientX - cx, dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) { dx = dx / dist * maxR; dy = dy / dist * maxR; }
+      knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+      const now = Date.now();
+      if (force || now - lastSent >= 28) {
+        lastSent = now;
+        sendCmd({ type: 'gamepad', [xKey]: +(dx / maxR).toFixed(3), [yKey]: +(-dy / maxR).toFixed(3) });
+      }
+    };
+    baseEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); pid = e.pointerId; baseEl.setPointerCapture(pid); vib(8);
+      update(e.clientX, e.clientY, true);
+    });
+    baseEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== pid) return;
+      e.preventDefault(); update(e.clientX, e.clientY, false);
+    });
+    const reset = (e) => {
+      if (e.pointerId !== pid) return;
+      pid = null;
+      knobEl.style.transform = 'translate(0px, 0px)';
+      sendCmd({ type: 'gamepad', [xKey]: 0, [yKey]: 0 });
+    };
+    baseEl.addEventListener('pointerup', reset);
+    baseEl.addEventListener('pointercancel', reset);
+  };
+  bindStick($('stickL'), $('knobL'), 'lx', 'ly');
+  bindStick($('stickR'), $('knobR'), 'rx', 'ry');
+
+  // Non-blocking background connection check + 15s heartbeat
+  detectAndAuth(false);
+  setInterval(() => {
+    if (!document.hidden) detectAndAuth(true);
+  }, 15000);
+})();
+</script>
+</body>
+</html>
