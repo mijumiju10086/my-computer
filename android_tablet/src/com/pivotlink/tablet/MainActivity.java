@@ -7,8 +7,10 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -175,11 +177,27 @@ public class MainActivity extends Activity {
     private class NativeBridge {
         @JavascriptInterface
         public void vibrate(int ms) {
+            final long dur = Math.max(18, Math.min(90, ms));
+            runOnUiThread(() -> {
+                try {
+                    if (webView != null) {
+                        webView.performHapticFeedback(
+                                HapticFeedbackConstants.KEYBOARD_TAP,
+                                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                    }
+                } catch (Exception ignored) {
+                }
+            });
             if (vibrator == null || !vibrator.hasVibrator()) return;
-            long dur = Math.max(5, Math.min(80, ms));
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(dur, VibrationEffect.DEFAULT_AMPLITUDE));
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    VibrationEffect eff = VibrationEffect.createOneShot(dur, 255);
+                    VibrationAttributes attrs = new VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .build();
+                    vibrator.vibrate(eff, attrs);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(dur, 255));
                 } else {
                     vibrator.vibrate(dur);
                 }

@@ -105,38 +105,53 @@
     max-height: 92px; overflow-y: auto; user-select: text; -webkit-user-select: text;
   }
 
-  /* FULL-SCREEN KEYBOARD + TRACKPAD (No Topbar, Shifted Up, Larger Trackpad) */
-  #screen-deck { background: var(--bg); padding: 6px 20px 10px; gap: 8px; }
+  /* FULL-SCREEN KEYBOARD + TRACKPAD (Edge-to-Edge Full Width Keyboard) */
+  #screen-deck { background: var(--bg); padding: 4px 0 8px; gap: 6px; }
   .kb-wrap {
-    flex: 55; min-height: 0; padding: 8px 10px;
-    border-radius: 14px; background: var(--inset); border: 1px solid var(--line);
-    display: flex; flex-direction: column; gap: 6px;
+    flex: 56; min-height: 0; width: 100%; padding: 6px 4px;
+    border-radius: 0; background: var(--inset);
+    border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 5px;
   }
-  .kb-wrap.collapsed { display: none; }
-  .kb-row { display: flex; gap: 6px; width: 100%; flex: 1; min-height: 0; }
+  .kb-wrap.collapsed, .kb-wrap.hidden { display: none; }
+  .kb-row { display: flex; gap: 5px; width: 100%; flex: 1; min-height: 0; }
   .kb-row.fn-row { flex: 0.54; }
   .key {
     position: relative; height: 100%; min-height: 28px;
-    border-radius: 9px; border: 1px solid var(--line-strong);
+    border-radius: 8px; border: 1px solid var(--line-strong);
     background: var(--btn); color: var(--ink);
     font-size: 16px; font-weight: 500; box-shadow: 0 2px 0 var(--line-strong);
     display: flex; align-items: center; justify-content: center; cursor: pointer;
-    touch-action: none; transition: background 0.05s, transform 0.04s;
+    touch-action: none; transition: background 0.06s, color 0.06s, border-color 0.06s, transform 0.04s;
   }
-  .kb-row.fn-row .key { font-size: 12px; font-weight: 600; border-radius: 7px; color: var(--sub); }
-  .key.fn-key { font-size: 13.5px; color: var(--sub); }
-  .key .sub-lbl {
-    position: absolute; top: 3px; left: 7px;
+  .kb-row.fn-row .key { font-size: 12px; font-weight: 600; border-radius: 6px; color: var(--sub); }
+  .key.fn, .key.fn-key { font-size: 13.5px; color: var(--sub); }
+  .key .sub, .key .sub-lbl {
+    position: absolute; top: 3px; left: 6px;
     font-size: 10px; font-weight: 500; color: var(--muted); line-height: 1; pointer-events: none;
   }
-  .key.active, .key.enter-key {
+  .key .ctrl-tag {
+    position: absolute; bottom: 2px; right: 5px;
+    font-size: 9.5px; font-weight: 700; color: var(--signal); line-height: 1; pointer-events: none; display: none;
+  }
+  .key.down, .key.active, .key.enter-key {
     background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
     box-shadow: none; transform: translateY(1px);
   }
-  .key.active .sub-lbl, .key.enter-key .sub-lbl { color: var(--btn-active-fg); opacity: 0.72; }
+  .key.down .sub, .key.active .sub, .key.active .sub-lbl, .key.enter-key .sub-lbl { color: var(--btn-active-fg); opacity: 0.78; }
+  .key.mod-on {
+    background: var(--signal); color: #FFFFFF; border-color: var(--signal);
+    box-shadow: 0 0 0 2px var(--signal-border); transform: translateY(1px); font-weight: 700;
+  }
+  .key.ctrl-hint {
+    background: var(--signal-soft); color: var(--signal); border-color: var(--signal);
+    font-weight: 700;
+  }
+  .key.ctrl-hint .ctrl-tag { display: block; }
+  .key.shift-on .sub { color: var(--signal); font-weight: 700; font-size: 11px; }
   .key.hint { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); font-weight: 600; }
 
-  .pad-deck { flex: 45; min-height: 0; display: flex; flex-direction: row; align-items: stretch; gap: 14px; }
+  .pad-deck { flex: 44; min-height: 0; display: flex; flex-direction: row; align-items: stretch; gap: 14px; padding: 0 12px; }
   .pad-deck.expanded { flex: 1; padding-top: 6px; }
   .palm-rest {
     flex: 1; min-width: 0; display: flex; flex-direction: column;
@@ -351,11 +366,15 @@
 
 <div class="modal-bg" id="addPcModal">
   <div class="modal">
-    <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">添加电脑</span><button class="btn" id="btnCloseAddPc" style="height:32px;padding:0 12px;">关闭</button></div>
-    <div style="font-size:13px;color:var(--sub);margin-bottom:14px;line-height:1.55;">在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。</div>
-    <div style="font-size:13px;font-weight:600;margin-bottom:6px;">电脑地址</div>
-    <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.43.10:19801）" style="width:100%;margin-bottom:12px;">
-    <div style="font-size:13px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
+    <div class="row" style="justify-content:space-between;margin-bottom:12px;"><span style="font-size:18px;font-weight:700;">电脑设备管理</span><button class="btn" id="btnCloseAddPc" style="height:32px;padding:0 12px;">关闭</button></div>
+    <div style="font-size:13.5px;font-weight:700;margin-bottom:8px;">已连接与已保存电脑</div>
+    <div id="savedPcsList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
+    <div style="height:1px;background:var(--line);margin-bottom:14px;"></div>
+    <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">添加新电脑</div>
+    <div style="font-size:12.5px;color:var(--sub);margin-bottom:12px;line-height:1.5;">在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。</div>
+    <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑地址</div>
+    <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.43.10:19801）" style="width:100%;margin-bottom:10px;">
+    <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
     <div class="row" style="margin-bottom:10px;">
       <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位数字配对码" style="flex:1;letter-spacing:4px;text-align:center;font-weight:700;font-size:16px;">
       <button class="btn primary" id="btnPairSubmit">配对连接</button>
@@ -408,6 +427,7 @@
   const KEY_THEME = 'mc_tablet_theme';
   const KEY_DEVNAME = 'mc_tablet_devname';
   const KEY_PCNAME = 'mc_tablet_pcname';
+  const KEY_SAVED_PCS = 'mc_tablet_saved_pcs';
 
   let token = localStorage.getItem(KEY_TOKEN) || '';
   let serverBase = localStorage.getItem(KEY_URL) || '';
@@ -422,12 +442,27 @@
   let kbExpanded = true;
   let darkMode = localStorage.getItem(KEY_THEME) === 'dark';
 
-  const vib = (ms = 12) => {
+  const loadSavedPcs = () => {
+    try {
+      const arr = JSON.parse(localStorage.getItem(KEY_SAVED_PCS) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) { return []; }
+  };
+  const savePcRecord = (name, url, tk) => {
+    const cleanU = String(url || '').trim().replace(/\/+$/, '');
+    if (!cleanU) return;
+    const list = loadSavedPcs().filter((x) => x.url !== cleanU);
+    list.unshift({ name: name || '我的电脑', url: cleanU, token: tk || '', lastUsed: Date.now() });
+    localStorage.setItem(KEY_SAVED_PCS, JSON.stringify(list.slice(0, 8)));
+  };
+
+  const vib = (ms = 26) => {
+    const strong = Math.max(20, Math.min(80, Math.round(ms * 2)));
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
-        window.AndroidBridge.vibrate(ms);
+        window.AndroidBridge.vibrate(strong);
       } else if (navigator.vibrate) {
-        navigator.vibrate(ms);
+        navigator.vibrate(strong);
       }
     } catch (_) {}
   };
@@ -527,12 +562,68 @@
     }
   };
 
+  const renderSavedPcs = () => {
+    const box = $('savedPcsList');
+    if (!box) return;
+    const list = loadSavedPcs();
+    const curUrl = cleanBase(serverBase);
+    if (!list.length) {
+      box.innerHTML = '<div style="font-size:12.5px;color:var(--muted);padding:10px 12px;border-radius:10px;background:var(--inset);border:1px solid var(--line);">暂无已保存电脑，请在下方输入电脑端 6 位配对码添加</div>';
+      return;
+    }
+    box.innerHTML = list.map((p, idx) => {
+      const isCur = authed && cleanBase(p.url) === curUrl;
+      return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:var(--inset);border:1px solid ${isCur ? 'var(--ok)' : 'var(--line)'};">
+        <div style="display:flex;align-items:center;gap:9px;min-width:0;">
+          <span class="status-dot ${isCur ? 'ok' : ''}" style="width:9px;height:9px;flex-shrink:0;"></span>
+          <div style="min-width:0;">
+            <div style="font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.name || '我的电脑')}${isCur ? ' <span style="font-size:11px;color:var(--ok);font-weight:600;">· 当前已连接</span>' : ''}</div>
+            <div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.url.replace(/^https?:\/\//, ''))}</div>
+          </div>
+        </div>
+        <div class="row" style="flex-shrink:0;">
+          <button class="btn ${isCur ? '' : 'primary'}" data-switch-pc="${idx}" style="height:30px;padding:0 10px;font-size:12px;">${isCur ? '重连' : '切换'}</button>
+          <button class="btn" data-del-pc="${idx}" style="height:30px;padding:0 8px;font-size:12px;color:var(--muted);" title="移除">×</button>
+        </div>
+      </div>`;
+    }).join('');
+    box.querySelectorAll('[data-switch-pc]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const p = list[Number(btn.getAttribute('data-switch-pc'))];
+        if (!p) return;
+        vib(14);
+        serverBase = p.url;
+        if (p.token) { token = p.token; localStorage.setItem(KEY_TOKEN, token); }
+        pcName = p.name || pcName;
+        localStorage.setItem(KEY_URL, serverBase);
+        localStorage.setItem(KEY_PCNAME, pcName);
+        $('serverUrlIn').value = serverBase;
+        const ok = await detectAndAuth(false);
+        renderSavedPcs();
+        if (ok) {
+          $('addPcModal').classList.remove('show');
+          showToast('已切换到 ' + pcName);
+        } else {
+          showToast('该电脑暂未在线或需重新配对');
+        }
+      });
+    });
+    box.querySelectorAll('[data-del-pc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-del-pc'));
+        const next = loadSavedPcs().filter((_, i) => i !== idx);
+        localStorage.setItem(KEY_SAVED_PCS, JSON.stringify(next));
+        renderSavedPcs();
+      });
+    });
+  };
+
   const openAddPcModal = () => {
-    vib(10);
+    vib(14);
     $('pairErr').textContent = '';
     $('serverUrlIn').value = serverBase;
+    renderSavedPcs();
     $('addPcModal').classList.add('show');
-    setTimeout(() => { try { $('pinInput').focus(); } catch (_) {} }, 80);
   };
   $('btnAddPc').addEventListener('click', openAddPcModal);
   $('btnBannerSwitch').addEventListener('click', openAddPcModal);
@@ -584,6 +675,7 @@
           authed = true;
           pcName = res.pcName || pcName || '我的电脑';
           localStorage.setItem(KEY_PCNAME, pcName);
+          savePcRecord(pcName, serverBase, token);
           setStatus('ok', '已连接 ' + pcName);
           $('pairErr').textContent = '';
           if (!filesLoadedOnce) { filesLoadedOnce = true; loadFiles(); }
@@ -636,6 +728,7 @@
         authed = true;
         localStorage.setItem(KEY_TOKEN, token);
         localStorage.setItem(KEY_PCNAME, pcName);
+        savePcRecord(pcName, serverBase, token);
         $('pinInput').value = '';
         $('pairErr').textContent = '';
         $('addPcModal').classList.remove('show');
@@ -885,10 +978,22 @@
     ]
   ];
 
+  const CTRL_HINTS = {
+    0x43: '复制', 0x56: '粘贴', 0x58: '剪切', 0x5A: '撤销',
+    0x59: '重做', 0x41: '全选', 0x53: '保存', 0x46: '查找'
+  };
   const activeMods = new Set();
   const refreshModStyles = () => {
+    const ctrlOn = activeMods.has('ctrl');
+    const shiftOn = activeMods.has('shift');
     document.querySelectorAll('.key[data-mod]').forEach((el) => {
       el.classList.toggle('mod-on', activeMods.has(el.getAttribute('data-mod')));
+    });
+    document.querySelectorAll('.key[data-ctrl-hint]').forEach((el) => {
+      el.classList.toggle('ctrl-hint', ctrlOn);
+    });
+    document.querySelectorAll('.key[data-has-shift]').forEach((el) => {
+      el.classList.toggle('shift-on', shiftOn);
     });
   };
 
@@ -908,7 +1013,12 @@
       b.className = 'key' + (k.fn || k.f ? ' fn' : '');
       b.style.flex = String(k.w || 1);
       if (k.mod) b.setAttribute('data-mod', k.mod);
-      b.innerHTML = k.s ? `<span class="sub">${k.s}</span><span>${k.l}</span>` : `<span>${k.l}</span>`;
+      if (k.s) b.setAttribute('data-has-shift', '1');
+      const ctrlLabel = k.vk ? CTRL_HINTS[k.vk] : '';
+      if (ctrlLabel) b.setAttribute('data-ctrl-hint', ctrlLabel);
+      b.innerHTML = (k.s ? `<span class="sub">${k.s}</span>` : '')
+        + `<span>${k.l}</span>`
+        + (ctrlLabel ? `<span class="ctrl-tag">${ctrlLabel}</span>` : '');
       b.addEventListener('contextmenu', (e) => e.preventDefault());
 
       let repeatDelay = null;

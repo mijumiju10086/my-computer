@@ -855,27 +855,27 @@ struct Index {
   }
 
   private hapticBubble(style: 'key' | 'click' | 'release' | 'gesture'): void {
-    // Bubble-pop tactile feedback using usage:'touch' so it works silently in library Mute/DND mode.
+    // Stronger crisp tactile feedback using usage:'touch' so it stays 100% silent in Mute/DND mode.
     try {
-      let effectId: string = 'haptic.effect.soft';
-      let intensity: number = 50;
-      let fallbackMs: number = 14;
+      let effectId: string = 'haptic.effect.hard';
+      let intensity: number = 100;
+      let fallbackMs: number = 28;
       if (style === 'click') {
-        effectId = 'haptic.effect.sharp';
-        intensity = 82;
-        fallbackMs = 20;
+        effectId = 'haptic.effect.hard';
+        intensity = 100;
+        fallbackMs = 34;
       } else if (style === 'release') {
-        effectId = 'haptic.effect.soft';
-        intensity = 42;
-        fallbackMs = 10;
-      } else if (style === 'gesture') {
         effectId = 'haptic.effect.sharp';
-        intensity = 90;
-        fallbackMs = 24;
+        intensity = 85;
+        fallbackMs = 18;
+      } else if (style === 'gesture') {
+        effectId = 'haptic.effect.hard';
+        intensity = 100;
+        fallbackMs = 42;
       } else {
-        effectId = 'haptic.effect.soft';
-        intensity = 48;
-        fallbackMs = 12;
+        effectId = 'haptic.effect.hard';
+        intensity = 100;
+        fallbackMs = 28;
       }
       vibrator.startVibration(
         { type: 'preset', effectId: effectId, count: 1, intensity: intensity },
@@ -2359,7 +2359,7 @@ struct Index {
   buildAddPcOverlay() {
     Column() {
       Row() {
-        Text('添加电脑')
+        Text('电脑设备管理')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.fgInk())
@@ -2386,83 +2386,175 @@ struct Index {
         bottom: 14
       })
 
-      Column({ space: 14 }) {
-        Text('在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。')
-          .fontSize(13)
-          .fontColor(this.fgSub())
-          .lineHeight(20)
+      Scroll() {
+        Column({ space: 14 }) {
+          // Connected & Paired PCs inside Add/Manage PC Modal
+          Column({ space: 8 }) {
+            Text(`已连接与已配对电脑 (${this.pairedPeers.length})`)
+              .fontSize(13.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.fgInk())
+              .width('100%')
+
+            if (this.pairedPeers.length === 0) {
+              Text('暂未连接电脑，请在下方输入电脑端 6 位配对码添加')
+                .fontSize(12.5)
+                .fontColor(this.fgMuted())
+                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(10)
+                .border({ width: 0.5, color: this.lineColor() })
+                .width('100%')
+            } else {
+              ForEach(this.pairedPeers, (peer: PairedPeer) => {
+                Row({ space: 10 }) {
+                  Row()
+                    .width(9)
+                    .height(9)
+                    .borderRadius(4.5)
+                    .backgroundColor((this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
+                      ? this.okColor() : this.fgMuted())
+
+                  Column({ space: 2 }) {
+                    Text(peer.name)
+                      .fontSize(14)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.fgInk())
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    Text((this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
+                      ? `${this.pcHostInput} · 当前已连接`
+                      : '已配对 · 点击设为当前')
+                      .fontSize(11.5)
+                      .fontColor((this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
+                        ? this.okColor() : this.fgMuted())
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+
+                  if (this.connectedPcName.length > 0 && peer.name !== this.connectedPcName) {
+                    Text('切换')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.fgBtnActive())
+                      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                      .backgroundColor(this.bgBtnActive())
+                      .borderRadius(8)
+                      .onClick(() => {
+                        this.hapticBubble('click');
+                        this.connectedPcName = peer.name;
+                        if (this.themePrefs) {
+                          try {
+                            this.themePrefs.putSync('lastPcName', peer.name);
+                            this.themePrefs.flush();
+                          } catch (_e) {}
+                        }
+                        this.showAddPcModal = false;
+                        this.statusMsg = `已切换到 ${peer.name}`;
+                      })
+                  }
+                }
+                .width('100%')
+                .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(10)
+                .border({
+                  width: 1,
+                  color: (this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
+                    ? this.okBorder() : this.lineColor()
+                })
+              }, (peer: PairedPeer) => peer.id)
+            }
+          }
           .width('100%')
 
-        Column({ space: 6 }) {
-          Text('电脑局域网地址')
-            .fontSize(12.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.fgSub())
-            .width('100%')
-          TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.43.10）' })
-            .height(44)
-            .fontSize(14.5)
-            .fontColor(this.fgInk())
-            .placeholderColor(this.fgMuted())
-            .backgroundColor(this.bgInset())
-            .borderRadius(10)
-            .border({ width: 0.5, color: this.lineStrong() })
-            .padding({ left: 12, right: 12 })
-            .onChange((v: string) => {
-              this.pcHostInput = v;
-            })
-        }
+          Divider().color(this.lineColor()).strokeWidth(0.5)
 
-        Column({ space: 6 }) {
-          Text('电脑端 6 位配对码')
-            .fontSize(12.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.fgSub())
-            .width('100%')
-          TextInput({ text: this.pcPinInput, placeholder: '输入 6 位数字配对码' })
-            .type(InputType.Number)
-            .maxLength(6)
-            .height(48)
-            .fontSize(20)
+          Text('添加新电脑')
+            .fontSize(13.5)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.fgInk())
-            .placeholderColor(this.fgMuted())
-            .backgroundColor(this.bgInset())
-            .borderRadius(10)
-            .border({ width: 0.5, color: this.lineStrong() })
-            .padding({ left: 14, right: 14 })
-            .onChange((v: string) => {
-              this.pcPinInput = v;
-            })
-            .onSubmit(() => {
-              this.pairWithPcByPin();
-            })
-        }
+            .width('100%')
 
-        Button({ type: ButtonType.Normal }) {
-          Text(this.pcPairBusy ? '正在配对连接...' : '确认配对并连接')
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.fgBtnActive())
+          Text('在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。')
+            .fontSize(12.5)
+            .fontColor(this.fgSub())
+            .lineHeight(19)
+            .width('100%')
+
+          Column({ space: 6 }) {
+            Text('电脑局域网地址')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgSub())
+              .width('100%')
+            TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.43.10）' })
+              .height(44)
+              .fontSize(14.5)
+              .fontColor(this.fgInk())
+              .placeholderColor(this.fgMuted())
+              .backgroundColor(this.bgInset())
+              .borderRadius(10)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .padding({ left: 12, right: 12 })
+              .onChange((v: string) => {
+                this.pcHostInput = v;
+              })
+          }
+
+          Column({ space: 6 }) {
+            Text('电脑端 6 位配对码')
+              .fontSize(12.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgSub())
+              .width('100%')
+            TextInput({ text: this.pcPinInput, placeholder: '输入 6 位数字配对码' })
+              .type(InputType.Number)
+              .maxLength(6)
+              .height(48)
+              .fontSize(20)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.fgInk())
+              .placeholderColor(this.fgMuted())
+              .backgroundColor(this.bgInset())
+              .borderRadius(10)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .padding({ left: 14, right: 14 })
+              .onChange((v: string) => {
+                this.pcPinInput = v;
+              })
+              .onSubmit(() => {
+                this.pairWithPcByPin();
+              })
+          }
+
+          Button({ type: ButtonType.Normal }) {
+            Text(this.pcPairBusy ? '正在配对连接...' : '确认配对并连接')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgBtnActive())
+          }
+          .width('100%')
+          .height(46)
+          .backgroundColor(this.bgBtnActive())
+          .borderRadius(10)
+          .enabled(!this.pcPairBusy)
+          .onClick(() => {
+            this.pairWithPcByPin();
+          })
+
+          if (this.statusMsg.length > 0) {
+            Text(this.statusMsg)
+              .fontSize(12.5)
+              .fontColor(this.signalColor())
+              .width('100%')
+          }
         }
         .width('100%')
-        .height(46)
-        .backgroundColor(this.bgBtnActive())
-        .borderRadius(10)
-        .enabled(!this.pcPairBusy)
-        .onClick(() => {
-          this.pairWithPcByPin();
-        })
-
-        if (this.statusMsg.length > 0) {
-          Text(this.statusMsg)
-            .fontSize(12.5)
-            .fontColor(this.signalColor())
-            .width('100%')
-        }
+        .padding({ left: 20, right: 20, top: 4, bottom: 28 })
       }
-      .width('100%')
-      .padding({ left: 20, right: 20, top: 8 })
+      .layoutWeight(1)
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
