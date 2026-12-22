@@ -1261,7 +1261,7 @@ export class LinkServer {
   }
 
   private isAuthorized(st: ConnState): boolean {
-    const tok: string = st.headers.get('x-pivotlink-token') ?? '';
+    const tok: string = st.headers.get('x-mycomputer-token') ?? st.headers.get('x-pivotlink-token') ?? '';
     return this.pairing.verifyToken(tok);
   }
 

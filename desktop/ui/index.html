@@ -496,6 +496,9 @@
         <span class="slider"></span>
       </span>
     </label>
+    <div style="margin:-2px 0 8px 0;">
+      <button id="btnClipPause" class="btn sm" style="width:100%;justify-content:center;" onclick="toggleClipPause()">隐私暂停剪贴板 5 分钟</button>
+    </div>
     <label class="toggle-row">
       <span>复制文件自动秒传<small>资源管理器 Ctrl+C 文件直传</small></span>
       <span class="switch">
@@ -1070,7 +1073,22 @@ async function refreshState() {
       }
       if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台设备在线` : '等待设备连接';
     }
-    document.getElementById('statClipMode').textContent = d.autoClipboard ? '全自动无感' : '手动推送';
+    const clipPaused = !!d.clipboardPaused;
+    const clipRem = Number(d.clipboardPausedRemainingSec || 0);
+    const fmtRem = (sec) => {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return `${m}:${String(s).padStart(2, '0')}`;
+    };
+    document.getElementById('statClipMode').textContent = clipPaused
+      ? `隐私暂停 (${fmtRem(clipRem)})`
+      : (d.autoClipboard ? '全自动无感' : '手动推送');
+    const pauseBtn = document.getElementById('btnClipPause');
+    if (pauseBtn) {
+      pauseBtn.dataset.paused = clipPaused ? '1' : '0';
+      pauseBtn.textContent = clipPaused ? `已暂停 (${fmtRem(clipRem)}) · 点击恢复` : '隐私暂停剪贴板 5 分钟';
+      pauseBtn.className = clipPaused ? 'btn sm primary' : 'btn sm';
+    }
     document.getElementById('autoClip').checked = !!d.autoClipboard;
     document.getElementById('autoFiles').checked = !!d.autoSendCopiedFiles;
     document.getElementById('autoRecv').checked = d.autoReceivePhoneFiles !== false;
@@ -1102,6 +1120,27 @@ async function refreshState() {
         status.style.color = '#dc2626';
       }
     }
+  }
+}
+
+async function toggleClipPause() {
+  const btn = document.getElementById('btnClipPause');
+  const isPaused = btn && btn.dataset.paused === '1';
+  try {
+    const r = await fetch('/api/clipboard/pause', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minutes: isPaused ? 0 : 5 })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast(d.paused ? '已暂停剪贴板自动同步 5 分钟' : '已恢复剪贴板自动同步');
+      refreshState();
+    } else {
+      toast('操作失败: ' + (d.error || '未知错误'), true);
+    }
+  } catch (e) {
+    toast('操作失败: ' + e, true);
   }
 }
 

@@ -45,7 +45,7 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "1.7.1"
+APP_VERSION = "1.7.2"
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
@@ -442,6 +442,7 @@ class AppState:
         self.battery: Optional[int] = None
         self.charging: bool = False
         self.auto_clipboard: bool = True
+        self.clipboard_paused_until: float = 0.0
         self.auto_send_copied_files: bool = False
         self.auto_receive_phone_files: bool = True
         self.ctrl_mode: str = "usb"  # "usb" | "wifi"
@@ -594,8 +595,37 @@ class AppState:
                 return None
             return PivotLinkClient(self.host, self.port, self.token)
 
+    def is_clipboard_paused(self) -> bool:
+        with self.lock:
+            if self.clipboard_paused_until <= 0.0:
+                return False
+            if time.time() >= self.clipboard_paused_until:
+                self.clipboard_paused_until = 0.0
+                return False
+            return True
+
+    def clipboard_pause_remaining(self) -> int:
+        with self.lock:
+            rem = self.clipboard_paused_until - time.time()
+            if rem <= 0:
+                self.clipboard_paused_until = 0.0
+                return 0
+            return int(rem + 0.999)
+
+    def set_clipboard_pause(self, minutes: float) -> int:
+        with self.lock:
+            if minutes <= 0:
+                self.clipboard_paused_until = 0.0
+                self.log("剪贴板同步已恢复")
+                return 0
+            clamped = min(float(minutes), 120.0)
+            self.clipboard_paused_until = time.time() + clamped * 60.0
+            rem = int(clamped * 60.0 + 0.5)
+            self.log(f"剪贴板自动同步已隐私暂停 {int(clamped)} 分钟")
+            return rem
+
     def _on_local_clipboard(self, text: str) -> None:
-        if not self.auto_clipboard:
+        if not self.auto_clipboard or self.is_clipboard_paused():
             return
         cli = self.client()
         if not cli or not cli.token:
@@ -646,7 +676,7 @@ class AppState:
                             self.battery = res["battery"]
                         if "charging" in res:
                             self.charging = bool(res["charging"])
-                    if self.auto_clipboard:
+                    if self.auto_clipboard and not self.is_clipboard_paused():
                         seq = int(res.get("seq", 0))
                         txt = str(res.get("text", ""))
                         if seq > self.last_phone_clip_seq and txt:
@@ -1158,6 +1188,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "charging": STATE.charging,
                     "deviceName": STATE.device_name,
                     "autoClipboard": STATE.auto_clipboard,
+                    "clipboardPaused": STATE.is_clipboard_paused(),
+                    "clipboardPausedRemainingSec": STATE.clipboard_pause_remaining(),
                     "autoSendCopiedFiles": STATE.auto_send_copied_files,
                     "autoReceivePhoneFiles": STATE.auto_receive_phone_files,
                     "ctrlMode": STATE.ctrl_mode,
@@ -1418,6 +1450,16 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     STATE.set_ctrl_mode(str(body["ctrlMode"]))
                 STATE.save_config()
             self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/clipboard/pause":
+            body = self._read_json() or {}
+            try:
+                mins = float(body.get("minutes", 5))
+            except (ValueError, TypeError):
+                mins = 5.0
+            rem = STATE.set_clipboard_pause(mins)
+            self._send_json(200, {"ok": True, "paused": rem > 0, "remainingSec": rem})
             return
 
         if path == "/api/clipboard":

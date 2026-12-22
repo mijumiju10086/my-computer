@@ -323,7 +323,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
     def _send_cors(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token, X-MyComputer-Token")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Max-Age", "86400")
 
@@ -376,7 +376,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _authed(self) -> bool:
-        tok = (self.headers.get("X-Tablet-Token") or "").strip()
+        tok = (self.headers.get("X-MyComputer-Token") or self.headers.get("X-Tablet-Token") or "").strip()
         return TABLET_PEERS.verify_token(tok)
 
     def do_GET(self) -> None:

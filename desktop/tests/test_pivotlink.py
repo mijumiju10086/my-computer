@@ -427,16 +427,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.7.1 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.7.1")
+        # Version 1.7.2 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.7.2")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.7.1"', am)
-        self.assertIn('versionCode="171"', am)
+        self.assertIn('versionName="1.7.2"', am)
+        self.assertIn('versionCode="172"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.7.1"', ha)
-        self.assertIn('"versionCode": 1000171', ha)
+        self.assertIn('"versionName": "1.7.2"', ha)
+        self.assertIn('"versionCode": 1000172', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
@@ -529,6 +529,29 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _ = server._detect_network_profile()
         elapsed_ms = (time.monotonic() - t0) * 1000.0
         self.assertLess(elapsed_ms, 100.0, f"_detect_network_profile() blocked for {elapsed_ms:.1f}ms")
+
+    def test_v172_clipboard_pause_and_dual_token_header(self) -> None:
+        import server
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # 1. Clipboard privacy pause & immediate resume
+        rem = server.STATE.set_clipboard_pause(5)
+        self.assertGreaterEqual(rem, 295)
+        self.assertTrue(server.STATE.is_clipboard_paused())
+        self.assertGreater(server.STATE.clipboard_pause_remaining(), 0)
+        rem2 = server.STATE.set_clipboard_pause(0)
+        self.assertEqual(rem2, 0)
+        self.assertFalse(server.STATE.is_clipboard_paused())
+
+        # 2. Dual token header support (X-MyComputer-Token + legacy) in tablet_server & Harmony LinkServer
+        with open(os.path.join(repo_root, "desktop", "tablet_server.py"), "r", encoding="utf-8") as f:
+            ts = f.read()
+        self.assertIn("X-MyComputer-Token", ts)
+        self.assertIn("X-Tablet-Token", ts)
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "LinkServer.ets"), "r", encoding="utf-8") as f:
+            ls = f.read()
+        self.assertIn("x-mycomputer-token", ls)
+        self.assertIn("x-pivotlink-token", ls)
 
 
 if __name__ == "__main__":

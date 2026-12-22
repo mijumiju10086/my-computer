@@ -31,6 +31,7 @@ _cloud_bundle_*/
 received_files/
 synced_photos/
 My Computer.exe
+dist/
 
 # OS / IDE junk
 .DS_Store
