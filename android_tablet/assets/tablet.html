@@ -360,9 +360,10 @@
         </div>
       </div>
       <div class="card">
-        <div class="card-title"><span>剪贴板同步</span><div class="row"><button class="btn" id="btnPullClip" style="height:34px;padding:0 12px;font-size:12.5px;">拉取</button><button class="btn primary" id="btnPushClip" style="height:34px;padding:0 12px;font-size:12.5px;">推送</button></div></div>
-        <div class="card-sub">局域网直连双向同步，不经过云端</div>
+        <div class="card-title"><span>剪贴板同步</span><div class="row" style="gap:6px;flex-wrap:wrap;"><button class="btn" id="btnPullClip" style="height:32px;padding:0 10px;font-size:12px;">拉文本</button><button class="btn primary" id="btnPushClip" style="height:32px;padding:0 10px;font-size:12px;">推文本</button><button class="btn" id="btnPullImgClip" style="height:32px;padding:0 10px;font-size:12px;">拉图片</button><button class="btn" id="btnPushImgClip" style="height:32px;padding:0 10px;font-size:12px;">推图片</button><input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none"></div></div>
+        <div class="card-sub">局域网直连双向同步文本与图片，不经过云端</div>
         <div class="clip-box" id="clipPreview">暂无剪贴板记录</div>
+        <img id="clipImgPreview" alt="剪贴板图片预览" style="display:none;max-width:100%;max-height:140px;object-fit:contain;border-radius:8px;margin-top:8px;border:1px solid var(--line);background:var(--inset);">
       </div>
       <div class="card">
         <div class="card-title"><span>照片与文件 (<span id="fileCountNum">0</span>)</span><button class="btn" id="btnRefreshFiles" style="height:30px;padding:0 10px;font-size:12px;">刷新</button></div>
@@ -439,8 +440,11 @@
       </div>
       <div id="discoveredPcsList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
     </div>
-    <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">一步连接电脑</div>
-    <div id="selectedPcHint" style="font-size:12.5px;color:var(--sub);margin-bottom:10px;line-height:1.5;">打开电脑端 My Computer，会自动搜索附近电脑；输入电脑上显示的 6 位配对码即可永久免密重连。</div>
+    <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+      <span style="font-size:13.5px;font-weight:700;">一步连接电脑</span>
+      <button class="btn primary" id="btnScanQr" style="height:28px;padding:0 10px;font-size:12px;">扫码配对</button>
+    </div>
+    <div id="selectedPcHint" style="font-size:12.5px;color:var(--sub);margin-bottom:10px;line-height:1.5;">打开电脑端 My Computer，会自动搜索附近电脑；扫码或输入电脑上显示的 6 位配对码即可永久免密重连。</div>
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
     <div class="row" style="margin-bottom:10px;">
       <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位数字配对码" style="flex:1;letter-spacing:4px;text-align:center;font-weight:700;font-size:16px;">
@@ -452,10 +456,34 @@
         <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.1.100:19801）" style="width:100%;">
       </div>
     </div>
+    <div id="btSppSection" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+        <span style="font-size:13px;font-weight:700;">蓝牙无网直连（SPP 免 Wi-Fi）</span>
+        <div class="row" style="gap:6px;">
+          <button class="btn" id="btnBtRefresh" style="height:26px;padding:0 10px;font-size:11.5px;">刷新设备</button>
+          <button class="btn" id="btnBtDisconnect" style="display:none;height:26px;padding:0 10px;font-size:11.5px;color:var(--signal);">断开蓝牙</button>
+        </div>
+      </div>
+      <div id="btSppHint" style="font-size:12px;color:var(--sub);margin-bottom:8px;line-height:1.45;">需先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。断网或校园网隔离时可直连键鼠与剪贴板。</div>
+      <div id="btDevicesList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+    </div>
     <div class="row" style="justify-content:space-between;margin-top:8px;">
       <div id="pairErr" style="font-size:12.5px;color:var(--signal);"></div>
       <button class="btn" id="btnRetryConn" style="height:32px;padding:0 12px;font-size:12.5px;">重新探测</button>
     </div>
+  </div>
+</div>
+<div class="modal-bg" id="qrScanModal">
+  <div class="modal" style="width:min(400px,100%);">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <span style="font-size:16px;font-weight:700;">扫描电脑端配对二维码</span>
+      <button class="btn" id="btnCloseQrScan" style="height:30px;padding:0 10px;font-size:12px;">取消</button>
+    </div>
+    <div style="position:relative;width:100%;aspect-ratio:1/1;background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--line);">
+      <video id="qrVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
+      <div style="position:absolute;inset:18%;border:2px solid rgba(255,255,255,0.75);border-radius:12px;pointer-events:none;"></div>
+    </div>
+    <div id="qrScanHint" style="font-size:12.5px;color:var(--sub);margin-top:10px;text-align:center;">请对准电脑端 My Computer 首页的配对二维码</div>
   </div>
 </div>
 <div class="modal-bg" id="deckMoreModal">
@@ -1128,6 +1156,12 @@
         }
         const batch = __cmdQueue.splice(0, 12);
         const body = batch.length === 1 ? JSON.stringify(batch[0]) : JSON.stringify({ cmds: batch });
+        if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+          for (const item of batch) {
+            window.AndroidBridge.sendBluetoothJson(JSON.stringify({ token, type: 'cmd', cmd: item }));
+          }
+          continue;
+        }
         const url = apiUrl('/api/cmd');
 
         if (window.AndroidBridge && typeof window.AndroidBridge.sendCmd === 'function') {
@@ -1253,8 +1287,13 @@
   };
 
   $('btnPullClip').addEventListener('click', async () => {
-    if (!authed) { showToast('请先配对电脑'); return; }
+    if (!authed && !btSppConnected) { showToast('请先配对电脑'); return; }
     vib(10);
+    if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+      window.AndroidBridge.sendBluetoothJson(JSON.stringify({ token, type: 'clipboard_get' }));
+      showToast('已通过蓝牙请求电脑剪贴板');
+      return;
+    }
     try {
       const r = await fetchWithTimeout(apiUrl('/api/clipboard'), { headers: { 'X-Tablet-Token': token } }, 3000);
       const j = await r.json();
@@ -1268,7 +1307,7 @@
   });
 
   $('btnPushClip').addEventListener('click', async () => {
-    if (!authed) { showToast('请先配对电脑'); return; }
+    if (!authed && !btSppConnected) { showToast('请先配对电脑'); return; }
     vib(10);
     let txt = '';
     try {
@@ -1285,6 +1324,12 @@
     }
     if (!txt) txt = $('typeInput').value.trim();
     if (!txt) { showToast('剪贴板为空，可在上方输入框粘贴后点推送'); return; }
+    if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+      window.AndroidBridge.sendBluetoothJson(JSON.stringify({ token, type: 'clipboard', text: txt }));
+      $('clipPreview').textContent = txt;
+      showToast('已通过蓝牙推送到电脑剪贴板');
+      return;
+    }
     try {
       await fetchWithTimeout(apiUrl('/api/clipboard'), {
         method: 'POST',
@@ -1295,6 +1340,296 @@
       showToast('已推送到电脑剪贴板');
     } catch (_) { showToast('推送失败'); }
   });
+
+  // v2.0.0: Cross-device image clipboard sync (via pinned native binary bridge on Android HTTPS or direct fetch)
+  const __nativeBinaryPending = new Map();
+  let __nativeBinarySeq = 1;
+  window.__onNativeBinaryDone = (reqId, jsonStr) => {
+    const entry = __nativeBinaryPending.get(reqId);
+    if (!entry) return;
+    __nativeBinaryPending.delete(reqId);
+    clearTimeout(entry.timer);
+    try { entry.resolve(JSON.parse(jsonStr)); } catch (_) { entry.resolve({ ok: false, status: 0, base64: '', error: 'parse_error' }); }
+  };
+
+  const fetchBinaryLan = (urlStr, method, headersObj, base64Body, timeoutMs = 12000) => {
+    if (window.AndroidBridge && typeof window.AndroidBridge.nativeFetchBinaryAsync === 'function') {
+      return new Promise((resolve) => {
+        const reqId = 'bin_' + (++__nativeBinarySeq);
+        const timer = setTimeout(() => {
+          if (__nativeBinaryPending.has(reqId)) {
+            __nativeBinaryPending.delete(reqId);
+            resolve({ ok: false, status: 0, base64: '', error: 'timeout' });
+          }
+        }, timeoutMs + 1000);
+        __nativeBinaryPending.set(reqId, { resolve, timer });
+        window.AndroidBridge.nativeFetchBinaryAsync(reqId, urlStr, method, JSON.stringify(headersObj || {}), base64Body || '', timeoutMs);
+      });
+    }
+    return (async () => {
+      const opts = { method, headers: headersObj || {} };
+      if (base64Body && method === 'POST') {
+        const bin = atob(base64Body);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        opts.body = bytes;
+      }
+      const r = await fetch(urlStr, opts);
+      let b64 = '';
+      if (r.status === 200 && method === 'GET') {
+        const ab = await r.arrayBuffer();
+        const bytes = new Uint8Array(ab);
+        let s = '';
+        for (let i = 0; i < bytes.length; i += 8192) {
+          s += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+        }
+        b64 = btoa(s);
+      }
+      return { ok: r.ok, status: r.status, base64: b64, error: '' };
+    })();
+  };
+
+  $('btnPullImgClip').addEventListener('click', async () => {
+    if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
+    vib(10);
+    try {
+      const res = await fetchBinaryLan(apiUrl('/api/clipboard/image'), 'GET', { 'X-Tablet-Token': token }, '', 10000);
+      if (res.status === 204 || !res.base64) {
+        showToast('电脑剪贴板当前没有图片');
+        return;
+      }
+      if (!res.ok) { showToast('拉取图片失败'); return; }
+      const imgEl = $('clipImgPreview');
+      imgEl.src = 'data:image/png;base64,' + res.base64;
+      imgEl.style.display = 'block';
+      showToast('已拉取电脑剪贴板图片');
+    } catch (_) { showToast('拉取图片失败'); }
+  });
+
+  $('btnPushImgClip').addEventListener('click', () => {
+    if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
+    vib(10);
+    $('clipImgPicker').click();
+  });
+
+  $('clipImgPicker').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    showToast('正在转换并推送图片...');
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(fr.result);
+        fr.onerror = reject;
+        fr.readAsDataURL(file);
+      });
+      const pngB64 = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 2048;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const sc = maxDim / Math.max(w, h);
+            w = Math.round(w * sc);
+            h = Math.round(h * sc);
+          }
+          const cv = document.createElement('canvas');
+          cv.width = w;
+          cv.height = h;
+          cv.getContext('2d').drawImage(img, 0, 0, w, h);
+          const out = cv.toDataURL('image/png');
+          resolve(out.split(',')[1] || '');
+        };
+        img.onerror = reject;
+        img.src = dataUrl;
+      });
+      const res = await fetchBinaryLan(
+        apiUrl('/api/clipboard/image'),
+        'POST',
+        { 'Content-Type': 'image/png', 'X-Tablet-Token': token },
+        pngB64,
+        15000
+      );
+      if (res.ok) {
+        const imgEl = $('clipImgPreview');
+        imgEl.src = 'data:image/png;base64,' + pngB64;
+        imgEl.style.display = 'block';
+        showToast('已推送图片到电脑剪贴板（可直接 Ctrl+V）');
+      } else {
+        showToast('推送图片失败');
+      }
+    } catch (_) { showToast('图片转换或推送失败'); }
+  });
+
+  // v2.0.0: In-App QR Code Scan Pairing (BarcodeDetector + WebView Camera, zero external libs)
+  let __qrStream = null;
+  let __qrRaf = 0;
+  const stopQrScan = () => {
+    if (__qrRaf) { cancelAnimationFrame(__qrRaf); __qrRaf = 0; }
+    if (__qrStream) {
+      try { __qrStream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      __qrStream = null;
+    }
+    const v = $('qrVideo');
+    if (v) v.srcObject = null;
+    $('qrScanModal').classList.remove('show');
+  };
+
+  const handleScannedQrText = (raw) => {
+    const text = String(raw || '').trim();
+    if (!text) return false;
+    let hostPort = '';
+    let pin = '';
+    if (text.startsWith('{')) {
+      try {
+        const obj = JSON.parse(text);
+        const ip = String(obj.ip || obj.host || '').trim();
+        const port = String(obj.port || '19801').trim();
+        if (ip) hostPort = ip.includes(':') ? ip : `${ip}:${port}`;
+        pin = String(obj.pin || '').trim();
+      } catch (_) {}
+    } else {
+      const hm = text.match(/^https?:\/\/([^/?#]+)/i);
+      if (hm && hm[1]) hostPort = hm[1].trim();
+      const pm = text.match(/[?&]pin=(\d{6})(?:&|#|$)/i);
+      if (pm && pm[1]) pin = pm[1].trim();
+    }
+    if (!hostPort || !/^\d{6}$/.test(pin)) return false;
+    const url = 'http://' + hostPort;
+    if (!isAllowedLanUrl(url)) {
+      $('qrScanHint').textContent = '安全拦截：仅允许扫描局域网内网配对码';
+      return false;
+    }
+    stopQrScan();
+    serverBase = url;
+    $('serverUrlIn').value = url;
+    $('pinInput').value = pin;
+    showToast('已扫码识别电脑，正在配对...');
+    doPair();
+    return true;
+  };
+
+  $('btnCloseQrScan').addEventListener('click', stopQrScan);
+  $('qrScanModal').addEventListener('click', (e) => { if (e.target === $('qrScanModal')) stopQrScan(); });
+  $('btnScanQr').addEventListener('click', async () => {
+    vib(10);
+    if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('当前设备浏览器不支持原生扫码，请直接输入 6 位配对码');
+      return;
+    }
+    $('qrScanModal').classList.add('show');
+    $('qrScanHint').textContent = '正在启动相机...';
+    try {
+      const detector = new BarcodeDetector({ formats: ['qr_code'] });
+      __qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+      const v = $('qrVideo');
+      v.srcObject = __qrStream;
+      await v.play();
+      $('qrScanHint').textContent = '请对准电脑端 My Computer 首页的配对二维码';
+      const scanLoop = async () => {
+        if (!__qrStream) return;
+        try {
+          const codes = await detector.detect(v);
+          if (codes && codes.length > 0) {
+            for (const c of codes) {
+              if (handleScannedQrText(c.rawValue)) return;
+            }
+          }
+        } catch (_) {}
+        __qrRaf = requestAnimationFrame(scanLoop);
+      };
+      __qrRaf = requestAnimationFrame(scanLoop);
+    } catch (_) {
+      stopQrScan();
+      showToast('无法打开相机，请授予相机权限或手动输入配对码');
+    }
+  });
+
+  // v2.0.0: Zero-Wi-Fi Bluetooth SPP Client Bridge (Android native RFCOMM)
+  let btSppConnected = false;
+  let btSppName = '';
+  const refreshBluetoothSection = () => {
+    const sec = $('btSppSection');
+    if (!sec || !window.AndroidBridge || typeof window.AndroidBridge.listBluetoothDevices !== 'function') return;
+    sec.style.display = 'block';
+    const listEl = $('btDevicesList');
+    const disBtn = $('btnBtDisconnect');
+    try {
+      const res = JSON.parse(window.AndroidBridge.listBluetoothDevices() || '{}');
+      btSppConnected = !!res.connected;
+      btSppName = res.connectedName || '';
+      if (disBtn) disBtn.style.display = btSppConnected ? '' : 'none';
+      if (res.needPerm) {
+        listEl.innerHTML = '<div style="font-size:12px;color:var(--sub);">请在系统弹窗中授予「附近设备 / 蓝牙」权限后点刷新。</div>';
+        return;
+      }
+      if (!res.ok) {
+        listEl.innerHTML = `<div style="font-size:12px;color:var(--sub);">${escHtml(res.error || '请开启系统蓝牙')}</div>`;
+        return;
+      }
+      const devs = Array.isArray(res.devices) ? res.devices : [];
+      if (devs.length === 0) {
+        listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无已配对蓝牙设备，请先在系统设置中配对电脑蓝牙。</div>';
+        return;
+      }
+      listEl.innerHTML = '';
+      for (const d of devs) {
+        const isCur = btSppConnected && res.connectedAddress === d.address;
+        const b = document.createElement('button');
+        b.className = 'btn' + (isCur ? ' primary' : '');
+        b.style.cssText = 'height:30px;padding:0 10px;font-size:12px;';
+        b.textContent = (isCur ? '✓ ' : '') + (d.name || d.address);
+        b.addEventListener('click', () => {
+          if (!token) {
+            showToast('请先通过 Wi-Fi 配对电脑一次以生成安全凭证');
+            return;
+          }
+          vib(12);
+          showToast('正在通过蓝牙 SPP 连接 ' + (d.name || d.address) + '...');
+          window.AndroidBridge.connectBluetoothAsync(d.address, token);
+        });
+        listEl.appendChild(b);
+      }
+    } catch (_) {}
+  };
+  window.__onBtPermGranted = () => refreshBluetoothSection();
+  window.__onBtState = (jsonStr) => {
+    try {
+      const st = JSON.parse(jsonStr || '{}');
+      btSppConnected = !!st.connected;
+      btSppName = st.name || '';
+      if (btSppConnected) {
+        authed = true;
+        setStatus('ok', `已连接 ${btSppName} · 蓝牙无网直连`);
+        showToast(`蓝牙无网通道已连接：${btSppName}`);
+      } else if (st.error) {
+        showToast('蓝牙连接失败：' + st.error);
+      } else {
+        showToast('蓝牙无网通道已断开');
+      }
+      refreshBluetoothSection();
+    } catch (_) {}
+  };
+  window.__onBtMessage = async (jsonStr) => {
+    try {
+      const msg = JSON.parse(jsonStr || '{}');
+      if (msg && msg.ok && typeof msg.text === 'string') {
+        $('clipPreview').textContent = msg.text || '（电脑剪贴板为空）';
+        if (msg.text) await copyTextToDevice(msg.text);
+        showToast('已通过蓝牙拉取电脑剪贴板');
+      }
+    } catch (_) {}
+  };
+  if ($('btnBtRefresh')) $('btnBtRefresh').addEventListener('click', () => { vib(10); refreshBluetoothSection(); });
+  if ($('btnBtDisconnect')) $('btnBtDisconnect').addEventListener('click', () => {
+    vib(10);
+    if (window.AndroidBridge && typeof window.AndroidBridge.disconnectBluetooth === 'function') {
+      window.AndroidBridge.disconnectBluetooth();
+    }
+  });
+  setTimeout(refreshBluetoothSection, 400);
 
   // Quick PC actions (Home + Deck popover)
   document.querySelectorAll('[data-act]').forEach((el) => {

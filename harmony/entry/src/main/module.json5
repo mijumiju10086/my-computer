@@ -12,7 +12,15 @@
       { "name": "ohos.permission.INTERNET" },
       { "name": "ohos.permission.GET_WIFI_INFO" },
       { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
-      { "name": "ohos.permission.VIBRATE" }
+      { "name": "ohos.permission.VIBRATE" },
+      {
+        "name": "ohos.permission.ACCESS_BLUETOOTH",
+        "reason": "$string:perm_bluetooth_reason",
+        "usedScene": {
+          "abilities": ["EntryAbility"],
+          "when": "inuse"
+        }
+      }
     ],
     "abilities": [
       {

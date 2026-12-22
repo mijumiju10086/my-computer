@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Computer 隐私政策</title>
+  <style>
+    :root {
+      --bg: #f8f9fb;
+      --card: #ffffff;
+      --text: #16191e;
+      --muted: #5f6771;
+      --line: #e2e6ec;
+      --accent: #cf0a2c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #101216;
+        --card: #181b21;
+        --text: #eff1f4;
+        --muted: #98a2b3;
+        --line: #272d37;
+        --accent: #e8263f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 56px;
+      font-family: -apple-system, BlinkMacSystemFont, "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.72;
+    }
+    main {
+      max-width: 780px;
+      margin: 0 auto;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 32px 28px;
+    }
+    h1 { margin: 0 0 12px; font-size: 26px; letter-spacing: -0.02em; }
+    .meta {
+      font-size: 13.5px;
+      color: var(--muted);
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      margin-bottom: 22px;
+    }
+    h2 {
+      margin: 26px 0 10px;
+      font-size: 18px;
+      padding-left: 10px;
+      border-left: 3px solid var(--accent);
+    }
+    h3 { margin: 16px 0 6px; font-size: 15px; }
+    p, li { font-size: 14.5px; }
+    ul, ol { padding-left: 20px; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--line);
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>My Computer 隐私政策</h1>
+    <div class="meta">
+      <div><strong>生效日期</strong>：2026 年 12 月 22 日 &nbsp;|&nbsp; <strong>版本</strong>：1.0（对应应用版本 2.0.0 / 1.9.1）</div>
+      <div><strong>应用名称</strong>：My Computer &nbsp;|&nbsp; <strong>应用包名</strong>：<code>com.mycomputer.app</code></div>
+      <div><strong>开发者</strong>：[填写你的开发者或团队名称] &nbsp;|&nbsp; <strong>联系邮箱</strong>：[填写你的联系邮箱]</div>
+    </div>
+
+    <p>My Computer 是一款零账号、零云端、纯局域网/蓝牙直连的跨设备互联工具。我们尊重并保护你的个人信息。本政策说明你在 HarmonyOS 设备上使用 My Computer 时，我们如何处理相关信息。</p>
+
+    <h2>1. 适用范围</h2>
+    <p>本政策适用于 My Computer HarmonyOS 应用（包名：<code>com.mycomputer.app</code>）。与你自行配对的个人电脑端程序（Windows 本地运行）均在你本机局域网、USB 或蓝牙直连通道内完成通信，不涉及开发者运营的云端服务器。</p>
+
+    <h2>2. 我们处理的信息</h2>
+    <p>My Computer 是纯本地工具，<strong>不向开发者服务器上传任何数据</strong>。为实现跨设备互联功能，应用可能在本机与直连通道内处理以下信息：</p>
+    <ul>
+      <li><strong>设备与连接信息</strong>：设备型号、当前 Wi-Fi/热点局域网 IP、监听端口（<code>19810</code>/<code>19811</code>/<code>19813</code>）、已配对蓝牙设备名称与电量展示。</li>
+      <li><strong>文件与相册信息</strong>：仅在你主动选择相册/文件，或通过「用其他应用打开」分享时读取并发送到你亲自配对的电脑。</li>
+      <li><strong>剪贴板信息</strong>：仅在你主动点击系统安全控件「粘贴」或从已配对电脑推送文本/图片时在本地直连通道内传输。</li>
+      <li><strong>相机扫码信息</strong>：仅在你主动点击「扫码配对电脑」时调用 HarmonyOS 系统 ScanKit 解析二维码，强制校验目标地址为内网地址（RFC1918），不保存或上传任何画面。</li>
+      <li><strong>本地配置与配对凭证</strong>：已配对电脑信息、令牌与主题偏好仅存于应用私有沙箱目录。</li>
+      <li><strong>我们不收集的信息</strong>：不收集账号密码、通讯录、短信、通话记录、精确地理位置、麦克风录音、支付信息或使用行为画像。</li>
+    </ul>
+
+    <h2>3. 系统权限说明</h2>
+    <ul>
+      <li><code>ohos.permission.INTERNET</code>：局域网/HTTPS 通信、配对鉴权与文件收发。</li>
+      <li><code>ohos.permission.GET_WIFI_INFO</code>：获取当前局域网 IP 地址并在界面展示。</li>
+      <li><code>ohos.permission.KEEP_BACKGROUND_RUNNING</code>（<code>dataTransfer</code>）：切后台时维持文件传输与连接保活。</li>
+      <li><code>ohos.permission.VIBRATE</code>：静音震动寻机（绝不发声）与触控板触觉反馈。</li>
+      <li><code>ohos.permission.ACCESS_BLUETOOTH</code>（v2.0.0 新增）：仅在你主动使用无网蓝牙直连功能时连接已配对电脑的蓝牙 SPP 服务。</li>
+    </ul>
+
+    <h2>4. 本地处理、安全与你的权利</h2>
+    <ul>
+      <li>无需注册账号，不集成任何广告、统计或社交登录 SDK，自动绕过系统代理。</li>
+      <li>支持 6 位一次性配对码、随机令牌鉴权与 TLSv1.3（<code>19802</code>）加密通信。</li>
+      <li>你可以随时在应用内移除已信任设备、关闭后台保活，或卸载应用彻底删除所有本地配置与凭证。</li>
+    </ul>
+
+    <footer>
+      开发者：[填写你的开发者或团队名称] · 联系邮箱：[填写你的联系邮箱] · 如有隐私咨询或删除请求，请发邮件联系我们。
+    </footer>
+  </main>
+</body>
+</html>

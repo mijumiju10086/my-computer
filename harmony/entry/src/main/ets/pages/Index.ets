@@ -13,6 +13,7 @@ import { RingManager } from '../core/RingManager';
 import { KeepAliveManager } from '../core/KeepAliveManager';
 import { LanDiscovery, DiscoveredPc } from '../core/LanDiscovery';
 import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServer';
+import { BtSppClient, BtDeviceItem } from '../core/BtSppClient';
 
 interface PcKeyDef {
   label: string;
@@ -136,6 +137,14 @@ struct Index {
   @State pcPinInput: string = '';
   @State pcPairBusy: boolean = false;
   @State showAddPcModal: boolean = false;
+  @State pcHttpsPort: number = 0;
+  @State pcTlsFp: string = '';
+  @State pcTlsActive: boolean = false;
+  @State btConnected: boolean = false;
+  @State btDeviceName: string = '';
+  @State btDevices: BtDeviceItem[] = [];
+  @State btBusy: boolean = false;
+  private btClient: BtSppClient = new BtSppClient();
   @State connectedPcName: string = '';
   @State discoveredPcs: DiscoveredPc[] = [];
   @State showManualIpInput: boolean = false;
@@ -305,6 +314,7 @@ struct Index {
       this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
     }
     this.ring.stopRing();
+    this.btClient.disconnect();
     this.discovery.stop();
     this.server.stop();
     const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
@@ -796,6 +806,8 @@ struct Index {
       }
       let host: string = '';
       let pin: string = '';
+      let httpsPort: number = 0;
+      let tlsFp: string = '';
       if (raw.startsWith('{')) {
         try {
           const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
@@ -805,6 +817,11 @@ struct Index {
             host = `${host}:${portVal}`;
           }
           pin = String(obj['pin'] ?? '').trim();
+          const hpRaw: number = Number(obj['https'] ?? obj['httpsPort'] ?? 0);
+          if (!Number.isNaN(hpRaw) && hpRaw > 0 && hpRaw <= 65535) {
+            httpsPort = Math.floor(hpRaw);
+          }
+          tlsFp = String(obj['fp'] ?? obj['tlsFingerprint'] ?? '').trim().toUpperCase();
         } catch (_je) {
         }
       } else {
@@ -815,6 +832,14 @@ struct Index {
         const pinMatch: RegExpMatchArray | null = raw.match(/[?&]pin=(\d{6})(?:&|#|$)/i);
         if (pinMatch && pinMatch[1]) {
           pin = pinMatch[1].trim();
+        }
+        const hpMatch: RegExpMatchArray | null = raw.match(/[?&]https=(\d{2,5})(?:&|#|$)/i);
+        if (hpMatch && hpMatch[1]) {
+          httpsPort = parseInt(hpMatch[1], 10);
+        }
+        const fpMatch: RegExpMatchArray | null = raw.match(/[?&]fp=([0-9a-fA-F]{64})(?:&|#|$)/i);
+        if (fpMatch && fpMatch[1]) {
+          tlsFp = fpMatch[1].trim().toUpperCase();
         }
       }
       if (host.length === 0 || !/^\d{6}$/.test(pin)) {
@@ -827,6 +852,8 @@ struct Index {
       }
       this.pcHostInput = host;
       this.pcPinInput = pin;
+      this.pcHttpsPort = httpsPort;
+      this.pcTlsFp = tlsFp;
       this.statusMsg = `已扫码识别电脑 (${host})，正在配对...`;
       await this.pairWithPcByPin();
     } catch (err) {
@@ -862,9 +889,12 @@ struct Index {
         this.statusMsg = '安全拦截：仅允许配对局域网内网 IP 地址';
         return;
       }
-      const candidates: string[] = [
-        rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`
-      ];
+      const hostOnly: string = rawHost.includes(':') ? rawHost.split(':')[0] : rawHost;
+      const candidates: string[] = [];
+      if (this.pcHttpsPort > 0) {
+        candidates.push(`https://${hostOnly}:${this.pcHttpsPort}`);
+      }
+      candidates.push(rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`);
 
       this.lanIp = this.detectLanIp();
       const validIp: string = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(this.lanIp)
@@ -885,11 +915,13 @@ struct Index {
       let lastErr: string = '无法连接电脑，请确认电脑端已启动';
       let okPc: string = '';
       let matchedHost: string = rawHost;
+      let usedHttps: boolean = false;
       for (let i = 0; i < candidates.length; i++) {
         const res: string = await this.postPairHarmony(`${candidates[i]}/api/pair_harmony`, payload);
         if (res.startsWith('OK:')) {
           okPc = res.substring(3);
-          matchedHost = candidates[i].replace(/^https?:\/\//, '').replace(/:19801$/, '');
+          usedHttps = candidates[i].startsWith('https://');
+          matchedHost = candidates[i].replace(/^https?:\/\//, '').replace(/:19801$/, '').replace(/:19802$/, '');
           break;
         }
         if (res.startsWith('ERR:')) {
@@ -902,11 +934,12 @@ struct Index {
       if (okPc.length > 0) {
         this.pcPinInput = '';
         this.pcHostInput = matchedHost.length > 0 ? matchedHost : this.pcHostInput.trim();
+        this.pcTlsActive = usedHttps;
         this.pairing.commitPcPeer(peer, okPc, this.pcHostInput);
         this.connectedPcName = okPc;
         this.pairedPeers = this.pairing.getPeers();
         this.peerCount = this.pairedPeers.length;
-        this.statusMsg = `已配对电脑：${okPc}`;
+        this.statusMsg = usedHttps ? `已通过 HTTPS 加密配对电脑：${okPc}` : `已配对电脑：${okPc}`;
         this.showAddPcModal = false;
         try {
           if (this.themePrefs) {
@@ -923,6 +956,49 @@ struct Index {
     } finally {
       this.pcPairBusy = false;
     }
+  }
+
+  private refreshBtDevices(): void {
+    this.btDevices = this.btClient.listPairedDevices();
+    if (this.btDevices.length === 0) {
+      this.statusMsg = '未发现已配对蓝牙设备，请先在系统蓝牙中配对电脑并开启权限';
+    }
+  }
+
+  private async connectBtDevice(dev: BtDeviceItem): Promise<void> {
+    if (this.btBusy) {
+      return;
+    }
+    const peers: PairedPeer[] = this.pairing.getPeers();
+    const tok: string = peers.length > 0 ? peers[0].token : '';
+    if (tok.length === 0) {
+      this.statusMsg = '请先通过 Wi-Fi 配对电脑一次以生成安全凭证';
+      return;
+    }
+    this.btBusy = true;
+    this.statusMsg = `正在通过蓝牙 SPP 连接 ${dev.name}...`;
+    try {
+      const res: string = await this.btClient.connect(dev.address, dev.name, tok);
+      if (res.startsWith('OK:')) {
+        this.btConnected = true;
+        this.btDeviceName = res.substring(3);
+        this.statusMsg = `蓝牙无网直连成功：${this.btDeviceName}`;
+        this.hapticBubble('click');
+      } else {
+        this.btConnected = false;
+        this.btDeviceName = '';
+        this.statusMsg = res.substring(4);
+      }
+    } finally {
+      this.btBusy = false;
+    }
+  }
+
+  private disconnectBt(): void {
+    this.btClient.disconnect();
+    this.btConnected = false;
+    this.btDeviceName = '';
+    this.statusMsg = '已断开蓝牙无网通道';
   }
 
   private formatPairedTime(ts: number): string {
@@ -3196,6 +3272,84 @@ struct Index {
               .fontSize(12.5)
               .fontColor(this.signalColor())
               .width('100%')
+          }
+
+          if (this.btClient.isSupported()) {
+            Column({ space: 8 }) {
+              Divider().color(this.lineColor()).strokeWidth(0.5)
+              Row() {
+                Text('蓝牙无网直连（SPP 免 Wi-Fi）')
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+                Blank()
+                if (this.btConnected) {
+                  Button({ type: ButtonType.Normal }) {
+                    Text('断开蓝牙')
+                      .fontSize(11.5)
+                      .fontColor(this.signalColor())
+                  }
+                  .height(28)
+                  .padding({ left: 10, right: 10 })
+                  .backgroundColor(this.bgInset())
+                  .borderRadius(8)
+                  .margin({ right: 6 })
+                  .onClick(() => {
+                    this.disconnectBt();
+                  })
+                }
+                Button({ type: ButtonType.Normal }) {
+                  Text('刷新设备')
+                    .fontSize(11.5)
+                    .fontColor(this.fgInk())
+                }
+                .height(28)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(8)
+                .onClick(() => {
+                  this.hapticBubble('click');
+                  this.refreshBtDevices();
+                })
+              }
+              .width('100%')
+
+              Text(this.btConnected
+                ? `✓ 蓝牙已连接：${this.btDeviceName}（SPP 通道就绪）`
+                : '需先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。')
+                .fontSize(12)
+                .fontColor(this.btConnected ? this.okColor() : this.fgSub())
+                .width('100%')
+
+              if (this.btDevices.length > 0) {
+                Flex({ wrap: FlexWrap.Wrap }) {
+                  ForEach(this.btDevices, (dev: BtDeviceItem) => {
+                    Button({ type: ButtonType.Normal }) {
+                      Text(dev.name)
+                        .fontSize(12)
+                        .fontColor(this.btConnected && this.btDeviceName === dev.name
+                          ? this.fgBtnActive()
+                          : this.fgInk())
+                    }
+                    .height(30)
+                    .padding({ left: 10, right: 10 })
+                    .margin({ right: 6, bottom: 6 })
+                    .backgroundColor(this.btConnected && this.btDeviceName === dev.name
+                      ? this.bgBtnActive()
+                      : this.bgInset())
+                    .borderRadius(8)
+                    .enabled(!this.btBusy)
+                    .onClick(() => {
+                      this.hapticBubble('click');
+                      this.connectBtDevice(dev);
+                    })
+                  }, (dev: BtDeviceItem) => dev.address)
+                }
+                .width('100%')
+              }
+            }
+            .width('100%')
+            .margin({ top: 6 })
           }
         }
         .width('100%')

@@ -7,7 +7,9 @@ Designed for campus/corporate networks with AP isolation or completely offline e
 
 from __future__ import annotations
 
+import ctypes
 import json
+import platform
 import socket
 import threading
 from typing import Any, Callable, Dict, Optional
@@ -17,6 +19,123 @@ from pc_control import execute_pc_command
 
 BT_SUPPORTED: bool = hasattr(socket, "AF_BLUETOOTH") and hasattr(socket, "BTPROTO_RFCOMM")
 BT_ANY_ADDR: str = getattr(socket, "BDADDR_ANY", "00:00:00:00:00:00")
+SPP_UUID: str = "00001101-0000-1000-8000-00805F9B34FB"
+IS_WINDOWS: bool = platform.system() == "Windows"
+
+
+class _GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class _SOCKADDR_BTH(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [
+        ("addressFamily", ctypes.c_ushort),
+        ("btAddr", ctypes.c_uint64),
+        ("serviceClassId", _GUID),
+        ("port", ctypes.c_uint32),
+    ]
+
+
+class _SOCKET_ADDRESS(ctypes.Structure):
+    _fields_ = [
+        ("lpSockaddr", ctypes.c_void_p),
+        ("iSockaddrLength", ctypes.c_int),
+    ]
+
+
+class _CSADDR_INFO(ctypes.Structure):
+    _fields_ = [
+        ("LocalAddr", _SOCKET_ADDRESS),
+        ("RemoteAddr", _SOCKET_ADDRESS),
+        ("iSocketType", ctypes.c_int),
+        ("iProtocol", ctypes.c_int),
+    ]
+
+
+class _WSAQUERYSETW(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("lpszServiceInstanceName", ctypes.c_wchar_p),
+        ("lpServiceClassId", ctypes.POINTER(_GUID)),
+        ("lpVersion", ctypes.c_void_p),
+        ("lpszComment", ctypes.c_wchar_p),
+        ("dwNameSpace", ctypes.c_uint32),
+        ("lpNSProviderId", ctypes.c_void_p),
+        ("lpszContext", ctypes.c_wchar_p),
+        ("dwNumberOfProtocols", ctypes.c_uint32),
+        ("lpafpProtocols", ctypes.c_void_p),
+        ("lpszQueryString", ctypes.c_wchar_p),
+        ("dwNumberOfCsAddrs", ctypes.c_uint32),
+        ("lpcsaBuffer", ctypes.POINTER(_CSADDR_INFO)),
+        ("dwOutputFlags", ctypes.c_uint32),
+        ("lpBlob", ctypes.c_void_p),
+    ]
+
+
+def _make_spp_guid() -> _GUID:
+    return _GUID(
+        0x00001101,
+        0x0000,
+        0x1000,
+        (ctypes.c_ubyte * 8)(0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB),
+    )
+
+
+def _register_win32_spp_sdp(channel: int) -> Optional[tuple]:
+    """Advertise standard Bluetooth SPP UUID (00001101-...) in Windows SDP so Android & HarmonyOS can connect by UUID."""
+    if not IS_WINDOWS or channel <= 0:
+        return None
+    try:
+        ws2 = ctypes.windll.ws2_32
+        ws2.WSASetServiceW.argtypes = [ctypes.POINTER(_WSAQUERYSETW), ctypes.c_int, ctypes.c_uint32]
+        ws2.WSASetServiceW.restype = ctypes.c_int
+
+        guid = _make_spp_guid()
+        sa = _SOCKADDR_BTH()
+        sa.addressFamily = 32  # AF_BTH
+        sa.btAddr = 0
+        sa.serviceClassId = guid
+        sa.port = int(channel)
+
+        csaddr = _CSADDR_INFO()
+        csaddr.LocalAddr.lpSockaddr = ctypes.addressof(sa)
+        csaddr.LocalAddr.iSockaddrLength = ctypes.sizeof(sa)
+        csaddr.RemoteAddr.lpSockaddr = ctypes.addressof(sa)
+        csaddr.RemoteAddr.iSockaddrLength = ctypes.sizeof(sa)
+        csaddr.iSocketType = socket.SOCK_STREAM
+        csaddr.iProtocol = 3  # BTHPROTO_RFCOMM
+
+        qs = _WSAQUERYSETW()
+        qs.dwSize = ctypes.sizeof(_WSAQUERYSETW)
+        qs.lpszServiceInstanceName = "My Computer SPP"
+        qs.lpServiceClassId = ctypes.pointer(guid)
+        qs.lpszComment = "My Computer Zero-Wi-Fi Bluetooth SPP Channel"
+        qs.dwNameSpace = 16  # NS_BTH
+        qs.dwNumberOfCsAddrs = 1
+        qs.lpcsaBuffer = ctypes.pointer(csaddr)
+
+        rc = ws2.WSASetServiceW(ctypes.byref(qs), 0, 0)  # RNRSERVICE_REGISTER = 0
+        if rc == 0:
+            return (ws2, qs, guid, sa, csaddr)
+    except Exception:
+        pass
+    return None
+
+
+def _unregister_win32_spp_sdp(state: Optional[tuple]) -> None:
+    if not state:
+        return
+    try:
+        ws2, qs, _guid, _sa, _csaddr = state
+        ws2.WSASetServiceW(ctypes.byref(qs), 2, 0)  # RNRSERVICE_DELETE = 2
+    except Exception:
+        pass
 
 
 class BluetoothSppServer:
@@ -35,6 +154,8 @@ class BluetoothSppServer:
         self._channel: int = 0
         self._error: str = ""
         self._clients: int = 0
+        self._sdp_state: Optional[tuple] = None
+        self._sdp_registered: bool = False
 
     def _log(self, msg: str) -> None:
         if self._on_log:
@@ -51,6 +172,8 @@ class BluetoothSppServer:
                 "running": self._running,
                 "channel": self._channel,
                 "connectedClients": self._clients,
+                "sdpRegistered": self._sdp_registered,
+                "sppUuid": SPP_UUID,
                 "error": self._error,
             }
 
@@ -88,13 +211,17 @@ class BluetoothSppServer:
                 self._error = f"未检测到可用蓝牙适配器或端口绑定失败: {last_err}"
             return self.status()
 
+        sdp_state = _register_win32_spp_sdp(bound_ch)
         with self._lock:
             self._sock = srv
             self._running = True
             self._channel = bound_ch
+            self._sdp_state = sdp_state
+            self._sdp_registered = sdp_state is not None
             self._error = ""
         threading.Thread(target=self._accept_loop, daemon=True, name="BtSppAccept").start()
-        self._log(f"蓝牙无网通道已开启（RFCOMM 通道 {bound_ch}，支持剪贴板与键鼠控制）")
+        sdp_note = "SDP 已广播" if sdp_state is not None else "仅 RFCOMM 端口监听"
+        self._log(f"蓝牙无网通道已开启（RFCOMM 通道 {bound_ch}，{sdp_note}，支持剪贴板与键鼠控制）")
         return self.status()
 
     def stop(self) -> None:
@@ -103,9 +230,13 @@ class BluetoothSppServer:
             s = self._sock
             self._sock = None
             self._channel = 0
+            sdp_state = self._sdp_state
+            self._sdp_state = None
+            self._sdp_registered = False
             conns = list(getattr(self, "_client_socks", set()))
             if hasattr(self, "_client_socks"):
                 self._client_socks.clear()
+        _unregister_win32_spp_sdp(sdp_state)
         if s is not None:
             try:
                 s.close()

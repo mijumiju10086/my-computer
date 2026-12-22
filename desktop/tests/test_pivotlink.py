@@ -428,16 +428,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.9.1 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.9.1")
+        # Version 2.0.0 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "2.0.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.9.1"', am)
-        self.assertIn('versionCode="191"', am)
+        self.assertIn('versionName="2.0.0"', am)
+        self.assertIn('versionCode="200"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.9.1"', ha)
-        self.assertIn('"versionCode": 1000191', ha)
+        self.assertIn('"versionName": "2.0.0"', ha)
+        self.assertIn('"versionCode": 1000200', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
@@ -737,6 +737,87 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertTrue(rs.sent[0]["ok"])
         self.assertFalse(rs.sent[1]["ok"])
         self.assertEqual(rs.sent[1]["error"], "unauthorized")
+
+    def test_v200_routes_and_redlines(self) -> None:
+        import struct
+        import zlib
+        import bt_bridge
+        import clipboard_bridge
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # Route 1: AGC 1024x1024 icon + static offline privacy.html
+        icon_fp = os.path.join(repo_root, "docs", "app_icon_1024.png")
+        self.assertTrue(os.path.isfile(icon_fp))
+        with open(icon_fp, "rb") as f:
+            hdr = f.read(24)
+        self.assertTrue(hdr.startswith(b"\x89PNG\r\n\x1a\n"))
+        w, h = struct.unpack(">II", hdr[16:24])
+        self.assertEqual((w, h), (1024, 1024))
+
+        priv_fp = os.path.join(repo_root, "docs", "privacy.html")
+        self.assertTrue(os.path.isfile(priv_fp))
+        with open(priv_fp, "r", encoding="utf-8") as f:
+            priv_html = f.read()
+        self.assertIn("com.mycomputer.app", priv_html)
+        self.assertNotIn("cdn.", priv_html.lower())
+        self.assertNotIn("googleapis.com", priv_html.lower())
+
+        # Route 2: Zero-Wi-Fi Bluetooth SPP end-to-end across PC / Android / HarmonyOS
+        self.assertEqual(bt_bridge.SPP_UUID, "00001101-0000-1000-8000-00805F9B34FB")
+        bt = bt_bridge.BluetoothSppServer(lambda _t: True)
+        st = bt.status()
+        self.assertIn("sdpRegistered", st)
+        self.assertEqual(st["sppUuid"], "00001101-0000-1000-8000-00805F9B34FB")
+
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            java_src = f.read()
+        self.assertIn("listBluetoothDevices", java_src)
+        self.assertIn("connectBluetoothAsync", java_src)
+        self.assertIn("sendBluetoothJson", java_src)
+        self.assertIn("nativeFetchBinaryAsync", java_src)
+        # Strictly Silent redline: WebView permission request must NEVER grant AUDIO capture
+        self.assertIn("RESOURCE_VIDEO_CAPTURE", java_src)
+        self.assertNotIn("RESOURCE_AUDIO_CAPTURE", java_src)
+
+        bt_ets_fp = os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "BtSppClient.ets")
+        self.assertTrue(os.path.isfile(bt_ets_fp))
+        with open(bt_ets_fp, "r", encoding="utf-8") as f:
+            bt_ets = f.read()
+        self.assertIn("00001101-0000-1000-8000-00805F9B34FB", bt_ets)
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "module.json5"), "r", encoding="utf-8") as f:
+            mod_json = f.read()
+        self.assertIn("ohos.permission.ACCESS_BLUETOOTH", mod_json)
+
+        # Route 3A: HarmonyOS HTTPS/TLSv1.3 pairing upgrade + fallback
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), "r", encoding="utf-8") as f:
+            idx_ets = f.read()
+        self.assertIn("pcHttpsPort", idx_ets)
+        self.assertIn("https://${hostOnly}:${this.pcHttpsPort}", idx_ets)
+
+        # Route 3B + 3C: Android QR scan + Image Clipboard PNG <-> CF_DIB round-trip
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "r", encoding="utf-8") as f:
+            tab_html = f.read()
+        self.assertIn("BarcodeDetector", tab_html)
+        self.assertIn("/api/clipboard/image", tab_html)
+
+        # Pure-Python PNG <-> CF_DIB round-trip test (4x4 RGB synthetic PNG)
+        ihdr = struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)
+        scanlines = bytearray()
+        for y in range(4):
+            scanlines.append(0)
+            for x in range(4):
+                scanlines.extend([(x * 60) & 255, (y * 60) & 255, 180])
+        idat = zlib.compress(bytes(scanlines))
+        def _mk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        png_in = b"\x89PNG\r\n\x1a\n" + _mk(b"IHDR", ihdr) + _mk(b"IDAT", idat) + _mk(b"IEND", b"")
+        dib = clipboard_bridge._png_to_dib(png_in)
+        self.assertTrue(len(dib) >= 40 + 4 * 4 * 4)
+        png_out = clipboard_bridge._dib_to_png(dib)
+        self.assertTrue(png_out.startswith(b"\x89PNG\r\n\x1a\n"))
+        ow, oh = struct.unpack(">II", png_out[16:24])
+        self.assertEqual((ow, oh), (4, 4))
 
 
 if __name__ == "__main__":

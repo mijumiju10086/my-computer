@@ -28,7 +28,12 @@ import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
-from clipboard_bridge import get_clipboard_text, set_clipboard_text
+from clipboard_bridge import (
+    get_clipboard_image_png,
+    get_clipboard_text,
+    set_clipboard_image_png,
+    set_clipboard_text,
+)
 from pc_control import execute_pc_command, get_last_uipi_blocked
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 
@@ -500,6 +505,24 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "text": get_clipboard_text() or ""})
             return
 
+        if path == "/api/clipboard/image":
+            img = get_clipboard_image_png()
+            if not img:
+                self.send_response(204)
+                self._send_cors()
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(img)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(img)
+            return
+
         if path == "/api/files":
             items = []
             try:
@@ -652,6 +675,28 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                         pass
                 set_clipboard_text(txt)
             self._send_json(200, {"ok": True})
+            return
+
+        if path == "/api/clipboard/image":
+            cl_hdr = self.headers.get("Content-Length")
+            try:
+                length = int(str(cl_hdr or "").strip())
+            except (ValueError, TypeError):
+                length = -1
+            if length <= 8 or length > 10 * 1024 * 1024:
+                self.close_connection = True
+                self._send_json(400, {"ok": False, "error": "invalid image size"})
+                return
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                self.close_connection = True
+                self._send_json(400, {"ok": False, "error": "incomplete image upload"})
+                return
+            ok = set_clipboard_image_png(raw)
+            if not ok:
+                self._send_json(400, {"ok": False, "error": "unsupported image format (PNG/BMP required)"})
+                return
+            self._send_json(200, {"ok": True, "bytes": len(raw)})
             return
 
         if path == "/api/upload":

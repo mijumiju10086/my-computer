@@ -1141,8 +1141,8 @@ async function refreshState() {
     const offHint = document.getElementById('offlineBridgeHint');
     if (btBtn && d.btStatus) {
       btBtn.textContent = d.btStatus.running
-        ? `蓝牙服务端运行中 (CH ${d.btStatus.channel}) · 点击关闭`
-        : '蓝牙服务端（实验·移动端适配中）';
+        ? `蓝牙无网通道运行中 (CH ${d.btStatus.channel}) · 点击关闭`
+        : '开启蓝牙无网通道（SPP 直连）';
     }
     if (d.kvmStatus) {
       const ks = d.kvmStatus;
@@ -1160,7 +1160,7 @@ async function refreshState() {
         const parts = [];
         if (ks.harmonyReady) parts.push('鸿蒙键鼠就绪');
         if (ks.androidReady) parts.push('安卓键鼠就绪 (' + (ks.androidTarget || 'ADB') + ')');
-        if (d.btStatus && d.btStatus.running) parts.push('蓝牙实验服务端 CH ' + d.btStatus.channel);
+        if (d.btStatus && d.btStatus.running) parts.push('蓝牙无网通道 CH ' + d.btStatus.channel);
         offHint.textContent = parts.length ? ('扩展通道：' + parts.join(' · ')) : '';
       }
     }

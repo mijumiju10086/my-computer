@@ -2,6 +2,7 @@
   "string": [
     { "name": "module_desc", "value": "My Computer 跨端互联主模块" },
     { "name": "EntryAbility_desc", "value": "My Computer 主入口" },
-    { "name": "EntryAbility_label", "value": "My Computer" }
+    { "name": "EntryAbility_label", "value": "My Computer" },
+    { "name": "perm_bluetooth_reason", "value": "用于在无 Wi-Fi 或校园网隔离环境下通过蓝牙 SPP 直连电脑" }
   ]
 }

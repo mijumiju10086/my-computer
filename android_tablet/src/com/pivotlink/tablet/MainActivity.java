@@ -1,6 +1,11 @@
 package com.pivotlink.tablet;
 
+import android.Manifest;
 import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothSocket;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentResolver;
@@ -8,6 +13,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -22,6 +28,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -31,6 +38,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -42,6 +50,7 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -70,6 +79,8 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -84,7 +95,20 @@ public class MainActivity extends Activity {
     private static final String PREF_TOKEN = "paired_token";
     private static final String PREF_TLS_FP = "pinned_tls_fp";
     private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int REQ_CAMERA_PERM = 1002;
+    private static final int REQ_BT_PERM = 1003;
+    private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private volatile String pinnedTlsFp = "";
+    private PermissionRequest pendingWebPermRequest = null;
+
+    // Native Bluetooth SPP (RFCOMM) zero-Wi-Fi client state
+    private final Object btLock = new Object();
+    private BluetoothSocket btSocket = null;
+    private OutputStream btOut = null;
+    private volatile boolean btConnected = false;
+    private volatile String btDeviceName = "";
+    private volatile String btDeviceAddress = "";
+    private final ExecutorService btSendPool = Executors.newSingleThreadExecutor();
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -582,6 +606,50 @@ public class MainActivity extends Activity {
                 return false;
             }
         }
+
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            if (request == null) return;
+            // Strictly Silent redline: only allow VIDEO capture (QR code scanner), never AUDIO.
+            boolean wantsVideo = false;
+            for (String r : request.getResources()) {
+                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) {
+                    wantsVideo = true;
+                }
+            }
+            if (!wantsVideo) {
+                request.deny();
+                return;
+            }
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                runOnUiThread(() -> request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}));
+            } else {
+                pendingWebPermRequest = request;
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_CAMERA_PERM) {
+            PermissionRequest req = pendingWebPermRequest;
+            pendingWebPermRequest = null;
+            if (req != null) {
+                if (granted) {
+                    req.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else {
+                    req.deny();
+                }
+            }
+        } else if (requestCode == REQ_BT_PERM && granted) {
+            if (webView != null) {
+                runOnUiThread(() -> webView.evaluateJavascript("window.__onBtPermGranted && window.__onBtPermGranted()", null));
+            }
+        }
     }
 
     private void applyImmersiveMode() {
@@ -681,6 +749,8 @@ public class MainActivity extends Activity {
             }
         }
         stopPcDiscovery();
+        closeBluetoothSpp(false);
+        btSendPool.shutdownNow();
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -1109,6 +1179,141 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean hasBluetoothConnectPerm() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+        }
+        return true;
+    }
+
+    private BluetoothAdapter getBluetoothAdapterSafe() {
+        try {
+            BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+            return bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void notifyBtState(final boolean connected, final String name, final String address, final String error) {
+        if (webView == null) return;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("connected", connected);
+            obj.put("name", name != null ? name : "");
+            obj.put("address", address != null ? address : "");
+            obj.put("error", error != null ? error : "");
+            final String jsArg = JSONObject.quote(obj.toString());
+            runOnUiThread(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.__onBtState && window.__onBtState(" + jsArg + ")", null);
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void closeBluetoothSpp(boolean notify) {
+        BluetoothSocket sock;
+        synchronized (btLock) {
+            btConnected = false;
+            sock = btSocket;
+            btSocket = null;
+            btOut = null;
+            btDeviceName = "";
+            btDeviceAddress = "";
+        }
+        if (sock != null) {
+            try { sock.close(); } catch (Exception ignored) {}
+        }
+        if (notify) {
+            notifyBtState(false, "", "", "");
+        }
+    }
+
+    private void connectBluetoothSpp(final String address, final String token) {
+        if (address == null || address.trim().isEmpty()) {
+            notifyBtState(false, "", "", "蓝牙地址无效");
+            return;
+        }
+        if (!hasBluetoothConnectPerm()) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT_PERM);
+            }
+            notifyBtState(false, "", "", "请先授予「附近设备 / 蓝牙」权限");
+            return;
+        }
+        new Thread(() -> {
+            closeBluetoothSpp(false);
+            BluetoothSocket sock = null;
+            try {
+                BluetoothAdapter adapter = getBluetoothAdapterSafe();
+                if (adapter == null || !adapter.isEnabled()) {
+                    notifyBtState(false, "", "", "请先打开系统蓝牙开关");
+                    return;
+                }
+                BluetoothDevice dev = adapter.getRemoteDevice(address.trim());
+                final String devName = (dev.getName() != null && !dev.getName().isEmpty()) ? dev.getName() : address.trim();
+                try {
+                    sock = dev.createRfcommSocketToServiceRecord(SPP_UUID);
+                    sock.connect();
+                } catch (Exception primaryErr) {
+                    if (sock != null) {
+                        try { sock.close(); } catch (Exception ignored) {}
+                    }
+                    sock = dev.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
+                    sock.connect();
+                }
+                OutputStream out = sock.getOutputStream();
+                InputStream in = sock.getInputStream();
+                JSONObject ping = new JSONObject();
+                ping.put("token", token != null ? token : "");
+                ping.put("type", "ping");
+                byte[] pingBytes = (ping.toString() + "\n").getBytes(StandardCharsets.UTF_8);
+                out.write(pingBytes);
+                out.flush();
+
+                BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+                String firstLine = br.readLine();
+                if (firstLine == null) {
+                    throw new Exception("电脑端蓝牙通道未响应");
+                }
+                JSONObject resp = new JSONObject(firstLine);
+                if (!resp.optBoolean("ok", false)) {
+                    String err = resp.optString("error", "认证失败");
+                    throw new Exception("unauthorized".equals(err) ? "设备未配对或凭证无效，请先通过 Wi-Fi 配对一次" : err);
+                }
+                String pcName = resp.optString("pcName", devName);
+                synchronized (btLock) {
+                    btSocket = sock;
+                    btOut = out;
+                    btConnected = true;
+                    btDeviceName = pcName;
+                    btDeviceAddress = address.trim();
+                }
+                notifyBtState(true, pcName, address.trim(), "");
+
+                // Reader loop for responses (e.g. clipboard_get)
+                String line;
+                while (btConnected && (line = br.readLine()) != null) {
+                    final String msg = line;
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("window.__onBtMessage && window.__onBtMessage(" + JSONObject.quote(msg) + ")", null);
+                        }
+                    });
+                }
+            } catch (Exception e) {
+                if (sock != null) {
+                    try { sock.close(); } catch (Exception ignored) {}
+                }
+                notifyBtState(false, "", "", e.getMessage() != null ? e.getMessage() : "蓝牙连接失败");
+                return;
+            }
+            closeBluetoothSpp(true);
+        }, "BtSppClient").start();
+    }
+
     private class NativeBridge {
         @JavascriptInterface
         public void sendCmd(final String targetUrl, final String token, final String jsonBody) {
@@ -1228,6 +1433,166 @@ public class MainActivity extends Activity {
                     if (webView != null) {
                         webView.evaluateJavascript(
                                 "window.__onNativeFetchDone && window.__onNativeFetchDone("
+                                        + JSONObject.quote(reqId != null ? reqId : "") + ","
+                                        + JSONObject.quote(outJson) + ")",
+                                null
+                        );
+                    }
+                });
+            });
+        }
+
+        @JavascriptInterface
+        public String listBluetoothDevices() {
+            JSONObject out = new JSONObject();
+            JSONArray arr = new JSONArray();
+            try {
+                if (!hasBluetoothConnectPerm()) {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        runOnUiThread(() -> requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT_PERM));
+                    }
+                    out.put("ok", false);
+                    out.put("needPerm", true);
+                    out.put("devices", arr);
+                    return out.toString();
+                }
+                BluetoothAdapter adapter = getBluetoothAdapterSafe();
+                if (adapter == null || !adapter.isEnabled()) {
+                    out.put("ok", false);
+                    out.put("error", "请先开启系统蓝牙");
+                    out.put("devices", arr);
+                    return out.toString();
+                }
+                Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (BluetoothDevice d : bonded) {
+                        JSONObject item = new JSONObject();
+                        item.put("name", d.getName() != null ? d.getName() : d.getAddress());
+                        item.put("address", d.getAddress());
+                        arr.put(item);
+                    }
+                }
+                out.put("ok", true);
+                out.put("connected", btConnected);
+                out.put("connectedName", btDeviceName);
+                out.put("connectedAddress", btDeviceAddress);
+                out.put("devices", arr);
+            } catch (Exception e) {
+                try {
+                    out.put("ok", false);
+                    out.put("error", e.getMessage() != null ? e.getMessage() : "读取蓝牙列表失败");
+                    out.put("devices", arr);
+                } catch (Exception ignored) {}
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
+        public void connectBluetoothAsync(final String address, final String token) {
+            connectBluetoothSpp(address, token);
+        }
+
+        @JavascriptInterface
+        public void disconnectBluetooth() {
+            closeBluetoothSpp(true);
+        }
+
+        @JavascriptInterface
+        public boolean isBluetoothConnected() {
+            return btConnected;
+        }
+
+        @JavascriptInterface
+        public void sendBluetoothJson(final String jsonLine) {
+            if (!btConnected || jsonLine == null || jsonLine.isEmpty()) return;
+            btSendPool.execute(() -> {
+                synchronized (btLock) {
+                    if (!btConnected || btOut == null) return;
+                    try {
+                        byte[] raw = (jsonLine.endsWith("\n") ? jsonLine : (jsonLine + "\n")).getBytes(StandardCharsets.UTF_8);
+                        btOut.write(raw);
+                        btOut.flush();
+                    } catch (Exception e) {
+                        closeBluetoothSpp(true);
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void nativeFetchBinaryAsync(final String reqId, final String urlStr, final String method,
+                                           final String headersJson, final String base64Body, final int timeoutMs) {
+            nativeFetchPool.execute(() -> {
+                JSONObject res = new JSONObject();
+                HttpURLConnection conn = null;
+                try {
+                    if (!isAllowedLanHttpUrl(urlStr)) {
+                        res.put("ok", false);
+                        res.put("status", 0);
+                        res.put("base64", "");
+                        res.put("error", "blocked_non_lan_url");
+                    } else {
+                        URL url = new URL(urlStr);
+                        conn = openDirectConnection(url);
+                        conn.setInstanceFollowRedirects(false);
+                        String m = (method != null && !method.trim().isEmpty()) ? method.trim().toUpperCase() : "GET";
+                        conn.setRequestMethod(m);
+                        int to = Math.max(1500, Math.min(timeoutMs > 0 ? timeoutMs : 12000, 30000));
+                        conn.setConnectTimeout(Math.min(to, 5000));
+                        conn.setReadTimeout(to);
+                        if (headersJson != null && !headersJson.isEmpty()) {
+                            JSONObject hdrs = new JSONObject(headersJson);
+                            Iterator<String> keys = hdrs.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                String v = hdrs.optString(k, "");
+                                if (k != null && !k.isEmpty()) conn.setRequestProperty(k, v);
+                            }
+                        }
+                        if (base64Body != null && !base64Body.isEmpty() && ("POST".equals(m) || "PUT".equals(m))) {
+                            byte[] payload = Base64.decode(base64Body, Base64.DEFAULT);
+                            conn.setDoOutput(true);
+                            conn.setFixedLengthStreamingMode(payload.length);
+                            try (OutputStream os = conn.getOutputStream()) {
+                                os.write(payload);
+                                os.flush();
+                            }
+                        }
+                        int code = conn.getResponseCode();
+                        String b64Out = "";
+                        if (code == 200) {
+                            try (InputStream is = conn.getInputStream();
+                                 ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+                                byte[] buf = new byte[32768];
+                                int n;
+                                int total = 0;
+                                while ((n = is.read(buf)) > 0) {
+                                    total += n;
+                                    if (total > 12 * 1024 * 1024) break;
+                                    baos.write(buf, 0, n);
+                                }
+                                b64Out = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                            }
+                        }
+                        res.put("ok", code >= 200 && code < 300);
+                        res.put("status", code);
+                        res.put("base64", b64Out);
+                        res.put("error", "");
+                    }
+                } catch (Exception e) {
+                    if (conn != null) conn.disconnect();
+                    try {
+                        res.put("ok", false);
+                        res.put("status", 0);
+                        res.put("base64", "");
+                        res.put("error", e.getClass().getSimpleName() + ": " + (e.getMessage() != null ? e.getMessage() : ""));
+                    } catch (Exception ignored) {}
+                }
+                final String outJson = res.toString();
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "window.__onNativeBinaryDone && window.__onNativeBinaryDone("
                                         + JSONObject.quote(reqId != null ? reqId : "") + ","
                                         + JSONObject.quote(outJson) + ")",
                                 null
