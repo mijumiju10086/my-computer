@@ -428,16 +428,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.7.3 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.7.3")
+        # Version 1.8.0 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.8.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.7.3"', am)
-        self.assertIn('versionCode="173"', am)
+        self.assertIn('versionName="1.8.0"', am)
+        self.assertIn('versionCode="180"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.7.3"', ha)
-        self.assertIn('"versionCode": 1000173', ha)
+        self.assertIn('"versionName": "1.8.0"', ha)
+        self.assertIn('"versionCode": 1000180', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
@@ -583,6 +583,28 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             ls_src = f.read()
         self.assertIn("Length Required", ls_src)
         self.assertIn("save_failed", ls_src)
+
+    def test_v180_features(self) -> None:
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        # 1. Android share/open-with intent filters & free rotation for foldables
+        with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
+            am = f.read()
+        self.assertIn("android.intent.action.SEND", am)
+        self.assertIn("android.intent.action.SEND_MULTIPLE", am)
+        self.assertIn("android.intent.action.VIEW", am)
+        self.assertNotIn("sensorLandscape", am)
+
+        # 2. PC UI sidebar displays both phone and tablet(s)
+        with open(os.path.join(repo_root, "desktop", "ui", "index.html"), "r", encoding="utf-8") as f:
+            idx = f.read()
+        self.assertIn("sideTabletList", idx)
+
+        # 3. Tablet/Phone/Foldable adaptive form factors in tablet.html
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "r", encoding="utf-8") as f:
+            th = f.read()
+        self.assertIn("form-compact", th)
+        self.assertIn("form-medium", th)
+        self.assertIn("applyFormFactor", th)
 
 
 if __name__ == "__main__":

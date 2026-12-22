@@ -81,6 +81,13 @@ if (Test-Path $ApkPath) {
     Copy-Item $ApkPath (Join-Path $StageDir "android_tablet\build")
 }
 
+$EmbedRuntime = Join-Path $Root "runtime_cache\python-embed"
+if (Test-Path (Join-Path $EmbedRuntime "pythonw.exe")) {
+    Write-Host "  Bundling self-contained Python runtime..."
+    $RuntimeDst = Join-Path $StageDir "runtime"
+    Copy-Item -Path $EmbedRuntime -Destination $RuntimeDst -Recurse -Force
+}
+
 Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -Force
 Remove-Item -Recurse -Force $StageDir
 Write-Host "  Release zip ready: $ZipPath ($((Get-Item $ZipPath).Length) bytes)"

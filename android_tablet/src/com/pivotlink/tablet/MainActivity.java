@@ -7,6 +7,9 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -16,6 +19,8 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.util.DisplayMetrics;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
@@ -45,9 +50,12 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
@@ -55,6 +63,9 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final String ASSET_URL = "file:///android_asset/tablet.html";
+    private static final String PREFS_NAME = "mycomputer_prefs";
+    private static final String PREF_SERVER_URL = "paired_url";
+    private static final String PREF_TOKEN = "paired_token";
     private static final int FILE_CHOOSER_REQ = 1001;
 
     private FrameLayout rootLayout;
@@ -145,6 +156,7 @@ public class MainActivity extends Activity {
         }
 
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+        loadSavedPcPrefs();
         startCmdWorker();
         startPcDiscovery();
 
@@ -161,6 +173,194 @@ public class MainActivity extends Activity {
         setContentView(rootLayout);
         applyImmersiveMode();
         webView.loadUrl(ASSET_URL);
+        handleShareIntent(getIntent());
+    }
+
+    private void loadSavedPcPrefs() {
+        try {
+            SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            String u = sp.getString(PREF_SERVER_URL, "");
+            String t = sp.getString(PREF_TOKEN, "");
+            if (u != null && !u.isEmpty()) lastCmdUrl = u;
+            if (t != null && !t.isEmpty()) lastCmdToken = t;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void savePcPrefs(String baseUrl, String tok) {
+        if (baseUrl == null || baseUrl.isEmpty() || tok == null || tok.isEmpty()) return;
+        String clean = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        lastCmdUrl = clean;
+        lastCmdToken = tok;
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(PREF_SERVER_URL, clean)
+                    .putString(PREF_TOKEN, tok)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String resolveBaseServerUrl(String urlOrEndpoint) {
+        if (urlOrEndpoint == null || urlOrEndpoint.isEmpty()) return "";
+        try {
+            URL u = new URL(urlOrEndpoint);
+            int port = u.getPort();
+            return u.getProtocol() + "://" + u.getHost() + (port > 0 ? ":" + port : "");
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyImmersiveMode();
+        if (webView != null) {
+            webView.postDelayed(() -> {
+                if (webView != null) {
+                    webView.evaluateJavascript("window.__onViewportChange && window.__onViewportChange()", null);
+                }
+            }, 80);
+        }
+    }
+
+    private String resolveDisplayName(Uri uri) {
+        String name = null;
+        if ("content".equalsIgnoreCase(uri.getScheme())) {
+            try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) name = cursor.getString(idx);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (name == null || name.trim().isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            if (seg != null && !seg.trim().isEmpty()) {
+                int slash = seg.lastIndexOf('/');
+                name = slash >= 0 ? seg.substring(slash + 1) : seg;
+            }
+        }
+        if (name == null || name.trim().isEmpty()) {
+            name = "shared_" + System.currentTimeMillis() + ".bin";
+        }
+        return name.trim();
+    }
+
+    private void handleShareIntent(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri stream = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (stream != null) uris.add(stream);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(action)) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) {
+                for (Uri u : list) {
+                    if (u != null) uris.add(u);
+                }
+            }
+        } else if (Intent.ACTION_VIEW.equals(action)) {
+            Uri data = intent.getData();
+            if (data != null && ("content".equalsIgnoreCase(data.getScheme()) || "file".equalsIgnoreCase(data.getScheme()))) {
+                uris.add(data);
+            }
+        }
+        if (uris.isEmpty()) return;
+
+        final String base = resolveBaseServerUrl(lastCmdUrl);
+        final String tok = lastCmdToken;
+        if (base.isEmpty() || tok == null || tok.isEmpty() || !isAllowedLanHttpUrl(base)) {
+            Toast.makeText(this, "请先打开 My Computer 配对电脑后再分享文件", Toast.LENGTH_LONG).show();
+            return;
+        }
+        final List<Uri> batch = new ArrayList<>(uris);
+        Toast.makeText(this, "正在发送 " + batch.size() + " 个文件到电脑...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int okCount = 0;
+            String lastName = "";
+            for (Uri uri : batch) {
+                String fname = resolveDisplayName(uri);
+                lastName = fname;
+                if (uploadSharedUri(base, tok, uri, fname)) {
+                    okCount++;
+                }
+            }
+            final int fOk = okCount;
+            final int fTotal = batch.size();
+            final String fLast = lastName;
+            runOnUiThread(() -> {
+                String msg = fOk == fTotal
+                        ? (fTotal == 1 ? "已发送到电脑：" + fLast : "已发送 " + fOk + " 个文件到电脑")
+                        : "发送完成：成功 " + fOk + "/" + fTotal + " 个";
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                if (webView != null) {
+                    String safeMsg = JSONObject.quote(msg);
+                    webView.evaluateJavascript("window.__onSharedUpload && window.__onSharedUpload(" + safeMsg + "," + (fOk > 0) + ")", null);
+                }
+            });
+        }, "SharedFileUploader").start();
+    }
+
+    private boolean uploadSharedUri(String baseUrl, String tok, Uri uri, String filename) {
+        HttpURLConnection conn = null;
+        try {
+            String encName = URLEncoder.encode(filename, "UTF-8").replace("+", "%20");
+            URL url = new URL(baseUrl + "/api/upload?name=" + encName);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("X-MyComputer-Token", tok);
+            conn.setRequestProperty("X-Tablet-Token", tok);
+            conn.setRequestProperty("Content-Type", "application/octet-stream");
+
+            File tmp = File.createTempFile("mc_share_", ".tmp", getCacheDir());
+            long totalLen = 0;
+            try (InputStream in = getContentResolver().openInputStream(uri);
+                 OutputStream fos = new FileOutputStream(tmp)) {
+                if (in == null) {
+                    tmp.delete();
+                    return false;
+                }
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    totalLen += n;
+                }
+            }
+            conn.setFixedLengthStreamingMode(totalLen);
+            try (InputStream fis = new java.io.FileInputStream(tmp);
+                 OutputStream out = conn.getOutputStream()) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = fis.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+            } finally {
+                tmp.delete();
+            }
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private void setupWebView(WebView wv) {
@@ -783,6 +983,30 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void scanPcs() {
             new Thread(MainActivity.this::sendDiscoveryProbe, "PcScanProbe").start();
+        }
+
+        @JavascriptInterface
+        public void setPairedPc(final String serverUrl, final String tok) {
+            savePcPrefs(serverUrl, tok);
+        }
+
+        @JavascriptInterface
+        public String getScreenInfo() {
+            try {
+                DisplayMetrics dm = getResources().getDisplayMetrics();
+                float density = dm.density > 0 ? dm.density : 1f;
+                int wDp = Math.round(dm.widthPixels / density);
+                int hDp = Math.round(dm.heightPixels / density);
+                int minDp = Math.min(wDp, hDp);
+                JSONObject o = new JSONObject();
+                o.put("widthDp", wDp);
+                o.put("heightDp", hDp);
+                o.put("isPortrait", hDp > wDp);
+                o.put("isCompact", minDp < 520 || wDp < 680);
+                return o.toString();
+            } catch (Exception ignored) {
+                return "{}";
+            }
         }
 
         @JavascriptInterface

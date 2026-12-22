@@ -212,6 +212,34 @@
   }
   .zoom-knob.dragging { transition: none; }
 
+  /* Adaptive Form Factors: Phone / Folded Cover / Unfolded Foldable / Portrait Tablet */
+  body.form-compact .home-header { padding: 10px 14px 8px; }
+  body.form-compact .home-scroll { padding: 4px 14px 20px; }
+  body.form-compact .app-title { font-size: 22px; }
+  body.form-compact .cards-grid { grid-template-columns: 1fr; }
+  body.form-compact .cta-row { flex-direction: column; }
+  body.form-compact .cta-primary, body.form-compact .cta-secondary { height: 48px; }
+  body.form-compact .pad-deck { padding: 0 8px; gap: 6px; }
+  body.form-compact .palm-rest.left { display: none; }
+  body.form-compact .palm-rest.right { flex: 0 0 46px; justify-content: flex-start; gap: 8px; }
+  body.form-compact .trackpad-shell, body.form-compact .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; }
+  body.form-compact .kb-row.fn-row { display: none; }
+  body.form-compact .key { font-size: 13px; border-radius: 6px; }
+  body.form-compact .gp-main { flex-direction: column; padding: 8px 12px 12px; gap: 10px; }
+  body.form-compact .stick-base { width: 120px; height: 120px; }
+  body.form-compact .stick-knob { width: 46px; height: 46px; }
+  body.form-compact .abxy { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); }
+  body.form-compact .dpad { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); }
+  body.form-compact .gp-trig { width: 68px; height: 34px; font-size: 11.5px; }
+
+  body.form-medium .home-header { padding: 12px 20px 8px; }
+  body.form-medium .home-scroll { padding: 4px 20px 24px; }
+  body.form-medium .palm-rest.left { flex: 0.4; }
+  body.form-medium .palm-rest.right { flex: 0 0 58px; }
+  body.form-medium .trackpad-shell { width: auto; flex: 1.6; }
+  body.form-medium .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; }
+  body.form-medium .key { font-size: 14px; }
+
   /* FULL-SCREEN GAMEPAD */
   .gp-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
   .gp-shoulders { display: flex; gap: 8px; }
@@ -648,6 +676,9 @@
         vib(14);
         serverBase = p.url;
         if (p.token) { token = p.token; localStorage.setItem(KEY_TOKEN, token); }
+        if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function' && token) {
+          try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
+        }
         pcName = p.name || pcName;
         localStorage.setItem(KEY_URL, serverBase);
         localStorage.setItem(KEY_PCNAME, pcName);
@@ -903,6 +934,9 @@
         authed = true;
         localStorage.setItem(KEY_TOKEN, token);
         localStorage.setItem(KEY_PCNAME, pcName);
+        if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function') {
+          try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
+        }
         savePcRecord(pcName, serverBase, token);
         $('pinInput').value = '';
         $('pairErr').textContent = '';
@@ -1721,6 +1755,32 @@
       sendCmd({ type: 'heartbeat' });
     }
   }, 1000);
+
+  // Adaptive form-factor detector (phone / folded cover / unfolded foldable / tablet)
+  const applyFormFactor = () => {
+    const w = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const h = window.innerHeight || document.documentElement.clientHeight || 800;
+    const minDim = Math.min(w, h);
+    let cls = 'form-wide';
+    if (w < 680 || (minDim < 520 && h > w)) cls = 'form-compact';
+    else if (w < 1000) cls = 'form-medium';
+    document.body.classList.remove('form-compact', 'form-medium', 'form-wide');
+    document.body.classList.add(cls);
+  };
+  applyFormFactor();
+  window.addEventListener('resize', applyFormFactor);
+  window.addEventListener('orientationchange', () => setTimeout(applyFormFactor, 120));
+  if (typeof ResizeObserver !== 'undefined') {
+    try { new ResizeObserver(applyFormFactor).observe(document.documentElement); } catch (_) {}
+  }
+  window.__onViewportChange = () => setTimeout(applyFormFactor, 60);
+  window.__onSharedUpload = (msg, ok) => {
+    if (msg) showToast(msg);
+    if (ok && authed) loadFiles();
+  };
+  if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function' && serverBase && token) {
+    try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
+  }
 
   // v1.7.0: One-scan QR auto-pair when opened via http://<pc>:19801/?pin=XXXXXX
   const __qrPinMatch = (location.protocol === 'http:' || location.protocol === 'https:')

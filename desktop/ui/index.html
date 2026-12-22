@@ -459,6 +459,7 @@
       </button>
       <button class="btn sm" onclick="triggerRing('stop', true)">停止</button>
     </div>
+    <div id="sideTabletList" style="display:none;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid var(--border);"></div>
   </div>
 
   <nav class="nav">
@@ -984,6 +985,10 @@ async function refreshState() {
     const status = document.getElementById('sideStatus');
     const bat = document.getElementById('sideBattery');
 
+    const sideTabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
+    const onlineTabs = sideTabs.filter(t => !!t.online);
+    const sideTabListEl = document.getElementById('sideTabletList');
+
     if (d.paired) {
       devName.textContent = d.deviceName || d.host;
       dot.className = d.online ? 'pulse on' : 'pulse';
@@ -1008,11 +1013,40 @@ async function refreshState() {
       } else {
         bat.style.display = 'none';
       }
+    } else if (sideTabs.length > 0) {
+      const primaryTab = onlineTabs[0] || sideTabs[0];
+      devName.textContent = primaryTab.name || 'Android 设备';
+      dot.className = onlineTabs.length > 0 ? 'pulse on' : 'pulse';
+      status.textContent = onlineTabs.length > 0
+        ? `已连 ${onlineTabs.length} 台安卓设备 · 在线`
+        : `已信任 ${sideTabs.length} 台安卓设备`;
+      status.style.color = '';
+      status.onclick = null;
+      bat.style.display = 'none';
     } else {
       devName.textContent = '未连接设备';
       dot.className = 'pulse';
-      status.textContent = '请先配对鸿蒙手机';
+      status.textContent = '打开手机或平板 App 即可连接';
       bat.style.display = 'none';
+    }
+
+    if (sideTabListEl) {
+      if (d.paired && sideTabs.length > 0) {
+        sideTabListEl.style.display = 'flex';
+        sideTabListEl.innerHTML = sideTabs.slice(0, 4).map(t => {
+          const isOn = !!t.online;
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--text-2);padding:2px 2px;">`
+            + `<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">`
+            + `<span style="width:6px;height:6px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
+            + `<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.name || 'Android 设备')}</span>`
+            + `</span>`
+            + `<span style="color:${isOn ? 'var(--green)' : 'var(--muted)'};font-size:10.5px;flex-shrink:0;">${isOn ? '在线' : '已信任'}</span>`
+            + `</div>`;
+        }).join('');
+      } else {
+        sideTabListEl.style.display = 'none';
+        sideTabListEl.innerHTML = '';
+      }
     }
 
     document.getElementById('statLatency').textContent = d.online && d.latencyMs != null ? `${d.latencyMs} ms` : '-- ms';
