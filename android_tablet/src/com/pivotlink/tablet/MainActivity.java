@@ -12,6 +12,8 @@ import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -29,6 +31,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -49,9 +52,19 @@ import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -66,7 +79,9 @@ public class MainActivity extends Activity {
     private static final String PREFS_NAME = "mycomputer_prefs";
     private static final String PREF_SERVER_URL = "paired_url";
     private static final String PREF_TOKEN = "paired_token";
+    private static final String PREF_TLS_FP = "pinned_tls_fp";
     private static final int FILE_CHOOSER_REQ = 1001;
+    private volatile String pinnedTlsFp = "";
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -181,10 +196,97 @@ public class MainActivity extends Activity {
             SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             String u = sp.getString(PREF_SERVER_URL, "");
             String t = sp.getString(PREF_TOKEN, "");
+            String fp = sp.getString(PREF_TLS_FP, "");
             if (u != null && !u.isEmpty()) lastCmdUrl = u;
             if (t != null && !t.isEmpty()) lastCmdToken = t;
+            if (fp != null && !fp.isEmpty()) pinnedTlsFp = fp.trim().toUpperCase();
         } catch (Exception ignored) {
         }
+    }
+
+    private void savePinnedFp(String fp) {
+        if (fp == null) return;
+        String clean = fp.trim().toUpperCase();
+        if (!clean.matches("[0-9A-F]{64}")) return;
+        pinnedTlsFp = clean;
+        try {
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(PREF_TLS_FP, clean)
+                    .apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String sha256Hex(byte[] data) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(data);
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte b : dig) {
+                sb.append(String.format("%02X", b & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean isPrivateOrLoopbackHost(String host) {
+        if (host == null || host.isEmpty()) return false;
+        if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)) return true;
+        if (host.startsWith("192.168.") || host.startsWith("10.")) return true;
+        if (host.startsWith("172.")) {
+            String[] parts = host.split("\\.");
+            if (parts.length == 4) {
+                try {
+                    int b = Integer.parseInt(parts[1]);
+                    return b >= 16 && b <= 31;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    private HttpURLConnection openDirectConnection(URL url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+        if (conn instanceof HttpsURLConnection) {
+            HttpsURLConnection https = (HttpsURLConnection) conn;
+            final String expectedFp = pinnedTlsFp;
+            final String targetHost = url.getHost();
+            SSLContext sc = SSLContext.getInstance("TLS");
+            sc.init(null, new TrustManager[]{new X509TrustManager() {
+                @Override
+                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+                @Override
+                public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+                    if (chain == null || chain.length == 0) {
+                        throw new CertificateException("Empty certificate chain");
+                    }
+                    String fp = sha256Hex(chain[0].getEncoded());
+                    if (expectedFp != null && !expectedFp.isEmpty()) {
+                        if (!expectedFp.equalsIgnoreCase(fp)) {
+                            throw new CertificateException("TLS fingerprint mismatch");
+                        }
+                    } else if (isPrivateOrLoopbackHost(targetHost) && fp.length() == 64) {
+                        savePinnedFp(fp);
+                    } else {
+                        throw new CertificateException("Untrusted non-LAN TLS host");
+                    }
+                }
+                @Override
+                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+            }}, new java.security.SecureRandom());
+            https.setSSLSocketFactory(sc.getSocketFactory());
+            https.setHostnameVerifier(new HostnameVerifier() {
+                @Override
+                public boolean verify(String hostname, SSLSession session) {
+                    return isPrivateOrLoopbackHost(hostname);
+                }
+            });
+        }
+        return conn;
     }
 
     private void savePcPrefs(String baseUrl, String tok) {
@@ -318,7 +420,7 @@ public class MainActivity extends Activity {
         try {
             String encName = URLEncoder.encode(filename, "UTF-8").replace("+", "%20");
             URL url = new URL(baseUrl + "/api/upload?name=" + encName);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = openDirectConnection(url);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(60000);
@@ -392,6 +494,39 @@ public class MainActivity extends Activity {
             @SuppressWarnings("deprecation")
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return !ASSET_URL.equals(url);
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                try {
+                    String errUrl = error != null ? error.getUrl() : "";
+                    String host = "";
+                    try { host = new URL(errUrl).getHost(); } catch (Exception ignored) {}
+                    if (isPrivateOrLoopbackHost(host) && error != null && error.getCertificate() != null) {
+                        byte[] encoded = null;
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            X509Certificate x509 = error.getCertificate().getX509Certificate();
+                            if (x509 != null) encoded = x509.getEncoded();
+                        } else {
+                            Bundle b = SslCertificate.saveState(error.getCertificate());
+                            if (b != null) encoded = b.getByteArray("x509-certificate");
+                        }
+                        if (encoded != null) {
+                            String fp = sha256Hex(encoded);
+                            if (!pinnedTlsFp.isEmpty() && pinnedTlsFp.equalsIgnoreCase(fp)) {
+                                handler.proceed();
+                                return;
+                            }
+                            if (pinnedTlsFp.isEmpty() && fp.length() == 64) {
+                                savePinnedFp(fp);
+                                handler.proceed();
+                                return;
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                handler.cancel();
             }
         });
         wv.setWebChromeClient(new TabletWebChromeClient());
@@ -581,7 +716,7 @@ public class MainActivity extends Activity {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(task.url);
-            conn = (HttpURLConnection) url.openConnection();
+            conn = openDirectConnection(url);
             conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(1500);
@@ -693,7 +828,7 @@ public class MainActivity extends Activity {
             File outFile = null;
             try {
                 URL url = new URL(fileUrl);
-                conn = (HttpURLConnection) url.openConnection();
+                conn = openDirectConnection(url);
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(5000);
@@ -988,6 +1123,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setPairedPc(final String serverUrl, final String tok) {
             savePcPrefs(serverUrl, tok);
+        }
+
+        @JavascriptInterface
+        public void setPinnedFingerprint(final String fp) {
+            savePinnedFp(fp);
+        }
+
+        @JavascriptInterface
+        public String getPinnedFingerprint() {
+            return pinnedTlsFp;
         }
 
         @JavascriptInterface

@@ -29,11 +29,13 @@ import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
+from bt_bridge import BluetoothSppServer
 from clipboard_bridge import ClipboardWatcher, set_clipboard_files, set_clipboard_text
 from geek_bridge import GeekBridge
 from lan_client import DEFAULT_HTTP_PORT, PivotLinkClient, discover_devices
 from pc_control import execute_pc_command, release_all_inputs
 from pc_to_phone_input import PcToPhoneInputShare
+from usb_bridge import get_usb_status, setup_usb_forwarding
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
@@ -45,7 +47,7 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "1.8.0"
+APP_VERSION = "1.9.0"
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
@@ -1080,6 +1082,7 @@ KVM = PcToPhoneInputShare(
     on_log=STATE.log,
 )
 KVM.start()
+BT_SERVER: Optional[BluetoothSppServer] = None
 
 
 class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
@@ -1202,12 +1205,22 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/state":
             tablet_pin = ""
             tablet_url = ""
+            tablet_https_url = ""
+            tablet_https_port = 19802
+            tls_enabled = False
+            tls_fingerprint = ""
             tablet_peers = []
             try:
-                from tablet_server import TABLET_PEERS, TABLET_PORT, detect_pc_lan_ip
-                tablet_pin = TABLET_PEERS.pin
-                tablet_url = f"http://{detect_pc_lan_ip()}:{TABLET_PORT}"
-                tablet_peers = TABLET_PEERS.list_public()
+                import tablet_server as _ts
+                lan_ip = _ts.detect_pc_lan_ip()
+                tablet_pin = _ts.TABLET_PEERS.pin
+                tablet_url = f"http://{lan_ip}:{_ts.TABLET_PORT}"
+                tablet_https_port = getattr(_ts, "TABLET_HTTPS_PORT", 19802)
+                tls_enabled = bool(getattr(_ts, "TLS_ENABLED", False))
+                tls_fingerprint = str(getattr(_ts, "TLS_FINGERPRINT", ""))
+                if tls_enabled:
+                    tablet_https_url = f"https://{lan_ip}:{tablet_https_port}"
+                tablet_peers = _ts.TABLET_PEERS.list_public()
             except Exception:
                 pass
             net_prof = _detect_network_profile()
@@ -1250,13 +1263,27 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "syncedPhotosDir": SYNCED_PHOTOS_DIR,
                     "kvmActive": KVM.active,
                     "kvmEdgeEnabled": KVM.edge_enabled,
+                    "kvmStatus": KVM.status_info(),
                     "tabletPin": tablet_pin,
                     "tabletUrl": tablet_url,
+                    "tabletHttpsUrl": tablet_https_url,
+                    "tabletHttpsPort": tablet_https_port,
+                    "tlsEnabled": tls_enabled,
+                    "tlsFingerprint": tls_fingerprint,
+                    "btStatus": BT_SERVER.status() if BT_SERVER else {"ok": True, "supported": False, "running": False},
                     "tabletPeerCount": len(tablet_peers),
                     "connectedTablets": tablet_peers,
                     "logs": list(STATE.logs[:25]),
                 }
             self._send_json(200, state_payload)
+            return
+
+        if path == "/api/usb/status":
+            self._send_json(200, get_usb_status())
+            return
+
+        if path == "/api/bt/status":
+            self._send_json(200, BT_SERVER.status() if BT_SERVER else {"ok": True, "supported": False, "running": False})
             return
 
         if path == "/api/discover":
@@ -1689,15 +1716,40 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/geek/kvm":
             body = self._read_json() or {}
+            if "targetMode" in body:
+                KVM.set_target_mode(str(body["targetMode"]))
             if "edgeEnabled" in body:
                 KVM.set_edge_enabled(bool(body["edgeEnabled"]))
             if "enable" in body:
                 active = KVM.set_active(bool(body["enable"]))
-            elif "edgeEnabled" not in body:
+            elif "edgeEnabled" not in body and "targetMode" not in body:
                 active = KVM.toggle()
             else:
                 active = KVM.active
-            self._send_json(200, {"ok": True, "active": active, "edgeEnabled": KVM.edge_enabled})
+            self._send_json(200, {"ok": True, "active": active, "edgeEnabled": KVM.edge_enabled, "kvmStatus": KVM.status_info()})
+            return
+
+        if path == "/api/usb/setup":
+            res = setup_usb_forwarding()
+            if res.get("ok"):
+                STATE.log(f"USB 端口直通已开启：安卓 {len(res.get('androidForwarded', []))} 台，鸿蒙 {len(res.get('harmonyForwarded', []))} 台")
+            else:
+                STATE.log("USB 端口直通未检测到已连接的 ADB/HDC 设备")
+            self._send_json(200, res)
+            return
+
+        if path == "/api/bt/start":
+            if BT_SERVER is None:
+                self._send_json(500, {"ok": False, "error": "蓝牙服务未初始化"})
+                return
+            res = BT_SERVER.start()
+            self._send_json(200, res)
+            return
+
+        if path == "/api/bt/stop":
+            if BT_SERVER is not None:
+                BT_SERVER.stop()
+            self._send_json(200, BT_SERVER.status() if BT_SERVER else {"ok": True, "running": False})
             return
 
         if path == "/api/firewall/fix":
@@ -1760,7 +1812,17 @@ def main() -> None:
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
         tablet_server.ON_TABLET_CLIPBOARD = STATE.watcher.note_remote_text
         t_info = tablet_server.start_tablet_server()
-        print(f"Unified Companion Server: {t_info.get('url')} (PIN: {t_info.get('pin')})", flush=True)
+        global BT_SERVER
+        BT_SERVER = BluetoothSppServer(
+            verify_token=lambda tok: bool(
+                (STATE.token and hmac.compare_digest(tok, STATE.token))
+                or tablet_server.TABLET_PEERS.verify_token(tok)
+            ),
+            on_clipboard=STATE.watcher.note_remote_text,
+            on_log=STATE.log,
+        )
+        tls_note = f" | TLS: {t_info.get('httpsUrl')}" if t_info.get("tlsEnabled") else ""
+        print(f"Unified Companion Server: {t_info.get('url')}{tls_note} (PIN: {t_info.get('pin')})", flush=True)
         _start_pc_discovery_beacon()
     except Exception as e:
         STATE.log(f"平板/统一伴侣服务 (19801) 启动失败: {e}")

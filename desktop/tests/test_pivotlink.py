@@ -428,16 +428,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.8.0 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.8.0")
+        # Version 1.9.0 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.9.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.8.0"', am)
-        self.assertIn('versionCode="180"', am)
+        self.assertIn('versionName="1.9.0"', am)
+        self.assertIn('versionCode="190"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.8.0"', ha)
-        self.assertIn('"versionCode": 1000180', ha)
+        self.assertIn('"versionName": "1.9.0"', ha)
+        self.assertIn('"versionCode": 1000190', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
@@ -605,6 +605,44 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("form-compact", th)
         self.assertIn("form-medium", th)
         self.assertIn("applyFormFactor", th)
+
+    def test_v190_features(self) -> None:
+        import tls_cert
+        import usb_bridge
+        import bt_bridge
+        from pc_to_phone_input import PcToPhoneInputShare
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # 1. LAN Self-Signed TLS cert generation + SSLContext load
+        with tempfile.TemporaryDirectory() as td:
+            cp, kp, fp = tls_cert.ensure_lan_tls_cert(td, ["127.0.0.1"])
+            self.assertTrue(cp and os.path.isfile(cp))
+            self.assertTrue(kp and os.path.isfile(kp))
+            self.assertEqual(len(fp), 64)
+            ctx = tls_cert.build_tls_server_context(cp, kp)
+            self.assertIsNotNone(ctx)
+
+        # 2. HarmonyOS ScanKit QR pairing wired in Index.ets
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), "r", encoding="utf-8") as f:
+            idx_ets = f.read()
+        self.assertIn("@kit.ScanKit", idx_ets)
+        self.assertIn("startScanForResult", idx_ets)
+
+        # 3. Android TLS fingerprint pinning + Proxy.NO_PROXY
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            ma = f.read()
+        self.assertIn("onReceivedSslError", ma)
+        self.assertIn("Proxy.NO_PROXY", ma)
+        self.assertIn("setPinnedFingerprint", ma)
+
+        # 4. USB tunnel & Bluetooth SPP status + KVM target switcher & move coalescer
+        self.assertTrue(usb_bridge.get_usb_status().get("ok"))
+        bt = bt_bridge.BluetoothSppServer(verify_token=lambda _t: False)
+        self.assertTrue(bt.status().get("ok"))
+        kvm = PcToPhoneInputShare(get_hdc_and_target=lambda: ("", None))
+        self.assertEqual(kvm.set_target_mode("android"), "android")
+        kvm._set_latest_move(123, 456)
+        self.assertEqual(kvm._pending_move, (123, 456))
 
 
 if __name__ == "__main__":

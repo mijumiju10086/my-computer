@@ -14,10 +14,13 @@ import ctypes.wintypes as wt
 import os
 import platform
 import queue
+import re
 import subprocess
 import threading
 import time
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
+
+from usb_bridge import find_adb, list_adb_devices
 
 IS_WINDOWS = platform.system() == "Windows"
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -49,6 +52,35 @@ for _i in range(10):
     VK_TO_OHOS[0x30 + _i] = 2000 + _i
 for _i in range(26):
     VK_TO_OHOS[0x41 + _i] = 2017 + _i
+
+# Windows VK -> Android KeyEvent code map (for ADB PC-to-Android KVM)
+VK_TO_ANDROID: Dict[int, int] = {
+    0x08: 67,   # Backspace -> KEYCODE_DEL
+    0x09: 61,   # Tab
+    0x0D: 66,   # Enter
+    0x1B: 111,  # Esc
+    0x20: 62,   # Space
+    0x25: 21,   # Left
+    0x26: 19,   # Up
+    0x27: 22,   # Right
+    0x28: 20,   # Down
+    0x24: 3,    # Home
+    0x2E: 112,  # Forward Del
+    0xBD: 69,   # -
+    0xBB: 70,   # =
+    0xDB: 71,   # [
+    0xDD: 72,   # ]
+    0xDC: 73,   # \
+    0xBA: 74,   # ;
+    0xDE: 75,   # '
+    0xBC: 55,   # ,
+    0xBE: 56,   # .
+    0xBF: 76,   # /
+}
+for _i in range(10):
+    VK_TO_ANDROID[0x30 + _i] = 7 + _i
+for _i in range(26):
+    VK_TO_ANDROID[0x41 + _i] = 29 + _i
 
 
 if IS_WINDOWS:
@@ -135,15 +167,27 @@ class PcToPhoneInputShare:
         self.edge_enabled: bool = False
         self.edge_side: str = "right"
         self._cmd_q: "queue.Queue[str]" = queue.Queue(maxsize=256)
+        # Single-slot latest-move coalescer: eliminates HarmonyOS uinput stdin backlog lag
+        self._move_lock = threading.Lock()
+        self._pending_move: Optional[Tuple[int, int]] = None
+        self._wakeup = threading.Event()
         self._held_lock = threading.Lock()
         self._held_ohos_keys: set[int] = set()
         self._held_ohos_btns: set[int] = set()
         self._pending_releases: set[str] = set()
         self._shell_proc: Optional[subprocess.Popen] = None
         self._shell_target: Optional[str] = None
+        self._shell_backend: str = ""
         self._hdc_ready: bool = False
         self._cached_hdc: str = ""
         self._cached_target: Optional[str] = None
+        self._adb_ready: bool = False
+        self._cached_adb: str = ""
+        self._cached_adb_target: Optional[str] = None
+        self._android_w: int = 1600
+        self._android_h: int = 2560
+        self.target_mode: str = "auto"  # "auto" | "harmony" | "android"
+        self._active_backend: str = "harmony"
         self._hook_tid: int = 0
 
         self._screen_w: int = 1920
@@ -190,6 +234,61 @@ class PcToPhoneInputShare:
             except Exception:
                 pass
 
+    def _is_any_target_ready(self) -> bool:
+        if self.target_mode == "harmony":
+            return self._hdc_ready
+        if self.target_mode == "android":
+            return self._adb_ready
+        return self._hdc_ready or self._adb_ready
+
+    def _pick_backend(self) -> str:
+        if self.target_mode == "android":
+            return "android" if self._adb_ready else ""
+        if self.target_mode == "harmony":
+            return "harmony" if self._hdc_ready else ""
+        if self._hdc_ready:
+            return "harmony"
+        if self._adb_ready:
+            return "android"
+        return ""
+
+    def set_target_mode(self, mode: str) -> str:
+        m = str(mode or "auto").strip().lower()
+        if m not in ("auto", "harmony", "android"):
+            m = "auto"
+        self.target_mode = m
+        self._log(f"键鼠共享目标模式已切换为: {m}")
+        return self.target_mode
+
+    def status_info(self) -> Dict[str, object]:
+        return {
+            "active": self.active,
+            "edgeEnabled": self.edge_enabled,
+            "targetMode": self.target_mode,
+            "activeBackend": self._active_backend if self.active else "",
+            "harmonyReady": self._hdc_ready,
+            "androidReady": self._adb_ready,
+            "androidTarget": self._cached_adb_target or "",
+        }
+
+    def _probe_android_size(self, adb_path: str, target: str) -> None:
+        try:
+            r = subprocess.run(
+                [adb_path, "-s", target, "shell", "wm", "size"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3.0,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            m = re.search(r"(\d+)x(\d+)", r.stdout or "")
+            if m:
+                self._android_w = max(320, int(m.group(1)))
+                self._android_h = max(320, int(m.group(2)))
+        except Exception:
+            pass
+
     def _hdc_probe_loop(self) -> None:
         while True:
             try:
@@ -197,20 +296,30 @@ class PcToPhoneInputShare:
                 self._cached_hdc = hdc_path or ""
                 self._cached_target = target
                 self._hdc_ready = bool(hdc_path and target)
+                adb_path = find_adb()
+                adb_devs = list_adb_devices(adb_path) if adb_path else []
+                prev_adb = self._cached_adb_target
+                self._cached_adb = adb_path or ""
+                self._cached_adb_target = adb_devs[0] if adb_devs else None
+                self._adb_ready = bool(adb_path and self._cached_adb_target)
+                if self._adb_ready and self._cached_adb_target != prev_adb:
+                    self._probe_android_size(self._cached_adb, self._cached_adb_target)
                 self._refresh_screen_metrics()
                 if self._hdc_ready:
                     with self._held_lock:
                         pending = list(self._pending_releases)
                     for rel_cmd in pending:
                         self._enqueue(f"__REL__:{rel_cmd}")
-                # Safety watchdog: auto-release if HDC vanishes or idle > 90s
+                # Safety watchdog: auto-release if target vanishes or idle > 90s
                 if self.active:
-                    if not self._hdc_ready:
-                        self.set_active(False, via_edge=False, reason="HDC 已断开，自动归还电脑鼠标")
+                    backend_ok = (self._hdc_ready if self._active_backend == "harmony" else self._adb_ready)
+                    if not backend_ok:
+                        self.set_active(False, via_edge=False, reason="目标设备已断开，自动归还电脑鼠标")
                     elif (time.perf_counter() - self._last_active_input) > 90.0:
                         self.set_active(False, via_edge=False, reason="空闲超时，自动归还电脑鼠标")
             except Exception:
                 self._hdc_ready = False
+                self._adb_ready = False
                 if self.active:
                     self.set_active(False, via_edge=False, reason="检测异常，自动归还电脑鼠标")
             time.sleep(1.5)
@@ -219,7 +328,32 @@ class PcToPhoneInputShare:
         if self._on_log:
             self._on_log(msg)
 
-    def _open_shell(self) -> Optional[subprocess.Popen]:
+    def _open_shell(self, backend: str = "") -> Optional[subprocess.Popen]:
+        be = backend or self._active_backend or "harmony"
+        if be == "android":
+            adb_path = self._cached_adb or find_adb()
+            target = self._cached_adb_target
+            if not adb_path or not target:
+                return None
+            if self._shell_proc and self._shell_proc.poll() is None:
+                if self._shell_target == target and self._shell_backend == "android":
+                    return self._shell_proc
+                self._close_shell()
+            try:
+                self._shell_proc = subprocess.Popen(
+                    [adb_path, "-s", target, "shell"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=_CREATE_NO_WINDOW,
+                )
+                self._shell_target = target
+                self._shell_backend = "android"
+                return self._shell_proc
+            except Exception:
+                self._shell_target = None
+                self._shell_backend = ""
+                return None
         hdc_path = self._cached_hdc
         target = self._cached_target
         if not hdc_path or not target:
@@ -227,7 +361,7 @@ class PcToPhoneInputShare:
         if not hdc_path or not target:
             return None
         if self._shell_proc and self._shell_proc.poll() is None:
-            if self._shell_target == target:
+            if self._shell_target == target and self._shell_backend == "harmony":
                 return self._shell_proc
             self._close_shell()
         try:
@@ -239,9 +373,11 @@ class PcToPhoneInputShare:
                 creationflags=_CREATE_NO_WINDOW,
             )
             self._shell_target = target
+            self._shell_backend = "harmony"
             return self._shell_proc
         except Exception:
             self._shell_target = None
+            self._shell_backend = ""
             return None
 
     def _close_shell(self) -> None:
@@ -252,6 +388,7 @@ class PcToPhoneInputShare:
                 pass
             self._shell_proc = None
         self._shell_target = None
+        self._shell_backend = ""
 
     @staticmethod
     def _is_release_uinput(cmd: str) -> bool:
@@ -264,6 +401,7 @@ class PcToPhoneInputShare:
     def _enqueue(self, cmd: str) -> None:
         try:
             self._cmd_q.put_nowait(cmd)
+            self._wakeup.set()
         except queue.Full:
             # Drop low-priority move events first; never discard key/button release events.
             if cmd.startswith("uinput -M -m "):
@@ -286,8 +424,14 @@ class PcToPhoneInputShare:
                     break
             try:
                 self._cmd_q.put_nowait(cmd)
+                self._wakeup.set()
             except queue.Full:
                 pass
+
+    def _set_latest_move(self, x: int, y: int) -> None:
+        with self._move_lock:
+            self._pending_move = (x, y)
+        self._wakeup.set()
 
     def _drain_and_release_phone_inputs(self) -> None:
         # Clear pending commands so no queued down events fire after deactivation
@@ -311,26 +455,51 @@ class PcToPhoneInputShare:
             self._enqueue(f"__REL__:uinput -K -u {k}")
 
     def _sender_loop(self) -> None:
+        last_move_sent = 0.0
         while True:
-            cmd = self._cmd_q.get()
-            is_release = cmd.startswith("__REL__:")
-            if is_release:
-                cmd = cmd[8:]
-            elif not self.active:
-                continue
-            proc = self._open_shell()
-            if not proc or not proc.stdin:
-                if self.active:
-                    self.set_active(False, via_edge=False, reason="HDC 通道失败，自动归还电脑鼠标")
-                continue
-            try:
-                proc.stdin.write((cmd + "\n").encode("utf-8"))
-                proc.stdin.flush()
+            self._wakeup.wait(timeout=0.05)
+            self._wakeup.clear()
+            # 1. Always drain discrete clicks/keys/releases immediately (zero lag behind moves)
+            while True:
+                try:
+                    cmd = self._cmd_q.get_nowait()
+                except queue.Empty:
+                    break
+                is_release = cmd.startswith("__REL__:")
                 if is_release:
-                    with self._held_lock:
-                        self._pending_releases.discard(cmd)
-            except Exception:
-                self._close_shell()
+                    cmd = cmd[8:]
+                elif not self.active:
+                    continue
+                be = "harmony" if is_release else self._active_backend
+                proc = self._open_shell(be)
+                if not proc or not proc.stdin:
+                    if self.active:
+                        self.set_active(False, via_edge=False, reason="控制通道失败，自动归还电脑鼠标")
+                    break
+                try:
+                    proc.stdin.write((cmd + "\n").encode("utf-8"))
+                    proc.stdin.flush()
+                    if is_release:
+                        with self._held_lock:
+                            self._pending_releases.discard(cmd)
+                except Exception:
+                    self._close_shell()
+            # 2. Flush only the SINGLE latest mouse coordinate (eliminates uinput backlog lag)
+            if self.active and self._active_backend == "harmony":
+                now = time.perf_counter()
+                if now - last_move_sent >= 0.014:
+                    with self._move_lock:
+                        mv = self._pending_move
+                        self._pending_move = None
+                    if mv is not None:
+                        proc = self._open_shell("harmony")
+                        if proc and proc.stdin:
+                            try:
+                                proc.stdin.write(f"uinput -M -m {mv[0]} {mv[1]}\n".encode("utf-8"))
+                                proc.stdin.flush()
+                                last_move_sent = now
+                            except Exception:
+                                self._close_shell()
 
     def set_edge_enabled(self, enabled: bool) -> bool:
         self.edge_enabled = bool(enabled)
@@ -352,12 +521,26 @@ class PcToPhoneInputShare:
                 hdc_path, target = self._get_hdc_and_target()
                 self._cached_hdc, self._cached_target = hdc_path or "", target
                 self._hdc_ready = bool(hdc_path and target)
-            if not self._hdc_ready:
+            if not self._adb_ready:
+                adb_path = find_adb()
+                adb_devs = list_adb_devices(adb_path) if adb_path else []
+                self._cached_adb = adb_path or ""
+                self._cached_adb_target = adb_devs[0] if adb_devs else None
+                self._adb_ready = bool(adb_path and self._cached_adb_target)
+            backend = self._pick_backend()
+            if not backend:
                 if not via_edge:
-                    self._log("开启键鼠控手机失败：未检测到 HDC 设备")
+                    self._log("开启键鼠共享失败：未检测到已连接的鸿蒙 HDC 或安卓 ADB 设备")
                 self.active = False
                 self._sync_hooks()
                 return False
+            self._active_backend = backend
+            if backend == "android":
+                self._phone_w = self._android_w
+                self._phone_h = self._android_h
+            else:
+                self._phone_w = 1280
+                self._phone_h = 2832
             self._refresh_screen_metrics()
             pt = POINT()
             user32.GetCursorPos(ctypes.byref(pt))
@@ -376,8 +559,11 @@ class PcToPhoneInputShare:
             self._last_active_input = now
             self.active = True
             self._sync_hooks()
-            self._enqueue(f"uinput -M -m {int(self._phone_x)} {int(self._phone_y)}")
-            self._log("已切入手机键鼠控制（按 Esc / F12 / 鼠标中键 或 Ctrl+Alt+M 立刻切回电脑）")
+            if backend == "harmony":
+                self._set_latest_move(int(self._phone_x), int(self._phone_y))
+                self._log("已切入鸿蒙键鼠控制（低延迟合并模式 · 按 Esc / F12 / 鼠标中键 或 Ctrl+Alt+M 切回电脑）")
+            else:
+                self._log(f"已切入安卓键鼠控制（{self._cached_adb_target} · 左键点击、右键返回、滚轮滑动 · 按 Esc / F12 / 中键切回电脑）")
             return True
         else:
             was_active = self.active
@@ -413,7 +599,7 @@ class PcToPhoneInputShare:
                         if (
                             wParam == WM_MOUSEMOVE
                             and self.edge_enabled
-                            and self._hdc_ready
+                            and self._is_any_target_ready()
                             and (now - self._last_switch_ts) > 0.6
                         ):
                             hit_edge = (
@@ -451,32 +637,46 @@ class PcToPhoneInputShare:
                                     self.set_active(False, via_edge=True)
                                     return 1
                             self._phone_x = max(0.0, min(float(self._phone_w), self._phone_x))
-                            if now - self._last_move_flush >= 0.016:
-                                self._enqueue(f"uinput -M -m {int(self._phone_x)} {int(self._phone_y)}")
-                                self._last_move_flush = now
+                            if self._active_backend == "harmony":
+                                self._set_latest_move(int(self._phone_x), int(self._phone_y))
                         return 1
                     if wParam == WM_LBUTTONDOWN:
+                        if self._active_backend == "android":
+                            self._enqueue(f"input tap {int(self._phone_x)} {int(self._phone_y)}")
+                            return 1
                         with self._held_lock:
                             self._held_ohos_btns.add(0)
                         self._enqueue("uinput -M -d 0")
                         return 1
                     if wParam == WM_LBUTTONUP:
+                        if self._active_backend == "android":
+                            return 1
                         with self._held_lock:
                             self._held_ohos_btns.discard(0)
                         self._enqueue("uinput -M -u 0")
                         return 1
                     if wParam == WM_RBUTTONDOWN:
+                        if self._active_backend == "android":
+                            self._enqueue("input keyevent 4")
+                            return 1
                         with self._held_lock:
                             self._held_ohos_btns.add(1)
                         self._enqueue("uinput -M -d 1")
                         return 1
                     if wParam == WM_RBUTTONUP:
+                        if self._active_backend == "android":
+                            return 1
                         with self._held_lock:
                             self._held_ohos_btns.discard(1)
                         self._enqueue("uinput -M -u 1")
                         return 1
                     if wParam == WM_MOUSEWHEEL:
                         delta = ctypes.c_short((ms.mouseData >> 16) & 0xFFFF).value
+                        if self._active_backend == "android":
+                            cx, cy = int(self._phone_x), int(self._phone_y)
+                            y2 = max(60, min(self._phone_h - 60, cy + (260 if delta > 0 else -260)))
+                            self._enqueue(f"input swipe {cx} {cy} {cx} {y2} 90")
+                            return 1
                         step = -3 if delta > 0 else 3
                         self._enqueue(f"uinput -M -s {step}")
                         return 1
@@ -499,6 +699,12 @@ class PcToPhoneInputShare:
                     if vk == 0x4D and ctrl_down and alt_down:
                         if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
                             self.set_active(False, via_edge=False)
+                        return 1
+                    if self._active_backend == "android":
+                        ak = VK_TO_ANDROID.get(vk)
+                        if ak is not None and wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                            self._last_active_input = time.perf_counter()
+                            self._enqueue(f"input keyevent {ak}")
                         return 1
                     ohos = VK_TO_OHOS.get(vk)
                     if ohos is not None:

@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from clipboard_bridge import get_clipboard_text, set_clipboard_text
 from pc_control import execute_pc_command, get_last_uipi_blocked
+from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
@@ -306,6 +307,9 @@ class TabletPeerStore:
 
 TABLET_PEERS = TabletPeerStore(PEERS_FILE)
 TABLET_PORT = int(os.environ.get("PIVOTLINK_TABLET_PORT", "19801"))
+TABLET_HTTPS_PORT = int(os.environ.get("PIVOTLINK_TABLET_HTTPS_PORT", "19802"))
+TLS_ENABLED: bool = False
+TLS_FINGERPRINT: str = ""
 ON_HARMONY_PAIRED = None
 
 
@@ -406,6 +410,21 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
+            return
+
+        if path == "/api/info":
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "service": "mycomputer",
+                    "pcName": socket.gethostname(),
+                    "port": TABLET_PORT,
+                    "httpsPort": TABLET_HTTPS_PORT,
+                    "tlsEnabled": TLS_ENABLED,
+                    "tlsFingerprint": TLS_FINGERPRINT,
+                },
+            )
             return
 
         if path == "/manifest.json":
@@ -537,7 +556,17 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not token:
                 self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
                 return
-            self._send_json(200, {"ok": True, "token": token, "pcName": socket.gethostname()})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "token": token,
+                    "pcName": socket.gethostname(),
+                    "httpsPort": TABLET_HTTPS_PORT,
+                    "tlsEnabled": TLS_ENABLED,
+                    "tlsFingerprint": TLS_FINGERPRINT,
+                },
+            )
             return
 
         if path == "/api/pair_harmony":
@@ -571,7 +600,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 except Exception as e:
                     self._send_json(500, {"ok": False, "error": str(e)})
                     return
-            self._send_json(200, {"ok": True, "pcName": socket.gethostname()})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "pcName": socket.gethostname(),
+                    "httpsPort": TABLET_HTTPS_PORT,
+                    "tlsEnabled": TLS_ENABLED,
+                    "tlsFingerprint": TLS_FINGERPRINT,
+                },
+            )
             return
 
         if not self._authed():
@@ -665,12 +703,37 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
 
 def start_tablet_server() -> Dict[str, Any]:
-    """Start the Android Tablet LAN Companion server on 0.0.0.0:19801 in a daemon thread."""
+    """Start the Unified LAN Companion server on 0.0.0.0:19801 (HTTP) and 0.0.0.0:19802 (HTTPS/TLS)."""
+    global TLS_ENABLED, TLS_FINGERPRINT
     lan_ip = detect_pc_lan_ip()
+    https_url = ""
     try:
         srv = _ThreadedLANServer(("0.0.0.0", TABLET_PORT), TabletHandler)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
-        return {"ok": True, "url": f"http://{lan_ip}:{TABLET_PORT}", "pin": TABLET_PEERS.pin, "port": TABLET_PORT}
+        try:
+            cert_path, key_path, fp = ensure_lan_tls_cert(DATA_DIR, [lan_ip])
+            if cert_path and key_path and fp:
+                ssl_ctx = build_tls_server_context(cert_path, key_path)
+                if ssl_ctx is not None:
+                    https_srv = _ThreadedLANServer(("0.0.0.0", TABLET_HTTPS_PORT), TabletHandler)
+                    https_srv.socket = ssl_ctx.wrap_socket(https_srv.socket, server_side=True)
+                    threading.Thread(target=https_srv.serve_forever, daemon=True).start()
+                    TLS_ENABLED = True
+                    TLS_FINGERPRINT = fp
+                    https_url = f"https://{lan_ip}:{TABLET_HTTPS_PORT}"
+        except Exception:
+            TLS_ENABLED = False
+            TLS_FINGERPRINT = ""
+        return {
+            "ok": True,
+            "url": f"http://{lan_ip}:{TABLET_PORT}",
+            "httpsUrl": https_url,
+            "httpsPort": TABLET_HTTPS_PORT,
+            "tlsEnabled": TLS_ENABLED,
+            "tlsFingerprint": TLS_FINGERPRINT,
+            "pin": TABLET_PEERS.pin,
+            "port": TABLET_PORT,
+        }
     except Exception as e:
         return {"ok": False, "error": str(e), "url": f"http://{lan_ip}:{TABLET_PORT}", "pin": TABLET_PEERS.pin}

@@ -598,11 +598,15 @@
         <div style="flex:1;min-width:220px;">
           <div id="tabletPinVal" style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;color:var(--text);">------</div>
           <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">获取中...</div>
+          <div id="tlsStatusVal" style="font-size:11.5px;color:var(--green);margin-top:3px;display:none;"></div>
           <div class="row" style="margin-top:10px;flex-wrap:wrap;">
             <button class="btn sm" onclick="copyPinText('tabletPinVal')">复制配对码</button>
             <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
             <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
+            <button class="btn sm" onclick="setupUsbTunnel()">USB 直连（绕过校园网）</button>
+            <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
           </div>
+          <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);margin-top:6px;"></div>
         </div>
         <div style="display:flex;align-items:center;gap:14px;">
           <div style="text-align:center;">
@@ -953,6 +957,45 @@ async function repushHistory(idx) {
 let lastQrPairKey = '';
 let lastQrApkKey = '';
 
+async function setupUsbTunnel() {
+  try {
+    const r = await fetch('/api/usb/setup', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+    const d = await r.json();
+    if (d.ok) {
+      const aCnt = (d.androidForwarded || []).length;
+      const hCnt = (d.harmonyForwarded || []).length;
+      toast(`USB 直连已打通（安卓 ${aCnt} 台，鸿蒙 ${hCnt} 台），设备可直接连 127.0.0.1`);
+    } else {
+      toast('未检测到已开启 USB 调试的手机或平板', true);
+    }
+  } catch (e) {
+    toast('USB 直连配置失败', true);
+  }
+  refreshState();
+}
+
+let btRunningFlag = false;
+async function toggleBtChannel() {
+  try {
+    const stR = await fetch('/api/bt/status');
+    const st = await stR.json();
+    btRunningFlag = !!(st && st.running);
+    const ep = btRunningFlag ? '/api/bt/stop' : '/api/bt/start';
+    const r = await fetch(ep, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
+    const d = await r.json();
+    if (d.running) {
+      toast(`蓝牙无网通道已开启（RFCOMM 通道 ${d.channel}）`);
+    } else if (btRunningFlag) {
+      toast('已关闭蓝牙无网通道');
+    } else {
+      toast(d.error || '蓝牙通道开启失败，请检查电脑蓝牙开关', true);
+    }
+  } catch (e) {
+    toast('蓝牙通道操作失败', true);
+  }
+  refreshState();
+}
+
 async function fixFirewallRules() {
   try {
     const r = await fetch('/api/firewall/fix', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -1057,13 +1100,38 @@ async function refreshState() {
     const pUrlEl = document.getElementById('pairTabUrlVal');
     if (pinEl) pinEl.textContent = d.tabletPin || '------';
     if (urlEl) urlEl.textContent = d.tabletUrl || '未获取到局域网地址';
+    const tlsEl = document.getElementById('tlsStatusVal');
+    if (tlsEl) {
+      if (d.tlsEnabled && d.tabletHttpsUrl) {
+        tlsEl.style.display = '';
+        tlsEl.textContent = `HTTPS/TLS 加密已就绪 (${d.tabletHttpsUrl} · 指纹 ${String(d.tlsFingerprint || '').slice(0, 12)}…)`;
+      } else {
+        tlsEl.style.display = 'none';
+      }
+    }
+    const btBtn = document.getElementById('btToggleBtn');
+    const offHint = document.getElementById('offlineBridgeHint');
+    if (btBtn && d.btStatus) {
+      btBtn.textContent = d.btStatus.running ? `蓝牙通道运行中 (CH ${d.btStatus.channel}) · 点击关闭` : '开启蓝牙无网通道';
+    }
+    if (offHint && d.kvmStatus) {
+      const ks = d.kvmStatus;
+      const parts = [];
+      if (ks.harmonyReady) parts.push('鸿蒙键鼠就绪');
+      if (ks.androidReady) parts.push('安卓键鼠就绪 (' + (ks.androidTarget || 'ADB') + ')');
+      if (d.btStatus && d.btStatus.running) parts.push('蓝牙 RFCOMM CH ' + d.btStatus.channel);
+      offHint.textContent = parts.length ? ('扩展通道：' + parts.join(' · ')) : '';
+    }
     if (pPinEl) pPinEl.textContent = d.tabletPin || '------';
     if (pUrlEl) pUrlEl.textContent = '电脑地址：' + (d.tabletUrl || '未获取到局域网地址');
     const fwCard = document.getElementById('fwWarnCard');
     if (fwCard) fwCard.style.display = d.firewallWarn ? '' : 'none';
     const qrPairEl = document.getElementById('qrPairImg');
     if (qrPairEl && d.tabletUrl && d.tabletPin) {
-      const pairPayload = d.tabletUrl + '/?pin=' + encodeURIComponent(d.tabletPin);
+      const tlsQs = (d.tlsEnabled && d.tlsFingerprint)
+        ? ('&https=' + encodeURIComponent(String(d.tabletHttpsPort || 19802)) + '&fp=' + encodeURIComponent(d.tlsFingerprint))
+        : '';
+      const pairPayload = d.tabletUrl + '/?pin=' + encodeURIComponent(d.tabletPin) + tlsQs;
       if (pairPayload !== lastQrPairKey) {
         lastQrPairKey = pairPayload;
         qrPairEl.src = authUrl('/api/qr.svg?data=' + encodeURIComponent(pairPayload));

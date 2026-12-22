@@ -7,6 +7,7 @@ import { wifiManager } from '@kit.ConnectivityKit';
 import { vibrator } from '@kit.SensorServiceKit';
 import { preferences } from '@kit.ArkData';
 import { http } from '@kit.NetworkKit';
+import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { PairingManager, PairedPeer } from '../core/PairingManager';
 import { RingManager } from '../core/RingManager';
 import { KeepAliveManager } from '../core/KeepAliveManager';
@@ -724,6 +725,68 @@ struct Index {
       return 'NET:无法连接电脑：请确认与电脑在同一 Wi-Fi，并在电脑端首页点「一键放行防火墙」';
     } finally {
       req.destroy();
+    }
+  }
+
+  private async scanPcQrCode(): Promise<void> {
+    if (this.pcPairBusy) {
+      return;
+    }
+    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    if (!ctx) {
+      this.statusMsg = '无法获取页面上下文，请重试';
+      return;
+    }
+    try {
+      const options: scanBarcode.ScanOptions = {
+        scanTypes: [scanCore.ScanType.QR_CODE],
+        enableMultiMode: false,
+        enableAlbum: true
+      };
+      const result: scanBarcode.ScanResult = await scanBarcode.startScanForResult(ctx, options);
+      const raw: string = String(result.originalValue ?? '').trim();
+      if (raw.length === 0) {
+        this.statusMsg = '未识别到二维码内容';
+        return;
+      }
+      let host: string = '';
+      let pin: string = '';
+      if (raw.startsWith('{')) {
+        try {
+          const obj: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
+          host = String(obj['ip'] ?? obj['host'] ?? '').trim();
+          const portVal: string = String(obj['port'] ?? '').trim();
+          if (host.length > 0 && portVal.length > 0 && !host.includes(':')) {
+            host = `${host}:${portVal}`;
+          }
+          pin = String(obj['pin'] ?? '').trim();
+        } catch (_je) {
+        }
+      } else {
+        const hostMatch: RegExpMatchArray | null = raw.match(/^https?:\/\/([^/?#]+)/i);
+        if (hostMatch && hostMatch[1]) {
+          host = hostMatch[1].trim();
+        }
+        const pinMatch: RegExpMatchArray | null = raw.match(/[?&]pin=(\d{6})/i);
+        if (pinMatch && pinMatch[1]) {
+          pin = pinMatch[1].trim();
+        }
+      }
+      if (host.length === 0 || !/^\d{6}$/.test(pin)) {
+        this.statusMsg = '二维码不是有效的 My Computer 配对码';
+        return;
+      }
+      this.pcHostInput = host;
+      this.pcPinInput = pin;
+      this.statusMsg = `已扫码识别电脑 (${host})，正在配对...`;
+      await this.pairWithPcByPin();
+    } catch (err) {
+      const msg: string = String(err ?? '');
+      if (msg.includes('1000500002')) {
+        this.statusMsg = '已取消扫码';
+      } else {
+        this.statusMsg = '扫码配对未完成，可手动输入 6 位配对码';
+      }
     }
   }
 
@@ -2966,11 +3029,29 @@ struct Index {
           }
           .width('100%')
 
-          Text('一步连接电脑')
-            .fontSize(13.5)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.fgInk())
-            .width('100%')
+          Row({ space: 10 }) {
+            Text('一步连接电脑')
+              .fontSize(13.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.fgInk())
+              .layoutWeight(1)
+            Button({ type: ButtonType.Normal }) {
+              Text('扫码配对电脑')
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.fgBtnActive())
+            }
+            .height(32)
+            .padding({ left: 14, right: 14 })
+            .backgroundColor(this.bgBtnActive())
+            .borderRadius(9)
+            .enabled(!this.pcPairBusy)
+            .onClick(() => {
+              this.hapticBubble('click');
+              this.scanPcQrCode();
+            })
+          }
+          .width('100%')
 
           if (this.discoveredPcs.length > 0 && this.pcHostInput.trim().length > 0) {
             Text(`✓ 已自动定位电脑（${this.pcHostInput}），免填 IP，直接输入下方 6 位配对码即可`)
