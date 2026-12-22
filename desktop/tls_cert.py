@@ -123,11 +123,31 @@ $obj | ConvertTo-Json -Compress
         ]
     )
     key_der = b"\x30" + _der_len(len(seq)) + seq
-    with open(cert_path, "w", encoding="utf-8") as f:
-        f.write(_to_pem("CERTIFICATE", cert_der))
-    with open(key_path, "w", encoding="utf-8") as f:
-        f.write(_to_pem("RSA PRIVATE KEY", key_der))
+    _atomic_write_text(cert_path, _to_pem("CERTIFICATE", cert_der))
+    _atomic_write_text(key_path, _to_pem("RSA PRIVATE KEY", key_der), restrict_acl=True)
     return hashlib.sha256(cert_der).hexdigest().upper()
+
+
+def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.replace(tmp, path)
+    if restrict_acl:
+        try:
+            if os.name == "nt":
+                user = os.environ.get("USERNAME", "")
+                if user:
+                    subprocess.run(
+                        ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                        capture_output=True,
+                        timeout=5,
+                        creationflags=0x08000000,
+                    )
+            else:
+                os.chmod(path, 0o600)
+        except Exception:
+            pass
 
 
 def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
@@ -178,7 +198,10 @@ def ensure_lan_tls_cert(
         try:
             with open(meta_path, "r", encoding="utf-8") as f:
                 meta = json.load(f)
-            if isinstance(meta, dict) and set(ips).issubset(set(meta.get("ips") or [])):
+            now_ts = __import__("time").time()
+            expires_at = float(meta.get("expiresAt", 0) or 0) if isinstance(meta, dict) else 0
+            not_expiring = (expires_at == 0) or (expires_at - now_ts > 30 * 86400)
+            if isinstance(meta, dict) and not_expiring and set(ips).issubset(set(meta.get("ips") or [])):
                 fp = _pem_cert_fingerprint(cert_path)
                 # Verify loadable before returning
                 ctx = build_tls_server_context(cert_path, key_path)
@@ -194,8 +217,14 @@ def ensure_lan_tls_cert(
         else:
             fp = _generate_openssl(cert_path, key_path, ips)
         try:
-            with open(meta_path, "w", encoding="utf-8") as f:
-                json.dump({"ips": ips, "sha256": fp}, f, indent=2)
+            now_ts = __import__("time").time()
+            _atomic_write_text(
+                meta_path,
+                json.dumps(
+                    {"ips": ips, "sha256": fp, "createdAt": int(now_ts), "expiresAt": int(now_ts + 3650 * 86400)},
+                    indent=2,
+                ),
+            )
         except Exception:
             pass
         return cert_path, key_path, fp

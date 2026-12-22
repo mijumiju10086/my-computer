@@ -47,7 +47,7 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "1.9.0"
+APP_VERSION = "1.9.1"
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
@@ -156,9 +156,11 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
         )
         ps_cmd = (
             "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19801' >$null 2>&1; "
+            "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19802' >$null 2>&1; "
             "netsh advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
             "netsh advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
             "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain; "
+            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19802' dir=in action=allow protocol=TCP localport=19802 profile=private,domain; "
             "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain; "
             "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain; "
             + prog_rule

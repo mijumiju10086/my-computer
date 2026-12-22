@@ -999,7 +999,7 @@ export class LinkServer {
       this.sendJson(client, 200, JSON.stringify({
         ok: true,
         service: 'pivotlink',
-        version: '1.9.0',
+        version: '1.9.1',
         device: this.deviceName,
         battery: this.getBatteryLevel(),
         charging: this.isCharging(),

@@ -684,6 +684,46 @@ struct Index {
     this.peerCount = this.pairedPeers.length;
   }
 
+  private isPrivateLanHostPort(hostPort: string): boolean {
+    const cleaned: string = hostPort.trim();
+    if (cleaned.length === 0) {
+      return false;
+    }
+    let ip: string = cleaned;
+    const colonIdx: number = cleaned.indexOf(':');
+    if (colonIdx >= 0) {
+      ip = cleaned.substring(0, colonIdx);
+      const portStr: string = cleaned.substring(colonIdx + 1);
+      if (!/^\d{1,5}$/.test(portStr)) {
+        return false;
+      }
+      const p: number = Number(portStr);
+      if (p < 1 || p > 65535) {
+        return false;
+      }
+    }
+    const parts: string[] = ip.split('.');
+    if (parts.length !== 4) {
+      return false;
+    }
+    const oct: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (!/^\d{1,3}$/.test(parts[i])) {
+        return false;
+      }
+      const v: number = Number(parts[i]);
+      if (v < 0 || v > 255) {
+        return false;
+      }
+      oct.push(v);
+    }
+    if (oct[0] === 10) return true;
+    if (oct[0] === 192 && oct[1] === 168) return true;
+    if (oct[0] === 172 && oct[1] >= 16 && oct[1] <= 31) return true;
+    if (oct[0] === 127 && oct[1] === 0 && oct[2] === 0 && oct[3] === 1) return true;
+    return false;
+  }
+
   private async postPairHarmony(url: string, payload: string): Promise<string> {
     const req: http.HttpRequest = http.createHttp();
     try {
@@ -691,6 +731,7 @@ struct Index {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
         extraData: payload,
+        usingProxy: false,
         connectTimeout: 2500,
         readTimeout: 3500
       });
@@ -732,6 +773,10 @@ struct Index {
     if (this.pcPairBusy) {
       return;
     }
+    if (!canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')) {
+      this.statusMsg = '当前设备不支持相机扫码，请手动输入局域网 IP 与配对码';
+      return;
+    }
     const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
     if (!ctx) {
       this.statusMsg = '无法获取页面上下文，请重试';
@@ -767,13 +812,17 @@ struct Index {
         if (hostMatch && hostMatch[1]) {
           host = hostMatch[1].trim();
         }
-        const pinMatch: RegExpMatchArray | null = raw.match(/[?&]pin=(\d{6})/i);
+        const pinMatch: RegExpMatchArray | null = raw.match(/[?&]pin=(\d{6})(?:&|#|$)/i);
         if (pinMatch && pinMatch[1]) {
           pin = pinMatch[1].trim();
         }
       }
       if (host.length === 0 || !/^\d{6}$/.test(pin)) {
         this.statusMsg = '二维码不是有效的 My Computer 配对码';
+        return;
+      }
+      if (!this.isPrivateLanHostPort(host)) {
+        this.statusMsg = '安全拦截：仅允许配对局域网内网 IP 地址';
         return;
       }
       this.pcHostInput = host;
@@ -807,6 +856,10 @@ struct Index {
       const rawHost: string = this.pcHostInput.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
       if (rawHost.length === 0) {
         this.statusMsg = '请输入电脑端显示的局域网 IP 地址';
+        return;
+      }
+      if (!this.isPrivateLanHostPort(rawHost)) {
+        this.statusMsg = '安全拦截：仅允许配对局域网内网 IP 地址';
         return;
       }
       const candidates: string[] = [

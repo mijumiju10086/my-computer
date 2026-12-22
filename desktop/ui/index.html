@@ -515,12 +515,23 @@
       </span>
     </label>
     <label class="toggle-row">
-      <span>边缘滑入键鼠共享<small>右边缘滑入手机 · Esc/F12切回</small></span>
+      <span>边缘滑入键鼠共享<small>右边缘滑入设备 · Esc/F12切回</small></span>
       <span class="switch">
         <input id="edgeKvm" type="checkbox" onchange="toggleEdgeKvm()" />
         <span class="slider"></span>
       </span>
     </label>
+    <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;padding-top:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <span>键鼠跨屏目标</span>
+        <small id="kvmTargetBadge" style="color:var(--accent);font-weight:600;">自动</small>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+        <button id="btnKvmAuto" class="btn sm" onclick="setKvmTarget('auto')">自动</button>
+        <button id="btnKvmHarmony" class="btn sm" onclick="setKvmTarget('harmony')">鸿蒙</button>
+        <button id="btnKvmAndroid" class="btn sm" onclick="setKvmTarget('android')">安卓</button>
+      </div>
+    </div>
     <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;padding-top:6px;">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <span>触控传输模式</span>
@@ -957,6 +968,22 @@ async function repushHistory(idx) {
 let lastQrPairKey = '';
 let lastQrApkKey = '';
 
+async function setKvmTarget(mode) {
+  try {
+    const r = await fetch('/api/geek/kvm', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ targetMode: mode })
+    });
+    const d = await r.json();
+    const labels = { auto: '自动选择', harmony: '仅鸿蒙 (HDC)', android: '仅安卓 (ADB)' };
+    toast(d.ok ? ('键鼠目标已切换为：' + (labels[mode] || mode)) : (d.error || '切换失败'), !d.ok);
+  } catch (e) {
+    toast('切换键鼠目标失败', true);
+  }
+  refreshState();
+}
+
 async function setupUsbTunnel() {
   try {
     const r = await fetch('/api/usb/setup', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}' });
@@ -966,7 +993,8 @@ async function setupUsbTunnel() {
       const hCnt = (d.harmonyForwarded || []).length;
       toast(`USB 直连已打通（安卓 ${aCnt} 台，鸿蒙 ${hCnt} 台），设备可直接连 127.0.0.1`);
     } else {
-      toast('未检测到已开启 USB 调试的手机或平板', true);
+      const errMsg = (d.errors && d.errors.length) ? d.errors[0] : '未检测到已开启 USB 调试的手机或平板';
+      toast(errMsg, true);
     }
   } catch (e) {
     toast('USB 直连配置失败', true);
@@ -1112,15 +1140,29 @@ async function refreshState() {
     const btBtn = document.getElementById('btToggleBtn');
     const offHint = document.getElementById('offlineBridgeHint');
     if (btBtn && d.btStatus) {
-      btBtn.textContent = d.btStatus.running ? `蓝牙通道运行中 (CH ${d.btStatus.channel}) · 点击关闭` : '开启蓝牙无网通道';
+      btBtn.textContent = d.btStatus.running
+        ? `蓝牙服务端运行中 (CH ${d.btStatus.channel}) · 点击关闭`
+        : '蓝牙服务端（实验·移动端适配中）';
     }
-    if (offHint && d.kvmStatus) {
+    if (d.kvmStatus) {
       const ks = d.kvmStatus;
-      const parts = [];
-      if (ks.harmonyReady) parts.push('鸿蒙键鼠就绪');
-      if (ks.androidReady) parts.push('安卓键鼠就绪 (' + (ks.androidTarget || 'ADB') + ')');
-      if (d.btStatus && d.btStatus.running) parts.push('蓝牙 RFCOMM CH ' + d.btStatus.channel);
-      offHint.textContent = parts.length ? ('扩展通道：' + parts.join(' · ')) : '';
+      const tm = ks.targetMode || 'auto';
+      const tmLabels = { auto: '自动', harmony: '鸿蒙', android: '安卓' };
+      const kb = document.getElementById('kvmTargetBadge');
+      if (kb) kb.textContent = tmLabels[tm] || tm;
+      const bAuto = document.getElementById('btnKvmAuto');
+      const bHar = document.getElementById('btnKvmHarmony');
+      const bAnd = document.getElementById('btnKvmAndroid');
+      if (bAuto) bAuto.classList.toggle('primary', tm === 'auto');
+      if (bHar) bHar.classList.toggle('primary', tm === 'harmony');
+      if (bAnd) bAnd.classList.toggle('primary', tm === 'android');
+      if (offHint) {
+        const parts = [];
+        if (ks.harmonyReady) parts.push('鸿蒙键鼠就绪');
+        if (ks.androidReady) parts.push('安卓键鼠就绪 (' + (ks.androidTarget || 'ADB') + ')');
+        if (d.btStatus && d.btStatus.running) parts.push('蓝牙实验服务端 CH ' + d.btStatus.channel);
+        offHint.textContent = parts.length ? ('扩展通道：' + parts.join(' · ')) : '';
+      }
     }
     if (pPinEl) pPinEl.textContent = d.tabletPin || '------';
     if (pUrlEl) pUrlEl.textContent = '电脑地址：' + (d.tabletUrl || '未获取到局域网地址');

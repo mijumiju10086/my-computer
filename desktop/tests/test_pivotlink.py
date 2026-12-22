@@ -428,16 +428,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.9.0 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.9.0")
+        # Version 1.9.1 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.9.1")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.9.0"', am)
-        self.assertIn('versionCode="190"', am)
+        self.assertIn('versionName="1.9.1"', am)
+        self.assertIn('versionCode="191"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.9.0"', ha)
-        self.assertIn('"versionCode": 1000190', ha)
+        self.assertIn('"versionName": "1.9.1"', ha)
+        self.assertIn('"versionCode": 1000191', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
@@ -643,6 +643,100 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertEqual(kvm.set_target_mode("android"), "android")
         kvm._set_latest_move(123, 456)
         self.assertEqual(kvm._pending_move, (123, 456))
+
+    def test_v191_audit_fixes(self) -> None:
+        import socket
+        import bt_bridge
+        import tablet_server
+        from pc_to_phone_input import PcToPhoneInputShare
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # P0-1 & P0-2 & P2-2: Android allows https LAN URLs, tablet.html pins TLS fp & avoids ES2018 spread
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            ma = f.read()
+        self.assertIn('"https".equalsIgnoreCase(proto)', ma)
+        self.assertIn("chain[0].checkValidity()", ma)
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "r", encoding="utf-8") as f:
+            th = f.read()
+        self.assertIn("setPinnedFingerprint", th)
+        self.assertNotIn("{ ...opts", th)
+
+        # P0-4 & P1-2 & P2-3: HarmonyOS enforces private LAN IP, canIUse, and usingProxy: false
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), "r", encoding="utf-8") as f:
+            idx_ets = f.read()
+        self.assertIn("isPrivateLanHostPort", idx_ets)
+        self.assertIn("usingProxy: false", idx_ets)
+        self.assertIn("canIUse('SystemCapability.Multimedia.Scan.ScanBarcode')", idx_ets)
+
+        # P1-1: Non-blocking worker-thread TLS handshake class present
+        self.assertTrue(hasattr(tablet_server, "_ThreadedHTTPSLANServer"))
+
+        # P1-5 & P1-7 & P2-1: KVM target UI, tray LOCALAPPDATA, no 8.8.8.8 in lan_client
+        with open(os.path.join(repo_root, "desktop", "ui", "index.html"), "r", encoding="utf-8") as f:
+            idx_html = f.read()
+        self.assertIn("setKvmTarget('android')", idx_html)
+        with open(os.path.join(repo_root, "desktop", "MyComputerTray.cs"), "r", encoding="utf-8") as f:
+            tray_cs = f.read()
+        self.assertIn("LocalApplicationData", tray_cs)
+        with open(os.path.join(repo_root, "desktop", "lan_client.py"), "r", encoding="utf-8") as f:
+            lc = f.read()
+        self.assertNotIn("8.8.8.8", lc)
+
+        # P1-3: KVM clears _pending_move on drain
+        kvm = PcToPhoneInputShare(get_hdc_and_target=lambda: ("", None))
+        kvm._set_latest_move(200, 300)
+        kvm._drain_and_release_phone_inputs()
+        self.assertIsNone(kvm._pending_move)
+
+        # P1-9: Bluetooth server token revocation mid-session + idle timeout survival + stop() cleanup
+        valid_tokens = {"tok_valid_1"}
+        bt = bt_bridge.BluetoothSppServer(verify_token=lambda t: t in valid_tokens)
+        bt._running = True
+
+        class _MockSock:
+            def __init__(self, chunks):
+                self._chunks = list(chunks)
+                self.sent = []
+                self.closed = False
+            def settimeout(self, _t):
+                pass
+            def recv(self, _n):
+                if not self._chunks:
+                    return b""
+                nxt = self._chunks.pop(0)
+                if nxt == "TIMEOUT":
+                    raise socket.timeout()
+                return nxt
+            def sendall(self, data):
+                self.sent.append(json.loads(data.decode("utf-8").strip()))
+            def close(self):
+                self.closed = True
+
+        ms = _MockSock([
+            b'{"token":"tok_valid_1","type":"ping"}\n',
+            "TIMEOUT",
+            b'{"type":"ping"}\n',
+        ])
+        bt._handle_client(ms, "mock")
+        self.assertEqual(len(ms.sent), 2)
+        self.assertTrue(ms.sent[0]["ok"])
+        self.assertTrue(ms.sent[1]["ok"])  # survived idle timeout
+
+        # Now test mid-session revocation
+        class _RevokeSock(_MockSock):
+            def sendall(self, data):
+                super().sendall(data)
+                if len(self.sent) == 1:
+                    valid_tokens.clear()
+
+        rs = _RevokeSock([
+            b'{"token":"tok_valid_1","type":"ping"}\n',
+            b'{"type":"ping"}\n',
+        ])
+        bt._handle_client(rs, "mock_revoke")
+        self.assertTrue(rs.sent[0]["ok"])
+        self.assertFalse(rs.sent[1]["ok"])
+        self.assertEqual(rs.sent[1]["error"], "unauthorized")
 
 
 if __name__ == "__main__":

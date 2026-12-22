@@ -188,6 +188,7 @@ class PcToPhoneInputShare:
         self._android_h: int = 2560
         self.target_mode: str = "auto"  # "auto" | "harmony" | "android"
         self._active_backend: str = "harmony"
+        self._state_lock = threading.RLock()
         self._hook_tid: int = 0
 
         self._screen_w: int = 1920
@@ -282,10 +283,24 @@ class PcToPhoneInputShare:
                 timeout=3.0,
                 creationflags=_CREATE_NO_WINDOW,
             )
-            m = re.search(r"(\d+)x(\d+)", r.stdout or "")
-            if m:
-                self._android_w = max(320, int(m.group(1)))
-                self._android_h = max(320, int(m.group(2)))
+            matches = re.findall(r"(\d+)x(\d+)", r.stdout or "")
+            if matches:
+                w, h = int(matches[-1][0]), int(matches[-1][1])
+                # Detect landscape rotation so coordinates stay aligned on tablets
+                rot = subprocess.run(
+                    [adb_path, "-s", target, "shell", "dumpsys", "input"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=2.5,
+                    creationflags=_CREATE_NO_WINDOW,
+                )
+                rm = re.search(r"SurfaceOrientation:\s*(\d)", rot.stdout or "")
+                if rm and int(rm.group(1)) in (1, 3):
+                    w, h = h, w
+                self._android_w = max(320, w)
+                self._android_h = max(320, h)
         except Exception:
             pass
 
@@ -322,7 +337,7 @@ class PcToPhoneInputShare:
                 self._adb_ready = False
                 if self.active:
                     self.set_active(False, via_edge=False, reason="检测异常，自动归还电脑鼠标")
-            time.sleep(1.5)
+            time.sleep(1.5 if (self.active or self.edge_enabled) else 5.0)
 
     def _log(self, msg: str) -> None:
         if self._on_log:
@@ -381,14 +396,26 @@ class PcToPhoneInputShare:
             return None
 
     def _close_shell(self) -> None:
-        if self._shell_proc:
+        with self._state_lock:
+            proc = self._shell_proc
+            self._shell_proc = None
+            self._shell_target = None
+            self._shell_backend = ""
+        if proc is not None:
             try:
-                self._shell_proc.terminate()
+                if proc.stdin:
+                    proc.stdin.close()
             except Exception:
                 pass
-            self._shell_proc = None
-        self._shell_target = None
-        self._shell_backend = ""
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
 
     @staticmethod
     def _is_release_uinput(cmd: str) -> bool:
@@ -434,7 +461,9 @@ class PcToPhoneInputShare:
         self._wakeup.set()
 
     def _drain_and_release_phone_inputs(self) -> None:
-        # Clear pending commands so no queued down events fire after deactivation
+        # Clear pending commands and stale coordinates so no queued down events fire after deactivation
+        with self._move_lock:
+            self._pending_move = None
         while True:
             try:
                 self._cmd_q.get_nowait()
@@ -454,12 +483,39 @@ class PcToPhoneInputShare:
         for k in keys:
             self._enqueue(f"__REL__:uinput -K -u {k}")
 
+    def _flush_pending_move_now(self) -> bool:
+        with self._move_lock:
+            mv = self._pending_move
+            self._pending_move = None
+        if mv is None:
+            return False
+        with self._state_lock:
+            if not self.active or self._active_backend != "harmony":
+                return False
+            proc = self._open_shell("harmony")
+        if proc and proc.stdin:
+            try:
+                proc.stdin.write(f"uinput -M -m {mv[0]} {mv[1]}\n".encode("utf-8"))
+                proc.stdin.flush()
+                return True
+            except Exception:
+                self._close_shell()
+        return False
+
     def _sender_loop(self) -> None:
         last_move_sent = 0.0
+        move_interval = 0.014
         while True:
-            self._wakeup.wait(timeout=0.05)
+            wait_sec = 0.05
+            with self._move_lock:
+                has_pending_move = self._pending_move is not None
+            if has_pending_move and self.active and self._active_backend == "harmony":
+                rem = move_interval - (time.perf_counter() - last_move_sent)
+                wait_sec = max(0.001, rem) if rem > 0 else 0.0
+            if wait_sec > 0:
+                self._wakeup.wait(timeout=wait_sec)
             self._wakeup.clear()
-            # 1. Always drain discrete clicks/keys/releases immediately (zero lag behind moves)
+            # 1. Drain discrete clicks/keys/releases immediately, flushing latest move BEFORE any click
             while True:
                 try:
                     cmd = self._cmd_q.get_nowait()
@@ -470,8 +526,12 @@ class PcToPhoneInputShare:
                     cmd = cmd[8:]
                 elif not self.active:
                     continue
-                be = "harmony" if is_release else self._active_backend
-                proc = self._open_shell(be)
+                if not is_release and self._active_backend == "harmony":
+                    if self._flush_pending_move_now():
+                        last_move_sent = time.perf_counter()
+                with self._state_lock:
+                    be = "harmony" if is_release else self._active_backend
+                    proc = self._open_shell(be)
                 if not proc or not proc.stdin:
                     if self.active:
                         self.set_active(False, via_edge=False, reason="控制通道失败，自动归还电脑鼠标")
@@ -484,22 +544,12 @@ class PcToPhoneInputShare:
                             self._pending_releases.discard(cmd)
                 except Exception:
                     self._close_shell()
-            # 2. Flush only the SINGLE latest mouse coordinate (eliminates uinput backlog lag)
+            # 2. Flush only the SINGLE latest mouse coordinate at 14ms cadence (zero 50ms tail lag)
             if self.active and self._active_backend == "harmony":
                 now = time.perf_counter()
-                if now - last_move_sent >= 0.014:
-                    with self._move_lock:
-                        mv = self._pending_move
-                        self._pending_move = None
-                    if mv is not None:
-                        proc = self._open_shell("harmony")
-                        if proc and proc.stdin:
-                            try:
-                                proc.stdin.write(f"uinput -M -m {mv[0]} {mv[1]}\n".encode("utf-8"))
-                                proc.stdin.flush()
-                                last_move_sent = now
-                            except Exception:
-                                self._close_shell()
+                if now - last_move_sent >= move_interval:
+                    if self._flush_pending_move_now():
+                        last_move_sent = now
 
     def set_edge_enabled(self, enabled: bool) -> bool:
         self.edge_enabled = bool(enabled)
@@ -534,13 +584,16 @@ class PcToPhoneInputShare:
                 self.active = False
                 self._sync_hooks()
                 return False
-            self._active_backend = backend
-            if backend == "android":
-                self._phone_w = self._android_w
-                self._phone_h = self._android_h
-            else:
-                self._phone_w = 1280
-                self._phone_h = 2832
+            with self._state_lock:
+                self._active_backend = backend
+                if backend == "android":
+                    if self._cached_adb and self._cached_adb_target:
+                        self._probe_android_size(self._cached_adb, self._cached_adb_target)
+                    self._phone_w = self._android_w
+                    self._phone_h = self._android_h
+                else:
+                    self._phone_w = 1280
+                    self._phone_h = 2832
             self._refresh_screen_metrics()
             pt = POINT()
             user32.GetCursorPos(ctypes.byref(pt))

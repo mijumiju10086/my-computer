@@ -107,7 +107,8 @@ public class MainActivity extends Activity {
         if (rawUrl == null || rawUrl.isEmpty()) return false;
         try {
             URL u = new URL(rawUrl);
-            if (!"http".equalsIgnoreCase(u.getProtocol())) return false;
+            String proto = u.getProtocol();
+            if (!"http".equalsIgnoreCase(proto) && !"https".equalsIgnoreCase(proto)) return false;
             String host = u.getHost();
             if (host == null || host.isEmpty()) return false;
             String[] parts = host.split("\\.");
@@ -264,6 +265,7 @@ public class MainActivity extends Activity {
                     if (chain == null || chain.length == 0) {
                         throw new CertificateException("Empty certificate chain");
                     }
+                    chain[0].checkValidity();
                     String fp = sha256Hex(chain[0].getEncoded());
                     if (expectedFp != null && !expectedFp.isEmpty()) {
                         if (!expectedFp.equalsIgnoreCase(fp)) {

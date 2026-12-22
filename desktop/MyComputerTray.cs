@@ -259,12 +259,15 @@ namespace MyComputerApp
 
                 menu.Items.Add(new ToolStripSeparator());
 
+                string dataDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string baseDataDir = string.IsNullOrEmpty(dataDir) ? GetRootDir() : Path.Combine(dataDir, "MyComputer");
+
                 ToolStripMenuItem recvDirItem = new ToolStripMenuItem("打开接收文件目录");
-                recvDirItem.Click += (s, e) => OpenFolder(Path.Combine(GetRootDir(), "received_files"));
+                recvDirItem.Click += (s, e) => OpenFolder(Path.Combine(baseDataDir, "received_files"));
                 menu.Items.Add(recvDirItem);
 
                 ToolStripMenuItem photoDirItem = new ToolStripMenuItem("打开同步相册目录");
-                photoDirItem.Click += (s, e) => OpenFolder(Path.Combine(GetRootDir(), "synced_photos"));
+                photoDirItem.Click += (s, e) => OpenFolder(Path.Combine(baseDataDir, "synced_photos"));
                 menu.Items.Add(photoDirItem);
 
                 menu.Items.Add(new ToolStripSeparator());

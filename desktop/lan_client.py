@@ -32,7 +32,7 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
         try:
             probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             try:
-                probe.connect(("8.8.8.8", 80))
+                probe.connect(("192.168.0.1", 1))
                 local_ip = probe.getsockname()[0]
                 parts = local_ip.split(".")
                 if len(parts) == 4:

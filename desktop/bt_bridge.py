@@ -103,9 +103,17 @@ class BluetoothSppServer:
             s = self._sock
             self._sock = None
             self._channel = 0
+            conns = list(getattr(self, "_client_socks", set()))
+            if hasattr(self, "_client_socks"):
+                self._client_socks.clear()
         if s is not None:
             try:
                 s.close()
+            except Exception:
+                pass
+        for c in conns:
+            try:
+                c.close()
             except Exception:
                 pass
 
@@ -130,13 +138,22 @@ class BluetoothSppServer:
 
     def _handle_client(self, conn: socket.socket, peer: str) -> None:
         with self._lock:
-            self._clients += 1
-        authed = False
+            if not hasattr(self, "_client_socks"):
+                self._client_socks = set()
+            self._client_socks.add(conn)
+            self._clients = len(self._client_socks)
+        authed_token = ""
         buf = b""
         try:
-            conn.settimeout(30.0)
+            conn.settimeout(5.0)
             while True:
-                chunk = conn.recv(4096)
+                with self._lock:
+                    if not self._running:
+                        break
+                try:
+                    chunk = conn.recv(4096)
+                except socket.timeout:
+                    continue
                 if not chunk:
                     break
                 buf += chunk
@@ -154,13 +171,12 @@ class BluetoothSppServer:
                         continue
                     if not isinstance(msg, dict):
                         continue
-                    tok = str(msg.get("token", "")).strip()
-                    if not authed:
-                        if tok and self._verify_token(tok):
-                            authed = True
-                        else:
-                            self._send(conn, {"ok": False, "error": "unauthorized"})
-                            continue
+                    tok = str(msg.get("token", "")).strip() or authed_token
+                    if not tok or not self._verify_token(tok):
+                        authed_token = ""
+                        self._send(conn, {"ok": False, "error": "unauthorized"})
+                        continue
+                    authed_token = tok
                     mtype = str(msg.get("type", ""))
                     if mtype == "ping":
                         self._send(conn, {"ok": True, "pcName": socket.gethostname()})
@@ -190,7 +206,11 @@ class BluetoothSppServer:
             except Exception:
                 pass
             with self._lock:
-                self._clients = max(0, self._clients - 1)
+                if hasattr(self, "_client_socks"):
+                    self._client_socks.discard(conn)
+                    self._clients = len(self._client_socks)
+                else:
+                    self._clients = max(0, self._clients - 1)
 
     @staticmethod
     def _send(conn: socket.socket, obj: Dict[str, Any]) -> None:

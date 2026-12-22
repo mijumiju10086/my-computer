@@ -818,10 +818,28 @@
   $('btnCloseAddPc').addEventListener('click', () => $('addPcModal').classList.remove('show'));
   $('addPcModal').addEventListener('click', (e) => { if (e.target === $('addPcModal')) $('addPcModal').classList.remove('show'); });
 
-  const fetchWithTimeout = (url, opts = {}, ms = 2500) => {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), ms);
-    return fetch(url, { ...opts, signal: ctrl.signal }).finally(() => clearTimeout(t));
+  const fetchWithTimeout = (url, opts, ms) => {
+    const o = Object.assign({}, opts || {});
+    const timeoutMs = ms || 2500;
+    if (typeof AbortController !== 'undefined') {
+      const ctrl = new AbortController();
+      o.signal = ctrl.signal;
+      const t = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
+      return fetch(url, o).then(
+        (res) => { clearTimeout(t); return res; },
+        (err) => { clearTimeout(t); throw err; }
+      );
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const t = setTimeout(() => {
+        if (!settled) { settled = true; reject(new Error('timeout')); }
+      }, timeoutMs);
+      fetch(url, o).then(
+        (res) => { if (!settled) { settled = true; clearTimeout(t); resolve(res); } },
+        (err) => { if (!settled) { settled = true; clearTimeout(t); reject(err); } }
+      );
+    });
   };
 
   const probeOne = async (base) => {
@@ -932,6 +950,22 @@
         token = j.token;
         pcName = j.pcName || '我的电脑';
         authed = true;
+        const tlsFp = String(j.tlsFingerprint || '').trim();
+        const httpsPort = Number(j.httpsPort || 0);
+        const hasNativeTls = !!(window.AndroidBridge && typeof window.AndroidBridge.setPinnedFingerprint === 'function');
+        if (hasNativeTls && tlsFp.length === 64) {
+          try { window.AndroidBridge.setPinnedFingerprint(tlsFp); } catch (_) {}
+          if (j.tlsEnabled && httpsPort > 0 && serverBase) {
+            try {
+              const u = new URL(serverBase);
+              if (u.protocol === 'http:') {
+                serverBase = cleanBase('https://' + u.hostname + ':' + httpsPort);
+                localStorage.setItem(KEY_URL, serverBase);
+                $('serverUrlIn').value = serverBase;
+              }
+            } catch (_) {}
+          }
+        }
         localStorage.setItem(KEY_TOKEN, token);
         localStorage.setItem(KEY_PCNAME, pcName);
         if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function') {
@@ -1782,13 +1816,25 @@
     try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
   }
 
-  // v1.7.0: One-scan QR auto-pair when opened via http://<pc>:19801/?pin=XXXXXX
-  const __qrPinMatch = (location.protocol === 'http:' || location.protocol === 'https:')
-    ? new URLSearchParams(location.search).get('pin')
+  // v1.9.1: One-scan QR auto-pair with optional HTTPS/TLS fingerprint pinning
+  const __qrParams = (location.protocol === 'http:' || location.protocol === 'https:')
+    ? new URLSearchParams(location.search)
     : null;
+  const __qrPinMatch = __qrParams ? __qrParams.get('pin') : null;
+  const __qrFp = __qrParams ? String(__qrParams.get('fp') || '').trim() : '';
+  const __qrHttpsPort = __qrParams ? Number(__qrParams.get('https') || 0) : 0;
   if (__qrPinMatch && /^\d{6}$/.test(__qrPinMatch.trim())) {
     try { history.replaceState(null, '', location.pathname); } catch (_) {}
-    serverBase = cleanBase(location.origin);
+    if (__qrFp.length === 64 && window.AndroidBridge && typeof window.AndroidBridge.setPinnedFingerprint === 'function') {
+      try { window.AndroidBridge.setPinnedFingerprint(__qrFp); } catch (_) {}
+      if (__qrHttpsPort > 0 && location.hostname) {
+        serverBase = cleanBase('https://' + location.hostname + ':' + __qrHttpsPort);
+      } else {
+        serverBase = cleanBase(location.origin);
+      }
+    } else {
+      serverBase = cleanBase(location.origin);
+    }
     localStorage.setItem(KEY_URL, serverBase);
     $('serverUrlIn').value = serverBase;
     $('pinInput').value = __qrPinMatch.trim();

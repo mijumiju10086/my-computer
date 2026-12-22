@@ -115,17 +115,27 @@ def setup_usb_forwarding(
     harmony_ok: List[str] = []
     errors: List[str] = []
 
-    for dev in adb_devs:
+    adb_usb_devs = [d for d in adb_devs if ":" not in d]
+    hdc_usb_devs = [d for d in hdc_devs if ":" not in d]
+
+    if not adb and not hdc:
+        errors.append("本机未检测到 ADB 或 HDC 驱动工具（如需 USB 直连，请先安装 Android Platform-Tools 或鸿蒙命令行工具）")
+
+    for dev in adb_usb_devs:
         rc1, _, err1 = _run([adb, "-s", dev, "reverse", f"tcp:{http_port}", f"tcp:{http_port}"])
         rc2, _, err2 = _run([adb, "-s", dev, "reverse", f"tcp:{https_port}", f"tcp:{https_port}"])
-        if rc1 == 0:
+        if rc1 == 0 and rc2 == 0:
             android_ok.append(dev)
+        elif rc1 == 0:
+            android_ok.append(dev)
+            errors.append(f"ADB {dev} HTTPS({https_port}) 转发失败: {err2}")
         else:
             errors.append(f"ADB {dev}: {err1 or err2}")
 
-    for dev in hdc_devs:
-        if ":" in dev:
-            continue
+    # Only forward the primary USB HarmonyOS device to local 19810/19813 to avoid port collision
+    if len(hdc_usb_devs) > 1:
+        errors.append(f"检测到 {len(hdc_usb_devs)} 台鸿蒙 USB 设备，已自动仅转发第一台 ({hdc_usb_devs[0]}) 以避免本地端口冲突")
+    for dev in hdc_usb_devs[:1]:
         rc1, _, err1 = _run([hdc, "-t", dev, "fport", f"tcp:{harmony_http_port}", f"tcp:{harmony_http_port}"])
         _run([hdc, "-t", dev, "fport", f"tcp:{harmony_ctrl_port}", f"tcp:{harmony_ctrl_port}"])
         _run([hdc, "-t", dev, "rport", f"tcp:{http_port}", f"tcp:{http_port}"])
@@ -136,6 +146,8 @@ def setup_usb_forwarding(
 
     return {
         "ok": bool(android_ok or harmony_ok),
+        "adbAvailable": bool(adb),
+        "hdcAvailable": bool(hdc),
         "androidForwarded": android_ok,
         "harmonyForwarded": harmony_ok,
         "androidUrl": f"http://127.0.0.1:{http_port}",

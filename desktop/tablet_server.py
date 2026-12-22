@@ -702,6 +702,32 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self._send_json(404, {"ok": False, "error": "not found"})
 
 
+class _ThreadedHTTPSLANServer(_ThreadedLANServer):
+    """Per-connection TLS handshake in worker thread to prevent accept()-loop slowloris DoS."""
+
+    def __init__(self, server_address, RequestHandlerClass, ssl_ctx):
+        self._ssl_ctx = ssl_ctx
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request_thread(self, request, client_address):
+        tls_sock = None
+        try:
+            request.settimeout(5.0)
+            tls_sock = self._ssl_ctx.wrap_socket(
+                request, server_side=True, do_handshake_on_connect=False
+            )
+            tls_sock.settimeout(5.0)
+            tls_sock.do_handshake()
+            tls_sock.settimeout(30.0)
+        except Exception:
+            try:
+                (tls_sock or request).close()
+            except Exception:
+                pass
+            return
+        super().process_request_thread(tls_sock, client_address)
+
+
 def start_tablet_server() -> Dict[str, Any]:
     """Start the Unified LAN Companion server on 0.0.0.0:19801 (HTTP) and 0.0.0.0:19802 (HTTPS/TLS)."""
     global TLS_ENABLED, TLS_FINGERPRINT
@@ -716,8 +742,9 @@ def start_tablet_server() -> Dict[str, Any]:
             if cert_path and key_path and fp:
                 ssl_ctx = build_tls_server_context(cert_path, key_path)
                 if ssl_ctx is not None:
-                    https_srv = _ThreadedLANServer(("0.0.0.0", TABLET_HTTPS_PORT), TabletHandler)
-                    https_srv.socket = ssl_ctx.wrap_socket(https_srv.socket, server_side=True)
+                    https_srv = _ThreadedHTTPSLANServer(
+                        ("0.0.0.0", TABLET_HTTPS_PORT), TabletHandler, ssl_ctx
+                    )
                     threading.Thread(target=https_srv.serve_forever, daemon=True).start()
                     TLS_ENABLED = True
                     TLS_FINGERPRINT = fp
