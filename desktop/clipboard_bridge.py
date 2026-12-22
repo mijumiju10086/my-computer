@@ -274,14 +274,35 @@ def _paeth(a: int, b: int, c: int) -> int:
 
 
 def _png_to_dib(png: bytes) -> bytes:
-    """Pure-Python converter from standard non-interlaced 8-bit PNG (or BMP) to 32-bit bottom-up Win32 CF_DIB."""
-    if png.startswith(b"BM") and len(png) > 54:
-        return png[14:]
+    """Pure-Python converter from standard non-interlaced 8-bit PNG (or validated BMP) to 32-bit bottom-up Win32 CF_DIB."""
+    MAX_PIXELS = 16_000_000
+    MAX_RAW_BYTES = 64 * 1024 * 1024
+    if png.startswith(b"BM") and len(png) >= 54:
+        try:
+            _sig, bf_size, _r1, _r2, bf_off = struct.unpack_from("<2sIHHI", png, 0)
+            bi_size, bw, bh, _planes, bbpp, bcomp = struct.unpack_from("<IiiHHI", png, 14)
+            if (
+                bi_size >= 40
+                and 0 < bw <= 8192
+                and 0 < abs(bh) <= 8192
+                and bw * abs(bh) <= MAX_PIXELS
+                and bbpp in (24, 32)
+                and bcomp in (0, 3)
+                and 54 <= bf_off < len(png)
+                and bf_size <= len(png)
+            ):
+                stride = ((bw * bbpp + 31) // 32) * 4
+                if bf_off + stride * abs(bh) <= len(png):
+                    return png[14:]
+        except struct.error:
+            pass
+        return b""
     if not png.startswith(b"\x89PNG\r\n\x1a\n"):
         return b""
     pos = 8
     width = height = bit_depth = color_type = interlace = 0
     idat_parts: List[bytes] = []
+    idat_total = 0
     while pos + 8 <= len(png):
         length, ctype = struct.unpack_from(">I4s", png, pos)
         pos += 8
@@ -292,6 +313,9 @@ def _png_to_dib(png: bytes) -> bytes:
         if ctype == b"IHDR" and length >= 13:
             width, height, bit_depth, color_type, _comp, _filt, interlace = struct.unpack_from(">IIBBBBB", cdata, 0)
         elif ctype == b"IDAT":
+            idat_total += length
+            if idat_total > 12 * 1024 * 1024:
+                return b""
             idat_parts.append(cdata)
         elif ctype == b"IEND":
             break
@@ -300,6 +324,7 @@ def _png_to_dib(png: bytes) -> bytes:
         or height <= 0
         or width > 8192
         or height > 8192
+        or width * height > MAX_PIXELS
         or bit_depth != 8
         or interlace != 0
         or color_type not in (0, 2, 4, 6)
@@ -308,9 +333,16 @@ def _png_to_dib(png: bytes) -> bytes:
         return b""
     bpp_map = {0: 1, 2: 3, 4: 2, 6: 4}
     bpp = bpp_map[color_type]
-    raw = zlib.decompress(b"".join(idat_parts))
     row_bytes = width * bpp
-    if len(raw) < height * (row_bytes + 1):
+    expected_raw = height * (row_bytes + 1)
+    if expected_raw <= 0 or expected_raw > MAX_RAW_BYTES:
+        return b""
+    try:
+        dec = zlib.decompressobj()
+        raw = dec.decompress(b"".join(idat_parts), expected_raw + 1)
+        if not dec.eof or len(raw) != expected_raw:
+            return b""
+    except zlib.error:
         return b""
 
     # Unfilter PNG scanlines

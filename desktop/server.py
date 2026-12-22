@@ -1594,7 +1594,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     target = GEEK.active_target()
                     if target:
                         # Bring My Computer to foreground so HarmonyOS MiscdeviceService allows vibration
-                        GEEK._run(["-t", target, "shell", "aa start -a EntryAbility -b com.pivotlink.harmony"], timeout=4.0)
+                        GEEK._run(["-t", target, "shell", "aa start -a EntryAbility -b com.mycomputer.app"], timeout=4.0)
                         time.sleep(0.25)
                 res = cli.ring(action=action, silent=True)
                 if action == "stop":

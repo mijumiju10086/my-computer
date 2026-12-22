@@ -15,6 +15,16 @@ export class BtSppClient {
   private connectedName: string = '';
   private connectedAddr: string = '';
   private encoder: util.TextEncoder = new util.TextEncoder();
+  private decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+  private readBuf: string = '';
+  private onMessageCb: ((line: string) => void) | null = null;
+  private handshakeResolver: ((res: string) => void) | null = null;
+  private handshakeTimer: number = -1;
+  private readListener: ((data: ArrayBuffer) => void) | null = null;
+
+  public setOnMessage(cb: ((line: string) => void) | null): void {
+    this.onMessageCb = cb;
+  }
 
   public isSupported(): boolean {
     return canIUse('SystemCapability.Communication.Bluetooth.Core');
@@ -56,39 +66,127 @@ export class BtSppClient {
     return items;
   }
 
-  public connect(address: string, name: string, token: string): Promise<string> {
-    return new Promise<string>((resolve) => {
-      if (!this.isSupported()) {
-        resolve('ERR:当前设备不支持蓝牙 SPP');
-        return;
-      }
-      this.disconnect();
+  private tryConnectOnce(address: string, secure: boolean): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
       const opts: socket.SppOptions = {
         uuid: SPP_UUID,
-        secure: false,
+        secure: secure,
         type: socket.SppType.SPP_RFCOMM
       };
       try {
         socket.sppConnect(address, opts, (err: BusinessError, sockId: number) => {
           if (err && err.code !== 0) {
-            resolve(`ERR:蓝牙连接失败 (${err.code})`);
+            reject(err);
             return;
           }
-          this.clientId = sockId;
-          this.connected = true;
-          this.connectedName = name.length > 0 ? name : address;
-          this.connectedAddr = address;
-          const pingLine: string = JSON.stringify({ token: token, type: 'ping' }) + '\n';
-          const ok: boolean = this.sendRawLine(pingLine);
-          if (!ok) {
-            this.disconnect();
-            resolve('ERR:蓝牙通道写入握手失败');
-            return;
-          }
-          resolve(`OK:${this.connectedName}`);
+          resolve(sockId);
         });
       } catch (e) {
-        resolve(`ERR:蓝牙连接异常 (${String(e)})`);
+        reject(e);
+      }
+    });
+  }
+
+  private attachReadListener(sockId: number): void {
+    const listener = (dataBuffer: ArrayBuffer): void => {
+      try {
+        const chunk: string = this.decoder.decodeToString(new Uint8Array(dataBuffer), { stream: true });
+        this.readBuf += chunk;
+        let nlIdx: number = this.readBuf.indexOf('\n');
+        while (nlIdx >= 0) {
+          const line: string = this.readBuf.substring(0, nlIdx).trim();
+          this.readBuf = this.readBuf.substring(nlIdx + 1);
+          if (line.length > 0) {
+            this.handleIncomingLine(line);
+          }
+          nlIdx = this.readBuf.indexOf('\n');
+        }
+      } catch (_e) {
+      }
+    };
+    this.readListener = listener;
+    try {
+      socket.on('sppRead', sockId, listener);
+    } catch (_e) {
+    }
+  }
+
+  private handleIncomingLine(line: string): void {
+    if (this.handshakeResolver !== null) {
+      const resFn = this.handshakeResolver;
+      this.handshakeResolver = null;
+      if (this.handshakeTimer >= 0) {
+        clearTimeout(this.handshakeTimer);
+        this.handshakeTimer = -1;
+      }
+      try {
+        const obj = JSON.parse(line) as Record<string, Object>;
+        if (obj && obj['ok'] === true) {
+          resFn(`OK:${this.connectedName}`);
+          return;
+        }
+      } catch (_e) {
+      }
+      this.disconnect();
+      resFn('ERR:蓝牙握手认证失败，请重新 Wi-Fi 配对');
+      return;
+    }
+    if (this.onMessageCb !== null) {
+      try {
+        this.onMessageCb(line);
+      } catch (_e) {
+      }
+    }
+  }
+
+  public connect(address: string, name: string, token: string): Promise<string> {
+    return new Promise<string>(async (resolve) => {
+      if (!this.isSupported()) {
+        resolve('ERR:当前设备不支持蓝牙 SPP');
+        return;
+      }
+      this.disconnect();
+      let sockId: number = -1;
+      try {
+        sockId = await this.tryConnectOnce(address, true);
+      } catch (_secErr) {
+        try {
+          sockId = await this.tryConnectOnce(address, false);
+        } catch (err) {
+          const be = err as BusinessError;
+          const code = be && be.code !== undefined ? be.code : -1;
+          resolve(`ERR:蓝牙连接失败 (${code})`);
+          return;
+        }
+      }
+      this.clientId = sockId;
+      this.connected = true;
+      this.connectedName = name.length > 0 ? name : address;
+      this.connectedAddr = address;
+      this.readBuf = '';
+      this.attachReadListener(sockId);
+
+      this.handshakeResolver = resolve;
+      this.handshakeTimer = setTimeout(() => {
+        if (this.handshakeResolver !== null) {
+          const resFn = this.handshakeResolver;
+          this.handshakeResolver = null;
+          this.handshakeTimer = -1;
+          this.disconnect();
+          resFn('ERR:蓝牙握手超时，请确认电脑端已开启蓝牙无网通道');
+        }
+      }, 4000);
+
+      const pingLine: string = JSON.stringify({ token: token, type: 'ping' }) + '\n';
+      const ok: boolean = this.sendRawLine(pingLine);
+      if (!ok) {
+        if (this.handshakeTimer >= 0) {
+          clearTimeout(this.handshakeTimer);
+          this.handshakeTimer = -1;
+        }
+        this.handshakeResolver = null;
+        this.disconnect();
+        resolve('ERR:蓝牙通道写入握手失败');
       }
     });
   }
@@ -118,12 +216,26 @@ export class BtSppClient {
   }
 
   public disconnect(): void {
+    if (this.handshakeTimer >= 0) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = -1;
+    }
+    this.handshakeResolver = null;
     const id: number = this.clientId;
+    const listener = this.readListener;
     this.clientId = -1;
     this.connected = false;
     this.connectedName = '';
     this.connectedAddr = '';
+    this.readBuf = '';
+    this.readListener = null;
     if (id >= 0) {
+      if (listener !== null) {
+        try {
+          socket.off('sppRead', id, listener);
+        } catch (_e) {
+        }
+      }
       try {
         socket.sppCloseClientSocket(id);
       } catch (_e) {

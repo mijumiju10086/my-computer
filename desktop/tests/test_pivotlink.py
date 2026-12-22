@@ -819,6 +819,68 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         ow, oh = struct.unpack(">II", png_out[16:24])
         self.assertEqual((ow, oh), (4, 4))
 
+    def test_v201_audit_and_phone_orientation(self) -> None:
+        import struct
+        import zlib
+        import clipboard_bridge
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        tab_pc = os.path.join(repo_root, "desktop", "ui", "tablet.html")
+        tab_ad = os.path.join(repo_root, "android_tablet", "assets", "tablet.html")
+        with open(tab_pc, "rb") as f:
+            b_pc = f.read()
+        with open(tab_ad, "rb") as f:
+            b_ad = f.read()
+        self.assertEqual(b_pc, b_ad, "tablet.html must stay byte-identical across PC and Android")
+        html = b_pc.decode("utf-8")
+
+        # P0-01: LAN URL guard + proxy bypass for HTTP & HTTPS
+        self.assertIn("const isAllowedLanUrl = (u) =>", html)
+        self.assertIn("/^https?:\\/\\//i.test(urlStr)", html)
+        self.assertIn("if (!isAllowedLanUrl(targetUrl))", html)
+        self.assertIn("if (!isAllowedLanUrl(urlStr))", html)
+
+        # Phone orientation & overflow fixes
+        self.assertIn("body.force-landscape #screen-deck.active", html)
+        self.assertIn("@media (orientation: landscape) and (max-height: 520px)", html)
+        self.assertIn("min-width: 0; overflow: hidden;", html)
+        self.assertIn("AndroidBridge.setOrientation", html)
+        self.assertIn("const dx = rot ? rawDy : rawDx;", html)
+        self.assertIn("const dy = rot ? -rawDx : rawDy;", html)
+        self.assertNotIn("body.form-compact .palm-rest.left { display: none; }", html)
+
+        # P1-03 & native orientation
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            java_src = f.read()
+        self.assertIn("public void setOrientation(final String mode)", java_src)
+        self.assertIn("nativeFetchPool.shutdownNow()", java_src)
+        self.assertIn("pendingBtSocket", java_src)
+
+        # P1-06: Harmony bundleName in server ring action
+        with open(os.path.join(repo_root, "desktop", "server.py"), "r", encoding="utf-8") as f:
+            srv_src = f.read()
+        self.assertNotIn("com.pivotlink.harmony", srv_src)
+        self.assertIn("com.mycomputer.app", srv_src)
+
+        # P1-01: HarmonyOS BtSppClient handshake & read listener
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "BtSppClient.ets"), "r", encoding="utf-8") as f:
+            bt_ets = f.read()
+        self.assertIn("setOnMessage", bt_ets)
+        self.assertIn("socket.on('sppRead'", bt_ets)
+        self.assertIn("tryConnectOnce(address, true)", bt_ets)
+
+        # P1-04: PNG decompression bomb / dimension guard
+        bad_ihdr = struct.pack(">IIBBBBB", 10000, 10000, 8, 2, 0, 0, 0)
+        def _mk(tag: bytes, data: bytes) -> bytes:
+            return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        bad_png = b"\x89PNG\r\n\x1a\n" + _mk(b"IHDR", bad_ihdr) + _mk(b"IDAT", zlib.compress(b"\x00")) + _mk(b"IEND", b"")
+        self.assertEqual(clipboard_bridge._png_to_dib(bad_png), b"")
+
+        # P2: privacy.html TLS description matches tls_cert.py
+        with open(os.path.join(repo_root, "docs", "privacy.html"), "r", encoding="utf-8") as f:
+            priv_html = f.read()
+        self.assertIn("TLS 1.2+", priv_html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

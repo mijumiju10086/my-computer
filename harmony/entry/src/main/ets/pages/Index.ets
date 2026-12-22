@@ -977,6 +977,15 @@ struct Index {
     }
     this.btBusy = true;
     this.statusMsg = `正在通过蓝牙 SPP 连接 ${dev.name}...`;
+    this.btClient.setOnMessage((line: string) => {
+      try {
+        const obj = JSON.parse(line) as Record<string, Object>;
+        if (obj && obj['ok'] === true && typeof obj['text'] === 'string') {
+          this.statusMsg = '已通过蓝牙同步剪贴板';
+        }
+      } catch (_e) {
+      }
+    });
     try {
       const res: string = await this.btClient.connect(dev.address, dev.name, tok);
       if (res.startsWith('OK:')) {

@@ -259,6 +259,23 @@ class BluetoothSppServer:
             except socket.timeout:
                 continue
             except OSError:
+                with self._lock:
+                    was_running = self._running
+                    self._running = False
+                    s = self._sock
+                    self._sock = None
+                    self._channel = 0
+                    sdp_state = self._sdp_state
+                    self._sdp_state = None
+                    self._sdp_registered = False
+                    if was_running:
+                        self._error = "蓝牙适配器已关闭或监听中断"
+                if s is not None:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                _unregister_win32_spp_sdp(sdp_state)
                 break
             threading.Thread(
                 target=self._handle_client,

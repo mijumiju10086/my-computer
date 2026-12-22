@@ -692,7 +692,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "incomplete image upload"})
                 return
-            ok = set_clipboard_image_png(raw)
+            try:
+                ok = set_clipboard_image_png(raw)
+            except Exception:
+                ok = False
             if not ok:
                 self._send_json(400, {"ok": False, "error": "unsupported image format (PNG/BMP required)"})
                 return

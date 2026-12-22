@@ -2,6 +2,7 @@ package com.pivotlink.tablet;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.pm.ActivityInfo;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
@@ -84,6 +85,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLSocketFactory;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -104,6 +106,8 @@ public class MainActivity extends Activity {
     // Native Bluetooth SPP (RFCOMM) zero-Wi-Fi client state
     private final Object btLock = new Object();
     private BluetoothSocket btSocket = null;
+    private volatile BluetoothSocket pendingBtSocket = null;
+    private final AtomicBoolean btConnecting = new AtomicBoolean(false);
     private OutputStream btOut = null;
     private volatile boolean btConnected = false;
     private volatile String btDeviceName = "";
@@ -154,10 +158,10 @@ public class MainActivity extends Activity {
                 if (v < 0 || v > 255) return false;
                 oct[i] = v;
             }
-            if (oct[0] == 10 || oct[0] == 127) return true;
+            if (oct[0] == 10) return true;
+            if (oct[0] == 127 && oct[1] == 0 && oct[2] == 0 && oct[3] == 1) return true;
             if (oct[0] == 192 && oct[1] == 168) return true;
             if (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31) return true;
-            if (oct[0] == 169 && oct[1] == 254) return true;
             return false;
         } catch (Exception ignored) {
             return false;
@@ -751,6 +755,7 @@ public class MainActivity extends Activity {
         stopPcDiscovery();
         closeBluetoothSpp(false);
         btSendPool.shutdownNow();
+        nativeFetchPool.shutdownNow();
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -1215,13 +1220,20 @@ public class MainActivity extends Activity {
 
     private void closeBluetoothSpp(boolean notify) {
         BluetoothSocket sock;
+        BluetoothSocket pend;
         synchronized (btLock) {
             btConnected = false;
             sock = btSocket;
             btSocket = null;
+            pend = pendingBtSocket;
+            pendingBtSocket = null;
             btOut = null;
             btDeviceName = "";
             btDeviceAddress = "";
+        }
+        btConnecting.set(false);
+        if (pend != null && pend != sock) {
+            try { pend.close(); } catch (Exception ignored) {}
         }
         if (sock != null) {
             try { sock.close(); } catch (Exception ignored) {}
@@ -1243,8 +1255,12 @@ public class MainActivity extends Activity {
             notifyBtState(false, "", "", "请先授予「附近设备 / 蓝牙」权限");
             return;
         }
+        if (!btConnecting.compareAndSet(false, true)) {
+            return;
+        }
         new Thread(() -> {
             closeBluetoothSpp(false);
+            btConnecting.set(true);
             BluetoothSocket sock = null;
             try {
                 BluetoothAdapter adapter = getBluetoothAdapterSafe();
@@ -1256,13 +1272,22 @@ public class MainActivity extends Activity {
                 final String devName = (dev.getName() != null && !dev.getName().isEmpty()) ? dev.getName() : address.trim();
                 try {
                     sock = dev.createRfcommSocketToServiceRecord(SPP_UUID);
+                    pendingBtSocket = sock;
                     sock.connect();
                 } catch (Exception primaryErr) {
                     if (sock != null) {
                         try { sock.close(); } catch (Exception ignored) {}
                     }
+                    if (isDestroyed() || isFinishing()) {
+                        return;
+                    }
                     sock = dev.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
+                    pendingBtSocket = sock;
                     sock.connect();
+                }
+                if (isDestroyed() || isFinishing()) {
+                    try { sock.close(); } catch (Exception ignored) {}
+                    return;
                 }
                 OutputStream out = sock.getOutputStream();
                 InputStream in = sock.getInputStream();
@@ -1285,12 +1310,14 @@ public class MainActivity extends Activity {
                 }
                 String pcName = resp.optString("pcName", devName);
                 synchronized (btLock) {
+                    pendingBtSocket = null;
                     btSocket = sock;
                     btOut = out;
                     btConnected = true;
                     btDeviceName = pcName;
                     btDeviceAddress = address.trim();
                 }
+                btConnecting.set(false);
                 notifyBtState(true, pcName, address.trim(), "");
 
                 // Reader loop for responses (e.g. clipboard_get)
@@ -1307,9 +1334,12 @@ public class MainActivity extends Activity {
                 if (sock != null) {
                     try { sock.close(); } catch (Exception ignored) {}
                 }
+                pendingBtSocket = null;
+                btConnecting.set(false);
                 notifyBtState(false, "", "", e.getMessage() != null ? e.getMessage() : "蓝牙连接失败");
                 return;
             }
+            btConnecting.set(false);
             closeBluetoothSpp(true);
         }, "BtSppClient").start();
     }
@@ -1560,6 +1590,7 @@ public class MainActivity extends Activity {
                         }
                         int code = conn.getResponseCode();
                         String b64Out = "";
+                        boolean tooLarge = false;
                         if (code == 200) {
                             try (InputStream is = conn.getInputStream();
                                  ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
@@ -1568,16 +1599,28 @@ public class MainActivity extends Activity {
                                 int total = 0;
                                 while ((n = is.read(buf)) > 0) {
                                     total += n;
-                                    if (total > 12 * 1024 * 1024) break;
+                                    if (total > 12 * 1024 * 1024) {
+                                        tooLarge = true;
+                                        break;
+                                    }
                                     baos.write(buf, 0, n);
                                 }
-                                b64Out = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                                if (!tooLarge) {
+                                    b64Out = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                                }
                             }
                         }
-                        res.put("ok", code >= 200 && code < 300);
-                        res.put("status", code);
-                        res.put("base64", b64Out);
-                        res.put("error", "");
+                        if (tooLarge) {
+                            res.put("ok", false);
+                            res.put("status", 413);
+                            res.put("base64", "");
+                            res.put("error", "response_too_large");
+                        } else {
+                            res.put("ok", code >= 200 && code < 300);
+                            res.put("status", code);
+                            res.put("base64", b64Out);
+                            res.put("error", "");
+                        }
                     }
                 } catch (Exception e) {
                     if (conn != null) conn.disconnect();
@@ -1599,6 +1642,19 @@ public class MainActivity extends Activity {
                         );
                     }
                 });
+            });
+        }
+
+        @JavascriptInterface
+        public void setOrientation(final String mode) {
+            runOnUiThread(() -> {
+                if ("landscape".equals(mode)) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } else if ("portrait".equals(mode)) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                } else {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
             });
         }
 

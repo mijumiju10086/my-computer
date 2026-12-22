@@ -28,7 +28,7 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body {
-    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden;
     background: var(--bg); color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans", "PingFang SC", sans-serif;
     touch-action: none;
@@ -113,13 +113,14 @@
     flex: 56; min-height: 0; width: 100%; padding: 6px 4px;
     border-radius: 0; background: var(--inset);
     border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
-    display: flex; flex-direction: column; gap: 5px;
+    display: flex; flex-direction: column; gap: 5px; overflow: hidden;
   }
   .kb-wrap.collapsed, .kb-wrap.hidden { display: none; }
   .kb-row { display: flex; gap: 5px; width: 100%; flex: 1; min-height: 0; }
   .kb-row.fn-row { flex: 0.54; }
   .key {
-    position: relative; height: 100%; min-height: 28px;
+    position: relative; height: 100%; min-height: 28px; min-width: 0; overflow: hidden;
+    white-space: nowrap; padding: 0 2px;
     border-radius: 8px; border: 1px solid var(--line-strong);
     background: var(--btn); color: var(--ink);
     font-size: 16px; font-weight: 500; box-shadow: 0 2px 0 var(--line-strong);
@@ -220,17 +221,81 @@
   body.form-compact .cta-row { flex-direction: column; }
   body.form-compact .cta-primary, body.form-compact .cta-secondary { height: 48px; }
   body.form-compact .pad-deck { padding: 0 8px; gap: 6px; }
-  body.form-compact .palm-rest.left { display: none; }
+  body.form-compact .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
   body.form-compact .palm-rest.right { flex: 0 0 46px; justify-content: flex-start; gap: 8px; }
-  body.form-compact .trackpad-shell, body.form-compact .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; }
+  body.form-compact .trackpad-shell, body.form-compact .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; min-width: 0; }
   body.form-compact .kb-row.fn-row { display: none; }
-  body.form-compact .key { font-size: 13px; border-radius: 6px; }
+  body.form-compact .key { font-size: clamp(9px, 2.5vw, 13px); border-radius: 6px; padding: 0 1px; }
   body.form-compact .gp-main { flex-direction: column; padding: 8px 12px 12px; gap: 10px; }
   body.form-compact .stick-base { width: 120px; height: 120px; }
   body.form-compact .stick-knob { width: 46px; height: 46px; }
   body.form-compact .abxy { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); }
   body.form-compact .dpad { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); }
   body.form-compact .gp-trig { width: 68px; height: 34px; font-size: 11.5px; }
+
+  /* Auto-rotate Deck / Gamepad to horizontal on portrait phones (mobile browser & orientation-locked devices) */
+  body.force-landscape #screen-deck.active,
+  body.force-landscape #screen-gamepad.active {
+    position: fixed; top: 50%; left: 50%;
+    width: 100dvh; height: 100dvw;
+    transform: translate(-50%, -50%) rotate(90deg);
+    transform-origin: center center;
+    z-index: 30; padding: 4px 6px 6px; gap: 4px; overflow: hidden;
+  }
+  body.force-landscape .kb-wrap { flex: 58; padding: 4px 3px; gap: 3px; overflow: hidden; }
+  body.force-landscape .kb-row { gap: 3px; }
+  body.force-landscape .kb-row.fn-row { display: none; }
+  body.force-landscape .key {
+    min-width: 0; min-height: 22px; font-size: clamp(9px, 1.85vh, 13px);
+    padding: 0 1px; border-radius: 5px; box-shadow: 0 1px 0 var(--line-strong);
+    overflow: hidden; white-space: nowrap;
+  }
+  body.force-landscape .key.fn, body.force-landscape .key.fn-key { font-size: clamp(8.5px, 1.6vh, 11.5px); }
+  body.force-landscape .key .sub, body.force-landscape .key .sub-lbl { top: 1px; left: 3px; font-size: 8px; }
+  body.force-landscape .pad-deck { flex: 42; padding: 0 4px; gap: 6px; min-height: 0; }
+  body.force-landscape .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
+  body.force-landscape .palm-rest.right { flex: 0 0 auto; flex-direction: row; align-items: flex-end; gap: 6px; }
+  body.force-landscape .pill-btn { padding: 5px 10px; font-size: 11px; white-space: nowrap; }
+  body.force-landscape .trackpad-shell, body.force-landscape .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; min-width: 0; border-radius: 10px; }
+  body.force-landscape .mouse-btns { height: 30px; }
+  body.force-landscape .mbtn { font-size: 11.5px; }
+  body.force-landscape .zoom-slider-v { display: none; }
+  body.force-landscape .gp-bar { padding: 4px 10px; }
+  body.force-landscape .gp-main { flex-direction: row; padding: 6px 14px 8px; gap: 12px; }
+  body.force-landscape .stick-base { width: 112px; height: 112px; }
+  body.force-landscape .stick-knob { width: 44px; height: 44px; font-size: 12px; }
+  body.force-landscape .abxy { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 4px; }
+  body.force-landscape .dpad { grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 34px); gap: 4px; }
+  body.force-landscape .gp-trig { width: 64px; height: 30px; font-size: 11px; }
+
+  @media (orientation: landscape) and (max-height: 520px) {
+    #screen-deck { padding: 3px 4px 4px; gap: 4px; }
+    .kb-wrap { flex: 58; padding: 4px 3px; gap: 3px; overflow: hidden; }
+    .kb-row { gap: 3px; }
+    .kb-row.fn-row { display: none; }
+    .key {
+      min-width: 0; min-height: 22px; font-size: clamp(9px, 2.8vh, 13px);
+      padding: 0 1px; border-radius: 5px; box-shadow: 0 1px 0 var(--line-strong);
+      overflow: hidden; white-space: nowrap;
+    }
+    .key.fn, .key.fn-key { font-size: clamp(8.5px, 2.4vh, 11.5px); }
+    .key .sub, .key .sub-lbl { top: 1px; left: 3px; font-size: 8px; }
+    .pad-deck { flex: 42; padding: 0 4px; gap: 6px; min-height: 0; }
+    .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
+    .palm-rest.right { flex: 0 0 auto; flex-direction: row; align-items: flex-end; gap: 6px; }
+    .pill-btn { padding: 5px 10px; font-size: 11px; white-space: nowrap; }
+    .trackpad-shell, .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; min-width: 0; border-radius: 10px; }
+    .mouse-btns { height: 30px; }
+    .mbtn { font-size: 11.5px; }
+    .zoom-slider-v { display: none; }
+    .gp-bar { padding: 4px 10px; }
+    .gp-main { flex-direction: row; padding: 6px 14px 8px; gap: 12px; }
+    .stick-base { width: 112px; height: 112px; }
+    .stick-knob { width: 44px; height: 44px; font-size: 12px; }
+    .abxy { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 4px; }
+    .dpad { grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 34px); gap: 4px; }
+    .gp-trig { width: 64px; height: 30px; font-size: 11px; }
+  }
 
   body.form-medium .home-header { padding: 12px 20px 8px; }
   body.form-medium .home-scroll { padding: 4px 20px 24px; }
@@ -620,6 +685,13 @@
     ['home', 'deck', 'gamepad'].forEach((s) => {
       $('screen-' + s).classList.toggle('active', s === name);
     });
+    const wantLandscape = (name === 'deck' || name === 'gamepad');
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setOrientation === 'function') {
+        window.AndroidBridge.setOrientation(wantLandscape ? 'landscape' : 'auto');
+      }
+    } catch (_) {}
+    if (typeof syncForceLandscape === 'function') syncForceLandscape();
   };
 
   window.__onNativeBack = () => {
@@ -648,6 +720,24 @@
   $('btnGpBack').addEventListener('click', () => { vib(10); showScreen('home'); });
 
   const cleanBase = (u) => String(u || '').trim().replace(/\/+$/, '');
+  const isAllowedLanUrl = (u) => {
+    try {
+      const p = new URL(String(u || '').trim());
+      if (p.protocol !== 'http:' && p.protocol !== 'https:') return false;
+      const port = p.port ? Number(p.port) : (p.protocol === 'https:' ? 443 : 80);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+      const h = p.hostname.toLowerCase();
+      if (h === '127.0.0.1') return true;
+      const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (!m) return false;
+      const o = m.slice(1).map(Number);
+      if (o.some((n) => n < 0 || n > 255)) return false;
+      if (o[0] === 10) return true;
+      if (o[0] === 192 && o[1] === 168) return true;
+      if (o[0] === 172 && o[1] >= 16 && o[1] <= 31) return true;
+      return false;
+    } catch (_) { return false; }
+  };
   const apiUrl = (path) => cleanBase(serverBase) + path;
 
   const setStatus = (state, text) => {
@@ -883,7 +973,7 @@
     const urlStr = String(url || '');
     const isBinaryBody = (typeof FormData !== 'undefined' && o.body instanceof FormData)
       || (typeof Blob !== 'undefined' && o.body instanceof Blob);
-    if (/^https:\/\//i.test(urlStr)
+    if (/^https?:\/\//i.test(urlStr)
         && !isBinaryBody
         && window.AndroidBridge
         && typeof window.AndroidBridge.nativeFetchAsync === 'function') {
@@ -930,7 +1020,7 @@
 
   const probeOne = async (base) => {
     const b = cleanBase(base);
-    if (!b) return { ok: false, reachable: false };
+    if (!b || !isAllowedLanUrl(b)) return { ok: false, reachable: false };
     try {
       const r = await fetchWithTimeout(b + '/api/ping', {
         headers: token ? { 'X-Tablet-Token': token } : {}
@@ -1050,6 +1140,10 @@
   const doPair = async () => {
     const pin = $('pinInput').value.trim();
     const urlIn = cleanBase($('serverUrlIn').value);
+    if (urlIn && !isAllowedLanUrl(urlIn)) {
+      $('pairErr').textContent = '安全拦截：仅允许连接局域网内网地址（192.168 / 10 / 172.16-31 / 127.0.0.1）';
+      return;
+    }
     if (urlIn) {
       serverBase = urlIn;
       localStorage.setItem(KEY_URL, serverBase);
@@ -1353,6 +1447,9 @@
   };
 
   const fetchBinaryLan = (urlStr, method, headersObj, base64Body, timeoutMs = 12000) => {
+    if (!isAllowedLanUrl(urlStr)) {
+      return Promise.resolve({ ok: false, status: 0, base64: '', error: 'blocked_url' });
+    }
     if (window.AndroidBridge && typeof window.AndroidBridge.nativeFetchBinaryAsync === 'function') {
       return new Promise((resolve) => {
         const reqId = 'bin_' + (++__nativeBinarySeq);
@@ -1498,8 +1595,13 @@
     }
     if (!hostPort || !/^\d{6}$/.test(pin)) return false;
     const url = 'http://' + hostPort;
-    if (!isAllowedLanUrl(url)) {
-      $('qrScanHint').textContent = '安全拦截：仅允许扫描局域网内网配对码';
+    try {
+      if (!isAllowedLanUrl(url)) {
+        $('qrScanHint').textContent = '安全拦截：仅允许扫描局域网内网配对码';
+        return false;
+      }
+    } catch (_) {
+      stopQrScan();
       return false;
     }
     stopQrScan();
@@ -1716,10 +1818,15 @@
     for (const f of files) {
       $('uploadLog').textContent = '正在上传: ' + f.name + '...';
       const path = '/api/upload?name=' + encodeURIComponent(f.name);
+      const targetUrl = apiUrl(path);
+      if (!isAllowedLanUrl(targetUrl)) {
+        $('uploadLog').textContent = '安全拦截：仅允许上传至局域网电脑';
+        return;
+      }
       try {
         let r;
         try {
-          r = await fetch(apiUrl(path), {
+          r = await fetch(targetUrl, {
             method: 'POST',
             headers: { 'X-Tablet-Token': token },
             body: f
@@ -1727,8 +1834,9 @@
         } catch (tlsErr) {
           // Chromium WebView rejects self-signed HTTPS binary File uploads; fall back to LAN HTTP 19801
           const u = new URL(cleanBase(serverBase));
-          if (u.protocol === 'https:') {
-            r = await fetch('http://' + u.hostname + ':19801' + path, {
+          const fbUrl = 'http://' + u.hostname + ':19801' + path;
+          if (u.protocol === 'https:' && isAllowedLanUrl(fbUrl)) {
+            r = await fetch(fbUrl, {
               method: 'POST',
               headers: { 'X-Tablet-Token': token },
               body: f
@@ -1981,10 +2089,13 @@
     if (!pointers.has(e.pointerId)) return;
     e.preventDefault();
     const prev = pointers.get(e.pointerId);
-    const dx = e.clientX - prev.x;
-    const dy = e.clientY - prev.y;
+    const rawDx = e.clientX - prev.x;
+    const rawDy = e.clientY - prev.y;
+    const rot = document.body.classList.contains('force-landscape');
+    const dx = rot ? rawDy : rawDx;
+    const dy = rot ? -rawDx : rawDy;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    movedDist += Math.hypot(dx, dy);
+    movedDist += Math.hypot(rawDx, rawDy);
 
     if (pointers.size === 1 && maxFingers === 1) {
       moveAccX += dx * 1.45;
@@ -2178,8 +2289,10 @@
     const update = (clientX, clientY, force = false) => {
       const r = baseEl.getBoundingClientRect();
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
-      const maxR = r.width * 0.34;
-      let dx = clientX - cx, dy = clientY - cy;
+      const maxR = Math.min(r.width, r.height) * 0.34;
+      const rot = document.body.classList.contains('force-landscape');
+      let dx = rot ? (clientY - cy) : (clientX - cx);
+      let dy = rot ? -(clientX - cx) : (clientY - cy);
       const dist = Math.hypot(dx, dy);
       if (dist > maxR) { dx = dx / dist * maxR; dy = dy / dist * maxR; }
       knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -2229,6 +2342,12 @@
   }, 1000);
 
   // Adaptive form-factor detector (phone / folded cover / unfolded foldable / tablet)
+  const syncForceLandscape = () => {
+    const w = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const h = window.innerHeight || document.documentElement.clientHeight || 800;
+    const isDeckOrGp = (currentScreen === 'deck' || currentScreen === 'gamepad');
+    document.body.classList.toggle('force-landscape', isDeckOrGp && h > w && w < 700);
+  };
   const applyFormFactor = () => {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
     const h = window.innerHeight || document.documentElement.clientHeight || 800;
@@ -2238,6 +2357,7 @@
     else if (w < 1000) cls = 'form-medium';
     document.body.classList.remove('form-compact', 'form-medium', 'form-wide');
     document.body.classList.add(cls);
+    syncForceLandscape();
   };
   applyFormFactor();
   window.addEventListener('resize', applyFormFactor);
