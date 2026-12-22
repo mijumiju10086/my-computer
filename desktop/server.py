@@ -45,7 +45,7 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "1.7.2"
+APP_VERSION = "1.7.3"
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
@@ -63,7 +63,7 @@ def _probe_network_profile_sync() -> str:
         # Fast check (<80ms): if our Windows Firewall allow rule is already installed, no warning needed
         r_fw = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
-            capture_output=True, text=True, timeout=2,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if r_fw.returncode == 0 and "19801" in (r_fw.stdout or ""):
@@ -79,7 +79,7 @@ def _probe_network_profile_sync() -> str:
                     "-and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Hyper-V|TAP|TUN|WireGuard|Tailscale|ZeroTier|Clash|Mihomo|Loopback'} "
                     "| Measure-Object).Count",
                 ],
-                capture_output=True, text=True, timeout=6,
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             out = (r.stdout or "").strip()
@@ -265,14 +265,26 @@ def _load_or_create_local_token() -> str:
     return secrets.token_hex(24)
 
 
-RECEIVED_DIR = os.path.join(PROJECT_ROOT, "received_files")
-SYNCED_PHOTOS_DIR = os.path.join(PROJECT_ROOT, "synced_photos")
+def _ensure_writable_dir(primary: str, fallback_leaf: str) -> str:
+    try:
+        os.makedirs(primary, exist_ok=True)
+        return primary
+    except OSError:
+        import tempfile
+        alt = os.path.join(tempfile.gettempdir(), "MyComputer", fallback_leaf)
+        os.makedirs(alt, exist_ok=True)
+        return alt
+
+
+RECEIVED_DIR = _ensure_writable_dir(os.path.join(CONFIG_DIR, "received_files"), "received_files")
+SYNCED_PHOTOS_DIR = _ensure_writable_dir(os.path.join(CONFIG_DIR, "synced_photos"), "synced_photos")
 LOCAL_TOKEN = _load_or_create_local_token()
 SAFE_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 DANGEROUS_DESKTOP_EXTS = {
     ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
     ".wsf", ".hta", ".scr", ".com", ".pif", ".lnk", ".reg", ".msc", ".cpl",
     ".dll", ".jar", ".py", ".pyw", ".url", ".scf", ".iso", ".chm", ".docm", ".xlsm",
+    ".pptm", ".potm", ".ppsm", ".xltm", ".xlam",
 }
 _WINDOWS_RESERVED_NAMES = {
     "con", "prn", "aux", "nul",
@@ -425,9 +437,6 @@ DESKTOP_DIR = _get_windows_desktop_dir()
 CTRL_STREAM_PORT = 19813
 CTRL_UDP_PORT = 19814
 
-os.makedirs(RECEIVED_DIR, exist_ok=True)
-os.makedirs(SYNCED_PHOTOS_DIR, exist_ok=True)
-
 
 class AppState:
     def __init__(self) -> None:
@@ -453,6 +462,10 @@ class AppState:
         self._udp_allowed_ip: str = ""
         self._udp_last_seq: int = 0
         self._sync_files_lock = threading.Lock()
+        self._failed_file_retry: Dict[str, float] = {}
+        self._clip_push_lock = threading.Lock()
+        self._clip_push_pending: Optional[str] = None
+        self._clip_push_running: bool = False
         self.known_phone_files: set[str] = set()
         self._known_phone_files_order: List[str] = []
         self.last_files_seq: int = 0
@@ -630,13 +643,32 @@ class AppState:
         cli = self.client()
         if not cli or not cli.token:
             return
-        try:
-            res = cli.push_clipboard(text)
-            if res.get("ok"):
-                self.add_clip_history("pc_to_phone", text)
-                self.log(f"电脑 Ctrl+C 已自动同步到手机 ({len(text)} 字)")
-        except Exception:
-            pass
+        with self._clip_push_lock:
+            self._clip_push_pending = text
+            if self._clip_push_running:
+                return
+            self._clip_push_running = True
+
+        def _drain_clip() -> None:
+            while True:
+                with self._clip_push_lock:
+                    cur = self._clip_push_pending
+                    self._clip_push_pending = None
+                    if cur is None:
+                        self._clip_push_running = False
+                        return
+                c = self.client()
+                if not c or not c.token or not self.auto_clipboard or self.is_clipboard_paused():
+                    continue
+                try:
+                    res = c.push_clipboard(cur)
+                    if res.get("ok"):
+                        self.add_clip_history("pc_to_phone", cur)
+                        self.log(f"电脑 Ctrl+C 已自动同步到手机 ({len(cur)} 字)")
+                except Exception:
+                    pass
+
+        threading.Thread(target=_drain_clip, name="ClipPushWorker", daemon=True).start()
 
     def _on_local_files(self, paths: List[str]) -> None:
         if not self.auto_send_copied_files:
@@ -644,15 +676,23 @@ class AppState:
         cli = self.client()
         if not cli or not cli.token:
             return
-        for p in paths:
-            try:
-                name = os.path.basename(p)
-                size = os.path.getsize(p)
-                res = cli.upload_file(p, remote_name=name)
-                if res.get("ok"):
-                    self.log(f"复制的文件已自动秒传到手机: {name} ({size / 1024:.1f} KB)")
-            except Exception as e:
-                self.log(f"自动传文件失败 ({os.path.basename(p)}): {e}")
+        batch = list(paths)
+
+        def _upload_batch() -> None:
+            c = self.client()
+            if not c or not c.token:
+                return
+            for p in batch:
+                try:
+                    name = os.path.basename(p)
+                    size = os.path.getsize(p)
+                    res = c.upload_file(p, remote_name=name)
+                    if res.get("ok"):
+                        self.log(f"复制的文件已自动秒传到手机: {name} ({size / 1024:.1f} KB)")
+                except Exception as e:
+                    self.log(f"自动传文件失败 ({os.path.basename(p)}): {e}")
+
+        threading.Thread(target=_upload_batch, name="FilePushWorker", daemon=True).start()
 
     def _phone_poll_loop(self) -> None:
         while True:
@@ -737,6 +777,7 @@ class AppState:
             fl = cli.list_files()
             if fl.get("ok"):
                 all_ok = True
+                now_mono = time.monotonic()
                 for fitem in fl.get("files") or []:
                     direction = str(fitem.get("direction", ""))
                     if direction not in ("from_phone", "from_phone_desktop"):
@@ -746,6 +787,9 @@ class AppState:
                     key = f"{fname}:{fsize}:{fitem.get('mtime', 0)}"
                     legacy_key = f"{fname}:{fitem.get('mtime', 0)}"
                     if not fname or key in self.known_phone_files or legacy_key in self.known_phone_files:
+                        continue
+                    retry_after = self._failed_file_retry.get(key, 0.0)
+                    if retry_after > now_mono:
                         continue
                     diverted = False
                     if direction == "from_phone_desktop" and _is_dangerous_desktop_name(fname):
@@ -762,6 +806,7 @@ class AppState:
                     if dl.get("ok") and os.path.isfile(tmp_dest) and size_ok:
                         os.replace(tmp_dest, dest)
                         self._record_known_phone_file(key)
+                        self._failed_file_retry.pop(key, None)
                         if diverted:
                             self.log(f"安全拦截：可执行文件已转存至 received_files 而非桌面: {os.path.basename(dest)}")
                         elif direction == "from_phone_desktop":
@@ -775,6 +820,11 @@ class AppState:
                             self.log(f"自动接收手机文件: {os.path.basename(dest)}")
                     else:
                         all_ok = False
+                        self._failed_file_retry[key] = now_mono + 60.0
+                        if len(self._failed_file_retry) > 200:
+                            self._failed_file_retry = {
+                                k: v for k, v in self._failed_file_retry.items() if v > now_mono
+                            }
                         try:
                             if os.path.exists(tmp_dest):
                                 os.unlink(tmp_dest)
@@ -1172,7 +1222,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     }
                     for x in STATE.clip_history[:20]
                 ]
-                self._send_json(200, {
+                state_payload = {
                     "ok": True,
                     "version": APP_VERSION,
                     "networkProfile": net_prof,
@@ -1204,8 +1254,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "tabletUrl": tablet_url,
                     "tabletPeerCount": len(tablet_peers),
                     "connectedTablets": tablet_peers,
-                    "logs": STATE.logs[:25],
-                })
+                    "logs": list(STATE.logs[:25]),
+                }
+            self._send_json(200, state_payload)
             return
 
         if path == "/api/discover":
@@ -1609,6 +1660,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if not name or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
                 self._send_json(404, {"ok": False, "error": "照片不存在或格式不支持"})
                 return
+            STATE.watcher.note_remote_files([full])
             ok = set_clipboard_files([full])
             if ok:
                 STATE.watcher.update_win_seq()

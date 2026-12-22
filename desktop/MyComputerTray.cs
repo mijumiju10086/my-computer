@@ -356,8 +356,14 @@ namespace MyComputerApp
                         Thread.Sleep(150);
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    MessageBox.Show(
+                        "启动 My Computer 后台服务失败：" + ex.Message,
+                        "My Computer",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Error
+                    );
                 }
             }
 
@@ -380,7 +386,7 @@ namespace MyComputerApp
                         }
                     }
                 }
-                return "pythonw.exe";
+                return null;
             }
 
             private void RefreshTrayStatus()

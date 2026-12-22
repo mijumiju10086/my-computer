@@ -71,6 +71,9 @@ Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | Copy-Item -Destinatio
 Copy-Item $IconPath (Join-Path $StageDir "desktop")
 Copy-Item (Join-Path $Root "desktop\ui\index.html") (Join-Path $StageDir "desktop\ui")
 Copy-Item (Join-Path $Root "desktop\ui\tablet.html") (Join-Path $StageDir "desktop\ui")
+if (Test-Path (Join-Path $Root "desktop\ui\icon.png")) {
+    Copy-Item (Join-Path $Root "desktop\ui\icon.png") (Join-Path $StageDir "desktop\ui")
+}
 
 $ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
 if (Test-Path $ApkPath) {

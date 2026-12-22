@@ -494,10 +494,10 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
         "zoom", "gamepad", "release_all", "key_down", "key_up", "key", "text", "action",
     ):
         return False
+    if kind == "heartbeat":
+        return True
     _last_input_ts = time.monotonic()
     try:
-        if kind == "heartbeat":
-            return True
         if kind == "move":
             return move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
         if kind == "mouse_btn":

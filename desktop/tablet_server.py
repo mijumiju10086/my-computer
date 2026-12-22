@@ -33,12 +33,19 @@ from pc_control import execute_pc_command, get_last_uipi_blocked
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
-ICON_FILE = os.path.abspath(
+_UI_ICON_FILE = os.path.join(BASE_DIR, "ui", "icon.png")
+_LEGACY_ICON_FILE = os.path.abspath(
     os.path.join(BASE_DIR, "..", "harmony", "AppScope", "resources", "base", "media", "app_icon.png")
 )
+ICON_FILE = _UI_ICON_FILE if os.path.isfile(_UI_ICON_FILE) else _LEGACY_ICON_FILE
 _LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
 DATA_DIR = os.environ.get("MYCOMPUTER_DATA_DIR") or os.path.join(_LOCAL_APPDATA, "MyComputer")
-os.makedirs(DATA_DIR, exist_ok=True)
+try:
+    os.makedirs(DATA_DIR, exist_ok=True)
+except OSError:
+    import tempfile
+    DATA_DIR = os.path.join(tempfile.gettempdir(), "MyComputer")
+    os.makedirs(DATA_DIR, exist_ok=True)
 PEERS_FILE = os.path.join(DATA_DIR, "tablet_peers.json")
 PIN_FILE = os.path.join(DATA_DIR, "tablet_pin.txt")
 for _legacy_name, _new_path in (
@@ -52,11 +59,12 @@ for _legacy_name, _new_path in (
                 _dst.write(_src.read())
         except Exception:
             pass
-RECEIVED_DIR = os.path.join(os.path.dirname(BASE_DIR), "received_files")
+RECEIVED_DIR = os.path.join(DATA_DIR, "received_files")
 try:
     os.makedirs(RECEIVED_DIR, exist_ok=True)
 except OSError:
-    RECEIVED_DIR = os.path.join(DATA_DIR, "received_files")
+    import tempfile
+    RECEIVED_DIR = os.path.join(tempfile.gettempdir(), "MyComputer", "received_files")
     os.makedirs(RECEIVED_DIR, exist_ok=True)
 ON_TABLET_CLIPBOARD = None
 
@@ -602,10 +610,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/upload":
             raw_name = (qs.get("name") or [f"tablet_{int(time.time())}.bin"])[0]
             dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name)
+            cl_hdr = self.headers.get("Content-Length")
+            if cl_hdr is None or not str(cl_hdr).strip():
+                self.close_connection = True
+                self._send_json(411, {"ok": False, "error": "length required"})
+                return
             try:
-                length = int(self.headers.get("Content-Length") or 0)
+                length = int(str(cl_hdr).strip())
             except (ValueError, TypeError):
-                length = 0
+                length = -1
             if length < 0 or length > 500 * 1024 * 1024:
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "invalid size"})

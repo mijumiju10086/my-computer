@@ -2,8 +2,10 @@ package com.pivotlink.tablet;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -810,6 +812,32 @@ public class MainActivity extends Activity {
                     vibrator.vibrate(dur);
                 }
             } catch (Exception ignored) {
+            }
+        }
+
+        @JavascriptInterface
+        public String getClipboardText() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                CharSequence cs = clip.getItemAt(0).coerceToText(MainActivity.this);
+                return cs != null ? cs.toString() : "";
+            } catch (Exception ignored) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean setClipboardText(final String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return false;
+                cm.setPrimaryClip(ClipData.newPlainText("My Computer", text != null ? text : ""));
+                return true;
+            } catch (Exception ignored) {
+                return false;
             }
         }
 

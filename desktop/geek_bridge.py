@@ -52,8 +52,15 @@ class GeekBridge:
         self.hdc_path: str = find_hdc()
         self.synced_photos_dir = synced_photos_dir
         self.thumb_dir = os.path.join(synced_photos_dir, ".thumbs")
-        os.makedirs(self.synced_photos_dir, exist_ok=True)
-        os.makedirs(self.thumb_dir, exist_ok=True)
+        try:
+            os.makedirs(self.synced_photos_dir, exist_ok=True)
+            os.makedirs(self.thumb_dir, exist_ok=True)
+        except OSError:
+            import tempfile
+            self.synced_photos_dir = os.path.join(tempfile.gettempdir(), "MyComputer", "synced_photos")
+            self.thumb_dir = os.path.join(self.synced_photos_dir, ".thumbs")
+            os.makedirs(self.synced_photos_dir, exist_ok=True)
+            os.makedirs(self.thumb_dir, exist_ok=True)
 
         self._lock = threading.Lock()
         self._screen_lock = threading.Lock()

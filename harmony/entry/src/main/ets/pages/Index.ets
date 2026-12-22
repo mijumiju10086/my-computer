@@ -3203,7 +3203,7 @@ struct Index {
         .borderRadius(10)
       }
 
-      // Transfer / WeChat Share Feedback Banner
+      // Transfer / External Share Feedback Banner
       if (this.transferBannerVisible) {
         Row({ space: 10 }) {
           Row()
@@ -3471,7 +3471,7 @@ struct Index {
                   .fontColor(this.fgInk())
               }
               Blank()
-              Text('支持微信「用其他应用打开」直传')
+              Text('支持其他应用「用其他应用打开」直传')
                 .fontSize(11.5)
                 .fontColor(this.fgMuted())
             }.width('100%')
@@ -3519,7 +3519,7 @@ struct Index {
             }.width('100%')
 
             if (this.sharedFiles.length === 0) {
-              Text('暂无文件记录，电脑发来或从微信打开的文件会出现在这里')
+              Text('暂无文件记录，电脑发来或从其他应用打开的文件会出现在这里')
                 .fontSize(12)
                 .fontColor(this.fgMuted())
                 .width('100%')

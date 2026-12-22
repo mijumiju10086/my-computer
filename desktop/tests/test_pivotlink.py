@@ -393,10 +393,11 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         pc_control.execute_pc_command({"type": "ping"})
         self.assertEqual(pc_control._last_input_ts, 123.0)
 
-        # P1-4: tablet_server RECEIVED_DIR unified with project received_files
+        # P1-4: tablet_server RECEIVED_DIR unified with server RECEIVED_DIR under user-writable data dir
+        import server
         self.assertEqual(
             os.path.normcase(os.path.abspath(tablet_server.RECEIVED_DIR)),
-            os.path.normcase(os.path.abspath(os.path.join(repo_root, "received_files"))),
+            os.path.normcase(os.path.abspath(server.RECEIVED_DIR)),
         )
 
         # P1-7: No hardcoded personal IP 192.168.43.10 or 127.0.0.1:19801 fallback in UI/client sources
@@ -427,16 +428,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.7.2 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.7.2")
+        # Version 1.7.3 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.7.3")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.7.2"', am)
-        self.assertIn('versionCode="172"', am)
+        self.assertIn('versionName="1.7.3"', am)
+        self.assertIn('versionCode="173"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.7.2"', ha)
-        self.assertIn('"versionCode": 1000172', ha)
+        self.assertIn('"versionName": "1.7.3"', ha)
+        self.assertIn('"versionCode": 1000173', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
@@ -452,47 +453,36 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
         desktop_dir = os.path.join(repo_root, "desktop")
 
-        # 1. AST undefined global name checker across all desktop/*.py modules (prevents missing imports like hashlib)
-        builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__package__", "__spec__", "__doc__"}
+        # 1. Scope-aware symtable undefined global checker across all desktop/*.py modules
+        import symtable
+        builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__package__", "__spec__", "__doc__", "__annotations__"}
 
-        def _collect_defined(node: ast.AST) -> set[str]:
-            defined: set[str] = set()
-            for n in ast.walk(node):
-                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    defined.add(n.name)
-                elif isinstance(n, ast.Import):
-                    for a in n.names:
-                        defined.add(a.asname or a.name.split(".")[0])
-                elif isinstance(n, ast.ImportFrom):
-                    for a in n.names:
-                        if a.name != "*":
-                            defined.add(a.asname or a.name)
-                elif isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
-                    defined.add(n.id)
-                elif isinstance(n, ast.arg):
-                    defined.add(n.arg)
-                elif isinstance(n, ast.ExceptHandler) and n.name:
-                    defined.add(n.name)
-                elif isinstance(n, (ast.Global, ast.Nonlocal)):
-                    defined.update(n.names)
-            return defined
+        def _check_symtable(tbl: symtable.SymbolTable, module_defined: set[str], missing_out: set[str]) -> None:
+            for sym in tbl.get_symbols():
+                if sym.is_global() and sym.is_referenced() and not sym.is_assigned() and not sym.is_imported():
+                    name = sym.get_name()
+                    if name not in module_defined and name not in builtin_names:
+                        missing_out.add(name)
+            for child in tbl.get_children():
+                _check_symtable(child, module_defined, missing_out)
 
         for fn in os.listdir(desktop_dir):
             if not fn.endswith(".py"):
                 continue
             fp = os.path.join(desktop_dir, fn)
             with open(fp, "r", encoding="utf-8") as f:
-                tree = ast.parse(f.read(), filename=fp)
-            defined = _collect_defined(tree) | builtin_names
-            loaded = {
-                n.id for n in ast.walk(tree)
-                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+                code_src = f.read()
+            mod_tbl = symtable.symtable(code_src, fp, "exec")
+            mod_defined = {
+                s.get_name() for s in mod_tbl.get_symbols()
+                if s.is_assigned() or s.is_imported() or s.is_namespace()
             }
-            missing = sorted(loaded - defined)
-            self.assertEqual(missing, [], f"Undefined symbol(s) in desktop/{fn}: {missing}")
+            missing_set: set[str] = set()
+            _check_symtable(mod_tbl, mod_defined, missing_set)
+            self.assertEqual(sorted(missing_set), [], f"Undefined global symbol(s) in desktop/{fn}: {sorted(missing_set)}")
 
         # 2. UI personal device / third-party app name lint
-        forbidden_ui_terms = ("Mate 80", "Xiaomi Pad 5 Pro", "微信/Word")
+        forbidden_ui_terms = ("Mate 80", "Xiaomi Pad 5 Pro", "微信", "WeChat", "Word")
         for rel in (
             os.path.join("desktop", "ui", "index.html"),
             os.path.join("desktop", "ui", "tablet.html"),
@@ -552,6 +542,47 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             ls = f.read()
         self.assertIn("x-mycomputer-token", ls)
         self.assertIn("x-pivotlink-token", ls)
+
+    def test_v173_audit_fixes(self) -> None:
+        import server
+        import pc_control
+        from clipboard_bridge import ClipboardWatcher
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # 1. Writable dirs must NOT reside inside PROJECT_ROOT
+        proj_abs = os.path.normcase(os.path.abspath(server.PROJECT_ROOT))
+        self.assertFalse(os.path.normcase(os.path.abspath(server.RECEIVED_DIR)).startswith(proj_abs + os.sep))
+        self.assertFalse(os.path.normcase(os.path.abspath(server.SYNCED_PHOTOS_DIR)).startswith(proj_abs + os.sep))
+
+        # 2. Macro-enabled Office extensions blocked from auto-landing on Desktop
+        for ext in (".pptm", ".potm", ".ppsm", ".xltm", ".xlam"):
+            self.assertIn(ext, server.DANGEROUS_DESKTOP_EXTS)
+
+        # 3. ClipboardWatcher.note_remote_files suppresses loopback
+        w = ClipboardWatcher(on_local_text=lambda _t: None)
+        w.note_remote_files(["C:\\tmp\\sample.jpg"])
+        self.assertEqual(w._last_files, (os.path.abspath("C:\\tmp\\sample.jpg"),))
+
+        # 4. Heartbeat must NOT refresh _last_input_ts (stuck-key watchdog safety)
+        pc_control._last_input_ts = 123.0
+        pc_control.execute_pc_command({"type": "heartbeat"})
+        self.assertEqual(pc_control._last_input_ts, 123.0)
+
+        # 5. Tray ResolvePythonw returns null instead of bare "pythonw.exe"
+        with open(os.path.join(repo_root, "desktop", "MyComputerTray.cs"), "r", encoding="utf-8") as f:
+            tray_cs = f.read()
+        self.assertNotIn('return "pythonw.exe";', tray_cs)
+
+        # 6. PairingManager has no Math.random fallback
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "PairingManager.ets"), "r", encoding="utf-8") as f:
+            pm_src = f.read()
+        self.assertNotIn("Math.random", pm_src)
+
+        # 7. LinkServer enforces 411 Length Required and returns save_failed on rename error
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "LinkServer.ets"), "r", encoding="utf-8") as f:
+            ls_src = f.read()
+        self.assertIn("Length Required", ls_src)
+        self.assertIn("save_failed", ls_src)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,8 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#FCFCFD">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png">
 <title>My Computer</title>
 <style>
   :root {
@@ -1065,7 +1067,36 @@
   $('btnTypeSend').addEventListener('click', sendQuickText);
   $('typeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendQuickText(); });
 
-  // Clipboard
+  // Clipboard (prefer native AndroidBridge on HTTP LAN, fallback to Web Clipboard + execCommand)
+  const copyTextToDevice = async (txt) => {
+    if (!txt) return false;
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setClipboardText === 'function') {
+        if (window.AndroidBridge.setClipboardText(txt)) return true;
+      }
+    } catch (_) {}
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(txt);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return !!ok;
+    } catch (_) {
+      return false;
+    }
+  };
+
   $('btnPullClip').addEventListener('click', async () => {
     if (!authed) { showToast('请先配对电脑'); return; }
     vib(10);
@@ -1075,10 +1106,8 @@
       if (j.ok) {
         const txt = j.text || '';
         $('clipPreview').textContent = txt || '（电脑剪贴板为空）';
-        if (txt && navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt).catch(() => {});
-        }
-        showToast(txt ? '已拉取电脑剪贴板' : '电脑剪贴板为空');
+        const copied = txt ? await copyTextToDevice(txt) : false;
+        showToast(txt ? (copied ? '已拉取并写入平板剪贴板' : '已拉取电脑剪贴板') : '电脑剪贴板为空');
       }
     } catch (_) { showToast('拉取失败'); }
   });
@@ -1088,10 +1117,17 @@
     vib(10);
     let txt = '';
     try {
-      if (navigator.clipboard && navigator.clipboard.readText) {
-        txt = await navigator.clipboard.readText();
+      if (window.AndroidBridge && typeof window.AndroidBridge.getClipboardText === 'function') {
+        txt = window.AndroidBridge.getClipboardText() || '';
       }
     } catch (_) {}
+    if (!txt) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          txt = await navigator.clipboard.readText();
+        }
+      } catch (_) {}
+    }
     if (!txt) txt = $('typeInput').value.trim();
     if (!txt) { showToast('剪贴板为空，可在上方输入框粘贴后点推送'); return; }
     try {

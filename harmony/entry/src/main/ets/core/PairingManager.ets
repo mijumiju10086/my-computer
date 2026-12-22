@@ -282,7 +282,7 @@ export class PairingManager {
     if (candidate.length === 0 || !this.constantTimeEqual(candidate, this.pin)) {
       this.failedPinCount += 1;
       if (this.failedPinCount >= 5) {
-        this.rotatePin();
+        this.failedPinCount = 0;
         this.pinLockedUntil = now + 60000;
       }
       return null;
@@ -416,19 +416,12 @@ export class PairingManager {
   }
 
   private secureRandomBytes(count: number): Uint8Array {
-    try {
-      const rand: cryptoFramework.Random = cryptoFramework.createRandom();
-      const blob: cryptoFramework.DataBlob = rand.generateRandomSync(count);
-      if (blob && blob.data && blob.data.length >= count) {
-        return blob.data;
-      }
-    } catch (_e) {
+    const rand: cryptoFramework.Random = cryptoFramework.createRandom();
+    const blob: cryptoFramework.DataBlob = rand.generateRandomSync(count);
+    if (blob && blob.data && blob.data.length >= count) {
+      return blob.data;
     }
-    const fallback: Uint8Array = new Uint8Array(count);
-    for (let i = 0; i < count; i++) {
-      fallback[i] = Math.floor(Math.random() * 256) & 0xff;
-    }
-    return fallback;
+    throw new Error('CSPRNG unavailable');
   }
 
   private generateToken(len: number): string {

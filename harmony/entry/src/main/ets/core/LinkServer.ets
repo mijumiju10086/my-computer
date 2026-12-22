@@ -873,7 +873,13 @@ export class LinkServer {
         return;
       }
 
-      const clTrim: string = (st.headers.get('content-length') ?? '0').trim();
+      const rawCl: string | undefined = st.headers.get('content-length');
+      if (st.method === 'POST' && st.path === '/api/files/upload' && (rawCl === undefined || rawCl.trim().length === 0)) {
+        this.sendJson(client, 411, '{"ok":false,"error":"length required"}');
+        st.closed = true;
+        return;
+      }
+      const clTrim: string = (rawCl ?? '0').trim();
       const parsedCl: number = /^\d+$/.test(clTrim) ? parseInt(clTrim, 10) : -1;
       if (isNaN(parsedCl) || parsedCl < 0) {
         this.sendJson(client, 400, '{"ok":false,"error":"invalid content-length"}');
@@ -966,7 +972,12 @@ export class LinkServer {
     }
 
     if (st.isStreamingUpload) {
-      this.cleanupUpload(st, true);
+      const savedOk: boolean = this.cleanupUpload(st, true);
+      if (!savedOk) {
+        this.sendJson(client, 500, '{"ok":false,"error":"save_failed"}');
+        st.closed = true;
+        return;
+      }
       if (this.originMap.size > 500) {
         this.originMap.clear();
       }
@@ -988,7 +999,7 @@ export class LinkServer {
       this.sendJson(client, 200, JSON.stringify({
         ok: true,
         service: 'pivotlink',
-        version: '1.7.0',
+        version: '1.7.3',
         device: this.deviceName,
         battery: this.getBatteryLevel(),
         charging: this.isCharging(),
@@ -1237,6 +1248,8 @@ export class LinkServer {
       reason = 'Forbidden';
     } else if (status === 404) {
       reason = 'Not Found';
+    } else if (status === 411) {
+      reason = 'Length Required';
     } else if (status === 413) {
       reason = 'Payload Too Large';
     } else if (status === 431) {
@@ -1265,7 +1278,8 @@ export class LinkServer {
     return this.pairing.verifyToken(tok);
   }
 
-  private cleanupUpload(st: ConnState, keepFile: boolean): void {
+  private cleanupUpload(st: ConnState, keepFile: boolean): boolean {
+    let ok: boolean = true;
     if (st.uploadFilename.length > 0) {
       this.activeUploadNames.delete(st.uploadFilename);
     }
@@ -1281,10 +1295,7 @@ export class LinkServer {
           try {
             fileIo.renameSync(st.uploadPartPath, st.uploadPath);
           } catch (_re) {
-            try {
-              fileIo.unlinkSync(st.uploadPartPath);
-            } catch (_ue) {
-            }
+            ok = false;
           }
         }
       } else if (targetPart.length > 0) {
@@ -1294,6 +1305,7 @@ export class LinkServer {
         }
       }
     }
+    return ok;
   }
 
   private findHeaderEnd(buf: Uint8Array): number {

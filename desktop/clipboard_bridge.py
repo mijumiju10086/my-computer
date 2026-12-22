@@ -172,7 +172,7 @@ def set_clipboard_text(text: str) -> bool:
 
 
 def set_clipboard_files(paths: List[str]) -> bool:
-    """Put local file path(s) onto Windows clipboard as CF_HDROP (paste directly into WeChat/Word/Explorer)."""
+    """Put local file path(s) onto Windows clipboard as CF_HDROP (paste directly into Explorer or other apps)."""
     valid = [os.path.abspath(p) for p in paths if os.path.exists(p)]
     if not valid or not IS_WINDOWS:
         return False
@@ -226,6 +226,12 @@ class ClipboardWatcher:
     def note_remote_text(self, text: str) -> None:
         with self._lock:
             self._last_text = text
+
+    def note_remote_files(self, paths: List[str]) -> None:
+        norm = tuple(os.path.abspath(p) for p in paths if p)
+        with self._lock:
+            self._last_files = norm
+            self._last_text = ""
 
     def update_win_seq(self) -> None:
         if IS_WINDOWS:
