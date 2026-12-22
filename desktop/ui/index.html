@@ -578,17 +578,17 @@
     <div id="fwWarnCard" class="card" style="display:none;border-color:rgba(217,119,6,0.45);background:rgba(217,119,6,0.07);">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
-          <div style="font-size:14px;font-weight:700;color:#b45309;">检测到当前 Wi-Fi 为「公用网络」，防火墙可能拦截平板/手机连接</div>
-          <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">点击右侧按钮一键放行 19801 / 19814 / 19812 局域网端口（会弹出系统确认窗，点「是」即可）。</div>
+          <div style="font-size:14px;font-weight:700;color:#b45309;">首次使用：开启局域网连接（仅需点 1 次）</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">Windows 默认会拦截手机和平板连入，点右侧按钮一键放行，以后无需再做任何网络设置。</div>
         </div>
-        <button class="btn primary sm" onclick="fixFirewallRules()">一键放行防火墙</button>
+        <button class="btn primary sm" onclick="fixFirewallRules()">一键开启局域网</button>
       </div>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <h3>本机配对码与扫码直连（手机 / 平板通用）</h3>
-        <span id="tabletPeerBadge" class="badge">手机或平板输入此码连接</span>
+        <h3>连接手机 / 平板（免填 IP）</h3>
+        <span id="tabletPeerBadge" class="badge">打开 App 自动发现本机</span>
       </div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
         <div style="flex:1;min-width:220px;">

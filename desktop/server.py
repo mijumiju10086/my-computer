@@ -1021,7 +1021,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "ok": True,
                     "version": APP_VERSION,
                     "networkProfile": net_prof,
-                    "firewallWarn": net_prof == "Public",
+                    "firewallWarn": (os.name == "nt") and (net_prof != "Allowed"),
                     "apkAvailable": os.path.isfile(APK_PATH),
                     "host": STATE.host,
                     "port": STATE.port,

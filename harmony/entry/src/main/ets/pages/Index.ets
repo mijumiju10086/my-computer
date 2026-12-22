@@ -134,6 +134,7 @@ struct Index {
   @State showAddPcModal: boolean = false;
   @State connectedPcName: string = '';
   @State discoveredPcs: DiscoveredPc[] = [];
+  @State showManualIpInput: boolean = false;
   @StorageProp('incomingShareSeq') @Watch('onIncomingShare') incomingShareSeq: number = 0;
   @StorageProp('bgReleaseSeq') @Watch('onAppBackground') bgReleaseSeq: number = 0;
   @StorageProp('statusBarHeightPx') statusBarHeightPx: number = 0;
@@ -320,6 +321,9 @@ struct Index {
       );
       next.unshift(pc);
       this.discoveredPcs = next.slice(0, 6);
+      if (this.pcHostInput.trim().length === 0) {
+        this.pcHostInput = pc.host;
+      }
     });
     await this.discovery.start();
 
@@ -2775,36 +2779,24 @@ struct Index {
           }
           .width('100%')
 
-          Text('添加新电脑')
+          Text('一步连接电脑')
             .fontSize(13.5)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.fgInk())
             .width('100%')
 
-          Text('点选上方自动发现的电脑，再输入电脑端 My Computer「概览」页显示的 6 位配对码即可自动记忆并免密重连。')
-            .fontSize(12.5)
-            .fontColor(this.fgSub())
-            .lineHeight(19)
-            .width('100%')
-
-          Column({ space: 6 }) {
-            Text('电脑局域网地址')
+          if (this.discoveredPcs.length > 0 && this.pcHostInput.trim().length > 0) {
+            Text(`✓ 已自动定位电脑（${this.pcHostInput}），免填 IP，直接输入下方 6 位配对码即可`)
               .fontSize(12.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.fgSub())
+              .fontColor(this.okColor())
+              .lineHeight(19)
               .width('100%')
-            TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.1.100）' })
-              .height(44)
-              .fontSize(14.5)
-              .fontColor(this.fgInk())
-              .placeholderColor(this.fgMuted())
-              .backgroundColor(this.bgInset())
-              .borderRadius(10)
-              .border({ width: 0.5, color: this.lineStrong() })
-              .padding({ left: 12, right: 12 })
-              .onChange((v: string) => {
-                this.pcHostInput = v;
-              })
+          } else {
+            Text('同一 Wi-Fi 下会自动搜到电脑；如果首次使用，请先在电脑端首页点一下「一键开启局域网」。')
+              .fontSize(12.5)
+              .fontColor(this.fgSub())
+              .lineHeight(19)
+              .width('100%')
           }
 
           Column({ space: 6 }) {
@@ -2831,6 +2823,36 @@ struct Index {
               .onSubmit(() => {
                 this.pairWithPcByPin();
               })
+          }
+
+          Text(this.showManualIpInput ? '收起手动地址 ▲' : '没自动搜到？手动输入电脑地址 ▾')
+            .fontSize(12)
+            .fontColor(this.fgMuted())
+            .width('100%')
+            .onClick(() => {
+              this.showManualIpInput = !this.showManualIpInput;
+            })
+
+          if (this.showManualIpInput || this.discoveredPcs.length === 0) {
+            Column({ space: 6 }) {
+              Text('电脑局域网地址')
+                .fontSize(12.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.fgSub())
+                .width('100%')
+              TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.1.100）' })
+                .height(44)
+                .fontSize(14.5)
+                .fontColor(this.fgInk())
+                .placeholderColor(this.fgMuted())
+                .backgroundColor(this.bgInset())
+                .borderRadius(10)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .padding({ left: 12, right: 12 })
+                .onChange((v: string) => {
+                  this.pcHostInput = v;
+                })
+            }
           }
 
           Button({ type: ButtonType.Normal }) {

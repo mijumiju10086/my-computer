@@ -372,19 +372,23 @@
     <div style="height:1px;background:var(--line);margin-bottom:14px;"></div>
     <div id="discoveredPcsSection" style="margin-bottom:14px;">
       <div class="row" style="justify-content:space-between;margin-bottom:6px;">
-        <span style="font-size:13.5px;font-weight:700;">附近发现的电脑</span>
+        <span style="font-size:13.5px;font-weight:700;">附近自动发现的电脑</span>
         <button class="btn" id="btnScanPcs" style="height:26px;padding:0 10px;font-size:11.5px;">刷新扫描</button>
       </div>
       <div id="discoveredPcsList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
     </div>
-    <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">添加新电脑</div>
-    <div style="font-size:12.5px;color:var(--sub);margin-bottom:12px;line-height:1.5;">点选上方自动发现的电脑（或用平板扫码），再输入电脑端「概览」页的 6 位配对码即可自动记忆并免密重连。</div>
-    <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑地址</div>
-    <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.1.100:19801）" style="width:100%;margin-bottom:10px;">
+    <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">一步连接电脑</div>
+    <div id="selectedPcHint" style="font-size:12.5px;color:var(--sub);margin-bottom:10px;line-height:1.5;">打开电脑端 My Computer，会自动搜索附近电脑；输入电脑上显示的 6 位配对码即可永久免密重连。</div>
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
     <div class="row" style="margin-bottom:10px;">
       <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位数字配对码" style="flex:1;letter-spacing:4px;text-align:center;font-weight:700;font-size:16px;">
-      <button class="btn primary" id="btnPairSubmit">配对连接</button>
+      <button class="btn primary" id="btnPairSubmit">立即连接</button>
+    </div>
+    <div style="margin-bottom:8px;">
+      <button type="button" id="btnToggleManualUrl" style="background:none;border:none;padding:2px 0;color:var(--muted);font-size:12px;cursor:pointer;">没自动搜到？手动输入电脑地址 ▾</button>
+      <div id="manualUrlWrap" style="display:none;margin-top:8px;">
+        <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.1.100:19801）" style="width:100%;">
+      </div>
     </div>
     <div class="row" style="justify-content:space-between;margin-top:8px;">
       <div id="pairErr" style="font-size:12.5px;color:var(--signal);"></div>
@@ -630,18 +634,51 @@
   };
 
   let discoveredPcs = [];
+  let manualUrlExpanded = false;
+  const syncManualUrlVisibility = () => {
+    const wrap = $('manualUrlWrap');
+    const hint = $('selectedPcHint');
+    if (wrap) {
+      wrap.style.display = (manualUrlExpanded || (!discoveredPcs.length && !cleanBase(serverBase))) ? '' : 'none';
+    }
+    if (hint) {
+      const picked = discoveredPcs.find((p) => cleanBase(p.url) === cleanBase(serverBase));
+      if (picked) {
+        hint.innerHTML = `<span style="color:var(--ok);font-weight:600;">✓ 已自动定位电脑：${escHtml(picked.pcName || 'Windows PC')}</span>（免输 IP，直接输入下方 6 位配对码即可）`;
+      } else if (cleanBase(serverBase)) {
+        hint.textContent = '目标电脑已就绪，输入电脑端显示的 6 位配对码即可永久免密重连。';
+      } else {
+        hint.textContent = '正在自动搜索同一 Wi-Fi 下的电脑；如果电脑首次使用，请在电脑端首页点一下「一键开启局域网」。';
+      }
+    }
+  };
+  $('btnToggleManualUrl').addEventListener('click', () => {
+    manualUrlExpanded = !manualUrlExpanded;
+    syncManualUrlVisibility();
+  });
+
   const renderDiscoveredPcs = () => {
     const box = $('discoveredPcsList');
     if (!box) return;
     if (!discoveredPcs.length) {
-      box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 10px;border-radius:8px;background:var(--inset);border:1px solid var(--line);width:100%;">暂未发现附近电脑 · 确认与电脑同 Wi-Fi，并在电脑端首页点「一键放行防火墙」</div>';
+      box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:7px 10px;border-radius:8px;background:var(--inset);border:1px solid var(--line);width:100%;">暂未搜到附近电脑 · 请确认同 Wi-Fi，并在电脑端首页点一下「一键开启局域网」</div>';
+      syncManualUrlVisibility();
       return;
     }
+    // Auto-select the first discovered PC when not yet authenticated and no URL is set
+    if (!authed && !cleanBase(serverBase) && discoveredPcs[0] && discoveredPcs[0].url) {
+      serverBase = cleanBase(discoveredPcs[0].url);
+      $('serverUrlIn').value = serverBase;
+      localStorage.setItem(KEY_URL, serverBase);
+      setStatus('warn', '已自动找到电脑：' + (discoveredPcs[0].pcName || 'Windows PC') + '，点「+ 添加电脑」输 6 位码连接');
+    }
+    const curU = cleanBase(serverBase);
     box.innerHTML = discoveredPcs.map((p, idx) => {
       const label = escHtml(p.pcName || 'Windows PC');
       const addr = escHtml((p.host || '') + ':' + (p.port || 19801));
-      return `<button class="btn" data-pick-pc="${idx}" style="height:auto;padding:7px 11px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;">
-        <span style="font-size:13px;font-weight:700;">${label}</span>
+      const active = cleanBase(p.url) === curU;
+      return `<button class="btn" data-pick-pc="${idx}" style="height:auto;padding:8px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;${active ? 'border-color:var(--ok);' : ''}">
+        <span style="font-size:13px;font-weight:700;">${label}${active ? ' ✓' : ''}</span>
         <span style="font-size:11px;color:var(--muted);">${addr}</span>
       </button>`;
     }).join('');
@@ -653,10 +690,12 @@
         serverBase = cleanBase(p.url);
         $('serverUrlIn').value = serverBase;
         localStorage.setItem(KEY_URL, serverBase);
+        renderDiscoveredPcs();
         $('pinInput').focus();
-        showToast('已填入 ' + (p.pcName || '电脑') + '，请输入 6 位配对码');
+        showToast('已选中 ' + (p.pcName || '电脑') + '，输入 6 位配对码即可连接');
       });
     });
+    syncManualUrlVisibility();
   };
   window.__onDiscoveredPcs = (list) => {
     if (Array.isArray(list)) {
