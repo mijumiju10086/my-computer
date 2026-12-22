@@ -851,7 +851,16 @@
       }, 2200);
       if (r.status === 200) {
         const j = await r.json();
-        return { ok: true, reachable: true, authed: true, pcName: j.pcName || '', base: b };
+        return {
+          ok: true,
+          reachable: true,
+          authed: true,
+          pcName: j.pcName || '',
+          base: b,
+          tlsEnabled: !!j.tlsEnabled,
+          httpsPort: Number(j.httpsPort || 0),
+          tlsFingerprint: String(j.tlsFingerprint || '').trim()
+        };
       }
       if (r.status === 401) {
         return { ok: true, reachable: true, authed: false, base: b };
@@ -885,11 +894,16 @@
       if (res.reachable) {
         if (res.authed) {
           serverBase = res.base;
+          const upgraded = await tryUpgradeToHttps(serverBase, res.tlsEnabled, res.httpsPort, res.tlsFingerprint);
+          if (upgraded) serverBase = upgraded;
           localStorage.setItem(KEY_URL, serverBase);
           $('serverUrlIn').value = serverBase;
           authed = true;
           pcName = res.pcName || pcName || '我的电脑';
           localStorage.setItem(KEY_PCNAME, pcName);
+          if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function') {
+            try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
+          }
           savePcRecord(pcName, serverBase, token);
           setStatus('ok', '已连接 ' + pcName);
           $('pairErr').textContent = '';
@@ -927,6 +941,26 @@
     localStorage.setItem(KEY_DEVNAME, $('deviceNameIn').value.trim() || getDefaultDeviceName());
   });
 
+  const tryUpgradeToHttps = async (currentBase, tlsEnabled, httpsPort, tlsFp) => {
+    const hasNativeTls = !!(window.AndroidBridge && typeof window.AndroidBridge.setPinnedFingerprint === 'function');
+    if (!hasNativeTls || !tlsEnabled || !httpsPort || !tlsFp || tlsFp.length !== 64 || !currentBase) {
+      return '';
+    }
+    try { window.AndroidBridge.setPinnedFingerprint(tlsFp); } catch (_) {}
+    try {
+      const u = new URL(currentBase);
+      if (u.protocol !== 'http:') return '';
+      const candidate = cleanBase('https://' + u.hostname + ':' + httpsPort);
+      const pr = await fetchWithTimeout(candidate + '/api/ping', {
+        headers: token ? { 'X-Tablet-Token': token } : {}
+      }, 2200);
+      if (pr.status === 200) {
+        return candidate;
+      }
+    } catch (_) {}
+    return '';
+  };
+
   const doPair = async () => {
     const pin = $('pinInput').value.trim();
     const urlIn = cleanBase($('serverUrlIn').value);
@@ -950,21 +984,16 @@
         token = j.token;
         pcName = j.pcName || '我的电脑';
         authed = true;
-        const tlsFp = String(j.tlsFingerprint || '').trim();
-        const httpsPort = Number(j.httpsPort || 0);
-        const hasNativeTls = !!(window.AndroidBridge && typeof window.AndroidBridge.setPinnedFingerprint === 'function');
-        if (hasNativeTls && tlsFp.length === 64) {
-          try { window.AndroidBridge.setPinnedFingerprint(tlsFp); } catch (_) {}
-          if (j.tlsEnabled && httpsPort > 0 && serverBase) {
-            try {
-              const u = new URL(serverBase);
-              if (u.protocol === 'http:') {
-                serverBase = cleanBase('https://' + u.hostname + ':' + httpsPort);
-                localStorage.setItem(KEY_URL, serverBase);
-                $('serverUrlIn').value = serverBase;
-              }
-            } catch (_) {}
-          }
+        const upgraded = await tryUpgradeToHttps(
+          serverBase,
+          !!j.tlsEnabled,
+          Number(j.httpsPort || 0),
+          String(j.tlsFingerprint || '').trim()
+        );
+        if (upgraded) {
+          serverBase = upgraded;
+          localStorage.setItem(KEY_URL, serverBase);
+          $('serverUrlIn').value = serverBase;
         }
         localStorage.setItem(KEY_TOKEN, token);
         localStorage.setItem(KEY_PCNAME, pcName);

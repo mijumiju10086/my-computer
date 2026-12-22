@@ -62,13 +62,21 @@ def _probe_network_profile_sync() -> str:
         return "Private"
     prof = "Unknown"
     try:
-        # Fast check (<80ms): if our Windows Firewall allow rule is already installed, no warning needed
+        # Fast check (<120ms): require BOTH HTTP 19801 and HTTPS 19802 firewall allow rules
         r_fw = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if r_fw.returncode == 0 and "19801" in (r_fw.stdout or ""):
+        r_fw2 = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19802"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if (
+            r_fw.returncode == 0 and "19801" in (r_fw.stdout or "")
+            and r_fw2.returncode == 0 and "19802" in (r_fw2.stdout or "")
+        ):
             prof = "Allowed"
     except Exception:
         pass

@@ -480,7 +480,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/ping":
-            self._send_json(200, {"ok": True, "pcName": socket.gethostname()})
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "pcName": socket.gethostname(),
+                    "httpsPort": TABLET_HTTPS_PORT,
+                    "tlsEnabled": TLS_ENABLED,
+                    "tlsFingerprint": TLS_FINGERPRINT,
+                },
+            )
             return
 
         if path == "/api/peers":

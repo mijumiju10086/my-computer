@@ -274,6 +274,21 @@ class PcToPhoneInputShare:
 
     def _probe_android_size(self, adb_path: str, target: str) -> None:
         try:
+            # Primary: `dumpsys window displays` directly reports rotated logical `cur=WxH` (works Android 7-15)
+            wd = subprocess.run(
+                [adb_path, "-s", target, "shell", "dumpsys", "window", "displays"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=3.0,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            cm = re.search(r"\bcur=(\d+)x(\d+)\b", wd.stdout or "")
+            if cm:
+                self._android_w = max(320, int(cm.group(1)))
+                self._android_h = max(320, int(cm.group(2)))
+                return
             r = subprocess.run(
                 [adb_path, "-s", target, "shell", "wm", "size"],
                 capture_output=True,
@@ -286,18 +301,7 @@ class PcToPhoneInputShare:
             matches = re.findall(r"(\d+)x(\d+)", r.stdout or "")
             if matches:
                 w, h = int(matches[-1][0]), int(matches[-1][1])
-                # Detect landscape rotation so coordinates stay aligned on tablets
-                rot = subprocess.run(
-                    [adb_path, "-s", target, "shell", "dumpsys", "input"],
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=2.5,
-                    creationflags=_CREATE_NO_WINDOW,
-                )
-                rm = re.search(r"SurfaceOrientation:\s*(\d)", rot.stdout or "")
-                if rm and int(rm.group(1)) in (1, 3):
+                if re.search(r"mCurrentRotation=ROTATION_(90|270)|mCurrentOrientation=[13]", wd.stdout or ""):
                     w, h = h, w
                 self._android_w = max(320, w)
                 self._android_h = max(320, h)
