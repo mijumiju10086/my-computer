@@ -370,8 +370,15 @@
     <div style="font-size:13.5px;font-weight:700;margin-bottom:8px;">已连接与已保存电脑</div>
     <div id="savedPcsList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
     <div style="height:1px;background:var(--line);margin-bottom:14px;"></div>
+    <div id="discoveredPcsSection" style="margin-bottom:14px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+        <span style="font-size:13.5px;font-weight:700;">附近发现的电脑</span>
+        <button class="btn" id="btnScanPcs" style="height:26px;padding:0 10px;font-size:11.5px;">刷新扫描</button>
+      </div>
+      <div id="discoveredPcsList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+    </div>
     <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">添加新电脑</div>
-    <div style="font-size:12.5px;color:var(--sub);margin-bottom:12px;line-height:1.5;">在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。</div>
+    <div style="font-size:12.5px;color:var(--sub);margin-bottom:12px;line-height:1.5;">点选上方自动发现的电脑（或用平板扫码），再输入电脑端「概览」页的 6 位配对码即可自动记忆并免密重连。</div>
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑地址</div>
     <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.1.100:19801）" style="width:100%;margin-bottom:10px;">
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
@@ -622,13 +629,68 @@
     });
   };
 
+  let discoveredPcs = [];
+  const renderDiscoveredPcs = () => {
+    const box = $('discoveredPcsList');
+    if (!box) return;
+    if (!discoveredPcs.length) {
+      box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 10px;border-radius:8px;background:var(--inset);border:1px solid var(--line);width:100%;">暂未发现附近电脑 · 确认与电脑同 Wi-Fi，并在电脑端首页点「一键放行防火墙」</div>';
+      return;
+    }
+    box.innerHTML = discoveredPcs.map((p, idx) => {
+      const label = escHtml(p.pcName || 'Windows PC');
+      const addr = escHtml((p.host || '') + ':' + (p.port || 19801));
+      return `<button class="btn" data-pick-pc="${idx}" style="height:auto;padding:7px 11px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;">
+        <span style="font-size:13px;font-weight:700;">${label}</span>
+        <span style="font-size:11px;color:var(--muted);">${addr}</span>
+      </button>`;
+    }).join('');
+    box.querySelectorAll('[data-pick-pc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = discoveredPcs[Number(btn.getAttribute('data-pick-pc'))];
+        if (!p || !p.url) return;
+        vib(12);
+        serverBase = cleanBase(p.url);
+        $('serverUrlIn').value = serverBase;
+        localStorage.setItem(KEY_URL, serverBase);
+        $('pinInput').focus();
+        showToast('已填入 ' + (p.pcName || '电脑') + '，请输入 6 位配对码');
+      });
+    });
+  };
+  window.__onDiscoveredPcs = (list) => {
+    if (Array.isArray(list)) {
+      discoveredPcs = list;
+      renderDiscoveredPcs();
+    }
+  };
+  const refreshDiscoveredPcs = () => {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.getDiscoveredPcs === 'function') {
+        const raw = window.AndroidBridge.getDiscoveredPcs();
+        const parsed = JSON.parse(raw || '[]');
+        if (Array.isArray(parsed)) discoveredPcs = parsed;
+      }
+      if (window.AndroidBridge && typeof window.AndroidBridge.scanPcs === 'function') {
+        window.AndroidBridge.scanPcs();
+      }
+    } catch (_) {}
+    renderDiscoveredPcs();
+  };
+
   const openAddPcModal = () => {
     vib(14);
     $('pairErr').textContent = '';
     $('serverUrlIn').value = serverBase;
     renderSavedPcs();
+    refreshDiscoveredPcs();
     $('addPcModal').classList.add('show');
   };
+  $('btnScanPcs').addEventListener('click', () => {
+    vib(10);
+    refreshDiscoveredPcs();
+    showToast('正在扫描同一 Wi-Fi 下的电脑...');
+  });
   $('btnAddPc').addEventListener('click', openAddPcModal);
   $('btnBannerSwitch').addEventListener('click', openAddPcModal);
   $('btnCloseAddPc').addEventListener('click', () => $('addPcModal').classList.remove('show'));
@@ -754,7 +816,7 @@
         $('pairErr').textContent = j.error || '配对失败，请检查配对码';
       }
     } catch (_) {
-      $('pairErr').textContent = '无法连接电脑地址，请先点「重新探测」或核对电脑端地址';
+      $('pairErr').textContent = '无法连接电脑：请确认与电脑在同一 Wi-Fi，并在电脑端首页点「一键放行防火墙」';
     }
   };
 
@@ -1467,8 +1529,21 @@
     }
   }, 1000);
 
-  // Non-blocking background connection check + 15s heartbeat
-  detectAndAuth(false);
+  // v1.7.0: One-scan QR auto-pair when opened via http://<pc>:19801/?pin=XXXXXX
+  const __qrPinMatch = (location.protocol === 'http:' || location.protocol === 'https:')
+    ? new URLSearchParams(location.search).get('pin')
+    : null;
+  if (__qrPinMatch && /^\d{6}$/.test(__qrPinMatch.trim())) {
+    try { history.replaceState(null, '', location.pathname); } catch (_) {}
+    serverBase = cleanBase(location.origin);
+    localStorage.setItem(KEY_URL, serverBase);
+    $('serverUrlIn').value = serverBase;
+    $('pinInput').value = __qrPinMatch.trim();
+    doPair();
+  } else {
+    // Non-blocking background connection check + 15s heartbeat
+    detectAndAuth(false);
+  }
   setInterval(() => {
     if (!document.hidden) detectAndAuth(true);
   }, 15000);

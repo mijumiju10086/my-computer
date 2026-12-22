@@ -408,6 +408,28 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if path == "/api/download_apk":
+            apk_fp = os.path.join(os.path.dirname(BASE_DIR), "android_tablet", "build", "MyComputerTablet.apk")
+            if not os.path.isfile(apk_fp):
+                self._send_json(404, {"ok": False, "error": "APK 尚未构建"})
+                return
+            size = os.path.getsize(apk_fp)
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Disposition", 'attachment; filename="MyComputerTablet.apk"')
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            with open(apk_fp, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            return
+
         if not self._authed():
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return

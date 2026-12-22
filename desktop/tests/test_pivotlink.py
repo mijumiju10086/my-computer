@@ -427,16 +427,21 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.6.4 alignment across all 3 platforms
-        self.assertEqual(server.APP_VERSION, "1.6.4")
+        # Version 1.7.0 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.7.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.6.4"', am)
-        self.assertIn('versionCode="164"', am)
+        self.assertIn('versionName="1.7.0"', am)
+        self.assertIn('versionCode="170"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.6.4"', ha)
-        self.assertIn('"versionCode": 1000164', ha)
+        self.assertIn('"versionName": "1.7.0"', ha)
+        self.assertIn('"versionCode": 1000170', ha)
+
+        import qr_svg
+        svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
+        self.assertTrue(svg.startswith("<svg ") and svg.endswith("</svg>"))
+        self.assertIn("<rect ", svg)
 
 
 if __name__ == "__main__":

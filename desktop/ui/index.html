@@ -575,19 +575,40 @@
       </div>
     </div>
 
+    <div id="fwWarnCard" class="card" style="display:none;border-color:rgba(217,119,6,0.45);background:rgba(217,119,6,0.07);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:14px;font-weight:700;color:#b45309;">检测到当前 Wi-Fi 为「公用网络」，防火墙可能拦截平板/手机连接</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">点击右侧按钮一键放行 19801 / 19814 / 19812 局域网端口（会弹出系统确认窗，点「是」即可）。</div>
+        </div>
+        <button class="btn primary sm" onclick="fixFirewallRules()">一键放行防火墙</button>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head">
-        <h3>本机配对码（手机 / 平板通用）</h3>
+        <h3>本机配对码与扫码直连（手机 / 平板通用）</h3>
         <span id="tabletPeerBadge" class="badge">手机或平板输入此码连接</span>
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
-        <div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+        <div style="flex:1;min-width:220px;">
           <div id="tabletPinVal" style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;color:var(--text);">------</div>
           <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">获取中...</div>
+          <div class="row" style="margin-top:10px;flex-wrap:wrap;">
+            <button class="btn sm" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('tabletPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
+            <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
+            <button class="btn sm" onclick="fixFirewallRules()">放行防火墙</button>
+          </div>
         </div>
-        <div class="row">
-          <button class="btn sm" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('tabletPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
-          <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div style="text-align:center;">
+            <img id="qrPairImg" alt="扫码连接" style="width:104px;height:104px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">扫码即连（免输 IP）</div>
+          </div>
+          <div id="qrApkWrap" style="text-align:center;display:none;">
+            <img id="qrApkImg" alt="扫码下载平板 APK" style="width:104px;height:104px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
+            <div style="font-size:11px;color:var(--muted);margin-top:4px;">平板扫码下 APK</div>
+          </div>
         </div>
       </div>
     </div>
@@ -896,6 +917,19 @@ async function repushHistory(idx) {
   refreshState();
 }
 
+let lastQrPairKey = '';
+let lastQrApkKey = '';
+
+async function fixFirewallRules() {
+  try {
+    const r = await fetch('/api/firewall/fix', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await r.json();
+    toast(d.message || (d.ok ? '已发起防火墙放行' : '放行失败'), !d.ok);
+  } catch (e) {
+    toast('请求防火墙修复失败: ' + e.message, true);
+  }
+}
+
 async function refreshState() {
   try {
     const r = await fetch('/api/state');
@@ -946,6 +980,30 @@ async function refreshState() {
     if (urlEl) urlEl.textContent = d.tabletUrl || '未获取到局域网地址';
     if (pPinEl) pPinEl.textContent = d.tabletPin || '------';
     if (pUrlEl) pUrlEl.textContent = '电脑地址：' + (d.tabletUrl || '未获取到局域网地址');
+    const fwCard = document.getElementById('fwWarnCard');
+    if (fwCard) fwCard.style.display = d.firewallWarn ? '' : 'none';
+    const qrPairEl = document.getElementById('qrPairImg');
+    if (qrPairEl && d.tabletUrl && d.tabletPin) {
+      const pairPayload = d.tabletUrl + '/?pin=' + encodeURIComponent(d.tabletPin);
+      if (pairPayload !== lastQrPairKey) {
+        lastQrPairKey = pairPayload;
+        qrPairEl.src = authUrl('/api/qr.svg?data=' + encodeURIComponent(pairPayload));
+      }
+    }
+    const qrApkWrap = document.getElementById('qrApkWrap');
+    const qrApkEl = document.getElementById('qrApkImg');
+    if (qrApkWrap && qrApkEl) {
+      if (d.apkAvailable && d.tabletUrl) {
+        qrApkWrap.style.display = '';
+        const apkPayload = d.tabletUrl + '/api/download_apk';
+        if (apkPayload !== lastQrApkKey) {
+          lastQrApkKey = apkPayload;
+          qrApkEl.src = authUrl('/api/qr.svg?data=' + encodeURIComponent(apkPayload));
+        }
+      } else {
+        qrApkWrap.style.display = 'none';
+      }
+    }
     if (cntEl) cntEl.textContent = `已连手机 ${d.paired ? 1 : 0} · 平板 ${d.tabletPeerCount || 0}`;
     const connRow = document.getElementById('connectedDevicesRow');
     const connBadge = document.getElementById('connectedSummaryBadge');

@@ -10,7 +10,7 @@ import { http } from '@kit.NetworkKit';
 import { PairingManager, PairedPeer } from '../core/PairingManager';
 import { RingManager } from '../core/RingManager';
 import { KeepAliveManager } from '../core/KeepAliveManager';
-import { LanDiscovery } from '../core/LanDiscovery';
+import { LanDiscovery, DiscoveredPc } from '../core/LanDiscovery';
 import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServer';
 
 interface PcKeyDef {
@@ -133,6 +133,7 @@ struct Index {
   @State pcPairBusy: boolean = false;
   @State showAddPcModal: boolean = false;
   @State connectedPcName: string = '';
+  @State discoveredPcs: DiscoveredPc[] = [];
   @StorageProp('incomingShareSeq') @Watch('onIncomingShare') incomingShareSeq: number = 0;
   @StorageProp('bgReleaseSeq') @Watch('onAppBackground') bgReleaseSeq: number = 0;
   @StorageProp('statusBarHeightPx') statusBarHeightPx: number = 0;
@@ -312,6 +313,14 @@ struct Index {
     this.refreshPeers();
 
     this.discovery.configure(devName, DEFAULT_HTTP_PORT, this.geekMode);
+    this.discovery.setOnPcDiscovered((pc: DiscoveredPc) => {
+      const now: number = Date.now();
+      const next: DiscoveredPc[] = this.discoveredPcs.filter(
+        (x: DiscoveredPc) => x.host !== pc.host && (now - x.seenAt) < 60000
+      );
+      next.unshift(pc);
+      this.discoveredPcs = next.slice(0, 6);
+    });
     await this.discovery.start();
 
     if (ctx) {
@@ -699,7 +708,7 @@ struct Index {
       }
       return `NET:HTTP ${resp.responseCode}`;
     } catch (_e) {
-      return 'NET:无法连接电脑地址';
+      return 'NET:无法连接电脑：请确认与电脑在同一 Wi-Fi，并在电脑端首页点「一键放行防火墙」';
     } finally {
       req.destroy();
     }
@@ -2699,13 +2708,80 @@ struct Index {
 
           Divider().color(this.lineColor()).strokeWidth(0.5)
 
+          Column({ space: 8 }) {
+            Row() {
+              Text('附近发现的电脑')
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+                .layoutWeight(1)
+              Button({ type: ButtonType.Normal }) {
+                Text('刷新扫描')
+                  .fontSize(11.5)
+                  .fontColor(this.fgSub())
+              }
+              .height(26)
+              .padding({ left: 10, right: 10 })
+              .backgroundColor(this.bgInset())
+              .borderRadius(8)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .onClick(() => {
+                this.discovery.probePcs();
+                this.statusMsg = '正在扫描同一 Wi-Fi 下的电脑...';
+              })
+            }
+            .width('100%')
+
+            if (this.discoveredPcs.length === 0) {
+              Text('暂未发现附近电脑 · 确认与电脑同 Wi-Fi，并在电脑端首页点「一键放行防火墙」')
+                .fontSize(12)
+                .fontColor(this.fgMuted())
+                .lineHeight(18)
+                .width('100%')
+                .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(8)
+                .border({ width: 0.5, color: this.lineColor() })
+            } else {
+              Flex({ wrap: FlexWrap.Wrap }) {
+                ForEach(this.discoveredPcs, (pc: DiscoveredPc) => {
+                  Column({ space: 2 }) {
+                    Text(pc.pcName)
+                      .fontSize(13)
+                      .fontWeight(FontWeight.Bold)
+                      .fontColor(this.fgInk())
+                    Text(`${pc.host}:${pc.port}`)
+                      .fontSize(11)
+                      .fontColor(this.fgMuted())
+                  }
+                  .alignItems(HorizontalAlign.Start)
+                  .margin({ right: 8, bottom: 8 })
+                  .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+                  .backgroundColor(this.bgInset())
+                  .borderRadius(10)
+                  .border({
+                    width: 1,
+                    color: this.pcHostInput.trim() === pc.host ? this.okBorder() : this.lineStrong()
+                  })
+                  .onClick(() => {
+                    this.pcHostInput = pc.host;
+                    this.statusMsg = `已填入 ${pc.pcName}，请输入 6 位配对码`;
+                    this.hapticBubble('key');
+                  })
+                }, (pc: DiscoveredPc) => `${pc.host}:${pc.port}`)
+              }
+              .width('100%')
+            }
+          }
+          .width('100%')
+
           Text('添加新电脑')
             .fontSize(13.5)
             .fontWeight(FontWeight.Bold)
             .fontColor(this.fgInk())
             .width('100%')
 
-          Text('在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。')
+          Text('点选上方自动发现的电脑，再输入电脑端 My Computer「概览」页显示的 6 位配对码即可自动记忆并免密重连。')
             .fontSize(12.5)
             .fontColor(this.fgSub())
             .lineHeight(19)

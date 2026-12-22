@@ -37,11 +37,17 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Iterator;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -63,6 +69,11 @@ public class MainActivity extends Activity {
     private volatile String lastCmdUrl = "";
     private volatile String lastCmdToken = "";
     private volatile boolean lastCmdFailed = false;
+    private static final int PC_DISCOVERY_PORT = 19812;
+    private volatile boolean discoveryRunning = false;
+    private Thread discoveryThread;
+    private DatagramSocket discoverySocket;
+    private final ConcurrentHashMap<String, JSONObject> discoveredPcs = new ConcurrentHashMap<>();
 
     private static boolean isAllowedLanHttpUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isEmpty()) return false;
@@ -133,6 +144,7 @@ public class MainActivity extends Activity {
 
         vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
         startCmdWorker();
+        startPcDiscovery();
 
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(Color.parseColor("#101216"));
@@ -311,6 +323,7 @@ public class MainActivity extends Activity {
         if (cmdWorkerThread != null) {
             cmdWorkerThread.interrupt();
         }
+        stopPcDiscovery();
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -607,6 +620,128 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void startPcDiscovery() {
+        if (discoveryRunning) return;
+        discoveryRunning = true;
+        discoveryThread = new Thread(() -> {
+            DatagramSocket sock = null;
+            try {
+                sock = new DatagramSocket(null);
+                sock.setReuseAddress(true);
+                sock.setBroadcast(true);
+                sock.bind(new InetSocketAddress(PC_DISCOVERY_PORT));
+                sock.setSoTimeout(3000);
+                discoverySocket = sock;
+                sendDiscoveryProbe();
+                byte[] buf = new byte[2048];
+                while (discoveryRunning) {
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    try {
+                        sock.receive(pkt);
+                        String raw = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8).trim();
+                        if (!raw.startsWith("{")) continue;
+                        JSONObject obj = new JSONObject(raw);
+                        if (!"mycomputer_pc".equals(obj.optString("service", ""))) continue;
+                        String host = obj.optString("host", "").trim();
+                        if (host.isEmpty() && pkt.getAddress() != null) {
+                            host = pkt.getAddress().getHostAddress();
+                        }
+                        int port = obj.optInt("port", 19801);
+                        String url = "http://" + host + ":" + port;
+                        if (!isAllowedLanHttpUrl(url)) continue;
+                        String pcName = obj.optString("pcName", "Windows PC").trim();
+                        if (pcName.isEmpty()) pcName = "Windows PC";
+                        JSONObject item = new JSONObject();
+                        item.put("pcName", pcName);
+                        item.put("host", host);
+                        item.put("port", port);
+                        item.put("url", url);
+                        item.put("version", obj.optString("version", ""));
+                        item.put("seenAt", System.currentTimeMillis());
+                        discoveredPcs.put(host + ":" + port, item);
+                        pushDiscoveredPcsToWeb();
+                    } catch (java.net.SocketTimeoutException ignored) {
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (sock != null && !sock.isClosed()) {
+                    try { sock.close(); } catch (Exception ignored) {}
+                }
+                if (discoverySocket == sock) {
+                    discoverySocket = null;
+                }
+            }
+        }, "PcDiscoveryListener");
+        discoveryThread.setDaemon(true);
+        discoveryThread.start();
+    }
+
+    private void stopPcDiscovery() {
+        discoveryRunning = false;
+        DatagramSocket sock = discoverySocket;
+        if (sock != null) {
+            try { sock.close(); } catch (Exception ignored) {}
+            discoverySocket = null;
+        }
+        if (discoveryThread != null) {
+            discoveryThread.interrupt();
+            discoveryThread = null;
+        }
+    }
+
+    private void sendDiscoveryProbe() {
+        try {
+            byte[] payload = "MYCOMPUTER_DISCOVER".getBytes(StandardCharsets.UTF_8);
+            DatagramPacket pkt = new DatagramPacket(
+                    payload,
+                    payload.length,
+                    InetAddress.getByName("255.255.255.255"),
+                    PC_DISCOVERY_PORT
+            );
+            DatagramSocket sock = discoverySocket;
+            if (sock != null && !sock.isClosed()) {
+                sock.send(pkt);
+            } else {
+                try (DatagramSocket tmp = new DatagramSocket()) {
+                    tmp.setBroadcast(true);
+                    tmp.send(pkt);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String getDiscoveredPcsJson() {
+        long now = System.currentTimeMillis();
+        JSONArray arr = new JSONArray();
+        Iterator<Map.Entry<String, JSONObject>> it = discoveredPcs.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<String, JSONObject> entry = it.next();
+            JSONObject obj = entry.getValue();
+            if (now - obj.optLong("seenAt", 0) > 60000) {
+                it.remove();
+            } else {
+                arr.put(obj);
+            }
+        }
+        return arr.toString();
+    }
+
+    private void pushDiscoveredPcsToWeb() {
+        if (webView == null) return;
+        final String json = getDiscoveredPcsJson();
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "window.__onDiscoveredPcs && window.__onDiscoveredPcs(" + json + ")",
+                        null
+                );
+            }
+        });
+    }
+
     private class NativeBridge {
         @JavascriptInterface
         public void sendCmd(final String targetUrl, final String token, final String jsonBody) {
@@ -616,6 +751,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void downloadFile(final String fileUrl, final String token, final String filename) {
             startNativeDownload(fileUrl, token, filename);
+        }
+
+        @JavascriptInterface
+        public String getDiscoveredPcs() {
+            return getDiscoveredPcsJson();
+        }
+
+        @JavascriptInterface
+        public void scanPcs() {
+            new Thread(MainActivity.this::sendDiscoveryProbe, "PcScanProbe").start();
         }
 
         @JavascriptInterface

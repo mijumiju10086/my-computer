@@ -20,11 +20,12 @@ import re
 import secrets
 import socket
 import socketserver
+import subprocess
 import tempfile
 import threading
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from clipboard_bridge import ClipboardWatcher, set_clipboard_files, set_clipboard_text
 from geek_bridge import GeekBridge
@@ -42,7 +43,128 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "1.6.4"
+APP_VERSION = "1.7.0"
+PC_DISCOVERY_PORT = 19812
+APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
+_net_profile_cache: Dict[str, Any] = {"ts": 0.0, "profile": "Unknown"}
+
+
+def _detect_network_profile(force: bool = False) -> str:
+    if os.name != "nt":
+        return "Private"
+    now = time.monotonic()
+    if not force and (now - float(_net_profile_cache["ts"])) < 20.0:
+        return str(_net_profile_cache["profile"])
+    prof = "Unknown"
+    try:
+        # Fast check (<80ms): if our Windows Firewall allow rule is already installed, no warning needed
+        r_fw = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
+            capture_output=True, text=True, timeout=2,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        if r_fw.returncode == 0 and "19801" in (r_fw.stdout or ""):
+            prof = "Allowed"
+    except Exception:
+        pass
+    if prof == "Unknown":
+        try:
+            r = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-Command",
+                    "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public'} | Measure-Object).Count",
+                ],
+                capture_output=True, text=True, timeout=6,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            out = (r.stdout or "").strip()
+            if out.isdigit():
+                prof = "Public" if int(out) > 0 else "Private"
+        except Exception:
+            pass
+    _net_profile_cache["ts"] = now
+    _net_profile_cache["profile"] = prof
+    return prof
+
+
+def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
+    if os.name != "nt":
+        return False, "仅 Windows 支持自动配置防火墙"
+    try:
+        import ctypes
+        ps_cmd = (
+            "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19801' >$null 2>&1; "
+            "netsh advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
+            "netsh advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
+            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=any; "
+            "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=any; "
+            "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=any"
+        )
+        args = f'-NoProfile -WindowStyle Hidden -Command "{ps_cmd}"'
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", args, None, 0)
+        if rc > 32:
+            return True, "已弹出系统授权窗口，点击「是」后将自动放行局域网端口"
+        return False, f"授权被取消或启动失败 (code={rc})"
+    except Exception as e:
+        return False, str(e)
+
+
+def _start_pc_discovery_beacon() -> None:
+    """Broadcast PC presence on UDP 19812 and answer MYCOMPUTER_DISCOVER probes so phones/tablets find PCs with zero IP typing."""
+    def _worker() -> None:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            try:
+                sock.bind(("0.0.0.0", PC_DISCOVERY_PORT))
+            except OSError:
+                sock.bind(("0.0.0.0", 0))
+            sock.settimeout(2.5)
+            hostname = socket.gethostname() or "Windows PC"
+            while True:
+                lan_ip = ""
+                try:
+                    from tablet_server import detect_pc_lan_ip, TABLET_PORT
+                    lan_ip = detect_pc_lan_ip()
+                    tport = TABLET_PORT
+                except Exception:
+                    tport = 19801
+                payload = json.dumps({
+                    "service": "mycomputer_pc",
+                    "version": APP_VERSION,
+                    "pcName": hostname,
+                    "host": lan_ip,
+                    "port": tport,
+                }, ensure_ascii=False).encode("utf-8")
+                if lan_ip and lan_ip != "127.0.0.1":
+                    targets = [("255.255.255.255", PC_DISCOVERY_PORT)]
+                    parts = lan_ip.split(".")
+                    if len(parts) == 4:
+                        targets.append((f"{parts[0]}.{parts[1]}.{parts[2]}.255", PC_DISCOVERY_PORT))
+                    for tgt in targets:
+                        try:
+                            sock.sendto(payload, tgt)
+                        except OSError:
+                            pass
+                deadline = time.monotonic() + 2.5
+                while time.monotonic() < deadline:
+                    try:
+                        data, addr = sock.recvfrom(512)
+                        if data.strip().startswith(b"MYCOMPUTER_DISCOVER") and lan_ip and lan_ip != "127.0.0.1":
+                            sock.sendto(payload, addr)
+                    except socket.timeout:
+                        break
+                    except OSError:
+                        break
+        except Exception:
+            pass
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+    threading.Thread(target=_worker, name="PcDiscoveryBeacon", daemon=True).start()
 RECEIVED_DIR = os.path.join(PROJECT_ROOT, "received_files")
 SYNCED_PHOTOS_DIR = os.path.join(PROJECT_ROOT, "synced_photos")
 LOCAL_TOKEN = secrets.token_hex(24)
@@ -863,6 +985,25 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(403, {"ok": False, "error": "unauthorized local request"})
             return
 
+        if path == "/api/qr.svg":
+            raw_data = (qs.get("data") or [""])[0].strip()
+            if not raw_data or len(raw_data.encode("utf-8")) > 134:
+                self._send_json(400, {"ok": False, "error": "invalid qr payload"})
+                return
+            try:
+                from qr_svg import render_qr_svg
+                svg = render_qr_svg(raw_data).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+                self.send_header("Content-Length", str(len(svg)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(svg)
+            except Exception as e:
+                self._send_json(500, {"ok": False, "error": str(e)})
+            return
+
         if path == "/api/state":
             tablet_pin = ""
             tablet_url = ""
@@ -874,9 +1015,14 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 tablet_peers = TABLET_PEERS.list_public()
             except Exception:
                 pass
+            net_prof = _detect_network_profile()
             with STATE.lock:
                 self._send_json(200, {
                     "ok": True,
+                    "version": APP_VERSION,
+                    "networkProfile": net_prof,
+                    "firewallWarn": net_prof == "Public",
+                    "apkAvailable": os.path.isfile(APK_PATH),
                     "host": STATE.host,
                     "port": STATE.port,
                     "paired": bool(STATE.host and STATE.token),
@@ -1335,6 +1481,13 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "active": active, "edgeEnabled": KVM.edge_enabled})
             return
 
+        if path == "/api/firewall/fix":
+            ok, msg = _trigger_firewall_fix_uac()
+            if ok:
+                STATE.log("已发起一键放行局域网防火墙端口 (TCP 19801 / UDP 19814 / UDP 19812)")
+            self._send_json(200 if ok else 500, {"ok": ok, "message": msg})
+            return
+
         if path == "/api/geek/input":
             body = self._read_json() or {}
             kind = str(body.get("type", ""))
@@ -1388,6 +1541,7 @@ def main() -> None:
         tablet_server.ON_TABLET_CLIPBOARD = STATE.watcher.note_remote_text
         t_info = tablet_server.start_tablet_server()
         print(f"Unified Companion Server: {t_info.get('url')} (PIN: {t_info.get('pin')})", flush=True)
+        _start_pc_discovery_beacon()
     except Exception as e:
         STATE.log(f"平板/统一伴侣服务 (19801) 启动失败: {e}")
         print(f"Unified Companion Server skipped: {e}", flush=True)
