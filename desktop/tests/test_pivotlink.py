@@ -399,13 +399,17 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             os.path.normcase(os.path.abspath(os.path.join(repo_root, "received_files"))),
         )
 
-        # P1-7: No hardcoded personal IP 192.168.43.10 in tablet.html or Index.ets
+        # P1-7: No hardcoded personal IP 192.168.43.10 or 127.0.0.1:19801 fallback in UI/client sources
         for rel in (
+            os.path.join("desktop", "ui", "index.html"),
             os.path.join("desktop", "ui", "tablet.html"),
+            os.path.join("android_tablet", "assets", "tablet.html"),
             os.path.join("harmony", "entry", "src", "main", "ets", "pages", "Index.ets"),
         ):
             with open(os.path.join(repo_root, rel), "r", encoding="utf-8") as f:
-                self.assertNotIn("192.168.43.10", f.read(), f"Hardcoded IP left in {rel}")
+                content = f.read()
+                self.assertNotIn("192.168.43.10", content, f"Hardcoded IP left in {rel}")
+                self.assertNotIn("127.0.0.1:19801", content, f"Hardcoded loopback left in {rel}")
 
         # P1-11: pc_to_phone_input queue drops move frames and preserves key-up/mouse-up
         bridge = pc_to_phone_input.PcToPhoneInputShare(lambda: ("", None))

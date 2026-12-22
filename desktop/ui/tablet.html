@@ -666,9 +666,6 @@
     const inputVal = cleanBase($('serverUrlIn').value);
     if (inputVal) candidates.push(inputVal);
     if (serverBase && !candidates.includes(cleanBase(serverBase))) candidates.push(cleanBase(serverBase));
-    if (!isFileProto) {
-      if (!candidates.includes('http://127.0.0.1:19801')) candidates.push('http://127.0.0.1:19801');
-    }
     if (isFileProto && candidates.length === 0 && loadSavedPcs().length === 0) {
       authed = false;
       setStatus('off', '请先添加电脑地址与 6 位配对码');

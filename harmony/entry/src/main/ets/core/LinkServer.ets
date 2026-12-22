@@ -818,8 +818,8 @@ export class LinkServer {
         }
       }
 
-      const clStr: string = st.headers.get('content-length') ?? '0';
-      const parsedCl: number = parseInt(clStr, 10);
+      const clTrim: string = (st.headers.get('content-length') ?? '0').trim();
+      const parsedCl: number = /^\d+$/.test(clTrim) ? parseInt(clTrim, 10) : -1;
       if (isNaN(parsedCl) || parsedCl < 0) {
         this.sendJson(client, 400, '{"ok":false,"error":"invalid content-length"}');
         st.closed = true;

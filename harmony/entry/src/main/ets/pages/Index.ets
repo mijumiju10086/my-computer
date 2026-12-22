@@ -729,7 +729,9 @@ struct Index {
       ];
 
       this.lanIp = this.detectLanIp();
-      const validIp: string = /^\d{1,3}(\.\d{1,3}){3}$/.test(this.lanIp) ? this.lanIp : '';
+      const validIp: string = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/.test(this.lanIp)
+        ? this.lanIp
+        : '';
       const peer: PairedPeer = this.pairing.createPendingPcPeer('Windows PC');
       const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
         ? deviceInfo.marketName
@@ -1100,6 +1102,7 @@ struct Index {
     this.modAlt = false;
     this.modWin = false;
     this.modComboUsed = false;
+    this.modWinComboUsed = false;
     this.modCtrlFinger = -1;
     this.modShiftFinger = -1;
     this.modAltFinger = -1;

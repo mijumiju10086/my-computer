@@ -583,7 +583,7 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
         <div>
           <div id="tabletPinVal" style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;color:var(--text);">------</div>
-          <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">http://192.168.43.10:19801</div>
+          <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">获取中...</div>
         </div>
         <div class="row">
           <button class="btn sm" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('tabletPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
@@ -778,7 +778,7 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:6px 0;">
         <div>
           <div id="pairTabPinVal" style="font-size:36px;font-weight:700;letter-spacing:8px;font-family:Consolas,monospace;color:var(--text);">------</div>
-          <div id="pairTabUrlVal" style="font-size:13px;color:var(--muted);margin-top:4px;">电脑地址：http://192.168.43.10:19801</div>
+          <div id="pairTabUrlVal" style="font-size:13px;color:var(--muted);margin-top:4px;">电脑地址：获取中...</div>
         </div>
         <div class="row">
           <button class="btn primary" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('pairTabPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
@@ -943,9 +943,9 @@ async function refreshState() {
     const pPinEl = document.getElementById('pairTabPinVal');
     const pUrlEl = document.getElementById('pairTabUrlVal');
     if (pinEl) pinEl.textContent = d.tabletPin || '------';
-    if (urlEl) urlEl.textContent = d.tabletUrl || 'http://192.168.43.10:19801';
+    if (urlEl) urlEl.textContent = d.tabletUrl || '未获取到局域网地址';
     if (pPinEl) pPinEl.textContent = d.tabletPin || '------';
-    if (pUrlEl) pUrlEl.textContent = '电脑地址：' + (d.tabletUrl || 'http://192.168.43.10:19801');
+    if (pUrlEl) pUrlEl.textContent = '电脑地址：' + (d.tabletUrl || '未获取到局域网地址');
     if (cntEl) cntEl.textContent = `已连手机 ${d.paired ? 1 : 0} · 平板 ${d.tabletPeerCount || 0}`;
     const connRow = document.getElementById('connectedDevicesRow');
     const connBadge = document.getElementById('connectedSummaryBadge');
