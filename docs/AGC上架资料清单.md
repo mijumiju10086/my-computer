@@ -1,7 +1,7 @@
 # My Computer AGC 上架资料清单
 
 > 适用版本：`1.9.1` / `1000191`  
-> 包名：`com.pivotlink.harmony`  
+> 包名：`com.mycomputer.app`  
 > 说明：已按 `My Computer` 当前实际代码、权限与功能填好（不含开发者账号注册与实名认证步骤）；仅保留需要你本人填入的真实邮箱、开发者名称与公网隐私政策 URL。
 
 ## 一、AGC 创建项目与应用
@@ -19,7 +19,7 @@
 | 字段 | 填写内容 |
 |---|---|
 | 应用名称 | `My Computer` |
-| 应用包名 | `com.pivotlink.harmony` |
+| 应用包名 | `com.mycomputer.app` |
 | 应用类型 | HarmonyOS 应用 |
 | 支持设备 | 手机（`phone`）、平板（`tablet`）、2in1（`2in1`） |
 | 应用分类 | 工具 / 效率工具 |
@@ -135,7 +135,7 @@
 1. AGC → 我的项目 → 选择 `My Computer`
 2. 左侧「证书、APP ID 和 Profile」
 3. 「证书」→「新增证书」→ 上传 `.csr` → 下载 `.cer`
-4. 「APP ID」→ 确认包名 `com.pivotlink.harmony`
+4. 「APP ID」→ 确认包名 `com.mycomputer.app`
 5. 「HAP Provision Profile 管理」→「添加」：
    - Profile 名称：`mycomputer_release`
    - 类型：`Release`
@@ -163,7 +163,7 @@
 
 ## 五、发布前最终检查
 
-- [x] 包名、版本号与 `harmony/AppScope/app.json5` 一致（`com.pivotlink.harmony` / `1.9.1` / `1000191`）
+- [x] 包名、版本号与 `harmony/AppScope/app.json5` 一致（`com.mycomputer.app` / `1.9.1` / `1000191`）
 - [x] `module.json5` 仅声明 4 项必要普通权限，零音频权限、零受限 ACL
 - [x] 鸿蒙真机实测通过（安装启动、自动发现、ScanKit 拉起、6 位码配对、局域网/USB 隧道双通、剪贴板推送、静音震动寻机）
 - [ ] 将 `app_icon.png` 从 `512×512` 导出为 `1024×1024` PNG 供市场展示

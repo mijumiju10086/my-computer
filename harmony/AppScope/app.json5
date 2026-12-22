@@ -1,6 +1,6 @@
 {
   "app": {
-    "bundleName": "com.pivotlink.harmony",
+    "bundleName": "com.mycomputer.app",
     "vendor": "pivotlink",
     "versionCode": 1000191,
     "versionName": "1.9.1",
