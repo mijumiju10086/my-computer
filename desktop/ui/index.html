@@ -158,7 +158,7 @@
     width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0;
   }
   .pulse.on { background: var(--green); }
-  .dev-actions { display: grid; grid-template-columns: 1fr 1fr 0.62fr; gap: 5px; }
+  .dev-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
   .dev-actions .btn.sm { padding: 5px 5px; font-size: 11.5px; }
 
   /* Channel-Track Nav (v4 signature) */
@@ -565,7 +565,7 @@
       </div>
     </div>
 
-    <div class="card" style="border-color:var(--line-strong);">
+    <div class="card" style="border-color:var(--border-strong);">
       <div class="card-head">
         <h3>当前已连接设备</h3>
         <span id="connectedSummaryBadge" class="badge">检测中...</span>
@@ -955,13 +955,13 @@ async function refreshState() {
       if (d.paired) {
         const isOn = !!d.online;
         if (isOn) onlineTotal++;
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--line)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--bg-inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>手机 · ${escapeHtml(d.deviceName || d.host || 'HarmonyOS 手机')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span></div>`);
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>手机 · ${escapeHtml(d.deviceName || d.host || 'HarmonyOS 手机')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span></div>`);
       }
       const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
       for (const t of tabs) {
         const isOn = !!t.online;
         if (isOn) onlineTotal++;
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--line)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--bg-inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(t.name || 'Android 平板')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '已信任'}</span></div>`);
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(t.name || 'Android 平板')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '已信任'}</span></div>`);
       }
       if (!chips.length) {
         connRow.innerHTML = '<div class="muted" style="font-size:13px;">暂未连接手机或平板，请在手机/平板右上角点「+ 添加电脑」输入下方 6 位配对码。</div>';
@@ -1100,10 +1100,11 @@ async function refreshFiles() {
   document.getElementById('fileList').innerHTML = !list.length
     ? '<div class="empty">手机共享目录暂无文件。</div>'
     : list.map(f => {
-      const fromPhone = f.direction === 'from_phone';
+      const fromPhone = f.direction === 'from_phone' || f.direction === 'from_phone_desktop';
+      const badgeLabel = f.direction === 'from_phone_desktop' ? '手机直达桌面' : (fromPhone ? '手机发来' : '来自电脑');
       return `
       <div class="list-item">
-        <span class="badge ${fromPhone ? 'phone' : 'pc'}">${fromPhone ? '手机发来' : '来自电脑'}</span>
+        <span class="badge ${fromPhone ? 'phone' : 'pc'}">${badgeLabel}</span>
         <div class="file-name">${escapeHtml(f.name)}</div>
         <span class="muted">${f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB'}</span>
         <button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}">拉取到电脑</button>

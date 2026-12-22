@@ -24,6 +24,7 @@ import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -61,6 +62,37 @@ public class MainActivity extends Activity {
     private Thread cmdWorkerThread;
     private volatile String lastCmdUrl = "";
     private volatile String lastCmdToken = "";
+    private volatile boolean lastCmdFailed = false;
+
+    private static boolean isAllowedLanHttpUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return false;
+        try {
+            URL u = new URL(rawUrl);
+            if (!"http".equalsIgnoreCase(u.getProtocol())) return false;
+            String host = u.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String[] parts = host.split("\\.");
+            if (parts.length != 4) return false;
+            int[] oct = new int[4];
+            for (int i = 0; i < 4; i++) {
+                if (parts[i].isEmpty() || parts[i].length() > 3) return false;
+                for (int j = 0; j < parts[i].length(); j++) {
+                    char ch = parts[i].charAt(j);
+                    if (ch < '0' || ch > '9') return false;
+                }
+                int v = Integer.parseInt(parts[i]);
+                if (v < 0 || v > 255) return false;
+                oct[i] = v;
+            }
+            if (oct[0] == 10 || oct[0] == 127) return true;
+            if (oct[0] == 192 && oct[1] == 168) return true;
+            if (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31) return true;
+            if (oct[0] == 169 && oct[1] == 254) return true;
+            return false;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
 
     private static final class CmdTask {
         final String url;
@@ -124,7 +156,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
-        s.setAllowFileAccessFromFileURLs(true);
+        s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -134,7 +166,20 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
         wv.addJavascriptInterface(new NativeBridge(), "AndroidBridge");
-        wv.setWebViewClient(new WebViewClient());
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                String target = uri != null ? uri.toString() : "";
+                return !ASSET_URL.equals(target);
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return !ASSET_URL.equals(url);
+            }
+        });
         wv.setWebChromeClient(new TabletWebChromeClient());
         wv.setDownloadListener(new DownloadListener() {
             @Override
@@ -268,6 +313,7 @@ public class MainActivity extends Activity {
         }
         if (webView != null) {
             webView.destroy();
+            webView = null;
         }
         super.onDestroy();
     }
@@ -317,6 +363,7 @@ public class MainActivity extends Activity {
         try {
             URL url = new URL(task.url);
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(1500);
             conn.setReadTimeout(2000);
@@ -351,16 +398,22 @@ public class MainActivity extends Activity {
             String body = sb.toString();
             boolean uipiBlocked = body.contains("\"uipiBlocked\":true") || body.contains("\"uipiBlocked\": true");
             if (code == 401 || code == 403 || uipiBlocked) {
+                lastCmdFailed = true;
                 notifyCmdResult(code, uipiBlocked, "");
             } else if (code >= 200 && code < 300) {
-                notifyCmdResult(200, false, "");
+                if (lastCmdFailed) {
+                    lastCmdFailed = false;
+                    notifyCmdResult(200, false, "");
+                }
             } else {
+                lastCmdFailed = true;
                 notifyCmdResult(code, false, "HTTP " + code);
             }
         } catch (Exception e) {
             if (conn != null) {
                 conn.disconnect();
             }
+            lastCmdFailed = true;
             notifyCmdResult(0, false, e.getClass().getSimpleName());
         }
     }
@@ -402,10 +455,18 @@ public class MainActivity extends Activity {
     }
 
     private void startNativeDownload(final String fileUrl, final String token, final String filename) {
-        if (fileUrl == null || fileUrl.isEmpty()) return;
-        final String safeName = (filename == null || filename.trim().isEmpty())
+        if (!isAllowedLanHttpUrl(fileUrl)) return;
+        String cleaned = (filename == null ? "" : filename)
+                .replaceAll("[\\x00-\\x1F\\x7F]", "")
+                .replaceAll("[\\\\/:*?\"<>|]", "_")
+                .replace("..", "_")
+                .trim();
+        while (cleaned.startsWith(".") || cleaned.endsWith(".") || cleaned.endsWith(" ")) {
+            cleaned = cleaned.replaceAll("^\\.+|[.\\s]+$", "");
+        }
+        final String safeName = cleaned.isEmpty()
                 ? ("download_" + System.currentTimeMillis() + ".bin")
-                : filename.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+                : cleaned;
         runOnUiThread(() -> Toast.makeText(MainActivity.this, "开始下载: " + safeName, Toast.LENGTH_SHORT).show());
         new Thread(() -> {
             HttpURLConnection conn = null;
@@ -414,6 +475,7 @@ public class MainActivity extends Activity {
             try {
                 URL url = new URL(fileUrl);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(30000);
@@ -441,6 +503,11 @@ public class MainActivity extends Activity {
                     File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
                     if (!dir.exists()) dir.mkdirs();
                     outFile = new File(dir, safeName);
+                    String canonDir = dir.getCanonicalPath();
+                    String canonOut = outFile.getCanonicalPath();
+                    if (!canonOut.startsWith(canonDir + File.separator)) {
+                        throw new SecurityException("invalid download path");
+                    }
                     os = new FileOutputStream(outFile);
                 }
                 if (os == null) throw new Exception("OutputStream unavailable");
@@ -479,7 +546,7 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchNativeCmd(final String targetUrl, final String token, final String jsonBody) {
-        if (targetUrl == null || targetUrl.isEmpty() || token == null || token.isEmpty() || jsonBody == null) {
+        if (!isAllowedLanHttpUrl(targetUrl) || token == null || token.isEmpty() || jsonBody == null) {
             return;
         }
         lastCmdUrl = targetUrl;

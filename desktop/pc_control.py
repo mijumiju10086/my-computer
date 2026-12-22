@@ -442,28 +442,28 @@ def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
                 else:
                     gp.release_button(button=code)
             if "lt" in cmd:
-                v = max(0.0, min(1.0, float(cmd["lt"])))
+                v = _safe_float(cmd["lt"], 0.0, 1.0)
                 gp.left_trigger_float(value_float=v)
                 if v > 0.01:
                     _GAMEPAD_ACTIVE = True
             if "rt" in cmd:
-                v = max(0.0, min(1.0, float(cmd["rt"])))
+                v = _safe_float(cmd["rt"], 0.0, 1.0)
                 gp.right_trigger_float(value_float=v)
                 if v > 0.01:
                     _GAMEPAD_ACTIVE = True
             if "lx" in cmd or "ly" in cmd:
                 if "lx" in cmd:
-                    _GAMEPAD_STATE["lx"] = max(-1.0, min(1.0, float(cmd["lx"])))
+                    _GAMEPAD_STATE["lx"] = _safe_float(cmd["lx"], -1.0, 1.0)
                 if "ly" in cmd:
-                    _GAMEPAD_STATE["ly"] = max(-1.0, min(1.0, float(cmd["ly"])))
+                    _GAMEPAD_STATE["ly"] = _safe_float(cmd["ly"], -1.0, 1.0)
                 gp.left_joystick_float(x_value_float=_GAMEPAD_STATE["lx"], y_value_float=_GAMEPAD_STATE["ly"])
                 if abs(_GAMEPAD_STATE["lx"]) > 0.01 or abs(_GAMEPAD_STATE["ly"]) > 0.01:
                     _GAMEPAD_ACTIVE = True
             if "rx" in cmd or "ry" in cmd:
                 if "rx" in cmd:
-                    _GAMEPAD_STATE["rx"] = max(-1.0, min(1.0, float(cmd["rx"])))
+                    _GAMEPAD_STATE["rx"] = _safe_float(cmd["rx"], -1.0, 1.0)
                 if "ry" in cmd:
-                    _GAMEPAD_STATE["ry"] = max(-1.0, min(1.0, float(cmd["ry"])))
+                    _GAMEPAD_STATE["ry"] = _safe_float(cmd["ry"], -1.0, 1.0)
                 gp.right_joystick_float(x_value_float=_GAMEPAD_STATE["rx"], y_value_float=_GAMEPAD_STATE["ry"])
                 if abs(_GAMEPAD_STATE["rx"]) > 0.01 or abs(_GAMEPAD_STATE["ry"]) > 0.01:
                     _GAMEPAD_ACTIVE = True
@@ -473,15 +473,30 @@ def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
             return False
 
 
+def _safe_float(val: Any, lo: float, hi: float, default: float = 0.0) -> float:
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return default
+    if f != f or f == float("inf") or f == float("-inf"):
+        return default
+    return max(lo, min(hi, f))
+
+
 def execute_pc_command(cmd: Dict[str, Any]) -> bool:
     global _last_input_ts
     if not IS_WINDOWS:
         return False
     _ensure_watchdog()
-    _last_input_ts = time.monotonic()
     kind = str(cmd.get("type", ""))
+    if kind not in (
+        "heartbeat", "move", "mouse_btn", "click", "scroll", "hscroll",
+        "zoom", "gamepad", "release_all", "key_down", "key_up", "key", "text", "action",
+    ):
+        return False
+    _last_input_ts = time.monotonic()
     try:
-        if kind in ("heartbeat", "ping"):
+        if kind == "heartbeat":
             return True
         if kind == "move":
             return move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
@@ -510,7 +525,7 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
                 mods = []
             return send_hardware_key(vk, [str(m) for m in mods])
         if kind == "text":
-            return type_unicode_text(str(cmd.get("text", "")))
+            return type_unicode_text(str(cmd.get("text", "")).replace("\r\n", "\n"))
         if kind == "action":
             fn = SHORTCUT_MAP.get(str(cmd.get("name", "")))
             if fn:

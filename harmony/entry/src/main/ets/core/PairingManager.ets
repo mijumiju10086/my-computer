@@ -31,7 +31,7 @@ function rotr(x: number, n: number): number {
   return (x >>> n) | (x << (32 - n));
 }
 
-function sha256Hex(ascii: string): string {
+export function sha256Hex(ascii: string): string {
   const bytes: number[] = [];
   for (let i = 0; i < ascii.length; i++) {
     bytes.push(ascii.charCodeAt(i) & 0xff);
@@ -114,6 +114,7 @@ export class PairingManager {
   private failedPinCount: number = 0;
   private pinLockedUntil: number = 0;
   private onRevoke?: (revokedHash?: string) => void;
+  private onPinChange?: (pin: string) => void;
 
   constructor() {
     this.rotatePin();
@@ -121,6 +122,10 @@ export class PairingManager {
 
   public setOnRevoke(cb: (revokedHash?: string) => void): void {
     this.onRevoke = cb;
+  }
+
+  public setOnPinChange(cb: (pin: string) => void): void {
+    this.onPinChange = cb;
   }
 
   public initStorage(filesDir: string): void {
@@ -194,16 +199,25 @@ export class PairingManager {
         pairedAt: p.pairedAt
       }));
       const tmpPath: string = `${this.storagePath}.tmp`;
-      const file: fileIo.File = fileIo.openSync(
-        tmpPath,
-        fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
-      );
-      fileIo.writeSync(file.fd, JSON.stringify(persisted));
+      let file: fileIo.File | null = null;
       try {
-        fileIo.fsyncSync(file.fd);
-      } catch (_fs) {
+        file = fileIo.openSync(
+          tmpPath,
+          fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
+        );
+        fileIo.writeSync(file.fd, JSON.stringify(persisted));
+        try {
+          fileIo.fsyncSync(file.fd);
+        } catch (_fs) {
+        }
+      } finally {
+        if (file !== null) {
+          try {
+            fileIo.closeSync(file);
+          } catch (_ce) {
+          }
+        }
       }
-      fileIo.closeSync(file);
       fileIo.renameSync(tmpPath, this.storagePath);
     } catch (_e) {
     }
@@ -219,6 +233,9 @@ export class PairingManager {
     this.pin = (100000 + num).toString();
     this.failedPinCount = 0;
     this.pinLockedUntil = 0;
+    if (this.onPinChange) {
+      this.onPinChange(this.pin);
+    }
     return this.pin;
   }
 
@@ -283,10 +300,19 @@ export class PairingManager {
       pairedAt: Date.now()
     };
     this.peers.push(storedPeer);
-    if (this.peers.length > 8) {
-      this.peers = this.peers.slice(this.peers.length - 8);
+    const evictedHashes: string[] = [];
+    while (this.peers.length > 8) {
+      const removed: PairedPeer | undefined = this.peers.shift();
+      if (removed && removed.tokenHash) {
+        evictedHashes.push(removed.tokenHash);
+      }
     }
     this.savePeers();
+    for (let i = 0; i < evictedHashes.length; i++) {
+      if (this.onRevoke) {
+        this.onRevoke(evictedHashes[i]);
+      }
+    }
     this.rotatePin();
     return {
       id: storedPeer.id,
@@ -297,29 +323,49 @@ export class PairingManager {
     };
   }
 
-  public registerPcPeer(peerName: string): PairedPeer {
+  public createPendingPcPeer(peerName: string): PairedPeer {
     const token: string = this.generateToken(32);
     const hash: string = sha256Hex(token);
-    const storedPeer: PairedPeer = {
+    return {
       id: this.generateToken(8),
       name: peerName.trim().length > 0 ? peerName.trim() : 'Windows PC',
-      token: '',
+      token: token,
       tokenHash: hash,
       pairedAt: Date.now()
     };
+  }
+
+  public commitPcPeer(pending: PairedPeer, name: string, host?: string): void {
+    const cleanName: string = (name || pending.name || '').trim() || 'Windows PC';
+    const cleanHost: string = (host || pending.host || '').trim();
+    const storedPeer: PairedPeer = {
+      id: pending.id,
+      name: cleanName,
+      host: cleanHost.length > 0 ? cleanHost : undefined,
+      token: '',
+      tokenHash: pending.tokenHash,
+      pairedAt: pending.pairedAt || Date.now()
+    };
     this.peers.push(storedPeer);
-    if (this.peers.length > 8) {
-      this.peers = this.peers.slice(this.peers.length - 8);
+    const evictedHashes: string[] = [];
+    while (this.peers.length > 8) {
+      const removed: PairedPeer | undefined = this.peers.shift();
+      if (removed && removed.tokenHash) {
+        evictedHashes.push(removed.tokenHash);
+      }
     }
     this.savePeers();
-    return {
-      id: storedPeer.id,
-      name: storedPeer.name,
-      host: storedPeer.host,
-      token: token,
-      tokenHash: hash,
-      pairedAt: storedPeer.pairedAt
-    };
+    for (let i = 0; i < evictedHashes.length; i++) {
+      if (this.onRevoke) {
+        this.onRevoke(evictedHashes[i]);
+      }
+    }
+  }
+
+  public registerPcPeer(peerName: string): PairedPeer {
+    const pending: PairedPeer = this.createPendingPcPeer(peerName);
+    this.commitPcPeer(pending, pending.name, pending.host);
+    return pending;
   }
 
   public updatePeerInfo(peerId: string, name: string, host?: string): void {

@@ -253,14 +253,40 @@ class PcToPhoneInputShare:
             self._shell_proc = None
         self._shell_target = None
 
+    @staticmethod
+    def _is_release_uinput(cmd: str) -> bool:
+        return (
+            cmd.startswith("__REL__:")
+            or cmd.startswith("uinput -K -u ")
+            or cmd.startswith("uinput -M -u ")
+        )
+
     def _enqueue(self, cmd: str) -> None:
         try:
             self._cmd_q.put_nowait(cmd)
         except queue.Full:
+            # Drop low-priority move events first; never discard key/button release events.
+            if cmd.startswith("uinput -M -m "):
+                return
+            preserved: List[str] = []
+            dropped_one = False
+            while True:
+                try:
+                    item = self._cmd_q.get_nowait()
+                except queue.Empty:
+                    break
+                if not dropped_one and not self._is_release_uinput(item):
+                    dropped_one = True
+                    continue
+                preserved.append(item)
+            for item in preserved:
+                try:
+                    self._cmd_q.put_nowait(item)
+                except queue.Full:
+                    break
             try:
-                self._cmd_q.get_nowait()
                 self._cmd_q.put_nowait(cmd)
-            except Exception:
+            except queue.Full:
                 pass
 
     def _drain_and_release_phone_inputs(self) -> None:

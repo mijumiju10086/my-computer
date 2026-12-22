@@ -367,6 +367,73 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             self.assertEqual(pc_control._GAMEPAD_STATE["lx"], 0.0)
             self.assertEqual(pc_control._GAMEPAD_STATE["ry"], 0.0)
 
+    def test_v164_audit_regressions(self) -> None:
+        import re
+        import server
+        import tablet_server
+        import pc_control
+        import pc_to_phone_input
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # P0-1: Private IP guard helper rejects placeholder/public strings
+        self.assertTrue(tablet_server._is_private_or_loopback_ip("192.168.1.50"))
+        self.assertTrue(tablet_server._is_private_or_loopback_ip("10.0.0.8"))
+        self.assertFalse(tablet_server._is_private_or_loopback_ip("正在获取 IP..."))
+        self.assertFalse(tablet_server._is_private_or_loopback_ip("8.8.8.8"))
+
+        # P1-1: LinkServer.ets zero-axis regex must NOT match 0.5 and MUST match 0 / 0.0
+        zero_re = re.compile(r'"(?:lt|rt|lx|ly|rx|ry)":0(?:\.0+)?(?=[,}])')
+        self.assertIsNone(zero_re.search('{"type":"gamepad","lx":0.5,"ly":0.2}'))
+        self.assertIsNotNone(zero_re.search('{"type":"gamepad","lx":0,"ly":0.2}'))
+        self.assertIsNotNone(zero_re.search('{"type":"gamepad","lt":0.0}'))
+
+        # P1-2: pc_control ping must not update watchdog timestamp
+        pc_control._last_input_ts = 123.0
+        pc_control.execute_pc_command({"type": "ping"})
+        self.assertEqual(pc_control._last_input_ts, 123.0)
+
+        # P1-4: tablet_server RECEIVED_DIR unified with project received_files
+        self.assertEqual(
+            os.path.normcase(os.path.abspath(tablet_server.RECEIVED_DIR)),
+            os.path.normcase(os.path.abspath(os.path.join(repo_root, "received_files"))),
+        )
+
+        # P1-7: No hardcoded personal IP 192.168.43.10 in tablet.html or Index.ets
+        for rel in (
+            os.path.join("desktop", "ui", "tablet.html"),
+            os.path.join("harmony", "entry", "src", "main", "ets", "pages", "Index.ets"),
+        ):
+            with open(os.path.join(repo_root, rel), "r", encoding="utf-8") as f:
+                self.assertNotIn("192.168.43.10", f.read(), f"Hardcoded IP left in {rel}")
+
+        # P1-11: pc_to_phone_input queue drops move frames and preserves key-up/mouse-up
+        bridge = pc_to_phone_input.PcToPhoneInputShare(lambda: ("", None))
+        for i in range(bridge._cmd_q.maxsize):
+            bridge._enqueue(f"uinput -M -m {i} 0")
+        bridge._enqueue("uinput -K -u 30")
+        queued = list(bridge._cmd_q.queue)
+        self.assertTrue(any("uinput -K -u 30" in x for x in queued) or "uinput -K -u 30" in bridge._pending_releases)
+
+        # P2-3: Multi-dot Windows reserved names & expanded dangerous extensions
+        self.assertTrue(server._sanitize_filename("CON.tar.gz").startswith("_"))
+        self.assertLessEqual(len(server._sanitize_filename("a" * 240 + ".txt")), 180)
+        self.assertTrue(server._is_dangerous_desktop_name("macro.docm"))
+        self.assertTrue(server._is_dangerous_desktop_name("script.py"))
+        _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
+        self.assertTrue(tab_res.startswith("_"))
+
+        # Version 1.6.4 alignment across all 3 platforms
+        self.assertEqual(server.APP_VERSION, "1.6.4")
+        with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
+            am = f.read()
+        self.assertIn('versionName="1.6.4"', am)
+        self.assertIn('versionCode="164"', am)
+        with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
+            ha = f.read()
+        self.assertIn('"versionName": "1.6.4"', ha)
+        self.assertIn('"versionCode": 1000164', ha)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

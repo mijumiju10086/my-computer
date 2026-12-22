@@ -14,6 +14,7 @@ v1.6.1 Fixes:
 """
 
 import hashlib
+import hmac
 import http.server
 import ipaddress
 import json
@@ -37,8 +38,9 @@ ICON_FILE = os.path.abspath(
 )
 PEERS_FILE = os.path.join(BASE_DIR, "tablet_peers.json")
 PIN_FILE = os.path.join(BASE_DIR, "tablet_pin.txt")
-RECEIVED_DIR = os.path.join(BASE_DIR, "received_files")
+RECEIVED_DIR = os.path.join(os.path.dirname(BASE_DIR), "received_files")
 os.makedirs(RECEIVED_DIR, exist_ok=True)
+ON_TABLET_CLIPBOARD = None
 
 
 def _sha256(s: str) -> str:
@@ -65,10 +67,13 @@ def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).replace("..", "_").strip(" .")
     if not cleaned:
         cleaned = f"tablet_{int(time.time())}.bin"
+    if len(cleaned) > 180:
+        stem_cut, ext_cut = os.path.splitext(cleaned)
+        cleaned = stem_cut[: max(1, 180 - len(ext_cut))] + ext_cut
+    first_part = cleaned.split(".")[0].lower()
+    if first_part in _WINDOWS_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
     stem, ext = os.path.splitext(cleaned)
-    if stem.lower() in _WINDOWS_RESERVED_NAMES:
-        stem = f"_{stem}"
-        cleaned = f"{stem}{ext}"
     candidate = cleaned
     idx = 1
     while os.path.exists(os.path.join(target_dir, candidate)):
@@ -119,6 +124,9 @@ class TabletPeerStore:
         self.pin: str = ""
         self._failed_pin_count: int = 0
         self._pin_locked_until: float = 0.0
+        self._failed_by_ip: Dict[str, int] = {}
+        self._locked_until_by_ip: Dict[str, float] = {}
+        self._last_pin_error: str = ""
         self._rotate_pin()
         self._load()
 
@@ -160,31 +168,53 @@ class TabletPeerStore:
         now = int(time.time())
         with self._lock:
             for p in self._peers:
-                if p.get("tokenHash") == h:
+                stored_h = str(p.get("tokenHash") or "")
+                if stored_h and hmac.compare_digest(stored_h, h):
                     p["lastSeen"] = now
                     return True
             return False
 
-    def _check_pin_locked(self, pin: str) -> Tuple[bool, str]:
+    def _check_pin_locked(self, pin: str, client_ip: str = "global") -> Tuple[bool, str]:
         now = time.time()
+        ip_key = client_ip or "global"
+        ip_lock = self._locked_until_by_ip.get(ip_key, 0.0)
+        if now < ip_lock:
+            rem = int(ip_lock - now) + 1
+            msg = f"配对码错误次数过多，请 {rem} 秒后重试"
+            self._last_pin_error = msg
+            return False, msg
         if now < self._pin_locked_until:
             rem = int(self._pin_locked_until - now) + 1
-            return False, f"配对码错误次数过多，请 {rem} 秒后重试"
-        if not pin or pin.strip() != self.pin:
+            msg = f"配对码错误次数过多，请 {rem} 秒后重试"
+            self._last_pin_error = msg
+            return False, msg
+        cand = (pin or "").strip()
+        if not cand or not hmac.compare_digest(cand, self.pin):
+            cnt = self._failed_by_ip.get(ip_key, 0) + 1
+            self._failed_by_ip[ip_key] = cnt
             self._failed_pin_count += 1
-            if self._failed_pin_count >= 5:
-                self._failed_pin_count = 0
-                self._pin_locked_until = now + 60.0
-                self._rotate_pin()
-                return False, "配对码连续错误 5 次，已刷新配对码并锁定 60 秒"
-            return False, "配对码错误，请核对电脑端显示的 6 位数字"
+            if cnt >= 5:
+                self._failed_by_ip[ip_key] = 0
+                self._locked_until_by_ip[ip_key] = now + 60.0
+                if self._failed_pin_count >= 5:
+                    self._failed_pin_count = 0
+                    self._rotate_pin()
+                msg = "配对码连续错误 5 次，已刷新配对码并锁定 60 秒"
+                self._last_pin_error = msg
+                return False, msg
+            msg = "配对码错误，请核对电脑端显示的 6 位数字"
+            self._last_pin_error = msg
+            return False, msg
+        self._failed_by_ip[ip_key] = 0
+        self._locked_until_by_ip.pop(ip_key, None)
         self._failed_pin_count = 0
         self._pin_locked_until = 0.0
+        self._last_pin_error = ""
         return True, ""
 
-    def pair(self, pin: str, device_name: str) -> Optional[str]:
+    def pair(self, pin: str, device_name: str, client_ip: str = "global") -> Optional[str]:
         with self._lock:
-            ok, _ = self._check_pin_locked(pin)
+            ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
             if not ok:
                 return None
             token = secrets.token_hex(24)
@@ -207,16 +237,22 @@ class TabletPeerStore:
         with self._lock:
             self._failed_pin_count = 0
             self._pin_locked_until = 0.0
+            self._failed_by_ip.clear()
+            self._locked_until_by_ip.clear()
             self._rotate_pin()
             return self.pin
 
-    def verify_and_consume_pin(self, pin: str) -> bool:
+    def verify_and_consume_pin(self, pin: str, client_ip: str = "global") -> bool:
         with self._lock:
-            ok, _ = self._check_pin_locked(pin)
+            ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
             if not ok:
                 return False
             self._rotate_pin()
             return True
+
+    def last_pin_error(self) -> str:
+        with self._lock:
+            return self._last_pin_error or "配对码错误，请核对电脑端显示的 6 位数字"
 
     def list_public(self) -> List[Dict[str, Any]]:
         now = int(time.time())
@@ -338,6 +374,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self._send_cors()
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -405,7 +443,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/files/download":
             qs = urllib.parse.parse_qs(parsed.query)
             raw_name = (qs.get("name") or [""])[0]
-            safe_name = os.path.basename(urllib.parse.unquote(raw_name).replace("\\", "/")).strip()
+            safe_name = os.path.basename(raw_name.replace("\\", "/")).strip()
             fp = os.path.join(RECEIVED_DIR, safe_name)
             base_real = os.path.realpath(RECEIVED_DIR)
             fp_real = os.path.realpath(fp)
@@ -446,9 +484,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/pair":
             body = self._read_json()
-            token = TABLET_PEERS.pair(str(body.get("pin", "")), str(body.get("deviceName", "")))
+            client_ip = str(self.client_address[0] if self.client_address else "global")
+            token = TABLET_PEERS.pair(str(body.get("pin", "")), str(body.get("deviceName", "")), client_ip=client_ip)
             if not token:
-                self._send_json(403, {"ok": False, "error": "配对码错误，请核对电脑端显示的 6 位数字"})
+                self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
                 return
             self._send_json(200, {"ok": True, "token": token, "pcName": socket.gethostname()})
             return
@@ -460,7 +499,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             device_name = str(body.get("deviceName", "")).strip() or "HarmonyOS 手机"
             raw_ip = str(body.get("phoneIp", "")).strip()
             client_ip = str(self.client_address[0] if self.client_address else "").strip()
-            phone_ip = raw_ip if (raw_ip and raw_ip not in ("0.0.0.0", "127.0.0.1")) else client_ip
+            if raw_ip and raw_ip not in ("0.0.0.0", "127.0.0.1") and _is_private_or_loopback_ip(raw_ip):
+                phone_ip = raw_ip
+            else:
+                phone_ip = client_ip
             try:
                 phone_port = int(body.get("phonePort", 19810))
             except (ValueError, TypeError):
@@ -472,8 +514,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             ):
                 self._send_json(400, {"ok": False, "error": "设备凭证、端口或局域网地址无效"})
                 return
-            if not TABLET_PEERS.verify_and_consume_pin(pin):
-                self._send_json(403, {"ok": False, "error": "配对码错误，请核对电脑端显示的 6 位数字"})
+            if not TABLET_PEERS.verify_and_consume_pin(pin, client_ip=client_ip or "global"):
+                self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
                 return
             if callable(ON_HARMONY_PAIRED):
                 try:
@@ -508,6 +550,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             body = self._read_json()
             txt = str(body.get("text", ""))
             if txt:
+                if callable(ON_TABLET_CLIPBOARD):
+                    try:
+                        ON_TABLET_CLIPBOARD(txt)
+                    except Exception:
+                        pass
                 set_clipboard_text(txt)
             self._send_json(200, {"ok": True})
             return
@@ -519,7 +566,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or 0)
             except (ValueError, TypeError):
                 length = 0
-            if length <= 0 or length > 500 * 1024 * 1024:
+            if length < 0 or length > 500 * 1024 * 1024:
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "invalid size"})
                 return

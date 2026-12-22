@@ -128,7 +128,7 @@ struct Index {
   @State gpRightKnobX: number = 0;
   @State gpRightKnobY: number = 0;
   @State gpActiveBtns: string = '';
-  @State pcHostInput: string = '192.168.43.10';
+  @State pcHostInput: string = '';
   @State pcPinInput: string = '';
   @State pcPairBusy: boolean = false;
   @State showAddPcModal: boolean = false;
@@ -170,6 +170,7 @@ struct Index {
 
   // Built-in PC keyboard hold-modifier & auto-repeat timers (P0-09: fingerId + slide-out + watchdog)
   private modComboUsed: boolean = false;
+  private modWinComboUsed: boolean = false;
   private modCtrlFinger: number = -1;
   private modShiftFinger: number = -1;
   private modAltFinger: number = -1;
@@ -181,6 +182,7 @@ struct Index {
   private repeatTickCount: number = 0;
   private repeatStartTs: number = 0;
   private padHudTimer: number = -1;
+  private inputHeartbeatTimer: number = -1;
 
   private pairing: PairingManager = new PairingManager();
   private ring: RingManager = new RingManager();
@@ -190,13 +192,43 @@ struct Index {
   private themePrefs: preferences.Preferences | undefined = undefined;
   private gpLeftFinger: number = -1;
   private gpRightFinger: number = -1;
-  private gpLastStickTs: number = 0;
+  private gpLastLeftStickTs: number = 0;
+  private gpLastRightStickTs: number = 0;
   private gpActiveSet: Set<string> = new Set<string>();
+  private gpBtnFingers: Map<string, number> = new Map<string, number>();
+
+  private hasActiveHeldInputs(): boolean {
+    return this.modCtrl || this.modShift || this.modAlt || this.modWin ||
+      this.activeRepeatVk !== -1 || this.gpActiveSet.size > 0 ||
+      this.gpLeftFinger !== -1 || this.gpRightFinger !== -1;
+  }
+
+  private startInputHeartbeat(): void {
+    if (this.inputHeartbeatTimer !== -1) {
+      clearInterval(this.inputHeartbeatTimer);
+    }
+    this.inputHeartbeatTimer = setInterval(() => {
+      if (this.pcConnected && this.hasActiveHeldInputs()) {
+        this.server.enqueuePcCommand('{"type":"heartbeat"}');
+      }
+    }, 1000);
+  }
+
+  private stopInputHeartbeat(): void {
+    if (this.inputHeartbeatTimer !== -1) {
+      clearInterval(this.inputHeartbeatTimer);
+      this.inputHeartbeatTimer = -1;
+    }
+  }
 
   aboutToAppear(): void {
     this.pinCode = this.pairing.getPin();
     this.lanIp = this.detectLanIp();
     this.loadThemePreference();
+    this.pairing.setOnPinChange((pin: string) => {
+      this.pinCode = pin;
+    });
+    this.startInputHeartbeat();
     this.ring.setListener((isRinging: boolean, isSilent: boolean) => {
       this.ringing = isRinging;
       this.ringSilent = isSilent;
@@ -230,6 +262,10 @@ struct Index {
     this.bootServices();
   }
 
+  onPageShow(): void {
+    this.lanIp = this.detectLanIp();
+  }
+
   onPageHide(): void {
     this.releaseAllTouchpadInputs();
     if (this.gamepadOpen) {
@@ -240,6 +276,7 @@ struct Index {
       this.gpRightKnobX = 0;
       this.gpRightKnobY = 0;
       this.gpActiveSet.clear();
+      this.gpBtnFingers.clear();
       this.gpActiveBtns = '';
       this.server.enqueuePcCommand('{"type":"gamepad","reset":true}');
     }
@@ -250,6 +287,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.stopInputHeartbeat();
     this.releaseAllTouchpadInputs();
     if (this.gamepadOpen) {
       this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
@@ -316,21 +354,22 @@ struct Index {
     if (this.landscapePadOpen) {
       this.setLandscapeMode(false);
     }
-    const names: string[] = this.copyUrisToSharedDir(uris, 'from_phone_desktop');
-    if (names.length > 0) {
-      this.sharedFiles = this.server.listFiles();
-      this.server.notifyFilesChanged();
-      const summary: string = names.length === 1 ? names[0] : `${names[0]} 等 ${names.length} 个文件`;
-      this.statusMsg = `已接收分享：${summary}`;
-      if (this.peerCount > 0) {
-        this.showTransferFeedback(true, '已发送到电脑', `${summary} · 电脑端将自动保存至接收目录`);
+    this.copyUrisToSharedDir(uris, 'from_phone_desktop').then((names: string[]) => {
+      if (names.length > 0) {
+        this.sharedFiles = this.server.listFiles();
+        this.server.notifyFilesChanged();
+        const summary: string = names.length === 1 ? names[0] : `${names[0]} 等 ${names.length} 个文件`;
+        this.statusMsg = `已接收分享：${summary}`;
+        if (this.peerCount > 0) {
+          this.showTransferFeedback(true, '已发送到电脑', `${summary} · 电脑端将自动保存至接收目录`);
+        } else {
+          this.showTransferFeedback(true, '文件已就绪，等待电脑连接', `${summary} · 电脑连上局域网后会自动接收`);
+        }
       } else {
-        this.showTransferFeedback(true, '文件已就绪，等待电脑连接', `${summary} · 电脑连上局域网后会自动接收`);
+        this.statusMsg = '无法读取该分享文件';
+        this.showTransferFeedback(false, '接收分享文件失败', '未能读取外部应用传入的文件，请尝试在应用内点击「发送文件」重新选择');
       }
-    } else {
-      this.statusMsg = '无法读取该分享文件';
-      this.showTransferFeedback(false, '接收分享文件失败', '未能读取外部应用传入的文件，请尝试在应用内点击「发送文件」重新选择');
-    }
+    });
   }
 
   private loadThemePreference(): void {
@@ -433,7 +472,7 @@ struct Index {
     return '热点 192.168.43.1 或同 Wi-Fi';
   }
 
-  private copyUrisToSharedDir(uris: string[], direction: string = 'from_phone'): string[] {
+  private async copyUrisToSharedDir(uris: string[], direction: string = 'from_phone'): Promise<string[]> {
     const destDir: string = this.server.getFilesDir();
     const savedNames: string[] = [];
     for (let i = 0; i < uris.length; i++) {
@@ -464,30 +503,58 @@ struct Index {
         cleanName = `${stem}_${seq}${ext}`;
       }
       const dest: string = `${destDir}/${cleanName}`;
+      const partDest: string = `${dest}.part`;
+      let srcFile: fileIo.File | null = null;
+      let dstFile: fileIo.File | null = null;
+      let ok: boolean = false;
       try {
-        const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
-        const dstFile: fileIo.File = fileIo.openSync(
-          dest,
+        srcFile = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+        dstFile = await fileIo.open(
+          partDest,
           fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
         );
-        try {
-          const buf: ArrayBuffer = new ArrayBuffer(65536);
-          let off: number = 0;
-          while (true) {
-            const n: number = fileIo.readSync(srcFile.fd, buf, { offset: off });
-            if (n <= 0) {
-              break;
-            }
-            fileIo.writeSync(dstFile.fd, buf.slice(0, n));
-            off += n;
+        const buf: ArrayBuffer = new ArrayBuffer(65536);
+        let off: number = 0;
+        while (true) {
+          const n: number = await fileIo.read(srcFile.fd, buf, { offset: off });
+          if (n <= 0) {
+            break;
           }
+          await fileIo.write(dstFile.fd, buf.slice(0, n));
+          off += n;
+        }
+        ok = true;
+      } catch (_e) {
+      } finally {
+        if (srcFile !== null) {
+          try {
+            fileIo.closeSync(srcFile.fd);
+          } catch (_ce) {
+          }
+        }
+        if (dstFile !== null) {
+          try {
+            fileIo.closeSync(dstFile.fd);
+          } catch (_ce) {
+          }
+        }
+      }
+      if (ok) {
+        try {
+          fileIo.renameSync(partDest, dest);
           this.server.markFileOrigin(cleanName, direction);
           savedNames.push(cleanName);
-        } finally {
-          fileIo.closeSync(srcFile.fd);
-          fileIo.closeSync(dstFile.fd);
+        } catch (_re) {
+          try {
+            fileIo.unlinkSync(partDest);
+          } catch (_ue) {
+          }
         }
-      } catch (_e) {
+      } else {
+        try {
+          fileIo.unlinkSync(partDest);
+        } catch (_ue) {
+        }
       }
     }
     return savedNames;
@@ -500,7 +567,7 @@ struct Index {
       if (!uris || uris.length === 0) {
         return;
       }
-      const added: string[] = this.copyUrisToSharedDir(uris, 'from_phone_desktop');
+      const added: string[] = await this.copyUrisToSharedDir(uris, 'from_phone_desktop');
       this.sharedFiles = this.server.listFiles();
       this.server.notifyFilesChanged();
       if (added.length > 0) {
@@ -523,7 +590,7 @@ struct Index {
       if (!result || !result.photoUris || result.photoUris.length === 0) {
         return;
       }
-      const added: string[] = this.copyUrisToSharedDir(result.photoUris, 'from_phone_desktop');
+      const added: string[] = await this.copyUrisToSharedDir(result.photoUris, 'from_phone_desktop');
       this.sharedFiles = this.server.listFiles();
       this.server.notifyFilesChanged();
       if (added.length > 0) {
@@ -537,6 +604,8 @@ struct Index {
   }
 
   private async exportFileToSystem(name: string): Promise<void> {
+    let srcFile: fileIo.File | null = null;
+    let dstFile: fileIo.File | null = null;
     try {
       const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker();
       const opts: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
@@ -546,26 +615,34 @@ struct Index {
         return;
       }
       const srcPath: string = `${this.server.getFilesDir()}/${name}`;
-      const srcFile: fileIo.File = fileIo.openSync(srcPath, fileIo.OpenMode.READ_ONLY);
-      const dstFile: fileIo.File = fileIo.openSync(uris[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-      try {
-        const buf: ArrayBuffer = new ArrayBuffer(65536);
-        let off: number = 0;
-        while (true) {
-          const n: number = fileIo.readSync(srcFile.fd, buf, { offset: off });
-          if (n <= 0) {
-            break;
-          }
-          fileIo.writeSync(dstFile.fd, buf.slice(0, n));
-          off += n;
+      srcFile = await fileIo.open(srcPath, fileIo.OpenMode.READ_ONLY);
+      dstFile = await fileIo.open(uris[0], fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+      const buf: ArrayBuffer = new ArrayBuffer(65536);
+      let off: number = 0;
+      while (true) {
+        const n: number = await fileIo.read(srcFile.fd, buf, { offset: off });
+        if (n <= 0) {
+          break;
         }
-      } finally {
-        fileIo.closeSync(srcFile.fd);
-        fileIo.closeSync(dstFile.fd);
+        await fileIo.write(dstFile.fd, buf.slice(0, n));
+        off += n;
       }
       this.statusMsg = `已导出到系统文件: ${name}`;
     } catch (err) {
       this.statusMsg = `导出取消或失败: ${String(err)}`;
+    } finally {
+      if (srcFile !== null) {
+        try {
+          fileIo.closeSync(srcFile.fd);
+        } catch (_ce) {
+        }
+      }
+      if (dstFile !== null) {
+        try {
+          fileIo.closeSync(dstFile.fd);
+        } catch (_ce) {
+        }
+      }
     }
   }
 
@@ -606,8 +683,19 @@ struct Index {
           return 'OK:Windows PC';
         }
       }
-      if (resp.responseCode === 403) {
-        return 'ERR:配对码错误，请核对电脑端显示的 6 位数字';
+      if (resp.responseCode === 400 || resp.responseCode === 403 || resp.responseCode === 429) {
+        const errBody: string = typeof resp.result === 'string' ? resp.result : '';
+        try {
+          const parsedErr: Record<string, Object> = JSON.parse(errBody) as Record<string, Object>;
+          if (parsedErr['error']) {
+            return `ERR:${String(parsedErr['error'])}`;
+          }
+        } catch (_pe) {
+        }
+        if (resp.responseCode === 403) {
+          return 'ERR:配对码错误，请核对电脑端显示的 6 位数字';
+        }
+        return `ERR:配对请求被拒绝 (HTTP ${resp.responseCode})`;
       }
       return `NET:HTTP ${resp.responseCode}`;
     } catch (_e) {
@@ -632,18 +720,17 @@ struct Index {
 
     try {
       const rawHost: string = this.pcHostInput.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-      const candidates: string[] = [];
-      if (rawHost.length > 0) {
-        candidates.push(rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`);
+      if (rawHost.length === 0) {
+        this.statusMsg = '请输入电脑端显示的局域网 IP 地址';
+        return;
       }
-      if (!candidates.includes('http://127.0.0.1:19801')) {
-        candidates.push('http://127.0.0.1:19801');
-      }
-      if (!candidates.includes('http://192.168.43.10:19801')) {
-        candidates.push('http://192.168.43.10:19801');
-      }
+      const candidates: string[] = [
+        rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`
+      ];
 
-      const peer: PairedPeer = this.pairing.registerPcPeer('Windows PC');
+      this.lanIp = this.detectLanIp();
+      const validIp: string = /^\d{1,3}(\.\d{1,3}){3}$/.test(this.lanIp) ? this.lanIp : '';
+      const peer: PairedPeer = this.pairing.createPendingPcPeer('Windows PC');
       const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
         ? deviceInfo.marketName
         : 'HarmonyOS 手机';
@@ -651,7 +738,7 @@ struct Index {
         pin: pin,
         token: peer.token,
         deviceName: devName,
-        phoneIp: this.lanIp && this.lanIp.includes('.') ? this.lanIp : '',
+        phoneIp: validIp,
         phonePort: DEFAULT_HTTP_PORT
       });
 
@@ -675,7 +762,7 @@ struct Index {
       if (okPc.length > 0) {
         this.pcPinInput = '';
         this.pcHostInput = matchedHost.length > 0 ? matchedHost : this.pcHostInput.trim();
-        this.pairing.updatePeerInfo(peer.id, okPc, this.pcHostInput);
+        this.pairing.commitPcPeer(peer, okPc, this.pcHostInput);
         this.connectedPcName = okPc;
         this.pairedPeers = this.pairing.getPeers();
         this.peerCount = this.pairedPeers.length;
@@ -691,9 +778,6 @@ struct Index {
         }
         this.hapticBubble('click');
       } else {
-        this.pairing.revokePeer(peer.id, false);
-        this.pairedPeers = this.pairing.getPeers();
-        this.peerCount = this.pairedPeers.length;
         this.statusMsg = lastErr;
       }
     } finally {
@@ -726,6 +810,7 @@ struct Index {
       this.gpRightKnobX = 0;
       this.gpRightKnobY = 0;
       this.gpActiveSet.clear();
+      this.gpBtnFingers.clear();
       this.gpActiveBtns = '';
       this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
     }
@@ -753,16 +838,26 @@ struct Index {
   }
 
   private handleGpBtnTouch(btn: string, ev: TouchEvent): void {
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+    const p0: TouchObject | undefined = changed ?? ((ev.touches && ev.touches.length > 0) ? ev.touches[0] : undefined);
+    const fid: number = p0 ? p0.id : -1;
     if (ev.type === TouchType.Down) {
       if (!this.gpActiveSet.has(btn)) {
         this.gpActiveSet.add(btn);
+        this.gpBtnFingers.set(btn, fid);
         this.syncGpActiveState();
         this.hapticBubble('key');
         this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', btn: btn, state: 'down' }));
       }
     } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      const expectedFid: number = this.gpBtnFingers.get(btn) ?? -1;
+      if (ev.type === TouchType.Up && expectedFid !== -1 && ev.changedTouches && ev.changedTouches.length > 0 &&
+        !this.hasTouchId(ev.changedTouches, expectedFid)) {
+        return;
+      }
       if (this.gpActiveSet.has(btn)) {
         this.gpActiveSet.delete(btn);
+        this.gpBtnFingers.delete(btn);
         this.syncGpActiveState();
         this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', btn: btn, state: 'up' }));
       }
@@ -771,9 +866,13 @@ struct Index {
 
   private handleGpTriggerTouch(trig: 'lt' | 'rt', ev: TouchEvent): void {
     const key: string = trig.toUpperCase();
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+    const p0: TouchObject | undefined = changed ?? ((ev.touches && ev.touches.length > 0) ? ev.touches[0] : undefined);
+    const fid: number = p0 ? p0.id : -1;
     if (ev.type === TouchType.Down) {
       if (!this.gpActiveSet.has(key)) {
         this.gpActiveSet.add(key);
+        this.gpBtnFingers.set(key, fid);
         this.syncGpActiveState();
         this.hapticBubble('click');
         if (trig === 'lt') {
@@ -783,8 +882,14 @@ struct Index {
         }
       }
     } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      const expectedFid: number = this.gpBtnFingers.get(key) ?? -1;
+      if (ev.type === TouchType.Up && expectedFid !== -1 && ev.changedTouches && ev.changedTouches.length > 0 &&
+        !this.hasTouchId(ev.changedTouches, expectedFid)) {
+        return;
+      }
       if (this.gpActiveSet.has(key)) {
         this.gpActiveSet.delete(key);
+        this.gpBtnFingers.delete(key);
         this.syncGpActiveState();
         if (trig === 'lt') {
           this.server.enqueuePcCommand('{"type":"gamepad","lt":0.0}');
@@ -888,13 +993,15 @@ struct Index {
       this.hapticBubble('key');
     }
     const now: number = Date.now();
-    if (!force && now - this.gpLastStickTs < 12) {
+    const lastTs: number = side === 'left' ? this.gpLastLeftStickTs : this.gpLastRightStickTs;
+    if (!force && now - lastTs < 12) {
       return;
     }
-    this.gpLastStickTs = now;
     if (side === 'left') {
+      this.gpLastLeftStickTs = now;
       this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', lx: nx, ly: ny }));
     } else {
+      this.gpLastRightStickTs = now;
       this.server.enqueuePcCommand(JSON.stringify({ type: 'gamepad', rx: nx, ry: ny }));
     }
   }
@@ -1503,6 +1610,9 @@ struct Index {
     if (this.modWin) { mods.push('win'); }
     if (mods.length > 0) {
       this.modComboUsed = true;
+      if (this.modWin) {
+        this.modWinComboUsed = true;
+      }
     }
     this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: vk, mods: mods }));
   }
@@ -1515,6 +1625,9 @@ struct Index {
     if (k.mod) {
       if (ev.type === TouchType.Down) {
         this.modComboUsed = false;
+        if (k.mod === 'win') {
+          this.modWinComboUsed = false;
+        }
         this.hapticBubble('key');
         if (k.mod === 'ctrl') { this.modCtrl = true; this.modCtrlFinger = fid; }
         else if (k.mod === 'shift') { this.modShift = true; this.modShiftFinger = fid; }
@@ -1537,7 +1650,7 @@ struct Index {
           !this.hasTouchId(ev.changedTouches, expectedFid)) {
           return;
         }
-        const tapWinSolo: boolean = (k.mod === 'win' && this.modWin && !this.modComboUsed && ev.type === TouchType.Up);
+        const tapWinSolo: boolean = (k.mod === 'win' && this.modWin && !this.modWinComboUsed && ev.type === TouchType.Up);
         if (k.mod === 'ctrl') { this.modCtrl = false; this.modCtrlFinger = -1; }
         else if (k.mod === 'shift') { this.modShift = false; this.modShiftFinger = -1; }
         else if (k.mod === 'alt') { this.modAlt = false; this.modAltFinger = -1; }
@@ -2601,7 +2714,7 @@ struct Index {
               .fontWeight(FontWeight.Medium)
               .fontColor(this.fgSub())
               .width('100%')
-            TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.43.10）' })
+            TextInput({ text: this.pcHostInput, placeholder: '电脑 IP（如 192.168.1.100）' })
               .height(44)
               .fontSize(14.5)
               .fontColor(this.fgInk())
@@ -2979,14 +3092,15 @@ struct Index {
               .border({ width: 0.5, color: this.lineStrong() })
               .onClick(() => {
                 this.hapticBubble('key');
+                this.lanIp = this.detectLanIp();
                 this.showAddPcModal = true;
               })
           }
           .width('100%')
           .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-          .backgroundColor(this.peerCount > 0 ? this.okSoft() : this.bgInset())
+          .backgroundColor(this.pcConnected ? this.okSoft() : this.bgInset())
           .borderRadius(12)
-          .border({ width: 1, color: this.peerCount > 0 ? this.okBorder() : this.lineColor() })
+          .border({ width: 1, color: this.pcConnected ? this.okBorder() : this.lineColor() })
           .margin({ bottom: 14 })
 
           // Hairline Section 1: Clipboard Sync

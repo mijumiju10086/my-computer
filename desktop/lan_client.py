@@ -168,7 +168,12 @@ class PivotLinkClient:
 
             resp = conn.getresponse()
             raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw) if raw else {}
+            try:
+                data = json.loads(raw) if raw else {}
+                if not isinstance(data, dict):
+                    data = {"ok": False, "error": raw[:200]}
+            except json.JSONDecodeError:
+                data = {"ok": False, "error": f"invalid json response (HTTP {resp.status})"}
             data["_http_status"] = resp.status
             return data
         finally:

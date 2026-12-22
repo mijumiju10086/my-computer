@@ -32,6 +32,16 @@ export class LanDiscovery {
       sock.on('message', (value: socket.SocketMessageInfo) => {
         this.handlePacket(value);
       });
+      sock.on('error', (err: Error) => {
+        hilog.warn(DOMAIN, TAG, 'UDP discovery socket error: %{public}s', String(err));
+        if (this.udp === sock) {
+          try {
+            sock.close().catch(() => {});
+          } catch (_ce) {
+          }
+          this.udp = null;
+        }
+      });
       this.udp = sock;
       hilog.info(DOMAIN, TAG, 'UDP discovery listening on %{public}d', DISCOVERY_PORT);
       return true;
@@ -63,7 +73,7 @@ export class LanDiscovery {
       }
       const reply: string = JSON.stringify({
         service: 'pivotlink',
-        version: '0.1.0',
+        version: '1.6.4',
         device: this.deviceName,
         port: this.httpPort,
         geekMode: this.geekMode

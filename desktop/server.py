@@ -40,14 +40,17 @@ _LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
 CONFIG_DIR = os.path.join(_LOCAL_APPDATA, "MyComputer")
 os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
+APP_VERSION = "1.6.4"
 RECEIVED_DIR = os.path.join(PROJECT_ROOT, "received_files")
 SYNCED_PHOTOS_DIR = os.path.join(PROJECT_ROOT, "synced_photos")
 LOCAL_TOKEN = secrets.token_hex(24)
 SAFE_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 DANGEROUS_DESKTOP_EXTS = {
-    ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
-    ".wsf", ".hta", ".scr", ".com", ".pif", ".lnk", ".reg", ".msc", ".cpl", ".dll", ".jar",
+    ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
+    ".wsf", ".hta", ".scr", ".com", ".pif", ".lnk", ".reg", ".msc", ".cpl",
+    ".dll", ".jar", ".py", ".pyw", ".url", ".scf", ".iso", ".chm", ".docm", ".xlsm",
 }
 _WINDOWS_RESERVED_NAMES = {
     "con", "prn", "aux", "nul",
@@ -102,9 +105,12 @@ def _sanitize_filename(raw_name: str) -> str:
     clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .").replace("..", "_").strip(" .")
     if not clean or clean in (".", ".."):
         return f"file_{int(time.time())}.bin"
-    stem, ext = os.path.splitext(clean)
-    if stem.lower() in _WINDOWS_RESERVED_NAMES:
-        clean = f"_{stem}{ext}"
+    if len(clean) > 180:
+        stem_cut, ext_cut = os.path.splitext(clean)
+        clean = stem_cut[: max(1, 180 - len(ext_cut))] + ext_cut
+    first_part = clean.split(".")[0].lower()
+    if first_part in _WINDOWS_RESERVED_NAMES:
+        clean = f"_{clean}"
     return clean
 
 
@@ -222,14 +228,17 @@ class AppState:
         self._pair_gen: int = 0
         self._udp_nonce: str = ""
         self._udp_allowed_ip: str = ""
+        self._udp_last_seq: int = 0
         self._sync_files_lock = threading.Lock()
         self.known_phone_files: set[str] = set()
+        self._known_phone_files_order: List[str] = []
         self.last_files_seq: int = 0
         self.last_phone_clip_seq: int = 0
         self._last_rediscover_ts: float = 0.0
         self.clip_history: List[Dict[str, Any]] = []
         self.logs: List[str] = []
         self.load_config()
+        self._load_known_phone_files()
 
         self.watcher = ClipboardWatcher(
             on_local_text=self._on_local_clipboard,
@@ -319,6 +328,38 @@ class AppState:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, CONFIG_FILE)
+
+    def _load_known_phone_files(self) -> None:
+        try:
+            if os.path.exists(SYNCED_FILES_STATE):
+                with open(SYNCED_FILES_STATE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    clean = [str(x) for x in data if isinstance(x, str)][-500:]
+                    self._known_phone_files_order = clean
+                    self.known_phone_files = set(clean)
+        except Exception:
+            pass
+
+    def _record_known_phone_file(self, key: str) -> None:
+        if not key:
+            return
+        if key not in self.known_phone_files:
+            self.known_phone_files.add(key)
+            self._known_phone_files_order.append(key)
+            if len(self._known_phone_files_order) > 500:
+                overflow = self._known_phone_files_order[:-500]
+                self._known_phone_files_order = self._known_phone_files_order[-500:]
+                for old_k in overflow:
+                    self.known_phone_files.discard(old_k)
+        try:
+            os.makedirs(CONFIG_DIR, exist_ok=True)
+            tmp = f"{SYNCED_FILES_STATE}.{os.getpid()}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self._known_phone_files_order, f, ensure_ascii=False)
+            os.replace(tmp, SYNCED_FILES_STATE)
+        except Exception:
+            pass
 
     def client(self) -> Optional[PivotLinkClient]:
         with self.lock:
@@ -444,8 +485,10 @@ class AppState:
                     if direction not in ("from_phone", "from_phone_desktop"):
                         continue
                     fname = str(fitem.get("name", ""))
-                    key = f"{fname}:{fitem.get('mtime', 0)}"
-                    if not fname or key in self.known_phone_files:
+                    fsize = _parse_int(fitem.get("size", 0), default=0, min_val=0)
+                    key = f"{fname}:{fsize}:{fitem.get('mtime', 0)}"
+                    legacy_key = f"{fname}:{fitem.get('mtime', 0)}"
+                    if not fname or key in self.known_phone_files or legacy_key in self.known_phone_files:
                         continue
                     diverted = False
                     if direction == "from_phone_desktop" and _is_dangerous_desktop_name(fname):
@@ -461,7 +504,7 @@ class AppState:
                     size_ok = expected_size <= 0 or actual_size == expected_size
                     if dl.get("ok") and os.path.isfile(tmp_dest) and size_ok:
                         os.replace(tmp_dest, dest)
-                        self.known_phone_files.add(key)
+                        self._record_known_phone_file(key)
                         if diverted:
                             self.log(f"安全拦截：可执行文件已转存至 received_files 而非桌面: {os.path.basename(dest)}")
                         elif direction == "from_phone_desktop":
@@ -490,6 +533,7 @@ class AppState:
     def close_ctrl_connection(self) -> None:
         self._udp_nonce = ""
         self._udp_allowed_ip = ""
+        self._udp_last_seq = 0
         self.ctrl_transport = "offline"
         sock = self._ctrl_sock
         self._ctrl_sock = None
@@ -535,11 +579,19 @@ class AppState:
                     try:
                         text = data.decode("utf-8", errors="ignore").strip()
                         parts = text.split(" ")
-                        if len(parts) < 3 or not hmac.compare_digest(parts[0], tok[:8]):
+                        if len(parts) < 4:
                             continue
-                        op = parts[1]
-                        if op == "P":
-                            if hmac.compare_digest(parts[2], nonce):
+                        seq = int(parts[0])
+                        mac = parts[1]
+                        cmd_str = " ".join(parts[2:])
+                        expected_mac = hashlib.sha256(
+                            f"{tok}:{nonce}:{seq}:{cmd_str}".encode("utf-8")
+                        ).hexdigest()[:16]
+                        if not hmac.compare_digest(mac, expected_mac):
+                            continue
+                        op = parts[2]
+                        if op == "P" and seq == 0:
+                            if len(parts) >= 4 and hmac.compare_digest(parts[3], nonce):
                                 cs = self._ctrl_sock
                                 if cs is not None:
                                     try:
@@ -547,14 +599,18 @@ class AppState:
                                         self.ctrl_transport = "wifi_udp"
                                     except Exception:
                                         pass
-                        elif op == "M" and len(parts) >= 4:
-                            execute_pc_command({"type": "move", "dx": int(parts[2]), "dy": int(parts[3])})
-                        elif op == "S" and len(parts) >= 3:
-                            execute_pc_command({"type": "scroll", "delta": int(parts[2])})
-                        elif op == "H" and len(parts) >= 3:
-                            execute_pc_command({"type": "hscroll", "delta": int(parts[2])})
-                        elif op == "Z" and len(parts) >= 3:
-                            execute_pc_command({"type": "zoom", "delta": int(parts[2])})
+                        else:
+                            if seq <= self._udp_last_seq:
+                                continue
+                            self._udp_last_seq = seq
+                            if op == "M" and len(parts) >= 5:
+                                execute_pc_command({"type": "move", "dx": int(parts[3]), "dy": int(parts[4])})
+                            elif op == "S" and len(parts) >= 4:
+                                execute_pc_command({"type": "scroll", "delta": int(parts[3])})
+                            elif op == "H" and len(parts) >= 4:
+                                execute_pc_command({"type": "hscroll", "delta": int(parts[3])})
+                            elif op == "Z" and len(parts) >= 4:
+                                execute_pc_command({"type": "zoom", "delta": int(parts[3])})
                     except (ValueError, TypeError):
                         continue
             except Exception:
@@ -657,10 +713,12 @@ class AppState:
                 if using_usb:
                     self._udp_nonce = ""
                     self._udp_allowed_ip = ""
+                    self._udp_last_seq = 0
                     self.ctrl_transport = "usb_tcp"
                 else:
                     self._udp_nonce = conn_nonce
                     self._udp_allowed_ip = cli.host
+                    self._udp_last_seq = 0
                     self.ctrl_transport = "wifi_tcp"
                 while True:
                     if self._pair_gen != conn_gen or not self.token:
@@ -679,7 +737,8 @@ class AppState:
                         cmd = json.loads(s_line)
                         ctype = cmd.get("type")
                         if ctype == "ping":
-                            execute_pc_command({"type": "heartbeat"})
+                            # TCP keepalive only — do NOT feed pc_control input watchdog
+                            continue
                         elif ctype == "files_changed":
                             threading.Thread(target=self._sync_phone_files_now, daemon=True).start()
                         else:
@@ -1326,9 +1385,11 @@ def main() -> None:
                 STATE.save_config()
             STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
+        tablet_server.ON_TABLET_CLIPBOARD = STATE.watcher.note_remote_text
         t_info = tablet_server.start_tablet_server()
         print(f"Unified Companion Server: {t_info.get('url')} (PIN: {t_info.get('pin')})", flush=True)
     except Exception as e:
+        STATE.log(f"平板/统一伴侣服务 (19801) 启动失败: {e}")
         print(f"Unified Companion Server skipped: {e}", flush=True)
     port = int(os.environ.get("PIVOTLINK_UI_PORT", "19800"))
     srv = ThreadedHTTPServer(("127.0.0.1", port), PivotLinkHandler)

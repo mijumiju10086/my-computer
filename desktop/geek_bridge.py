@@ -349,7 +349,7 @@ class GeekBridge:
             return {"ok": False, "error": "未检测到 HDC 设备（请先连接 USB 或无线调试）"}
 
         remote_photos = self._list_remote_photos(target)
-        candidates = remote_photos[: max(1, min(50, limit))]
+        candidates = remote_photos[: max(1, min(200, limit))]
         synced: List[str] = []
         skipped = 0
         errors: List[str] = []
@@ -390,15 +390,22 @@ class GeekBridge:
                 errors.append(f"{fname}: {err_r or out_r}")
                 continue
 
+            part_dest = f"{dest}.{int(time.time() * 1000)}.part"
             rc_p, out_p, err_p = self._run(
-                ["-t", target, "file", "recv", tmp_remote, dest],
+                ["-t", target, "file", "recv", tmp_remote, part_dest],
                 timeout=30.0,
             )
             self._run(["-t", target, "shell", f"rm -f {_shq(tmp_remote)}"], timeout=5.0)
-            if rc_p == 0 and os.path.exists(dest):
+            if rc_p == 0 and os.path.exists(part_dest):
+                os.replace(part_dest, dest)
                 synced.append(fname)
                 self._ensure_thumbnail(dest)
             else:
+                try:
+                    if os.path.exists(part_dest):
+                        os.unlink(part_dest)
+                except OSError:
+                    pass
                 errors.append(f"{fname}: {err_p or out_p}")
 
         return {

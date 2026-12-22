@@ -39,6 +39,13 @@ export class KeepAliveManager {
         agent
       );
       this.active = true;
+      try {
+        backgroundTaskManager.on('continuousTaskCancel', () => {
+          this.active = false;
+          hilog.warn(DOMAIN, TAG, 'DATA_TRANSFER background task cancelled by system');
+        });
+      } catch (_cbErr) {
+      }
       hilog.info(DOMAIN, TAG, 'DATA_TRANSFER background task started');
       return true;
     } catch (err) {

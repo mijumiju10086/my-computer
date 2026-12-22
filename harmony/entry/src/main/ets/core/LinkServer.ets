@@ -3,7 +3,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { pasteboard, batteryInfo } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PairingManager, PairedPeer } from './PairingManager';
+import { PairingManager, PairedPeer, sha256Hex } from './PairingManager';
 import { RingManager } from './RingManager';
 
 const DOMAIN: number = 0x0001;
@@ -56,6 +56,7 @@ interface ConnState {
   isStreamingUpload: boolean;
   uploadFd: number;
   uploadPath: string;
+  uploadPartPath: string;
   uploadFilename: string;
   closed: boolean;
 }
@@ -85,6 +86,7 @@ export class LinkServer {
   private udpTargetPort: number = 0;
   private udpTokenPrefix: string = '';
   private udpNonce: string = '';
+  private udpSeq: number = 0;
   private udpVerified: boolean = false;
   private utf8Decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
   private utf8Encoder: util.TextEncoder = new util.TextEncoder();
@@ -146,6 +148,7 @@ export class LinkServer {
     this.udpTargetPort = 0;
     this.udpTokenPrefix = '';
     this.udpNonce = '';
+    this.udpSeq = 0;
     this.pcCmdQueue = [];
     if (this.ctrlClient !== null) {
       const c: socket.TCPSocketConnection = this.ctrlClient;
@@ -211,58 +214,49 @@ export class LinkServer {
     return this.phoneClipboard;
   }
 
+  private sendSignedUdp(cmd: string): boolean {
+    if (!this.udpVerified || this.udpTargetPort <= 0 || this.udpTargetHost.length === 0 ||
+      this.udpCtrl === null || this.activeCtrlToken.length === 0 || this.udpNonce.length === 0) {
+      return false;
+    }
+    this.udpSeq += 1;
+    const seq: number = this.udpSeq;
+    const mac: string = sha256Hex(`${this.activeCtrlToken}:${this.udpNonce}:${seq}:${cmd}`).substring(0, 16);
+    try {
+      this.udpCtrl.send({
+        address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+        data: `${seq} ${mac} ${cmd}`
+      }).catch(() => {});
+      return true;
+    } catch (_e) {
+      return false;
+    }
+  }
+
   public sendFastMove(dx: number, dy: number): void {
-    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
-      try {
-        this.udpCtrl.send({
-          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
-          data: `${this.udpTokenPrefix} M ${dx} ${dy}`
-        }).catch(() => {});
-        return;
-      } catch (_e) {
-      }
+    if (this.sendSignedUdp(`M ${dx} ${dy}`)) {
+      return;
     }
     this.enqueuePcCommand(`{"type":"move","dx":${dx},"dy":${dy}}`);
   }
 
   public sendFastScroll(delta: number): void {
-    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
-      try {
-        this.udpCtrl.send({
-          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
-          data: `${this.udpTokenPrefix} S ${delta}`
-        }).catch(() => {});
-        return;
-      } catch (_e) {
-      }
+    if (this.sendSignedUdp(`S ${delta}`)) {
+      return;
     }
     this.enqueuePcCommand(`{"type":"scroll","delta":${delta}}`);
   }
 
   public sendFastHScroll(delta: number): void {
-    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
-      try {
-        this.udpCtrl.send({
-          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
-          data: `${this.udpTokenPrefix} H ${delta}`
-        }).catch(() => {});
-        return;
-      } catch (_e) {
-      }
+    if (this.sendSignedUdp(`H ${delta}`)) {
+      return;
     }
     this.enqueuePcCommand(`{"type":"hscroll","delta":${delta}}`);
   }
 
   public sendFastZoom(delta: number): void {
-    if (this.udpVerified && this.udpTargetPort > 0 && this.udpTargetHost.length > 0 && this.udpCtrl !== null) {
-      try {
-        this.udpCtrl.send({
-          address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
-          data: `${this.udpTokenPrefix} Z ${delta}`
-        }).catch(() => {});
-        return;
-      } catch (_e) {
-      }
+    if (this.sendSignedUdp(`Z ${delta}`)) {
+      return;
     }
     this.enqueuePcCommand(`{"type":"zoom","delta":${delta}}`);
   }
@@ -275,17 +269,14 @@ export class LinkServer {
   }
 
   private isReleaseCmd(cmdJson: string): boolean {
-    return cmdJson.indexOf('"release_all"') >= 0 ||
+    if (cmdJson.indexOf('"release_all"') >= 0 ||
       cmdJson.indexOf('"state":"up"') >= 0 ||
       cmdJson.indexOf('"key_up"') >= 0 ||
       cmdJson.indexOf('"reset":true') >= 0 ||
-      cmdJson.indexOf('"disconnect":true') >= 0 ||
-      cmdJson.indexOf('"lt":0') >= 0 ||
-      cmdJson.indexOf('"rt":0') >= 0 ||
-      cmdJson.indexOf('"lx":0') >= 0 ||
-      cmdJson.indexOf('"ly":0') >= 0 ||
-      cmdJson.indexOf('"rx":0') >= 0 ||
-      cmdJson.indexOf('"ry":0') >= 0;
+      cmdJson.indexOf('"disconnect":true') >= 0) {
+      return true;
+    }
+    return /"(?:lt|rt|lx|ly|rx|ry)":0(?:\.0+)?(?=[,}])/.test(cmdJson);
   }
 
   private notifyControlState(connected: boolean): void {
@@ -300,6 +291,7 @@ export class LinkServer {
     this.activeCtrlToken = '';
     this.udpVerified = false;
     this.udpNonce = '';
+    this.udpSeq = 0;
     this.udpTargetHost = '';
     this.udpTargetPort = 0;
     const kept: string[] = [];
@@ -415,6 +407,9 @@ export class LinkServer {
       const names: string[] = fileIo.listFileSync(this.baseDir);
       for (let i = 0; i < names.length; i++) {
         const name: string = names[i];
+        if (name.endsWith('.part') || this.activeUploadNames.has(name)) {
+          continue;
+        }
         const full: string = `${this.baseDir}/${name}`;
         try {
           const st: fileIo.Stat = fileIo.statSync(full);
@@ -498,17 +493,37 @@ export class LinkServer {
       csrv.on('connect', (client: socket.TCPSocketConnection) => {
         let authed: boolean = false;
         let authBuf: string = '';
+        let ctrlLineBuf: string = '';
+        const authTimer: number = setTimeout(() => {
+          if (!authed) {
+            try {
+              client.close().catch(() => {});
+            } catch (_te) {
+            }
+          }
+        }, 10000);
         client.on('message', (info: socket.SocketMessageInfo) => {
           const chunk: string = this.utf8Decoder.decodeToString(new Uint8Array(info.message));
           if (authed) {
-            if (this.ctrlClient === client && this.udpNonce.length > 0 &&
-              chunk.indexOf(`UDP_OK ${this.udpNonce}`) >= 0) {
-              this.udpVerified = true;
+            ctrlLineBuf += chunk;
+            if (ctrlLineBuf.length > 4096) {
+              ctrlLineBuf = ctrlLineBuf.slice(-1024);
+            }
+            let lnIdx: number = ctrlLineBuf.indexOf('\n');
+            while (lnIdx >= 0) {
+              const msgLine: string = ctrlLineBuf.substring(0, lnIdx).trim();
+              ctrlLineBuf = ctrlLineBuf.substring(lnIdx + 1);
+              if (this.ctrlClient === client && this.udpNonce.length > 0 &&
+                msgLine === `UDP_OK ${this.udpNonce}`) {
+                this.udpVerified = true;
+              }
+              lnIdx = ctrlLineBuf.indexOf('\n');
             }
             return;
           }
           authBuf += chunk;
           if (authBuf.length > 4096) {
+            clearTimeout(authTimer);
             client.close().catch(() => {});
             return;
           }
@@ -516,7 +531,9 @@ export class LinkServer {
           if (nl < 0) {
             return;
           }
+          clearTimeout(authTimer);
           const line: string = authBuf.substring(0, nl).trim();
+          const leftover: string = authBuf.substring(nl + 1);
           let token: string = '';
           let udpSpec: string = '';
           let udpNonce: string = '';
@@ -533,6 +550,9 @@ export class LinkServer {
           }
           if (token.length > 0 && this.pairing.verifyToken(token)) {
             authed = true;
+            if (leftover.length > 0) {
+              ctrlLineBuf = leftover;
+            }
             if (this.ctrlClient !== null && this.ctrlClient !== client) {
               try {
                 this.ctrlClient.close();
@@ -556,11 +576,13 @@ export class LinkServer {
           }
         });
         client.on('close', () => {
+          clearTimeout(authTimer);
           if (this.ctrlClient === client) {
             this.clearCtrlClient();
           }
         });
         client.on('error', () => {
+          clearTimeout(authTimer);
           if (this.ctrlClient === client) {
             this.clearCtrlClient();
           }
@@ -575,13 +597,16 @@ export class LinkServer {
   }
 
   private sendUdpProbe(): void {
-    if (this.udpCtrl === null || this.udpTargetPort <= 0 || this.udpTargetHost.length === 0 || this.udpNonce.length === 0) {
+    if (this.udpCtrl === null || this.udpTargetPort <= 0 || this.udpTargetHost.length === 0 ||
+      this.udpNonce.length === 0 || this.activeCtrlToken.length === 0) {
       return;
     }
+    const probeCmd: string = `P ${this.udpNonce}`;
+    const mac: string = sha256Hex(`${this.activeCtrlToken}:${this.udpNonce}:0:${probeCmd}`).substring(0, 16);
     try {
       this.udpCtrl.send({
         address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
-        data: `${this.udpTokenPrefix} P ${this.udpNonce}`
+        data: `0 ${mac} ${probeCmd}`
       }).catch(() => {});
     } catch (_e) {
     }
@@ -613,6 +638,7 @@ export class LinkServer {
     this.udpTargetPort = port;
     this.udpTokenPrefix = token.substring(0, 8);
     this.udpNonce = nonce;
+    this.udpSeq = 0;
     if (this.udpCtrl === null) {
       try {
         const u: socket.UDPSocket = socket.constructUDPSocketInstance();
@@ -713,6 +739,7 @@ export class LinkServer {
       isStreamingUpload: false,
       uploadFd: -1,
       uploadPath: '',
+      uploadPartPath: '',
       uploadFilename: '',
       closed: false
     };
@@ -792,10 +819,13 @@ export class LinkServer {
       }
 
       const clStr: string = st.headers.get('content-length') ?? '0';
-      st.contentLength = parseInt(clStr, 10);
-      if (isNaN(st.contentLength) || st.contentLength < 0) {
-        st.contentLength = 0;
+      const parsedCl: number = parseInt(clStr, 10);
+      if (isNaN(parsedCl) || parsedCl < 0) {
+        this.sendJson(client, 400, '{"ok":false,"error":"invalid content-length"}');
+        st.closed = true;
+        return;
       }
+      st.contentLength = parsedCl;
 
       if (st.method === 'POST' && st.path === '/api/files/upload') {
         if (!this.isAuthorized(st)) {
@@ -803,18 +833,26 @@ export class LinkServer {
           st.closed = true;
           return;
         }
+        const MAX_UPLOAD_BYTES: number = 5 * 1024 * 1024 * 1024;
+        if (st.contentLength > MAX_UPLOAD_BYTES) {
+          this.sendJson(client, 413, '{"ok":false,"error":"file too large"}');
+          st.closed = true;
+          return;
+        }
         const rawName: string = st.headers.get('x-filename') ?? `file_${Date.now()}.bin`;
         const safeName: string = this.uniqueFilename(this.sanitizeFilename(this.safeDecodeURIComponent(rawName)));
         const dest: string = `${this.baseDir}/${safeName}`;
+        const partDest: string = `${dest}.part`;
         this.activeUploadNames.add(safeName);
         try {
           const f: fileIo.File = fileIo.openSync(
-            dest,
+            partDest,
             fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC
           );
           st.isStreamingUpload = true;
           st.uploadFd = f.fd;
           st.uploadPath = dest;
+          st.uploadPartPath = partDest;
           st.uploadFilename = safeName;
         } catch (err) {
           this.activeUploadNames.delete(safeName);
@@ -895,7 +933,7 @@ export class LinkServer {
       this.sendJson(client, 200, JSON.stringify({
         ok: true,
         service: 'pivotlink',
-        version: '0.2.0',
+        version: '1.6.4',
         device: this.deviceName,
         battery: this.getBatteryLevel(),
         charging: this.isCharging(),
@@ -1088,6 +1126,10 @@ export class LinkServer {
   private sendFile(client: socket.TCPSocketConnection, fullPath: string, name: string): void {
     try {
       const st: fileIo.Stat = fileIo.statSync(fullPath);
+      if (!st.isFile()) {
+        this.sendJson(client, 404, '{"ok":false,"error":"not a file"}');
+        return;
+      }
       const size: number = st.size;
       const asciiFallback: string = name.replace(/[^A-Za-z0-9._-]/g, '_') || 'download.bin';
       const encodedName: string = encodeURIComponent(name)
@@ -1129,7 +1171,24 @@ export class LinkServer {
 
   private sendJson(client: socket.TCPSocketConnection, status: number, body: string): void {
     const bodyBytes: Uint8Array = this.utf8Encoder.encodeInto(body);
-    const reason: string = status === 200 ? 'OK' : (status === 401 ? 'Unauthorized' : 'Error');
+    let reason: string = 'Error';
+    if (status === 200) {
+      reason = 'OK';
+    } else if (status === 400) {
+      reason = 'Bad Request';
+    } else if (status === 401) {
+      reason = 'Unauthorized';
+    } else if (status === 403) {
+      reason = 'Forbidden';
+    } else if (status === 404) {
+      reason = 'Not Found';
+    } else if (status === 413) {
+      reason = 'Payload Too Large';
+    } else if (status === 431) {
+      reason = 'Request Header Fields Too Large';
+    } else if (status === 500) {
+      reason = 'Internal Server Error';
+    }
     const resp: string =
       `HTTP/1.1 ${status} ${reason}\r\n` +
       `Content-Type: application/json; charset=utf-8\r\n` +
@@ -1161,9 +1220,21 @@ export class LinkServer {
       } catch (_e) {
       }
       st.uploadFd = -1;
-      if (!keepFile && st.uploadPath.length > 0) {
+      const targetPart: string = st.uploadPartPath.length > 0 ? st.uploadPartPath : st.uploadPath;
+      if (keepFile) {
+        if (st.uploadPartPath.length > 0 && st.uploadPath.length > 0 && st.uploadPartPath !== st.uploadPath) {
+          try {
+            fileIo.renameSync(st.uploadPartPath, st.uploadPath);
+          } catch (_re) {
+            try {
+              fileIo.unlinkSync(st.uploadPartPath);
+            } catch (_ue) {
+            }
+          }
+        }
+      } else if (targetPart.length > 0) {
         try {
-          fileIo.unlinkSync(st.uploadPath);
+          fileIo.unlinkSync(targetPart);
         } catch (_e) {
         }
       }

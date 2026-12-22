@@ -373,7 +373,7 @@
     <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;">添加新电脑</div>
     <div style="font-size:12.5px;color:var(--sub);margin-bottom:12px;line-height:1.5;">在电脑端 My Computer「概览」页查看 6 位配对码并输入下方，配对一次后每次打开将默认自动连接上次电脑。</div>
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑地址</div>
-    <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.43.10:19801）" style="width:100%;margin-bottom:10px;">
+    <input class="text-in" id="serverUrlIn" placeholder="电脑地址（如 http://192.168.1.100:19801）" style="width:100%;margin-bottom:10px;">
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
     <div class="row" style="margin-bottom:10px;">
       <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位数字配对码" style="flex:1;letter-spacing:4px;text-align:center;font-weight:700;font-size:16px;">
@@ -679,7 +679,6 @@
       return false;
     }
     if (!quiet) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
-    if (!candidates.includes('http://192.168.43.10:19801')) candidates.push('http://192.168.43.10:19801');
 
     let firstReachable = null;
     for (const c of candidates) {
@@ -1207,14 +1206,18 @@
         } else {
           const mods = Array.from(activeMods);
           sendCmd({ type: 'key', vk: k.vk, mods });
-          if (mods.length) { activeMods.clear(); refreshModStyles(); }
-          activeKeyCleanups.add(stopRepeat);
-          repeatDelay = setTimeout(() => {
-            repeatDelay = null;
-            repeatInterval = setInterval(() => {
-              sendCmd({ type: 'key', vk: k.vk, mods });
-            }, 55);
-          }, 360);
+          if (mods.length) {
+            activeMods.clear();
+            refreshModStyles();
+          } else {
+            activeKeyCleanups.add(stopRepeat);
+            repeatDelay = setTimeout(() => {
+              repeatDelay = null;
+              repeatInterval = setInterval(() => {
+                sendCmd({ type: 'key', vk: k.vk, mods: [] });
+              }, 55);
+            }, 360);
+          }
         }
       });
 
@@ -1243,7 +1246,7 @@
   const pad = $('padSurface');
   const hud = $('padHud');
   const pointers = new Map();
-  let startTime = 0, movedDist = 0, maxFingers = 0, lastPinch = 0, moveAccX = 0, moveAccY = 0, scrollAcc = 0;
+  let startTime = 0, movedDist = 0, maxFingers = 0, lastPinch = 0, moveAccX = 0, moveAccY = 0, scrollAcc = 0, twoFingerMode = '';
   let hudTimer = null;
   const setHud = (t, accent = false) => {
     hud.textContent = t;
@@ -1256,9 +1259,11 @@
     e.preventDefault();
     try { pad.setPointerCapture(e.pointerId); } catch (_) {}
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pointers.size === 1) { startTime = Date.now(); movedDist = 0; maxFingers = 1; }
+    if (pointers.size === 1) { startTime = Date.now(); movedDist = 0; maxFingers = 1; twoFingerMode = ''; }
     if (pointers.size > maxFingers) maxFingers = pointers.size;
     if (pointers.size === 2) {
+      twoFingerMode = '';
+      scrollAcc = 0;
       const pts = Array.from(pointers.values());
       lastPinch = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     }
@@ -1273,7 +1278,7 @@
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     movedDist += Math.hypot(dx, dy);
 
-    if (pointers.size === 1) {
+    if (pointers.size === 1 && maxFingers === 1) {
       moveAccX += dx * 1.45;
       moveAccY += dy * 1.45;
       const sx = Math.trunc(moveAccX), sy = Math.trunc(moveAccY);
@@ -1285,10 +1290,17 @@
       const pts = Array.from(pointers.values());
       const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
       const pinchDelta = dist - lastPinch;
-      if (Math.abs(pinchDelta) > 18) {
-        lastPinch = dist;
-        sendCmd({ type: 'zoom', delta: pinchDelta > 0 ? 120 : -120 });
-        setHud(pinchDelta > 0 ? '双指放大' : '双指缩小', true);
+      if (twoFingerMode === '' && Math.abs(pinchDelta) > 18) {
+        twoFingerMode = 'pinch';
+      } else if (twoFingerMode === '' && Math.abs(scrollAcc + dy) >= 12) {
+        twoFingerMode = 'scroll';
+      }
+      if (twoFingerMode === 'pinch') {
+        if (Math.abs(pinchDelta) > 18) {
+          lastPinch = dist;
+          sendCmd({ type: 'zoom', delta: pinchDelta > 0 ? 120 : -120 });
+          setHud(pinchDelta > 0 ? '双指放大' : '双指缩小', true);
+        }
       } else {
         scrollAcc += dy;
         if (Math.abs(scrollAcc) >= 12) {
@@ -1303,6 +1315,7 @@
   const endPointer = (e) => {
     if (!pointers.has(e.pointerId)) return;
     pointers.delete(e.pointerId);
+    if (pointers.size !== 2) twoFingerMode = '';
     if (pointers.size === 0) {
       const dt = Date.now() - startTime;
       if (dt < 240 && movedDist < 14) {
@@ -1311,6 +1324,7 @@
         else if (maxFingers === 2) { sendCmd({ type: 'click', button: 'right' }); setHud('右键菜单', true); }
       }
       moveAccX = moveAccY = scrollAcc = 0;
+      maxFingers = 0;
     }
   };
   pad.addEventListener('pointerup', endPointer);
@@ -1319,6 +1333,8 @@
   window.addEventListener('blur', () => {
     pointers.clear();
     moveAccX = moveAccY = scrollAcc = 0;
+    maxFingers = 0;
+    twoFingerMode = '';
   });
 
   const __activeHeldPointers = new Map();
