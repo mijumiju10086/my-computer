@@ -509,8 +509,21 @@ export class LinkServer {
       }
       this.udpCtrl = null;
     }
+    this.udpVerified = false;
+    this.udpNonce = '';
     this.udpTargetHost = '';
     this.udpTargetPort = 0;
+    if (this.pcWaitTimer !== -1) {
+      clearTimeout(this.pcWaitTimer);
+      this.pcWaitTimer = -1;
+    }
+    if (this.pcWaitClient !== null) {
+      try {
+        this.pcWaitClient.close();
+      } catch (_e) {
+      }
+      this.pcWaitClient = null;
+    }
     if (this.ctrlClient !== null) {
       try {
         this.ctrlClient.close();
@@ -577,15 +590,19 @@ export class LinkServer {
       this.onData(client, st, chunk);
     });
 
-    client.on('close', () => {
+    const onDrop = (): void => {
       this.cleanupUpload(st, false);
+      if (this.pcWaitClient === client) {
+        this.pcWaitClient = null;
+        if (this.pcWaitTimer !== -1) {
+          clearTimeout(this.pcWaitTimer);
+          this.pcWaitTimer = -1;
+        }
+      }
       st.closed = true;
-    });
-
-    client.on('error', () => {
-      this.cleanupUpload(st, false);
-      st.closed = true;
-    });
+    };
+    client.on('close', onDrop);
+    client.on('error', onDrop);
   }
 
   private onData(client: socket.TCPSocketConnection, st: ConnState, chunk: Uint8Array): void {

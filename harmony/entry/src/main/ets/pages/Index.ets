@@ -1577,7 +1577,7 @@ struct Index {
 
   @Builder
   buildLandscapeTouchpad() {
-    Stack({ alignContent: Alignment.TopEnd }) {
+    Stack({ alignContent: Alignment.TopStart }) {
       Column({ space: 0 }) {
         // Built-in Full Landscape PC QWERTY Keyboard on TOP (Directly drives Windows Chinese/English IME via real VK scan codes)
         if (this.showKbBar) {
@@ -1604,7 +1604,7 @@ struct Index {
                 : '单指移动/双击拖拽 · 双指滚轮/缩放/右键 · 三指多任务/桌面 · 四指虚拟桌面'))
               .fontSize(11)
               .fontColor(this.padHudText.length > 0 ? this.signalColor() : this.fgMuted())
-              .padding({ right: this.showKbBar ? 74 : 0 })
+              .padding({ left: this.showKbBar ? 74 : 16, right: this.showKbBar ? 74 : 16 })
           }
           .width('100%')
           .height('100%')
@@ -1636,21 +1636,6 @@ struct Index {
 
               if (this.showKbBar) {
                 Row({ space: 6 }) {
-                  if (this.ringing) {
-                    Text('停止查找')
-                      .height(30)
-                      .padding({ left: 10, right: 10 })
-                      .textAlign(TextAlign.Center)
-                      .fontSize(12)
-                      .fontWeight(FontWeight.Medium)
-                      .backgroundColor(this.signalColor())
-                      .fontColor('#FFFFFF')
-                      .borderRadius(15)
-                      .onClick(() => {
-                        this.ring.stopRing();
-                      })
-                      .hitTestBehavior(HitTestMode.Block)
-                  }
                   Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
                     .height(30)
                     .padding({ left: 12, right: 12 })
@@ -1666,10 +1651,25 @@ struct Index {
                       this.showMoreMenu = !this.showMoreMenu;
                     })
                     .hitTestBehavior(HitTestMode.Block)
+                  if (this.ringing) {
+                    Text('停止查找')
+                      .height(30)
+                      .padding({ left: 10, right: 10 })
+                      .textAlign(TextAlign.Center)
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .backgroundColor(this.signalColor())
+                      .fontColor('#FFFFFF')
+                      .borderRadius(15)
+                      .onClick(() => {
+                        this.ring.stopRing();
+                      })
+                      .hitTestBehavior(HitTestMode.Block)
+                  }
                 }
                 .width('100%')
-                .justifyContent(FlexAlign.End)
-                .padding({ right: 10 })
+                .justifyContent(FlexAlign.Start)
+                .padding({ left: 10 })
                 .hitTestBehavior(HitTestMode.Transparent)
               }
             }
@@ -1763,9 +1763,9 @@ struct Index {
                   .hitTestBehavior(HitTestMode.Block)
               }
               .width(64)
-              .height('76%')
+              .height('84%')
               .padding(3)
-              .margin({ top: 8, right: 8 })
+              .margin({ top: 8, bottom: 8, right: 8 })
               .backgroundColor(this.bgInset())
               .borderRadius(11)
               .border({ width: 0.5, color: this.lineStrong() })
@@ -1784,9 +1784,9 @@ struct Index {
       .width('100%')
       .height('100%')
 
-      // Floating "更多" Menu Popover (backdrop + interactive card; never use HitTestMode.Block on parent container!)
+      // Floating "更多" Menu Popover (Top-Left aligned so it opens cleanly under the left "⋯ 更多" button)
       if (this.showMoreMenu) {
-        Stack({ alignContent: Alignment.TopEnd }) {
+        Stack({ alignContent: Alignment.TopStart }) {
           Column()
             .width('100%')
             .height('100%')
@@ -1859,7 +1859,7 @@ struct Index {
           }
           .width(228)
           .padding(10)
-          .margin({ top: 46, right: 10 })
+          .margin({ top: 46, left: 10 })
           .backgroundColor(this.bgSurface())
           .borderRadius(14)
           .border({ width: 0.5, color: this.lineStrong() })
@@ -1873,25 +1873,9 @@ struct Index {
         .zIndex(20)
       }
 
-      // Floating Top-Right "更多" only when keyboard is closed (when keyboard is open, it sits cleanly in the lower touchpad bar)
+      // Floating Top-Left "更多" when keyboard is closed (when keyboard is open, it sits cleanly at Left of lower touchpad bar)
       if (!this.showKbBar) {
         Row({ space: 6 }) {
-          if (this.ringing) {
-            Text('停止查找')
-              .height(30)
-              .padding({ left: 12, right: 12 })
-              .textAlign(TextAlign.Center)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .backgroundColor(this.signalColor())
-              .fontColor('#FFFFFF')
-              .borderRadius(15)
-              .onClick(() => {
-                this.ring.stopRing();
-              })
-              .hitTestBehavior(HitTestMode.Block)
-          }
-
           Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
             .height(30)
             .padding({ left: 12, right: 12 })
@@ -1907,8 +1891,24 @@ struct Index {
               this.showMoreMenu = !this.showMoreMenu;
             })
             .hitTestBehavior(HitTestMode.Block)
+
+          if (this.ringing) {
+            Text('停止查找')
+              .height(30)
+              .padding({ left: 12, right: 12 })
+              .textAlign(TextAlign.Center)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(this.signalColor())
+              .fontColor('#FFFFFF')
+              .borderRadius(15)
+              .onClick(() => {
+                this.ring.stopRing();
+              })
+              .hitTestBehavior(HitTestMode.Block)
+          }
         }
-        .margin({ top: 10, right: 10 })
+        .margin({ top: 10, left: 10 })
         .hitTestBehavior(HitTestMode.Transparent)
         .zIndex(30)
       }

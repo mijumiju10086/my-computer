@@ -3,12 +3,21 @@ My Computer — Android Tablet / Cross-Platform LAN Companion Server (Port 19801
 Provides a full-screen PWA for Android tablets (Top Virtual PC Keyboard + Bottom Large
 Precision Touchpad, Xbox 360 Virtual Gamepad, Clipboard Sync, File Upload, Settings & Privacy)
 with one-time 6-digit PIN authentication and persistent SHA-256 trusted device tokens.
+
+v1.6.1 Fixes:
+- HTTP/1.1 persistent keep-alive connections (eliminates TCP TIME_WAIT exhaustion on 8ms mouse moves).
+- Full CORS + Private Network Access (Access-Control-Allow-Private-Network: true, Access-Control-Max-Age: 86400).
+- /api/cmd supports single command OR batched {"cmds": [...]} and returns uipiBlocked diagnostic.
+- /api/pair_harmony default phonePort fixed from 19788 -> 19810 (matches HarmonyOS LinkServer).
+- /api/upload filename sanitization + automatic collision deduplication.
+- Safe HTTP/1.1 body draining on early 401 POST responses.
 """
 
 import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import socket
 import socketserver
@@ -18,7 +27,7 @@ import urllib.parse
 from typing import Any, Dict, List, Optional
 
 from clipboard_bridge import get_clipboard_text, set_clipboard_text
-from pc_control import execute_pc_command
+from pc_control import execute_pc_command, get_last_uipi_blocked
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
@@ -33,6 +42,21 @@ os.makedirs(RECEIVED_DIR, exist_ok=True)
 
 def _sha256(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
+
+
+def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
+    decoded = urllib.parse.unquote(raw_name or "")
+    base = os.path.basename(decoded.replace("\\", "/"))
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).replace("..", "_").strip(" .")
+    if not cleaned:
+        cleaned = f"tablet_{int(time.time())}.bin"
+    stem, ext = os.path.splitext(cleaned)
+    candidate = cleaned
+    idx = 1
+    while os.path.exists(os.path.join(target_dir, candidate)):
+        candidate = f"{stem}_{idx}{ext}"
+        idx += 1
+    return os.path.join(target_dir, candidate), candidate
 
 
 def detect_pc_lan_ip() -> str:
@@ -168,6 +192,16 @@ class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 class TabletHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.connection.settimeout(30.0)
+        except Exception:
+            pass
+
     def log_message(self, format: str, *args: Any) -> None:
         return
 
@@ -175,6 +209,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token")
+        self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Access-Control-Max-Age", "86400")
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -193,7 +229,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _read_json(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, TypeError):
+            return {}
         if length <= 0 or length > 2 * 1024 * 1024:
             return {}
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
@@ -202,6 +241,21 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return obj if isinstance(obj, dict) else {}
         except Exception:
             return {}
+
+    def _drain_small_body(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, TypeError):
+            length = 0
+        if length <= 0:
+            return
+        if length <= 65536:
+            try:
+                self.rfile.read(length)
+            except Exception:
+                self.close_connection = True
+        else:
+            self.close_connection = True
 
     def _authed(self) -> bool:
         tok = (self.headers.get("X-Tablet-Token") or "").strip()
@@ -218,6 +272,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             with open(TABLET_UI_FILE, "rb") as f:
                 data = f.read()
             self.send_response(200)
+            self._send_cors()
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
@@ -243,6 +298,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             with open(ICON_FILE, "rb") as f:
                 data = f.read()
             self.send_response(200)
+            self._send_cors()
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "public, max-age=86400")
@@ -305,9 +361,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             client_ip = str(self.client_address[0] if self.client_address else "").strip()
             phone_ip = raw_ip if (raw_ip and raw_ip not in ("0.0.0.0", "127.0.0.1")) else client_ip
             try:
-                phone_port = int(body.get("phonePort", 19788))
+                phone_port = int(body.get("phonePort", 19810))
             except (ValueError, TypeError):
-                phone_port = 19788
+                phone_port = 19810
             if not token or len(token) < 16 or not phone_ip:
                 self._send_json(400, {"ok": False, "error": "缺少设备凭证或地址"})
                 return
@@ -324,13 +380,23 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if not self._authed():
+            self._drain_small_body()
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
 
         if path == "/api/cmd":
             body = self._read_json()
+            cmds = body.get("cmds")
+            if isinstance(cmds, list):
+                all_ok = True
+                for item in cmds[:64]:
+                    if isinstance(item, dict):
+                        if not execute_pc_command(item):
+                            all_ok = False
+                self._send_json(200, {"ok": all_ok, "uipiBlocked": get_last_uipi_blocked()})
+                return
             ok = execute_pc_command(body)
-            self._send_json(200, {"ok": ok})
+            self._send_json(200, {"ok": ok, "uipiBlocked": get_last_uipi_blocked()})
             return
 
         if path == "/api/clipboard":
@@ -342,13 +408,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/upload":
-            raw_name = (qs.get("name") or [f"tablet_{int(time.time())}"])[0]
-            clean = os.path.basename(urllib.parse.unquote(raw_name)).replace(":", "_") or f"tablet_{int(time.time())}"
-            length = int(self.headers.get("Content-Length") or 0)
+            raw_name = (qs.get("name") or [f"tablet_{int(time.time())}.bin"])[0]
+            dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except (ValueError, TypeError):
+                length = 0
             if length <= 0 or length > 500 * 1024 * 1024:
+                self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "invalid size"})
                 return
-            dest = os.path.join(RECEIVED_DIR, clean)
             remaining = length
             with open(dest, "wb") as out:
                 while remaining > 0:
@@ -366,6 +435,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": ok})
             return
 
+        self._drain_small_body()
         self._send_json(404, {"ok": False, "error": "not found"})
 
 

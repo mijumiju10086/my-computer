@@ -755,20 +755,113 @@
   $('btnRetryConn').addEventListener('click', retryConn);
   $('btnBannerRetry').addEventListener('click', retryConn);
 
-  const sendCmd = (payload) => {
-    if (!authed) return;
-    fetch(apiUrl('/api/cmd'), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
-      body: JSON.stringify(payload),
-      keepalive: true
-    }).then((r) => {
-      if (r.status === 401) {
-        authed = false;
-        setStatus('warn', '凭证已失效');
+  // v1.6.1: Strictly-ordered FIFO command queue with move coalescing + native AndroidBridge.sendCmd fast path
+  // (Eliminates WebView keepalive:true 64KB quota drops, CORS/PNA blocks, and out-of-order mouse_btn events)
+  const __cmdQueue = [];
+  let __cmdFlushing = false;
+  let __cmdFailStreak = 0;
+  let __lastUipiWarnTs = 0;
+
+  window.__onNativeCmdResult = (statusCode, uipiBlocked, errMsg) => {
+    if (statusCode === 401 || statusCode === 403) {
+      authed = false;
+      setStatus('warn', '凭证已失效');
+      showToast('凭证已失效，请重新配对电脑');
+      return;
+    }
+    if (uipiBlocked) {
+      const now = Date.now();
+      if (now - __lastUipiWarnTs > 4000) {
+        __lastUipiWarnTs = now;
+        showToast('电脑当前为管理员窗口，请切换普通窗口或以管理员运行电脑端');
       }
-    }).catch(() => {});
+      return;
+    }
+    if (statusCode >= 200 && statusCode < 300) {
+      __cmdFailStreak = 0;
+    } else {
+      __cmdFailStreak++;
+      if (__cmdFailStreak === 3) {
+        showToast('指令发送失败 (' + (errMsg || ('HTTP ' + statusCode)) + ')，请检查局域网');
+      }
+    }
   };
+
+  const __flushCmdQueue = async () => {
+    if (__cmdFlushing) return;
+    __cmdFlushing = true;
+    try {
+      while (__cmdQueue.length > 0) {
+        if (!authed || !token) {
+          __cmdQueue.length = 0;
+          break;
+        }
+        const batch = __cmdQueue.splice(0, 12);
+        const body = batch.length === 1 ? JSON.stringify(batch[0]) : JSON.stringify({ cmds: batch });
+        const url = apiUrl('/api/cmd');
+
+        if (window.AndroidBridge && typeof window.AndroidBridge.sendCmd === 'function') {
+          window.AndroidBridge.sendCmd(url, token, body);
+          continue;
+        }
+
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
+            body
+          });
+          if (r.status === 401 || r.status === 403) {
+            window.__onNativeCmdResult(r.status, false, 'unauthorized');
+            __cmdQueue.length = 0;
+            break;
+          }
+          let uipi = false;
+          try {
+            const j = await r.json();
+            uipi = !!(j && j.uipiBlocked);
+          } catch (_) {}
+          window.__onNativeCmdResult(r.status, uipi, '');
+        } catch (err) {
+          window.__onNativeCmdResult(0, false, err && err.name ? err.name : 'NetworkError');
+          await new Promise((res) => setTimeout(res, 120));
+        }
+      }
+    } finally {
+      __cmdFlushing = false;
+      if (__cmdQueue.length > 0 && authed && token) {
+        __flushCmdQueue();
+      }
+    }
+  };
+
+  const sendCmd = (payload) => {
+    if (!authed || !token || !payload) return;
+    const last = __cmdQueue.length > 0 ? __cmdQueue[__cmdQueue.length - 1] : null;
+    if (payload.type === 'move' && last && last.type === 'move') {
+      last.dx = (last.dx || 0) + (payload.dx || 0);
+      last.dy = (last.dy || 0) + (payload.dy || 0);
+    } else {
+      if (__cmdQueue.length >= 64) {
+        const dropIdx = __cmdQueue.findIndex((c) => c.type === 'move');
+        if (dropIdx >= 0) __cmdQueue.splice(dropIdx, 1);
+        else __cmdQueue.shift();
+      }
+      __cmdQueue.push(payload);
+    }
+    __flushCmdQueue();
+  };
+
+  const __releaseAllOnHide = () => {
+    if (!authed || !token) return;
+    __cmdQueue.length = 0;
+    sendCmd({ type: 'release_all' });
+  };
+  window.__onNativePause = __releaseAllOnHide;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) __releaseAllOnHide();
+  });
+  window.addEventListener('pagehide', __releaseAllOnHide);
 
   // Quick text input
   const sendQuickText = () => {

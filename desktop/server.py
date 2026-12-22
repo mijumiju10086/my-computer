@@ -533,6 +533,7 @@ class AppState:
             targets_to_try.append((cli.host, False))
 
             sock: Optional[socket.socket] = None
+            rfile = None
             using_usb = False
             conn_gen = self._pair_gen
             conn_nonce = ""
@@ -602,6 +603,11 @@ class AppState:
                     self._udp_nonce = ""
                     self._udp_allowed_ip = ""
                 self.ctrl_transport = "offline"
+                if rfile is not None:
+                    try:
+                        rfile.close()
+                    except Exception:
+                        pass
                 if sock is not None:
                     try:
                         sock.close()

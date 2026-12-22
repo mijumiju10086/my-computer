@@ -1,10 +1,7 @@
 """
-Windows PC Remote Control executor for Phone -> PC control (zero external dependencies).
-Uses native Win32 SendInput with real hardware scan codes (MapVirtualKeyW):
-- Relative mouse move, press/release left/right buttons (supports drag), click, scroll wheel
-- Real hardware virtual-key + modifier injection (directly drives Windows Chinese/English IME!)
-- Native Unicode text injection (KEYEVENTF_UNICODE -> Chinese & Emoji work in any focused app)
-- System shortcuts (Ctrl+C/V/A/Z/X/S, Lock screen, Desktop, Enter, Backspace, Esc, Media)
+Windows PC Remote Control executor for Phone & Tablet -> PC control (zero external dependencies).
+Uses native Win32 SendInput with real hardware scan codes (MapVirtualKeyW) + ViGEmBus vgamepad.
+v1.6.1: Accurate SendInput return-value & UIPI block detection, key_down/key_up held-key tracking.
 """
 from __future__ import annotations
 
@@ -38,10 +35,10 @@ if IS_WINDOWS:
     KEYEVENTF_UNICODE = 0x0004
 
     EXTENDED_VKS = {
-        0x21, 0x22, 0x23, 0x24,  # PgUp, PgDn, End, Home
-        0x25, 0x26, 0x27, 0x28,  # Left, Up, Right, Down
-        0x2D, 0x2E,              # Ins, Del
-        0x5B, 0x5C,              # LWin, RWin
+        0x21, 0x22, 0x23, 0x24,
+        0x25, 0x26, 0x27, 0x28,
+        0x2D, 0x2E,
+        0x5B, 0x5C,
     }
 
     MOD_VK_MAP = {
@@ -93,14 +90,28 @@ if IS_WINDOWS:
 
 
 _input_lock = threading.RLock()
+_last_uipi_blocked: bool = False
+_held_mouse_buttons: set[str] = set()
+_held_keys: set[int] = set()
 
 
-def _send_inputs(items: List[Any]) -> None:
+def get_last_uipi_blocked() -> bool:
+    """Return True if the most recent SendInput call was blocked (typically Windows UIPI/admin focus)."""
+    return _last_uipi_blocked
+
+
+def _send_inputs(items: List[Any]) -> bool:
+    global _last_uipi_blocked
     if not IS_WINDOWS or not items:
-        return
+        return False
     with _input_lock:
         arr = (INPUT * len(items))(*items)
-        user32.SendInput(len(items), arr, ctypes.sizeof(INPUT))
+        sent = int(user32.SendInput(len(items), arr, ctypes.sizeof(INPUT)))
+        if sent < len(items):
+            _last_uipi_blocked = True
+            return False
+        _last_uipi_blocked = False
+        return True
 
 
 def _make_key_input(vk: int, key_up: bool = False) -> Any:
@@ -113,24 +124,21 @@ def _make_key_input(vk: int, key_up: bool = False) -> Any:
     return inp
 
 
-def move_mouse(dx: int, dy: int) -> None:
+def move_mouse(dx: int, dy: int) -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     cdx = max(-2000, min(2000, int(dx)))
     cdy = max(-2000, min(2000, int(dy)))
     if cdx == 0 and cdy == 0:
-        return
+        return True
     inp = INPUT(type=INPUT_MOUSE)
     inp.mi = MOUSEINPUT(dx=cdx, dy=cdy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0)
-    _send_inputs([inp])
+    return _send_inputs([inp])
 
 
-_held_mouse_buttons: set[str] = set()
-
-
-def mouse_button(button: str = "left", state: str = "down") -> None:
+def mouse_button(button: str = "left", state: str = "down") -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     if button == "right":
         flag = MOUSEEVENTF_RIGHTDOWN if state == "down" else MOUSEEVENTF_RIGHTUP
     elif button == "middle":
@@ -145,18 +153,30 @@ def mouse_button(button: str = "left", state: str = "down") -> None:
             _held_mouse_buttons.add(button)
         else:
             _held_mouse_buttons.discard(button)
-        _send_inputs([inp])
+        return _send_inputs([inp])
 
 
-def release_all_inputs() -> None:
-    """Safely release any remotely-held mouse buttons (prevents stuck drag on disconnect/exit)."""
+def key_state(vk: int, state: str = "down") -> bool:
+    """Press or release a single virtual key with held-key tracking for safe release_all cleanup."""
+    if not IS_WINDOWS or vk <= 0 or vk > 0xFE:
+        return False
+    is_up = str(state).lower() == "up"
+    with _input_lock:
+        if is_up:
+            _held_keys.discard(vk)
+        else:
+            _held_keys.add(vk)
+        return _send_inputs([_make_key_input(vk, key_up=is_up)])
+
+
+def release_all_inputs() -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     with _input_lock:
         btns = list(_held_mouse_buttons)
         _held_mouse_buttons.clear()
-        if not btns:
-            return
+        keys = list(_held_keys)
+        _held_keys.clear()
         ups: List[Any] = []
         for btn in btns:
             if btn == "right":
@@ -168,12 +188,16 @@ def release_all_inputs() -> None:
             inp = INPUT(type=INPUT_MOUSE)
             inp.mi = MOUSEINPUT(0, 0, 0, flag, 0, 0)
             ups.append(inp)
-        _send_inputs(ups)
+        for vk in keys:
+            ups.append(_make_key_input(vk, key_up=True))
+        if not ups:
+            return True
+        return _send_inputs(ups)
 
 
-def click_mouse(button: str = "left") -> None:
+def click_mouse(button: str = "left") -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     if button == "right":
         down, up = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
     elif button == "middle":
@@ -184,64 +208,63 @@ def click_mouse(button: str = "left") -> None:
     i1.mi = MOUSEINPUT(0, 0, 0, down, 0, 0)
     i2 = INPUT(type=INPUT_MOUSE)
     i2.mi = MOUSEINPUT(0, 0, 0, up, 0, 0)
-    _send_inputs([i1, i2])
+    ok = _send_inputs([i1, i2])
     if button == "double":
         time.sleep(0.05)
-        _send_inputs([i1, i2])
+        ok = _send_inputs([i1, i2]) and ok
+    return ok
 
 
-def scroll_mouse(delta: int, horizontal: bool = False) -> None:
+def scroll_mouse(delta: int, horizontal: bool = False) -> bool:
     if not IS_WINDOWS:
-        return
+        return False
     flag = MOUSEEVENTF_HWHEEL if horizontal else MOUSEEVENTF_WHEEL
     inp = INPUT(type=INPUT_MOUSE)
     inp.mi = MOUSEINPUT(0, 0, wt.DWORD(int(delta) & 0xFFFFFFFF), flag, 0, 0)
-    _send_inputs([inp])
+    return _send_inputs([inp])
 
 
-def zoom_mouse(delta: int) -> None:
-    """Pinch-to-zoom via atomic Ctrl + Mouse Wheel."""
-    if not IS_WINDOWS or delta == 0:
-        return
+def zoom_mouse(delta: int) -> bool:
+    if not IS_WINDOWS:
+        return False
+    if delta == 0:
+        return True
     w = INPUT(type=INPUT_MOUSE)
     w.mi = MOUSEINPUT(0, 0, wt.DWORD(int(delta) & 0xFFFFFFFF), MOUSEEVENTF_WHEEL, 0, 0)
-    _send_inputs([
-        _make_key_input(0x11, False),
-        w,
-        _make_key_input(0x11, True),
-    ])
+    return _send_inputs([_make_key_input(0x11, False), w, _make_key_input(0x11, True)])
 
 
-def _vk_tap(vk: int) -> None:
-    _send_inputs([_make_key_input(vk, False), _make_key_input(vk, True)])
+def _vk_tap(vk: int) -> bool:
+    return _send_inputs([_make_key_input(vk, False), _make_key_input(vk, True)])
 
 
-def _vk_combo(vks: List[int]) -> None:
+def _vk_combo(vks: List[int]) -> bool:
     seq: List[Any] = [_make_key_input(vk, False) for vk in vks]
     seq.extend(_make_key_input(vk, True) for vk in reversed(vks))
-    _send_inputs(seq)
+    return _send_inputs(seq)
 
 
-def send_hardware_key(vk: int, mods: List[str] | None = None) -> None:
+def send_hardware_key(vk: int, mods: List[str] | None = None) -> bool:
     if not IS_WINDOWS or vk <= 0 or vk > 0xFE:
-        return
+        return False
     mod_vks = [MOD_VK_MAP[m] for m in (mods or []) if m in MOD_VK_MAP]
     if mod_vks:
-        _vk_combo(mod_vks + [vk])
-    else:
-        _vk_tap(vk)
+        return _vk_combo(mod_vks + [vk])
+    return _vk_tap(vk)
 
 
-def type_unicode_text(text: str) -> None:
-    if not IS_WINDOWS or not text:
-        return
+def type_unicode_text(text: str) -> bool:
+    if not IS_WINDOWS:
+        return False
+    if not text:
+        return True
     if len(text) > 4096:
         text = text[:4096]
     raw = text.encode("utf-16le")
     seq: List[Any] = []
     for i in range(0, len(raw), 2):
         code_unit = int.from_bytes(raw[i : i + 2], "little")
-        if code_unit == 0x000A:  # newline -> Enter
+        if code_unit == 0x000A:
             seq.append(_make_key_input(0x0D, False))
             seq.append(_make_key_input(0x0D, True))
         else:
@@ -251,7 +274,7 @@ def type_unicode_text(text: str) -> None:
             u.ki = KEYBDINPUT(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)
             seq.append(d)
             seq.append(u)
-    _send_inputs(seq)
+    return _send_inputs(seq)
 
 
 SHORTCUT_MAP = {
@@ -284,10 +307,9 @@ SHORTCUT_MAP = {
     "ctrl_a": lambda: _vk_combo([0x11, 0x41]),
     "ctrl_z": lambda: _vk_combo([0x11, 0x5A]),
     "ctrl_s": lambda: _vk_combo([0x11, 0x53]),
-    "ime_switch": lambda: _vk_tap(0x10),          # Shift toggles Chinese/English in Windows IME
-    "lock": lambda: user32.LockWorkStation() if IS_WINDOWS else None,
+    "ime_switch": lambda: _vk_tap(0x10),
+    "lock": lambda: bool(user32.LockWorkStation()) if IS_WINDOWS else False,
 }
-
 
 # ── Virtual Xbox 360 Gamepad (ViGEmBus via vgamepad) ─────────────────────
 _GAMEPAD: Any = None
@@ -304,21 +326,14 @@ def _ensure_gamepad() -> Any:
         _GAMEPAD = vg.VX360Gamepad()
         B = vg.XUSB_BUTTON
         _GAMEPAD_BTN_MAP = {
-            "A": B.XUSB_GAMEPAD_A,
-            "B": B.XUSB_GAMEPAD_B,
-            "X": B.XUSB_GAMEPAD_X,
-            "Y": B.XUSB_GAMEPAD_Y,
-            "LB": B.XUSB_GAMEPAD_LEFT_SHOULDER,
-            "RB": B.XUSB_GAMEPAD_RIGHT_SHOULDER,
-            "BACK": B.XUSB_GAMEPAD_BACK,
-            "START": B.XUSB_GAMEPAD_START,
+            "A": B.XUSB_GAMEPAD_A, "B": B.XUSB_GAMEPAD_B,
+            "X": B.XUSB_GAMEPAD_X, "Y": B.XUSB_GAMEPAD_Y,
+            "LB": B.XUSB_GAMEPAD_LEFT_SHOULDER, "RB": B.XUSB_GAMEPAD_RIGHT_SHOULDER,
+            "BACK": B.XUSB_GAMEPAD_BACK, "START": B.XUSB_GAMEPAD_START,
             "GUIDE": B.XUSB_GAMEPAD_GUIDE,
-            "LS": B.XUSB_GAMEPAD_LEFT_THUMB,
-            "RS": B.XUSB_GAMEPAD_RIGHT_THUMB,
-            "UP": B.XUSB_GAMEPAD_DPAD_UP,
-            "DOWN": B.XUSB_GAMEPAD_DPAD_DOWN,
-            "LEFT": B.XUSB_GAMEPAD_DPAD_LEFT,
-            "RIGHT": B.XUSB_GAMEPAD_DPAD_RIGHT,
+            "LS": B.XUSB_GAMEPAD_LEFT_THUMB, "RS": B.XUSB_GAMEPAD_RIGHT_THUMB,
+            "UP": B.XUSB_GAMEPAD_DPAD_UP, "DOWN": B.XUSB_GAMEPAD_DPAD_DOWN,
+            "LEFT": B.XUSB_GAMEPAD_DPAD_LEFT, "RIGHT": B.XUSB_GAMEPAD_DPAD_RIGHT,
         }
         return _GAMEPAD
     except Exception:
@@ -338,7 +353,6 @@ def _disconnect_gamepad() -> None:
 
 
 def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
-    """Apply a virtual Xbox 360 gamepad input packet."""
     if cmd.get("disconnect"):
         _disconnect_gamepad()
         return True
@@ -351,7 +365,6 @@ def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
             _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
             gp.update()
             return True
-
         btn_name = str(cmd.get("btn", "")).upper()
         if btn_name and btn_name in _GAMEPAD_BTN_MAP:
             code = _GAMEPAD_BTN_MAP[btn_name]
@@ -359,28 +372,22 @@ def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
                 gp.press_button(button=code)
             else:
                 gp.release_button(button=code)
-
         if "lt" in cmd:
-            val = max(0.0, min(1.0, float(cmd["lt"])))
-            gp.left_trigger_float(value_float=val)
+            gp.left_trigger_float(value_float=max(0.0, min(1.0, float(cmd["lt"]))))
         if "rt" in cmd:
-            val = max(0.0, min(1.0, float(cmd["rt"])))
-            gp.right_trigger_float(value_float=val)
-
+            gp.right_trigger_float(value_float=max(0.0, min(1.0, float(cmd["rt"]))))
         if "lx" in cmd or "ly" in cmd:
             if "lx" in cmd:
                 _GAMEPAD_STATE["lx"] = max(-1.0, min(1.0, float(cmd["lx"])))
             if "ly" in cmd:
                 _GAMEPAD_STATE["ly"] = max(-1.0, min(1.0, float(cmd["ly"])))
             gp.left_joystick_float(x_value_float=_GAMEPAD_STATE["lx"], y_value_float=_GAMEPAD_STATE["ly"])
-
         if "rx" in cmd or "ry" in cmd:
             if "rx" in cmd:
                 _GAMEPAD_STATE["rx"] = max(-1.0, min(1.0, float(cmd["rx"])))
             if "ry" in cmd:
                 _GAMEPAD_STATE["ry"] = max(-1.0, min(1.0, float(cmd["ry"])))
             gp.right_joystick_float(x_value_float=_GAMEPAD_STATE["rx"], y_value_float=_GAMEPAD_STATE["ry"])
-
         gp.update()
         return True
     except Exception:
@@ -388,55 +395,49 @@ def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
 
 
 def execute_pc_command(cmd: Dict[str, Any]) -> bool:
-    """Execute one Phone -> PC control event safely."""
     if not IS_WINDOWS:
         return False
     kind = str(cmd.get("type", ""))
     try:
         if kind == "move":
-            move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
-            return True
+            return move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
         if kind == "mouse_btn":
-            mouse_button(str(cmd.get("button", "left")), str(cmd.get("state", "down")))
-            return True
+            return mouse_button(str(cmd.get("button", "left")), str(cmd.get("state", "down")))
         if kind == "click":
-            click_mouse(str(cmd.get("button", "left")))
-            return True
+            return click_mouse(str(cmd.get("button", "left")))
         if kind == "scroll":
-            scroll_mouse(int(cmd.get("delta", 0)), False)
-            return True
+            return scroll_mouse(int(cmd.get("delta", 0)), False)
         if kind == "hscroll":
-            scroll_mouse(int(cmd.get("delta", 0)), True)
-            return True
+            return scroll_mouse(int(cmd.get("delta", 0)), True)
         if kind == "zoom":
-            zoom_mouse(int(cmd.get("delta", 0)))
-            return True
+            return zoom_mouse(int(cmd.get("delta", 0)))
         if kind == "gamepad":
             return handle_gamepad_command(cmd)
         if kind == "release_all":
-            release_all_inputs()
+            ok = release_all_inputs()
             if _GAMEPAD is not None:
                 try:
                     _GAMEPAD.reset()
                     _GAMEPAD.update()
                 except Exception:
                     pass
-            return True
+            return ok
+        if kind == "key_down":
+            return key_state(int(cmd.get("vk", 0)), "down")
+        if kind == "key_up":
+            return key_state(int(cmd.get("vk", 0)), "up")
         if kind == "key":
             vk = int(cmd.get("vk", 0))
             mods = cmd.get("mods", [])
             if not isinstance(mods, list):
                 mods = []
-            send_hardware_key(vk, [str(m) for m in mods])
-            return True
+            return send_hardware_key(vk, [str(m) for m in mods])
         if kind == "text":
-            type_unicode_text(str(cmd.get("text", "")))
-            return True
+            return type_unicode_text(str(cmd.get("text", "")))
         if kind == "action":
             fn = SHORTCUT_MAP.get(str(cmd.get("name", "")))
             if fn:
-                fn()
-                return True
+                return bool(fn())
     except Exception:
         return False
     return False
