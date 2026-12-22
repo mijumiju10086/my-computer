@@ -71,6 +71,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javax.net.ssl.SSLSocketFactory;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -102,6 +105,9 @@ public class MainActivity extends Activity {
     private Thread discoveryThread;
     private DatagramSocket discoverySocket;
     private final ConcurrentHashMap<String, JSONObject> discoveredPcs = new ConcurrentHashMap<>();
+    private final ExecutorService nativeFetchPool = Executors.newCachedThreadPool();
+    private volatile String cachedSslFp = null;
+    private volatile SSLSocketFactory cachedSslSocketFactory = null;
 
     private static boolean isAllowedLanHttpUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isEmpty()) return false;
@@ -250,37 +256,45 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private synchronized SSLSocketFactory getPinnedSslSocketFactory(final String expectedFp, final String targetHost) throws Exception {
+        String key = (expectedFp != null ? expectedFp : "") + "|" + (targetHost != null ? targetHost : "");
+        if (cachedSslSocketFactory != null && key.equals(cachedSslFp)) {
+            return cachedSslSocketFactory;
+        }
+        SSLContext sc = SSLContext.getInstance("TLS");
+        sc.init(null, new TrustManager[]{new X509TrustManager() {
+            @Override
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+            @Override
+            public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+                if (chain == null || chain.length == 0) {
+                    throw new CertificateException("Empty certificate chain");
+                }
+                chain[0].checkValidity();
+                String fp = sha256Hex(chain[0].getEncoded());
+                if (expectedFp != null && !expectedFp.isEmpty()) {
+                    if (!expectedFp.equalsIgnoreCase(fp)) {
+                        throw new CertificateException("TLS fingerprint mismatch");
+                    }
+                } else if (isPrivateOrLoopbackHost(targetHost) && fp.length() == 64) {
+                    savePinnedFp(fp);
+                } else {
+                    throw new CertificateException("Untrusted non-LAN TLS host");
+                }
+            }
+            @Override
+            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        }}, new java.security.SecureRandom());
+        cachedSslSocketFactory = sc.getSocketFactory();
+        cachedSslFp = key;
+        return cachedSslSocketFactory;
+    }
+
     private HttpURLConnection openDirectConnection(URL url) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         if (conn instanceof HttpsURLConnection) {
             HttpsURLConnection https = (HttpsURLConnection) conn;
-            final String expectedFp = pinnedTlsFp;
-            final String targetHost = url.getHost();
-            SSLContext sc = SSLContext.getInstance("TLS");
-            sc.init(null, new TrustManager[]{new X509TrustManager() {
-                @Override
-                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-                @Override
-                public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
-                    if (chain == null || chain.length == 0) {
-                        throw new CertificateException("Empty certificate chain");
-                    }
-                    chain[0].checkValidity();
-                    String fp = sha256Hex(chain[0].getEncoded());
-                    if (expectedFp != null && !expectedFp.isEmpty()) {
-                        if (!expectedFp.equalsIgnoreCase(fp)) {
-                            throw new CertificateException("TLS fingerprint mismatch");
-                        }
-                    } else if (isPrivateOrLoopbackHost(targetHost) && fp.length() == 64) {
-                        savePinnedFp(fp);
-                    } else {
-                        throw new CertificateException("Untrusted non-LAN TLS host");
-                    }
-                }
-                @Override
-                public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-            }}, new java.security.SecureRandom());
-            https.setSSLSocketFactory(sc.getSocketFactory());
+            https.setSSLSocketFactory(getPinnedSslSocketFactory(pinnedTlsFp, url.getHost()));
             https.setHostnameVerifier(new HostnameVerifier() {
                 @Override
                 public boolean verify(String hostname, SSLSession session) {
@@ -1135,6 +1149,92 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getPinnedFingerprint() {
             return pinnedTlsFp;
+        }
+
+        @JavascriptInterface
+        public void nativeFetchAsync(final String reqId, final String urlStr, final String method,
+                                     final String headersJson, final String bodyStr, final int timeoutMs) {
+            nativeFetchPool.execute(() -> {
+                JSONObject res = new JSONObject();
+                HttpURLConnection conn = null;
+                try {
+                    if (!isAllowedLanHttpUrl(urlStr)) {
+                        res.put("ok", false);
+                        res.put("status", 0);
+                        res.put("body", "");
+                        res.put("error", "blocked_non_lan_url");
+                    } else {
+                        URL url = new URL(urlStr);
+                        conn = openDirectConnection(url);
+                        conn.setInstanceFollowRedirects(false);
+                        String m = (method != null && !method.trim().isEmpty()) ? method.trim().toUpperCase() : "GET";
+                        conn.setRequestMethod(m);
+                        int to = Math.max(800, Math.min(timeoutMs > 0 ? timeoutMs : 3000, 30000));
+                        conn.setConnectTimeout(Math.min(to, 5000));
+                        conn.setReadTimeout(to);
+                        conn.setRequestProperty("Connection", "keep-alive");
+                        if (headersJson != null && !headersJson.isEmpty()) {
+                            JSONObject hdrs = new JSONObject(headersJson);
+                            Iterator<String> keys = hdrs.keys();
+                            while (keys.hasNext()) {
+                                String k = keys.next();
+                                String v = hdrs.optString(k, "");
+                                if (k != null && !k.isEmpty()) {
+                                    conn.setRequestProperty(k, v);
+                                }
+                            }
+                        }
+                        if (bodyStr != null && ("POST".equals(m) || "PUT".equals(m) || "PATCH".equals(m))) {
+                            byte[] payload = bodyStr.getBytes(StandardCharsets.UTF_8);
+                            conn.setDoOutput(true);
+                            conn.setFixedLengthStreamingMode(payload.length);
+                            try (OutputStream os = conn.getOutputStream()) {
+                                os.write(payload);
+                                os.flush();
+                            }
+                        }
+                        int code = conn.getResponseCode();
+                        InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                        StringBuilder sb = new StringBuilder();
+                        if (is != null) {
+                            try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                                char[] buf = new char[4096];
+                                int n;
+                                int total = 0;
+                                while ((n = br.read(buf)) != -1) {
+                                    total += n;
+                                    if (total > 2 * 1024 * 1024) break;
+                                    sb.append(buf, 0, n);
+                                }
+                            }
+                        }
+                        res.put("ok", code >= 200 && code < 300);
+                        res.put("status", code);
+                        res.put("body", sb.toString());
+                        res.put("error", "");
+                    }
+                } catch (Exception e) {
+                    if (conn != null) conn.disconnect();
+                    try {
+                        res.put("ok", false);
+                        res.put("status", 0);
+                        res.put("body", "");
+                        res.put("error", e.getClass().getSimpleName() + ": " + (e.getMessage() != null ? e.getMessage() : ""));
+                    } catch (Exception ignored) {
+                    }
+                }
+                final String outJson = res.toString();
+                runOnUiThread(() -> {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "window.__onNativeFetchDone && window.__onNativeFetchDone("
+                                        + JSONObject.quote(reqId != null ? reqId : "") + ","
+                                        + JSONObject.quote(outJson) + ")",
+                                null
+                        );
+                    }
+                });
+            });
         }
 
         @JavascriptInterface

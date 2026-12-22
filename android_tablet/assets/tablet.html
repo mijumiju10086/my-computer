@@ -627,10 +627,13 @@
     const banner = $('connBanner');
     dot.className = 'status-dot' + (state === 'ok' ? ' ok' : state === 'warn' ? ' warn' : '');
     if (state === 'ok') {
+      const cleanU = cleanBase(serverBase);
+      const isTls = /^https:\/\//i.test(cleanU);
+      const linkLabel = isTls ? 'HTTPS 加密直连' : '局域网直连';
       $('connTitle').textContent = '已连接：' + (pcName || '我的电脑');
-      $('statusText').textContent = cleanBase(serverBase).replace(/^https?:\/\//, '') + ' · 局域网直连';
+      $('statusText').textContent = cleanU.replace(/^https?:\/\//, '') + ' · ' + linkLabel;
       banner.style.borderColor = 'var(--ok)';
-      $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · 局域网直连';
+      $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · ' + linkLabel;
     } else if (state === 'warn') {
       $('connTitle').textContent = '已发现电脑（待配对）';
       $('statusText').textContent = text || '点击右上角「+ 添加电脑」输入 6 位配对码';
@@ -818,9 +821,64 @@
   $('btnCloseAddPc').addEventListener('click', () => $('addPcModal').classList.remove('show'));
   $('addPcModal').addEventListener('click', (e) => { if (e.target === $('addPcModal')) $('addPcModal').classList.remove('show'); });
 
+  const __nativeFetchPending = {};
+  let __nativeFetchSeq = 0;
+  window.__onNativeFetchDone = (reqId, rawJson) => {
+    const entry = __nativeFetchPending[reqId];
+    if (!entry) return;
+    delete __nativeFetchPending[reqId];
+    clearTimeout(entry.timer);
+    try {
+      const r = JSON.parse(rawJson || '{}');
+      if (r.status > 0) {
+        const bodyText = String(r.body || '');
+        entry.resolve({
+          ok: !!r.ok,
+          status: Number(r.status || 0),
+          text: () => Promise.resolve(bodyText),
+          json: () => {
+            try { return Promise.resolve(JSON.parse(bodyText || '{}')); }
+            catch (e) { return Promise.reject(e); }
+          }
+        });
+      } else {
+        entry.reject(new Error(r.error || 'native_fetch_failed'));
+      }
+    } catch (e) {
+      entry.reject(e);
+    }
+  };
+
   const fetchWithTimeout = (url, opts, ms) => {
     const o = Object.assign({}, opts || {});
     const timeoutMs = ms || 2500;
+    const urlStr = String(url || '');
+    const isBinaryBody = (typeof FormData !== 'undefined' && o.body instanceof FormData)
+      || (typeof Blob !== 'undefined' && o.body instanceof Blob);
+    if (/^https:\/\//i.test(urlStr)
+        && !isBinaryBody
+        && window.AndroidBridge
+        && typeof window.AndroidBridge.nativeFetchAsync === 'function') {
+      return new Promise((resolve, reject) => {
+        const reqId = 'nf_' + (++__nativeFetchSeq) + '_' + Date.now();
+        const timer = setTimeout(() => {
+          if (__nativeFetchPending[reqId]) {
+            delete __nativeFetchPending[reqId];
+            reject(new Error('timeout'));
+          }
+        }, timeoutMs + 500);
+        __nativeFetchPending[reqId] = { resolve, reject, timer };
+        try {
+          const hdrJson = o.headers ? JSON.stringify(o.headers) : '';
+          const bodyStr = (o.body !== undefined && o.body !== null) ? String(o.body) : null;
+          window.AndroidBridge.nativeFetchAsync(reqId, urlStr, o.method || 'GET', hdrJson, bodyStr, timeoutMs);
+        } catch (err) {
+          delete __nativeFetchPending[reqId];
+          clearTimeout(timer);
+          reject(err);
+        }
+      });
+    }
     if (typeof AbortController !== 'undefined') {
       const ctrl = new AbortController();
       o.signal = ctrl.signal;
@@ -1198,7 +1256,7 @@
     if (!authed) { showToast('请先配对电脑'); return; }
     vib(10);
     try {
-      const r = await fetch(apiUrl('/api/clipboard'), { headers: { 'X-Tablet-Token': token } });
+      const r = await fetchWithTimeout(apiUrl('/api/clipboard'), { headers: { 'X-Tablet-Token': token } }, 3000);
       const j = await r.json();
       if (j.ok) {
         const txt = j.text || '';
@@ -1228,11 +1286,11 @@
     if (!txt) txt = $('typeInput').value.trim();
     if (!txt) { showToast('剪贴板为空，可在上方输入框粘贴后点推送'); return; }
     try {
-      await fetch(apiUrl('/api/clipboard'), {
+      await fetchWithTimeout(apiUrl('/api/clipboard'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
         body: JSON.stringify({ text: txt })
-      });
+      }, 3000);
       $('clipPreview').textContent = txt;
       showToast('已推送到电脑剪贴板');
     } catch (_) { showToast('推送失败'); }
@@ -1322,12 +1380,28 @@
     let okCnt = 0;
     for (const f of files) {
       $('uploadLog').textContent = '正在上传: ' + f.name + '...';
+      const path = '/api/upload?name=' + encodeURIComponent(f.name);
       try {
-        const r = await fetch(apiUrl('/api/upload?name=' + encodeURIComponent(f.name)), {
-          method: 'POST',
-          headers: { 'X-Tablet-Token': token },
-          body: f
-        });
+        let r;
+        try {
+          r = await fetch(apiUrl(path), {
+            method: 'POST',
+            headers: { 'X-Tablet-Token': token },
+            body: f
+          });
+        } catch (tlsErr) {
+          // Chromium WebView rejects self-signed HTTPS binary File uploads; fall back to LAN HTTP 19801
+          const u = new URL(cleanBase(serverBase));
+          if (u.protocol === 'https:') {
+            r = await fetch('http://' + u.hostname + ':19801' + path, {
+              method: 'POST',
+              headers: { 'X-Tablet-Token': token },
+              body: f
+            });
+          } else {
+            throw tlsErr;
+          }
+        }
         const j = await r.json();
         if (j.ok) okCnt++;
       } catch (_) {}
@@ -1350,7 +1424,7 @@
       return;
     }
     try {
-      const r = await fetch(apiUrl('/api/peers'), { headers: { 'X-Tablet-Token': token } });
+      const r = await fetchWithTimeout(apiUrl('/api/peers'), { headers: { 'X-Tablet-Token': token } }, 3000);
       if (!r.ok) {
         list.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">读取设备列表失败</div>';
         return;
@@ -1372,11 +1446,11 @@
       list.querySelectorAll('[data-revoke]').forEach((b) => {
         b.addEventListener('click', async () => {
           const id = b.getAttribute('data-revoke');
-          await fetch(apiUrl('/api/peers/revoke'), {
+          await fetchWithTimeout(apiUrl('/api/peers/revoke'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
             body: JSON.stringify({ id })
-          });
+          }, 3000);
           showToast('已移除设备信任');
           loadPeers();
         });
