@@ -138,7 +138,9 @@ class PcToPhoneInputShare:
         self._held_lock = threading.Lock()
         self._held_ohos_keys: set[int] = set()
         self._held_ohos_btns: set[int] = set()
+        self._pending_releases: set[str] = set()
         self._shell_proc: Optional[subprocess.Popen] = None
+        self._shell_target: Optional[str] = None
         self._hdc_ready: bool = False
         self._cached_hdc: str = ""
         self._cached_target: Optional[str] = None
@@ -196,6 +198,11 @@ class PcToPhoneInputShare:
                 self._cached_target = target
                 self._hdc_ready = bool(hdc_path and target)
                 self._refresh_screen_metrics()
+                if self._hdc_ready:
+                    with self._held_lock:
+                        pending = list(self._pending_releases)
+                    for rel_cmd in pending:
+                        self._enqueue(f"__REL__:{rel_cmd}")
                 # Safety watchdog: auto-release if HDC vanishes or idle > 90s
                 if self.active:
                     if not self._hdc_ready:
@@ -213,14 +220,16 @@ class PcToPhoneInputShare:
             self._on_log(msg)
 
     def _open_shell(self) -> Optional[subprocess.Popen]:
-        if self._shell_proc and self._shell_proc.poll() is None:
-            return self._shell_proc
         hdc_path = self._cached_hdc
         target = self._cached_target
         if not hdc_path or not target:
             hdc_path, target = self._get_hdc_and_target()
         if not hdc_path or not target:
             return None
+        if self._shell_proc and self._shell_proc.poll() is None:
+            if self._shell_target == target:
+                return self._shell_proc
+            self._close_shell()
         try:
             self._shell_proc = subprocess.Popen(
                 [hdc_path, "-t", target, "shell"],
@@ -229,8 +238,10 @@ class PcToPhoneInputShare:
                 stderr=subprocess.DEVNULL,
                 creationflags=_CREATE_NO_WINDOW,
             )
+            self._shell_target = target
             return self._shell_proc
         except Exception:
+            self._shell_target = None
             return None
 
     def _close_shell(self) -> None:
@@ -240,6 +251,7 @@ class PcToPhoneInputShare:
             except Exception:
                 pass
             self._shell_proc = None
+        self._shell_target = None
 
     def _enqueue(self, cmd: str) -> None:
         try:
@@ -263,6 +275,10 @@ class PcToPhoneInputShare:
             self._held_ohos_btns.clear()
             keys = list(self._held_ohos_keys)
             self._held_ohos_keys.clear()
+            for b in btns:
+                self._pending_releases.add(f"uinput -M -u {b}")
+            for k in keys:
+                self._pending_releases.add(f"uinput -K -u {k}")
         for b in btns:
             self._enqueue(f"__REL__:uinput -M -u {b}")
         for k in keys:
@@ -284,6 +300,9 @@ class PcToPhoneInputShare:
             try:
                 proc.stdin.write((cmd + "\n").encode("utf-8"))
                 proc.stdin.flush()
+                if is_release:
+                    with self._held_lock:
+                        self._pending_releases.discard(cmd)
             except Exception:
                 self._close_shell()
 
@@ -437,7 +456,7 @@ class PcToPhoneInputShare:
                         return 1
             except Exception:
                 # Never trap cursor on unexpected error
-                self.active = False
+                self.set_active(False, via_edge=False, reason="鼠标钩子异常，自动归还电脑鼠标")
             return user32.CallNextHookEx(None, nCode, wParam, lParam)
 
         def kb_cb(nCode: int, wParam: int, lParam: int) -> int:
@@ -468,7 +487,7 @@ class PcToPhoneInputShare:
                             self._enqueue(f"uinput -K -u {ohos}")
                         return 1
             except Exception:
-                self.active = False
+                self.set_active(False, via_edge=False, reason="键盘钩子异常，自动归还电脑鼠标")
             return user32.CallNextHookEx(None, nCode, wParam, lParam)
 
         m_proc = HOOKPROC(mouse_cb)

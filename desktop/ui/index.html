@@ -1025,47 +1025,6 @@ async function setCtrlMode(ctrlMode) {
   setTimeout(refreshState, 250);
 }
 
-async function scanDevices() {
-  document.getElementById('devList').innerHTML = '<div class="empty">正在扫描局域网设备...</div>';
-  const r = await fetch('/api/discover');
-  const d = await r.json();
-  const list = d.devices || [];
-  if (!list.length) {
-    document.getElementById('devList').innerHTML = '<div class="empty">未发现设备，请确认手机端 My Computer 已打开并处于同一局域网/热点。</div>';
-    toast('未发现设备', true);
-  } else {
-    document.getElementById('devList').innerHTML = list.map(dev => `
-      <div class="list-item">
-        <div>
-          <div style="font-size:13.5px;font-weight:600">${escapeHtml(dev.device)}</div>
-          <div class="muted">${escapeHtml(dev.ip)}:${dev.port}</div>
-        </div>
-        <button class="btn sm primary" data-pick-ip="${escapeHtml(dev.ip)}">填入 IP</button>
-      </div>
-    `).join('');
-    toast(`发现 ${list.length} 台鸿蒙设备`);
-  }
-  refreshState();
-}
-
-async function pairDevice() {
-  const host = document.getElementById('ipInput').value.trim();
-  const pin = document.getElementById('pinInput').value.trim();
-  const r = await fetch('/api/pair', {
-    method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ host, pin })
-  });
-  const d = await r.json();
-  if (d.ok) {
-    toast(`配对成功：${d.device}`);
-    document.getElementById('pinInput').value = '';
-    refreshState();
-    refreshFiles();
-  } else {
-    toast(d.error || '配对码错误或连接失败', true);
-  }
-}
-
 async function unpairDevice() {
   await fetch('/api/unpair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
   toast('已断开手机配对');
@@ -1098,14 +1057,14 @@ async function sendManualClip() {
   else toast(d.error || '推送失败', true);
 }
 
-async function triggerRing(action, silent = false) {
+async function triggerRing(action) {
   const r = await fetch('/api/ring', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ action, silent })
+    body: JSON.stringify({ action, silent: true })
   });
   const d = await r.json();
   if (d.ok) {
-    if (action === 'start') toast(silent ? '已触发手机仅震动查找（静音）' : '已触发手机响铃查找');
+    if (action === 'start') toast('已触发手机仅震动查找（静音）');
     else toast('已停止查找提示');
   } else {
     toast(d.error || '触发失败，请先配对', true);
@@ -1458,18 +1417,6 @@ window.addEventListener('paste', async e => {
 });
 
 // Delegated safe event handlers (no inline onclick XSS)
-const devListEl = document.getElementById('devList');
-if (devListEl) {
-  devListEl.addEventListener('click', e => {
-    const btn = e.target.closest('[data-pick-ip]');
-    if (!btn) return;
-    const ipEl = document.getElementById('ipInput');
-    const pinEl = document.getElementById('pinInput');
-    if (ipEl) ipEl.value = btn.dataset.pickIp || '';
-    if (pinEl) pinEl.focus();
-    toast('已填入 IP，请输入 6 位配对码');
-  });
-}
 const fileListEl = document.getElementById('fileList');
 if (fileListEl) {
   fileListEl.addEventListener('click', e => {

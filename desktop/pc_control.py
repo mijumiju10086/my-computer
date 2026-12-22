@@ -90,9 +90,45 @@ if IS_WINDOWS:
 
 
 _input_lock = threading.RLock()
+_gamepad_lock = threading.RLock()
 _last_uipi_blocked: bool = False
 _held_mouse_buttons: set[str] = set()
 _held_keys: set[int] = set()
+_last_input_ts: float = 0.0
+_watchdog_started: bool = False
+_WATCHDOG_TIMEOUT_SEC: float = 4.0
+
+
+def _has_active_held_inputs() -> bool:
+    with _input_lock:
+        if _held_mouse_buttons or _held_keys:
+            return True
+    with _gamepad_lock:
+        if _GAMEPAD_ACTIVE:
+            return True
+    return False
+
+
+def _ensure_watchdog() -> None:
+    global _watchdog_started
+    if _watchdog_started or not IS_WINDOWS:
+        return
+    with _input_lock:
+        if _watchdog_started:
+            return
+        _watchdog_started = True
+
+    def _loop() -> None:
+        while True:
+            time.sleep(0.5)
+            try:
+                if _has_active_held_inputs() and _last_input_ts > 0.0:
+                    if (time.monotonic() - _last_input_ts) > _WATCHDOG_TIMEOUT_SEC:
+                        release_all_inputs()
+            except Exception:
+                pass
+
+    threading.Thread(target=_loop, daemon=True, name="pc-input-watchdog").start()
 
 
 def get_last_uipi_blocked() -> bool:
@@ -149,11 +185,13 @@ def mouse_button(button: str = "left", state: str = "down") -> bool:
     inp = INPUT(type=INPUT_MOUSE)
     inp.mi = MOUSEINPUT(0, 0, 0, flag, 0, 0)
     with _input_lock:
-        if state == "down":
-            _held_mouse_buttons.add(button)
-        else:
-            _held_mouse_buttons.discard(button)
-        return _send_inputs([inp])
+        ok = _send_inputs([inp])
+        if ok:
+            if state == "down":
+                _held_mouse_buttons.add(button)
+            else:
+                _held_mouse_buttons.discard(button)
+        return ok
 
 
 def key_state(vk: int, state: str = "down") -> bool:
@@ -162,15 +200,31 @@ def key_state(vk: int, state: str = "down") -> bool:
         return False
     is_up = str(state).lower() == "up"
     with _input_lock:
-        if is_up:
-            _held_keys.discard(vk)
-        else:
-            _held_keys.add(vk)
-        return _send_inputs([_make_key_input(vk, key_up=is_up)])
+        ok = _send_inputs([_make_key_input(vk, key_up=is_up)])
+        if ok:
+            if is_up:
+                _held_keys.discard(vk)
+            else:
+                _held_keys.add(vk)
+        return ok
+
+
+def _reset_gamepad_state() -> None:
+    global _GAMEPAD_ACTIVE
+    with _gamepad_lock:
+        _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
+        _GAMEPAD_ACTIVE = False
+        if _GAMEPAD is not None:
+            try:
+                _GAMEPAD.reset()
+                _GAMEPAD.update()
+            except Exception:
+                pass
 
 
 def release_all_inputs() -> bool:
     if not IS_WINDOWS:
+        _reset_gamepad_state()
         return False
     with _input_lock:
         btns = list(_held_mouse_buttons)
@@ -188,13 +242,14 @@ def release_all_inputs() -> bool:
             ups.append(inp)
         for vk in keys:
             ups.append(_make_key_input(vk, key_up=True))
-        if not ups:
-            return True
-        ok = _send_inputs(ups)
-        if ok:
-            _held_mouse_buttons.clear()
-            _held_keys.clear()
-        return ok
+        ok = True
+        if ups:
+            ok = _send_inputs(ups)
+            if ok:
+                _held_mouse_buttons.clear()
+                _held_keys.clear()
+    _reset_gamepad_state()
+    return ok
 
 
 def click_mouse(button: str = "left") -> bool:
@@ -321,90 +376,113 @@ SHORTCUT_MAP = {
 _GAMEPAD: Any = None
 _GAMEPAD_BTN_MAP: Dict[str, int] = {}
 _GAMEPAD_STATE: Dict[str, float] = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0}
+_GAMEPAD_ACTIVE: bool = False
 
 
 def _ensure_gamepad() -> Any:
     global _GAMEPAD, _GAMEPAD_BTN_MAP
-    if _GAMEPAD is not None:
-        return _GAMEPAD
-    try:
-        import vgamepad as vg  # type: ignore
-        _GAMEPAD = vg.VX360Gamepad()
-        B = vg.XUSB_BUTTON
-        _GAMEPAD_BTN_MAP = {
-            "A": B.XUSB_GAMEPAD_A, "B": B.XUSB_GAMEPAD_B,
-            "X": B.XUSB_GAMEPAD_X, "Y": B.XUSB_GAMEPAD_Y,
-            "LB": B.XUSB_GAMEPAD_LEFT_SHOULDER, "RB": B.XUSB_GAMEPAD_RIGHT_SHOULDER,
-            "BACK": B.XUSB_GAMEPAD_BACK, "START": B.XUSB_GAMEPAD_START,
-            "GUIDE": B.XUSB_GAMEPAD_GUIDE,
-            "LS": B.XUSB_GAMEPAD_LEFT_THUMB, "RS": B.XUSB_GAMEPAD_RIGHT_THUMB,
-            "UP": B.XUSB_GAMEPAD_DPAD_UP, "DOWN": B.XUSB_GAMEPAD_DPAD_DOWN,
-            "LEFT": B.XUSB_GAMEPAD_DPAD_LEFT, "RIGHT": B.XUSB_GAMEPAD_DPAD_RIGHT,
-        }
-        return _GAMEPAD
-    except Exception:
-        return None
+    with _gamepad_lock:
+        if _GAMEPAD is not None:
+            return _GAMEPAD
+        try:
+            import vgamepad as vg  # type: ignore
+            _GAMEPAD = vg.VX360Gamepad()
+            B = vg.XUSB_BUTTON
+            _GAMEPAD_BTN_MAP = {
+                "A": B.XUSB_GAMEPAD_A, "B": B.XUSB_GAMEPAD_B,
+                "X": B.XUSB_GAMEPAD_X, "Y": B.XUSB_GAMEPAD_Y,
+                "LB": B.XUSB_GAMEPAD_LEFT_SHOULDER, "RB": B.XUSB_GAMEPAD_RIGHT_SHOULDER,
+                "BACK": B.XUSB_GAMEPAD_BACK, "START": B.XUSB_GAMEPAD_START,
+                "GUIDE": B.XUSB_GAMEPAD_GUIDE,
+                "LS": B.XUSB_GAMEPAD_LEFT_THUMB, "RS": B.XUSB_GAMEPAD_RIGHT_THUMB,
+                "UP": B.XUSB_GAMEPAD_DPAD_UP, "DOWN": B.XUSB_GAMEPAD_DPAD_DOWN,
+                "LEFT": B.XUSB_GAMEPAD_DPAD_LEFT, "RIGHT": B.XUSB_GAMEPAD_DPAD_RIGHT,
+            }
+            return _GAMEPAD
+        except Exception:
+            return None
 
 
 def _disconnect_gamepad() -> None:
-    global _GAMEPAD
-    if _GAMEPAD is not None:
-        try:
-            _GAMEPAD.reset()
-            _GAMEPAD.update()
-        except Exception:
-            pass
-        _GAMEPAD = None
-    _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
+    global _GAMEPAD, _GAMEPAD_ACTIVE
+    with _gamepad_lock:
+        if _GAMEPAD is not None:
+            try:
+                _GAMEPAD.reset()
+                _GAMEPAD.update()
+            except Exception:
+                pass
+            _GAMEPAD = None
+        _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
+        _GAMEPAD_ACTIVE = False
 
 
 def handle_gamepad_command(cmd: Dict[str, Any]) -> bool:
-    if cmd.get("disconnect"):
-        _disconnect_gamepad()
-        return True
-    gp = _ensure_gamepad()
-    if gp is None:
-        return False
-    try:
-        if cmd.get("reset"):
-            gp.reset()
-            _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
+    global _GAMEPAD_ACTIVE
+    with _gamepad_lock:
+        if cmd.get("disconnect"):
+            _disconnect_gamepad()
+            return True
+        gp = _ensure_gamepad()
+        if gp is None:
+            return False
+        try:
+            if cmd.get("reset"):
+                gp.reset()
+                _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
+                _GAMEPAD_ACTIVE = False
+                gp.update()
+                return True
+            btn_name = str(cmd.get("btn", "")).upper()
+            if btn_name and btn_name in _GAMEPAD_BTN_MAP:
+                code = _GAMEPAD_BTN_MAP[btn_name]
+                if str(cmd.get("state", "down")).lower() == "down":
+                    gp.press_button(button=code)
+                    _GAMEPAD_ACTIVE = True
+                else:
+                    gp.release_button(button=code)
+            if "lt" in cmd:
+                v = max(0.0, min(1.0, float(cmd["lt"])))
+                gp.left_trigger_float(value_float=v)
+                if v > 0.01:
+                    _GAMEPAD_ACTIVE = True
+            if "rt" in cmd:
+                v = max(0.0, min(1.0, float(cmd["rt"])))
+                gp.right_trigger_float(value_float=v)
+                if v > 0.01:
+                    _GAMEPAD_ACTIVE = True
+            if "lx" in cmd or "ly" in cmd:
+                if "lx" in cmd:
+                    _GAMEPAD_STATE["lx"] = max(-1.0, min(1.0, float(cmd["lx"])))
+                if "ly" in cmd:
+                    _GAMEPAD_STATE["ly"] = max(-1.0, min(1.0, float(cmd["ly"])))
+                gp.left_joystick_float(x_value_float=_GAMEPAD_STATE["lx"], y_value_float=_GAMEPAD_STATE["ly"])
+                if abs(_GAMEPAD_STATE["lx"]) > 0.01 or abs(_GAMEPAD_STATE["ly"]) > 0.01:
+                    _GAMEPAD_ACTIVE = True
+            if "rx" in cmd or "ry" in cmd:
+                if "rx" in cmd:
+                    _GAMEPAD_STATE["rx"] = max(-1.0, min(1.0, float(cmd["rx"])))
+                if "ry" in cmd:
+                    _GAMEPAD_STATE["ry"] = max(-1.0, min(1.0, float(cmd["ry"])))
+                gp.right_joystick_float(x_value_float=_GAMEPAD_STATE["rx"], y_value_float=_GAMEPAD_STATE["ry"])
+                if abs(_GAMEPAD_STATE["rx"]) > 0.01 or abs(_GAMEPAD_STATE["ry"]) > 0.01:
+                    _GAMEPAD_ACTIVE = True
             gp.update()
             return True
-        btn_name = str(cmd.get("btn", "")).upper()
-        if btn_name and btn_name in _GAMEPAD_BTN_MAP:
-            code = _GAMEPAD_BTN_MAP[btn_name]
-            if str(cmd.get("state", "down")).lower() == "down":
-                gp.press_button(button=code)
-            else:
-                gp.release_button(button=code)
-        if "lt" in cmd:
-            gp.left_trigger_float(value_float=max(0.0, min(1.0, float(cmd["lt"]))))
-        if "rt" in cmd:
-            gp.right_trigger_float(value_float=max(0.0, min(1.0, float(cmd["rt"]))))
-        if "lx" in cmd or "ly" in cmd:
-            if "lx" in cmd:
-                _GAMEPAD_STATE["lx"] = max(-1.0, min(1.0, float(cmd["lx"])))
-            if "ly" in cmd:
-                _GAMEPAD_STATE["ly"] = max(-1.0, min(1.0, float(cmd["ly"])))
-            gp.left_joystick_float(x_value_float=_GAMEPAD_STATE["lx"], y_value_float=_GAMEPAD_STATE["ly"])
-        if "rx" in cmd or "ry" in cmd:
-            if "rx" in cmd:
-                _GAMEPAD_STATE["rx"] = max(-1.0, min(1.0, float(cmd["rx"])))
-            if "ry" in cmd:
-                _GAMEPAD_STATE["ry"] = max(-1.0, min(1.0, float(cmd["ry"])))
-            gp.right_joystick_float(x_value_float=_GAMEPAD_STATE["rx"], y_value_float=_GAMEPAD_STATE["ry"])
-        gp.update()
-        return True
-    except Exception:
-        return False
+        except Exception:
+            return False
 
 
 def execute_pc_command(cmd: Dict[str, Any]) -> bool:
+    global _last_input_ts
     if not IS_WINDOWS:
         return False
+    _ensure_watchdog()
+    _last_input_ts = time.monotonic()
     kind = str(cmd.get("type", ""))
     try:
+        if kind in ("heartbeat", "ping"):
+            return True
         if kind == "move":
             return move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
         if kind == "mouse_btn":
@@ -420,14 +498,7 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
         if kind == "gamepad":
             return handle_gamepad_command(cmd)
         if kind == "release_all":
-            ok = release_all_inputs()
-            if _GAMEPAD is not None:
-                try:
-                    _GAMEPAD.reset()
-                    _GAMEPAD.update()
-                except Exception:
-                    pass
-            return ok
+            return release_all_inputs()
         if kind == "key_down":
             return key_state(int(cmd.get("vk", 0)), "down")
         if kind == "key_up":

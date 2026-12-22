@@ -113,13 +113,13 @@ export class PairingManager {
   private storagePath: string = '';
   private failedPinCount: number = 0;
   private pinLockedUntil: number = 0;
-  private onRevoke?: () => void;
+  private onRevoke?: (revokedHash?: string) => void;
 
   constructor() {
     this.rotatePin();
   }
 
-  public setOnRevoke(cb: () => void): void {
+  public setOnRevoke(cb: (revokedHash?: string) => void): void {
     this.onRevoke = cb;
   }
 
@@ -147,7 +147,14 @@ export class PairingManager {
             continue;
           }
           if (p.tokenHash && p.tokenHash.length === 64) {
-            clean.push({ id: p.id, name: p.name, token: '', tokenHash: p.tokenHash, pairedAt: p.pairedAt });
+            clean.push({
+              id: p.id,
+              name: p.name,
+              host: p.host,
+              token: '',
+              tokenHash: p.tokenHash,
+              pairedAt: p.pairedAt
+            });
             if (p.token && p.token.length > 0) {
               migrated = true;
             }
@@ -156,6 +163,7 @@ export class PairingManager {
             clean.push({
               id: p.id,
               name: p.name,
+              host: p.host,
               token: '',
               tokenHash: sha256Hex(p.token),
               pairedAt: p.pairedAt
@@ -180,6 +188,7 @@ export class PairingManager {
       const persisted: PairedPeer[] = this.peers.map((p: PairedPeer): PairedPeer => ({
         id: p.id,
         name: p.name,
+        host: p.host,
         token: '',
         tokenHash: p.tokenHash,
         pairedAt: p.pairedAt
@@ -217,13 +226,22 @@ export class PairingManager {
     return this.peers.slice();
   }
 
-  public revokePeer(id: string): boolean {
+  public revokePeer(id: string, notify: boolean = true): boolean {
+    let removedHash: string | undefined = undefined;
     const before: number = this.peers.length;
-    this.peers = this.peers.filter((p: PairedPeer) => p.id !== id);
+    const remaining: PairedPeer[] = [];
+    for (let i = 0; i < this.peers.length; i++) {
+      if (this.peers[i].id === id) {
+        removedHash = this.peers[i].tokenHash;
+      } else {
+        remaining.push(this.peers[i]);
+      }
+    }
+    this.peers = remaining;
     if (this.peers.length !== before) {
       this.savePeers();
-      if (this.onRevoke) {
-        this.onRevoke();
+      if (notify && this.onRevoke) {
+        this.onRevoke(removedHash);
       }
       return true;
     }
@@ -234,7 +252,7 @@ export class PairingManager {
     this.peers = [];
     this.savePeers();
     if (this.onRevoke) {
-      this.onRevoke();
+      this.onRevoke(undefined);
     }
   }
 
@@ -243,7 +261,7 @@ export class PairingManager {
     if (now < this.pinLockedUntil) {
       return null;
     }
-    const candidate: string = inputPin ? inputPin.trim() : '';
+    const candidate: string = (typeof inputPin === 'string') ? inputPin.trim() : '';
     if (candidate.length === 0 || !this.constantTimeEqual(candidate, this.pin)) {
       this.failedPinCount += 1;
       if (this.failedPinCount >= 5) {
@@ -256,9 +274,10 @@ export class PairingManager {
     this.pinLockedUntil = 0;
     const token: string = this.generateToken(32);
     const hash: string = sha256Hex(token);
+    const cleanPeerName: string = (typeof peerName === 'string' && peerName.trim().length > 0) ? peerName.trim() : 'Desktop';
     const storedPeer: PairedPeer = {
       id: this.generateToken(8),
-      name: peerName.trim().length > 0 ? peerName.trim() : 'Desktop',
+      name: cleanPeerName,
       token: '',
       tokenHash: hash,
       pairedAt: Date.now()

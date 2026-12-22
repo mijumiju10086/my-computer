@@ -181,15 +181,19 @@ class PivotLinkClient:
         on_progress: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
         """Stream a file from /api/files/download?name=... directly to local disk."""
-        q = urllib.parse.urlencode({"name": remote_name})
+        encoded_name = urllib.parse.quote(remote_name, safe="")
         conn = http.client.HTTPConnection(self.host, self.port, timeout=60.0)
         try:
-            conn.request("GET", f"/api/files/download?{q}", headers=self._headers())
+            conn.request("GET", f"/api/files/download?name={encoded_name}", headers=self._headers())
             resp = conn.getresponse()
             if resp.status != 200:
                 body = resp.read().decode("utf-8", errors="replace")
                 return {"ok": False, "_http_status": resp.status, "error": body}
-            total = int(resp.getheader("Content-Length") or 0)
+            raw_cl = resp.getheader("Content-Length")
+            try:
+                total = int(raw_cl) if raw_cl is not None else -1
+            except (ValueError, TypeError):
+                total = -1
             os.makedirs(os.path.dirname(os.path.abspath(dest_path)), exist_ok=True)
             got = 0
             with open(dest_path, "wb") as out:
@@ -200,7 +204,20 @@ class PivotLinkClient:
                     out.write(chunk)
                     got += len(chunk)
                     if on_progress:
-                        on_progress(got, total)
+                        on_progress(got, max(0, total))
+            if total > 0 and got != total:
+                try:
+                    if os.path.exists(dest_path):
+                        os.unlink(dest_path)
+                except OSError:
+                    pass
+                return {
+                    "ok": False,
+                    "error": f"incomplete download ({got}/{total} bytes)",
+                    "size": got,
+                    "expected": total,
+                    "_http_status": 200,
+                }
             return {"ok": True, "path": dest_path, "size": got, "_http_status": 200}
         finally:
             conn.close()

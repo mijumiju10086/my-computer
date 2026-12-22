@@ -37,6 +37,7 @@ class MockHarmonyPhoneState:
         self.pc_clipboard = ""
         self.phone_clipboard = {"text": "来自鸿蒙手机的剪贴板", "seq": 1, "updatedAt": 1700000000000}
         self.geek_mode = False
+        self.force_truncate = False
 
 
 def make_handler(state: MockHarmonyPhoneState):
@@ -91,11 +92,15 @@ def make_handler(state: MockHarmonyPhoneState):
                     self._send_json(404, {"ok": False, "error": "file not found"})
                     return
                 size = os.path.getsize(full)
+                truncate = state.force_truncate or ((qs.get("truncate") or ["0"])[0] == "1")
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(size))
                 self.end_headers()
                 with open(full, "rb") as f:
+                    if truncate:
+                        self.wfile.write(f.read(max(1, size // 2)))
+                        return
                     while True:
                         chunk = f.read(65536)
                         if not chunk:
@@ -198,9 +203,9 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertEqual(reuse["_http_status"], 403)
 
         # 5. Bidirectional clipboard
-        r_clip = cli.push_clipboard("你好，星连 PivotLink！")
+        r_clip = cli.push_clipboard("你好，My Computer PivotLink！")
         self.assertTrue(r_clip["ok"])
-        self.assertEqual(self.state.pc_clipboard, "你好，星连 PivotLink！")
+        self.assertEqual(self.state.pc_clipboard, "你好，My Computer PivotLink！")
         pulled = cli.pull_clipboard()
         self.assertEqual(pulled["text"], "来自鸿蒙手机的剪贴板")
 
@@ -235,20 +240,50 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertEqual(media["_http_status"], 403)
         self.assertEqual(media["code"], "geek_mode_required")
 
-    def test_v162_redlines_and_tablet_sync(self) -> None:
+    def test_v163_redlines_and_tablet_sync(self) -> None:
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        # 1. Hard silent redline: zero AudioRenderer / AVPlayer / MediaPlayer in RingManager.ets
-        ring_path = os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "RingManager.ets")
-        with open(ring_path, "r", encoding="utf-8") as f:
-            ring_src = f.read()
-        for forbidden in ("AudioRenderer", "AudioKit", "AVPlayer", "MediaPlayer", "startAudioAlarm"):
-            self.assertNotIn(forbidden, ring_src)
+        # 1. Repo-wide hard silent & brand redline scan
+        forbidden_audio = (
+            "AudioRenderer", "AudioKit", "AVPlayer", "MediaPlayer",
+            "winsound", "AudioContext", "startAudioAlarm",
+            "silent = false", "silent=false", "响铃",
+        )
+        forbidden_brand = ("StarPivot", "星枢", "星连")
+        scan_roots = [
+            os.path.join(repo_root, "desktop"),
+            os.path.join(repo_root, "android_tablet", "src"),
+            os.path.join(repo_root, "android_tablet", "assets"),
+            os.path.join(repo_root, "android_tablet", "res"),
+            os.path.join(repo_root, "harmony", "entry", "src"),
+            os.path.join(repo_root, "harmony", "AppScope"),
+        ]
+        scan_files = [
+            os.path.join(repo_root, "README.md"),
+            os.path.join(repo_root, "harmony", "oh-package.json5"),
+        ]
+        text_exts = {".py", ".html", ".js", ".ts", ".ets", ".java", ".cs", ".xml", ".json", ".json5", ".md"}
+        this_file = os.path.abspath(__file__)
+        for base in scan_roots:
+            for dirpath, dirnames, filenames in os.walk(base):
+                dirnames[:] = [d for d in dirnames if d not in ("__pycache__", "build", ".app_profile", "received_files")]
+                for fn in filenames:
+                    if os.path.splitext(fn)[1].lower() in text_exts:
+                        scan_files.append(os.path.join(dirpath, fn))
+        for fp in scan_files:
+            if os.path.abspath(fp) == this_file or not os.path.isfile(fp):
+                continue
+            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                src = f.read()
+            rel = os.path.relpath(fp, repo_root)
+            for token in forbidden_audio:
+                self.assertNotIn(token, src, f"Silent redline violation '{token}' in {rel}")
+            for token in forbidden_brand:
+                self.assertNotIn(token, src, f"Brand redline violation '{token}' in {rel}")
 
-        # 2. Desktop index.html must not have audible ring button or unguarded devList crash
+        # 2. Desktop index.html must not have unguarded devList crash
         idx_path = os.path.join(repo_root, "desktop", "ui", "index.html")
         with open(idx_path, "r", encoding="utf-8") as f:
             idx_src = f.read()
-        self.assertNotIn("triggerRing('start', false)", idx_src)
         self.assertNotIn("document.getElementById('devList').addEventListener", idx_src)
 
         # 3. Both tablet.html copies must be byte-for-byte identical
@@ -257,23 +292,80 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         with open(t1, "rb") as f1, open(t2, "rb") as f2:
             self.assertEqual(f1.read(), f2.read())
 
-        # 4. Zero StarPivot / 星枢 residual in README
-        readme_path = os.path.join(repo_root, "README.md")
-        with open(readme_path, "r", encoding="utf-8") as f:
-            readme_src = f.read()
-        self.assertNotIn("星枢", readme_src)
-        self.assertNotIn("StarPivot", readme_src)
-
     def test_tablet_pin_lockout(self) -> None:
         import tablet_server
-        tmp_peers = os.path.join(self.tmpdir, "test_tab_peers.json")
-        store = tablet_server.TabletPeerStore(tmp_peers)
-        old_pin = store.pin
-        for _ in range(5):
-            self.assertIsNone(store.pair("000000", "BadTab"))
-        # After 5 failures, PIN rotated and locked
-        self.assertNotEqual(store.pin, old_pin)
-        self.assertIsNone(store.pair(store.pin, "LockedTab"))
+        orig_pin_file = tablet_server.PIN_FILE
+        try:
+            tablet_server.PIN_FILE = os.path.join(self.tmpdir, "test_tab_pin.txt")
+            tmp_peers = os.path.join(self.tmpdir, "test_tab_peers.json")
+            store = tablet_server.TabletPeerStore(tmp_peers)
+            old_pin = store.pin
+            for _ in range(5):
+                self.assertIsNone(store.pair("000000", "BadTab"))
+            # After 5 failures, PIN rotated and locked
+            self.assertNotEqual(store.pin, old_pin)
+            self.assertIsNone(store.pair(store.pin, "LockedTab"))
+        finally:
+            tablet_server.PIN_FILE = orig_pin_file
+
+    def test_v163_security_and_protocol_guards(self) -> None:
+        import server
+        import tablet_server
+        import pc_control
+
+        # 1. Dangerous desktop extension bypass (trailing dots/spaces & Windows reserved names)
+        self.assertTrue(server._is_dangerous_desktop_name("evil.exe."))
+        self.assertTrue(server._is_dangerous_desktop_name("evil.exe   "))
+        self.assertTrue(server._is_dangerous_desktop_name("evil.bat. ."))
+        self.assertFalse(server._is_dangerous_desktop_name("report.pdf"))
+        self.assertTrue(server._sanitize_filename("CON.txt").startswith("_"))
+        self.assertEqual(server._sanitize_filename("normal.txt... "), "normal.txt")
+
+        # 2. tablet_server single-decode & reserved name guard
+        tab_recv = os.path.join(self.tmpdir, "tab_recv")
+        os.makedirs(tab_recv, exist_ok=True)
+        _, out_name = tablet_server._safe_unique_upload_path(tab_recv, "a%2520b.txt")
+        self.assertEqual(out_name, "a%2520b.txt")
+        _, res_name = tablet_server._safe_unique_upload_path(tab_recv, "CON.txt")
+        self.assertTrue(res_name.startswith("_"))
+
+        # 3. Space & '+' filename download (P1-10)
+        cli = PivotLinkClient("127.0.0.1", self.port)
+        self.state.tokens.add("testtok_space")
+        cli.token = "testtok_space"
+        special_name = "my photo 1+2.txt"
+        special_data = b"hello space and plus"
+        with open(os.path.join(self.phone_dir, special_name), "wb") as f:
+            f.write(special_data)
+        dst_special = os.path.join(self.pc_dir, "dl_special.txt")
+        r_sp = cli.download_file(special_name, dst_special)
+        self.assertTrue(r_sp["ok"])
+        with open(dst_special, "rb") as f:
+            self.assertEqual(f.read(), special_data)
+
+        # 4. Truncated download must fail and unlink partial file (P1-2)
+        trunc_src = os.path.join(self.phone_dir, "trunc_test.bin")
+        with open(trunc_src, "wb") as f:
+            f.write(b"X" * 10240)
+        trunc_dst = os.path.join(self.pc_dir, "dl_trunc.bin")
+        self.state.force_truncate = True
+        try:
+            r_tr = cli.download_file("trunc_test.bin", trunc_dst)
+        finally:
+            self.state.force_truncate = False
+        self.assertFalse(r_tr["ok"])
+        self.assertFalse(os.path.exists(trunc_dst))
+
+        # 5. pc_control release_all_inputs resets active gamepad state (P1-6)
+        with pc_control._gamepad_lock:
+            pc_control._GAMEPAD_ACTIVE = True
+            pc_control._GAMEPAD_STATE["lx"] = 0.8
+            pc_control._GAMEPAD_STATE["ry"] = -0.6
+        pc_control.release_all_inputs()
+        with pc_control._gamepad_lock:
+            self.assertFalse(pc_control._GAMEPAD_ACTIVE)
+            self.assertEqual(pc_control._GAMEPAD_STATE["lx"], 0.0)
+            self.assertEqual(pc_control._GAMEPAD_STATE["ry"], 0.0)
 
 
 if __name__ == "__main__":

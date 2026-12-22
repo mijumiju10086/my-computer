@@ -504,6 +504,10 @@
     }
     if (currentScreen === 'deck' && name !== 'deck') {
       if (typeof stopAllKeyRepeats === 'function') stopAllKeyRepeats();
+      if (typeof activeMods !== 'undefined') {
+        activeMods.clear();
+        if (typeof refreshModStyles === 'function') refreshModStyles();
+      }
       sendCmd({ type: 'release_all' });
     }
     currentScreen = name;
@@ -655,13 +659,26 @@
   };
 
   let filesLoadedOnce = false;
-  const detectAndAuth = async (silent = false) => {
-    if (!silent) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
+  let promptedAddPcOnce = false;
+  const detectAndAuth = async (quiet = false) => {
+    const isFileProto = location.protocol === 'file:';
     const candidates = [];
     const inputVal = cleanBase($('serverUrlIn').value);
     if (inputVal) candidates.push(inputVal);
     if (serverBase && !candidates.includes(cleanBase(serverBase))) candidates.push(cleanBase(serverBase));
-    if (!candidates.includes('http://127.0.0.1:19801')) candidates.push('http://127.0.0.1:19801');
+    if (!isFileProto) {
+      if (!candidates.includes('http://127.0.0.1:19801')) candidates.push('http://127.0.0.1:19801');
+    }
+    if (isFileProto && candidates.length === 0 && loadSavedPcs().length === 0) {
+      authed = false;
+      setStatus('off', '请先添加电脑地址与 6 位配对码');
+      if (!quiet && !promptedAddPcOnce) {
+        promptedAddPcOnce = true;
+        openAddPcModal();
+      }
+      return false;
+    }
+    if (!quiet) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
     if (!candidates.includes('http://192.168.43.10:19801')) candidates.push('http://192.168.43.10:19801');
 
     let firstReachable = null;
@@ -847,7 +864,11 @@
           c.type === 'release_all'
           || c.type === 'key_up'
           || (c.type === 'mouse_btn' && c.state === 'up')
-          || (c.type === 'gamepad' && c.state === 'up')
+          || (c.type === 'gamepad' && (
+            c.state === 'up' || c.reset || c.disconnect
+            || c.lt === 0 || c.rt === 0
+            || c.lx === 0 || c.ly === 0 || c.rx === 0 || c.ry === 0
+          ))
         );
         let dropIdx = __cmdQueue.findIndex((c) => c.type === 'move' || c.type === 'scroll');
         if (dropIdx < 0) dropIdx = __cmdQueue.findIndex((c) => !isCritical(c));
@@ -860,6 +881,11 @@
   };
 
   const __releaseAllOnHide = () => {
+    if (typeof stopAllKeyRepeats === 'function') stopAllKeyRepeats();
+    if (typeof activeMods !== 'undefined') {
+      activeMods.clear();
+      if (typeof refreshModStyles === 'function') refreshModStyles();
+    }
     if (!authed || !token) return;
     __cmdQueue.length = 0;
     sendCmd({ type: 'release_all' });
@@ -968,8 +994,13 @@
           const fname = b.getAttribute('data-dl') || '';
           if (!fname || !authed) return;
           vib(10);
+          const dlUrl = apiUrl('/api/files/download?name=' + encodeURIComponent(fname));
+          if (window.AndroidBridge && typeof window.AndroidBridge.downloadFile === 'function') {
+            window.AndroidBridge.downloadFile(dlUrl, token, fname);
+            return;
+          }
           try {
-            const resp = await fetch(apiUrl('/api/files/download?name=' + encodeURIComponent(fname)), {
+            const resp = await fetch(dlUrl, {
               headers: { 'X-Tablet-Token': token }
             });
             if (!resp.ok) { showToast('下载失败 (HTTP ' + resp.status + ')'); return; }
@@ -1127,7 +1158,11 @@
     activeKeyCleanups.forEach((fn) => { try { fn(); } catch (_) {} });
     activeKeyCleanups.clear();
   };
-  window.addEventListener('blur', stopAllKeyRepeats);
+  window.addEventListener('blur', () => {
+    stopAllKeyRepeats();
+    activeMods.clear();
+    refreshModStyles();
+  });
 
   const kbWrap = $('kbWrap');
   KB_ROWS.forEach((row, idx) => {
@@ -1219,7 +1254,7 @@
 
   pad.addEventListener('pointerdown', (e) => {
     e.preventDefault();
-    pad.setPointerCapture(e.pointerId);
+    try { pad.setPointerCapture(e.pointerId); } catch (_) {}
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 1) { startTime = Date.now(); movedDist = 0; maxFingers = 1; }
     if (pointers.size > maxFingers) maxFingers = pointers.size;
@@ -1280,6 +1315,11 @@
   };
   pad.addEventListener('pointerup', endPointer);
   pad.addEventListener('pointercancel', endPointer);
+  pad.addEventListener('lostpointercapture', endPointer);
+  window.addEventListener('blur', () => {
+    pointers.clear();
+    moveAccX = moveAccY = scrollAcc = 0;
+  });
 
   const __activeHeldPointers = new Map();
   const __releaseHeldPointer = (pid) => {
@@ -1358,6 +1398,7 @@
     el.addEventListener('lostpointercapture', rel);
   });
 
+  const __activeSticks = new Set();
   const bindStick = (baseEl, knobEl, xKey, yKey) => {
     let pid = null, lastSent = 0;
     const update = (clientX, clientY, force = false) => {
@@ -1374,8 +1415,19 @@
         sendCmd({ type: 'gamepad', [xKey]: +(dx / maxR).toFixed(3), [yKey]: +(-dy / maxR).toFixed(3) });
       }
     };
+    const forceReset = () => {
+      if (pid === null) return;
+      pid = null;
+      __activeSticks.delete(forceReset);
+      knobEl.style.transform = 'translate(0px, 0px)';
+      sendCmd({ type: 'gamepad', [xKey]: 0, [yKey]: 0 });
+    };
     baseEl.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); pid = e.pointerId; baseEl.setPointerCapture(pid); vib(8);
+      e.preventDefault();
+      pid = e.pointerId;
+      try { baseEl.setPointerCapture(pid); } catch (_) {}
+      __activeSticks.add(forceReset);
+      vib(8);
       update(e.clientX, e.clientY, true);
     });
     baseEl.addEventListener('pointermove', (e) => {
@@ -1383,16 +1435,24 @@
       e.preventDefault(); update(e.clientX, e.clientY, false);
     });
     const reset = (e) => {
-      if (e.pointerId !== pid) return;
-      pid = null;
-      knobEl.style.transform = 'translate(0px, 0px)';
-      sendCmd({ type: 'gamepad', [xKey]: 0, [yKey]: 0 });
+      if (e && e.pointerId !== undefined && e.pointerId !== pid) return;
+      forceReset();
     };
     baseEl.addEventListener('pointerup', reset);
     baseEl.addEventListener('pointercancel', reset);
+    baseEl.addEventListener('lostpointercapture', reset);
+    window.addEventListener('blur', forceReset);
   };
   bindStick($('stickL'), $('knobL'), 'lx', 'ly');
   bindStick($('stickR'), $('knobR'), 'rx', 'ry');
+
+  // Active-input 1s heartbeat for PC 4s input watchdog
+  setInterval(() => {
+    if (!authed || document.hidden) return;
+    if (__activeHeldPointers.size > 0 || __activeSticks.size > 0 || activeKeyCleanups.size > 0) {
+      sendCmd({ type: 'heartbeat' });
+    }
+  }, 1000);
 
   // Non-blocking background connection check + 15s heartbeat
   detectAndAuth(false);

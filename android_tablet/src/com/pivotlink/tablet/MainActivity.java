@@ -2,20 +2,25 @@ package com.pivotlink.tablet;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.MediaStore;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -26,6 +31,8 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -34,6 +41,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Iterator;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -128,6 +136,23 @@ public class MainActivity extends Activity {
         wv.addJavascriptInterface(new NativeBridge(), "AndroidBridge");
         wv.setWebViewClient(new WebViewClient());
         wv.setWebChromeClient(new TabletWebChromeClient());
+        wv.setDownloadListener(new DownloadListener() {
+            @Override
+            public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
+                if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                    String name = "download_" + System.currentTimeMillis() + ".bin";
+                    try {
+                        Uri u = Uri.parse(url);
+                        String qName = u.getQueryParameter("name");
+                        if (qName != null && !qName.trim().isEmpty()) {
+                            name = qName.trim();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                    startNativeDownload(url, lastCmdToken, name);
+                }
+            }
+        });
     }
 
     private class TabletWebChromeClient extends WebChromeClient {
@@ -173,10 +198,8 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.evaluateJavascript("window.__onNativePause && window.__onNativePause()", null);
         }
-        // Safety fallback: release any held mouse buttons/keys on PC when app backgrounds
-        if (lastCmdUrl != null && !lastCmdUrl.isEmpty() && lastCmdToken != null && !lastCmdToken.isEmpty()) {
-            dispatchNativeCmd(lastCmdUrl, lastCmdToken, "{\"type\":\"release_all\"}");
-        }
+        // Safety fallback: immediately prioritize release_all at head of queue when app backgrounds
+        dispatchReleaseNow();
     }
 
     @Override
@@ -223,6 +246,18 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        final String relUrl = lastCmdUrl;
+        final String relTok = lastCmdToken;
+        if (relUrl != null && !relUrl.isEmpty() && relTok != null && !relTok.isEmpty()) {
+            Thread flushThread = new Thread(() -> executeHttpCmd(
+                    new CmdTask(relUrl, relTok, "{\"type\":\"release_all\"}", false, true, 0, 0)),
+                    "TabletReleaseFlush");
+            flushThread.start();
+            try {
+                flushThread.join(600);
+            } catch (InterruptedException ignored) {
+            }
+        }
         cmdWorkerRunning = false;
         synchronized (cmdQueueLock) {
             cmdQueue.clear();
@@ -330,6 +365,119 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isSingleCmdCritical(JSONObject obj) {
+        if (obj == null) return false;
+        String t = obj.optString("type", "");
+        if ("release_all".equals(t) || "key_up".equals(t)) return true;
+        if ("mouse_btn".equals(t) && "up".equals(obj.optString("state", ""))) return true;
+        if ("gamepad".equals(t)) {
+            if ("up".equals(obj.optString("state", ""))) return true;
+            if (obj.optBoolean("reset", false) || obj.optBoolean("disconnect", false)) return true;
+            if (obj.has("lt") && obj.optDouble("lt", 1.0) == 0.0) return true;
+            if (obj.has("rt") && obj.optDouble("rt", 1.0) == 0.0) return true;
+            if ((obj.has("lx") && obj.optDouble("lx", 1.0) == 0.0)
+                    || (obj.has("ly") && obj.optDouble("ly", 1.0) == 0.0)
+                    || (obj.has("rx") && obj.optDouble("rx", 1.0) == 0.0)
+                    || (obj.has("ry") && obj.optDouble("ry", 1.0) == 0.0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void dispatchReleaseNow() {
+        if (lastCmdUrl == null || lastCmdUrl.isEmpty() || lastCmdToken == null || lastCmdToken.isEmpty()) {
+            return;
+        }
+        synchronized (cmdQueueLock) {
+            Iterator<CmdTask> it = cmdQueue.iterator();
+            while (it.hasNext()) {
+                if (!it.next().isCritical) {
+                    it.remove();
+                }
+            }
+            cmdQueue.addFirst(new CmdTask(lastCmdUrl, lastCmdToken, "{\"type\":\"release_all\"}", false, true, 0, 0));
+            cmdQueueLock.notifyAll();
+        }
+    }
+
+    private void startNativeDownload(final String fileUrl, final String token, final String filename) {
+        if (fileUrl == null || fileUrl.isEmpty()) return;
+        final String safeName = (filename == null || filename.trim().isEmpty())
+                ? ("download_" + System.currentTimeMillis() + ".bin")
+                : filename.replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "开始下载: " + safeName, Toast.LENGTH_SHORT).show());
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            Uri insertedUri = null;
+            File outFile = null;
+            try {
+                URL url = new URL(fileUrl);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(30000);
+                if (token != null && !token.isEmpty()) {
+                    conn.setRequestProperty("X-Tablet-Token", token);
+                }
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "下载失败 (HTTP " + code + ")", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                long expected = conn.getContentLengthLong();
+                long got = 0;
+                OutputStream os;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyComputer");
+                    cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                    ContentResolver cr = getContentResolver();
+                    insertedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (insertedUri == null) throw new Exception("MediaStore insert failed");
+                    os = cr.openOutputStream(insertedUri);
+                } else {
+                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
+                    if (!dir.exists()) dir.mkdirs();
+                    outFile = new File(dir, safeName);
+                    os = new FileOutputStream(outFile);
+                }
+                if (os == null) throw new Exception("OutputStream unavailable");
+                try (InputStream is = conn.getInputStream(); OutputStream out = os) {
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = is.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        got += n;
+                    }
+                    out.flush();
+                }
+                if (expected > 0 && got != expected) {
+                    throw new Exception("incomplete download (" + got + "/" + expected + ")");
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && insertedUri != null) {
+                    ContentValues done = new ContentValues();
+                    done.put(MediaStore.Downloads.IS_PENDING, 0);
+                    getContentResolver().update(insertedUri, done, null, null);
+                }
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "已保存到 Downloads/MyComputer/" + safeName, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && insertedUri != null) {
+                    try {
+                        getContentResolver().delete(insertedUri, null, null);
+                    } catch (Exception ignored) {
+                    }
+                } else if (outFile != null && outFile.exists()) {
+                    outFile.delete();
+                }
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "下载失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "TabletFileDownloader").start();
+    }
+
     private void dispatchNativeCmd(final String targetUrl, final String token, final String jsonBody) {
         if (targetUrl == null || targetUrl.isEmpty() || token == null || token.isEmpty() || jsonBody == null) {
             return;
@@ -347,10 +495,18 @@ public class MainActivity extends Activity {
                 isMove = true;
                 dx = obj.optDouble("dx", 0);
                 dy = obj.optDouble("dy", 0);
-            } else if ("release_all".equals(t) || "key_up".equals(t)
-                    || ("mouse_btn".equals(t) && "up".equals(obj.optString("state", "")))
-                    || ("gamepad".equals(t) && "up".equals(obj.optString("state", "")))) {
+            } else if (isSingleCmdCritical(obj)) {
                 isCritical = true;
+            } else if (obj.has("cmds")) {
+                JSONArray arr = obj.optJSONArray("cmds");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        if (isSingleCmdCritical(arr.optJSONObject(i))) {
+                            isCritical = true;
+                            break;
+                        }
+                    }
+                }
             }
         } catch (Exception ignored) {
         }
@@ -388,6 +544,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void sendCmd(final String targetUrl, final String token, final String jsonBody) {
             dispatchNativeCmd(targetUrl, token, jsonBody);
+        }
+
+        @JavascriptInterface
+        public void downloadFile(final String fileUrl, final String token, final String filename) {
+            startNativeDownload(fileUrl, token, filename);
         }
 
         @JavascriptInterface

@@ -27,6 +27,7 @@ desktop/synced_photos/
 desktop/screenshots/
 desktop/*.log
 _cloud_bundle/
+_cloud_bundle_*/
 received_files/
 synced_photos/
 My Computer.exe

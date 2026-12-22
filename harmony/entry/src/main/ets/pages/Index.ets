@@ -95,7 +95,7 @@ struct Index {
   @State keepAliveOn: boolean = false;
   @State geekMode: boolean = false;
   @State ringing: boolean = false;
-  @State ringSilent: boolean = false;
+  @State ringSilent: boolean = true;
   @State peerCount: number = 0;
   @State pcConnected: boolean = false;
   @State statusMsg: string = '正在启动局域网服务...';
@@ -134,6 +134,7 @@ struct Index {
   @State showAddPcModal: boolean = false;
   @State connectedPcName: string = '';
   @StorageProp('incomingShareSeq') @Watch('onIncomingShare') incomingShareSeq: number = 0;
+  @StorageProp('bgReleaseSeq') @Watch('onAppBackground') bgReleaseSeq: number = 0;
   @StorageProp('statusBarHeightPx') statusBarHeightPx: number = 0;
   @StorageProp('navBarHeightPx') navBarHeightPx: number = 0;
 
@@ -227,6 +228,25 @@ struct Index {
       }
     });
     this.bootServices();
+  }
+
+  onPageHide(): void {
+    this.releaseAllTouchpadInputs();
+    if (this.gamepadOpen) {
+      this.gpLeftFinger = -1;
+      this.gpRightFinger = -1;
+      this.gpLeftKnobX = 0;
+      this.gpLeftKnobY = 0;
+      this.gpRightKnobX = 0;
+      this.gpRightKnobY = 0;
+      this.gpActiveSet.clear();
+      this.gpActiveBtns = '';
+      this.server.enqueuePcCommand('{"type":"gamepad","reset":true}');
+    }
+  }
+
+  onAppBackground(): void {
+    this.onPageHide();
   }
 
   aboutToDisappear(): void {
@@ -427,7 +447,8 @@ struct Index {
       const baseClean: string = rawName
         .replace(/[\x00-\x1f\x7f]/g, '')
         .replace(/[\\/:*?"<>|]/g, '_')
-        .replace(/\.\./g, '_') || `share_${Date.now()}_${i}`;
+        .replace(/\.\./g, '_')
+        .replace(/[ .]+$/g, '') || `share_${Date.now()}_${i}`;
       let cleanName: string = baseClean;
       const dotIdx: number = baseClean.lastIndexOf('.');
       const stem: string = dotIdx > 0 ? baseClean.substring(0, dotIdx) : baseClean;
@@ -670,7 +691,7 @@ struct Index {
         }
         this.hapticBubble('click');
       } else {
-        this.pairing.revokePeer(peer.id);
+        this.pairing.revokePeer(peer.id, false);
         this.pairedPeers = this.pairing.getPeers();
         this.peerCount = this.pairedPeers.length;
         this.statusMsg = lastErr;
@@ -814,7 +835,8 @@ struct Index {
     }
 
     if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-      if (ev.type === TouchType.Up && changed && curFinger !== -1 && changed.id !== curFinger) {
+      if (ev.type === TouchType.Up && curFinger !== -1 && ev.changedTouches && ev.changedTouches.length > 0 &&
+        !this.hasTouchId(ev.changedTouches, curFinger)) {
         return;
       }
       if (isLeft) {
@@ -984,6 +1006,8 @@ struct Index {
     this.rightBtnDrag.reset();
     this.padDragArmed = false;
     this.padDragActive = false;
+    this.lastTapUpTs = 0;
+    this.downTouchTs = 0;
     this.maxTouchCount = 0;
     this.twoFingerMode = 'none';
     this.multiGestureFired = false;
@@ -1089,7 +1113,8 @@ struct Index {
     }
 
     if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-      if (ev.type === TouchType.Up && changed && st.fingerId !== -1 && changed.id !== st.fingerId) {
+      if (ev.type === TouchType.Up && st.fingerId !== -1 && ev.changedTouches && ev.changedTouches.length > 0 &&
+        !this.hasTouchId(ev.changedTouches, st.fingerId)) {
         return;
       }
       if (Math.abs(st.accDx) >= 1 || Math.abs(st.accDy) >= 1) {
@@ -1128,11 +1153,34 @@ struct Index {
     return n > 0 ? [sx / n, sy / n] : [0, 0];
   }
 
+  private hasTouchId(list: TouchObject[] | undefined, targetId: number): boolean {
+    if (!list || targetId === -1) {
+      return false;
+    }
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].id === targetId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private isMouseBtnFinger(id: number): boolean {
+    return (this.leftBtnDrag.fingerId !== -1 && id === this.leftBtnDrag.fingerId) ||
+      (this.rightBtnDrag.fingerId !== -1 && id === this.rightBtnDrag.fingerId);
+  }
+
   private handlePadTouch(event: TouchEvent): void {
-    const changed: TouchObject | undefined = (event.changedTouches && event.changedTouches.length > 0) ? event.changedTouches[0] : undefined;
-    if (changed) {
-      if ((this.leftBtnDrag.fingerId !== -1 && changed.id === this.leftBtnDrag.fingerId) ||
-        (this.rightBtnDrag.fingerId !== -1 && changed.id === this.rightBtnDrag.fingerId)) {
+    const changedList: TouchObject[] = event.changedTouches ? event.changedTouches : [];
+    if (changedList.length > 0) {
+      let allMouseBtns: boolean = true;
+      for (let i = 0; i < changedList.length; i++) {
+        if (!this.isMouseBtnFinger(changedList[i].id)) {
+          allMouseBtns = false;
+          break;
+        }
+      }
+      if (allMouseBtns) {
         return;
       }
     }
@@ -1140,8 +1188,7 @@ struct Index {
     const touches: TouchObject[] = [];
     for (let i = 0; i < rawTouches.length; i++) {
       const t: TouchObject = rawTouches[i];
-      if ((this.leftBtnDrag.fingerId !== -1 && t.id === this.leftBtnDrag.fingerId) ||
-        (this.rightBtnDrag.fingerId !== -1 && t.id === this.rightBtnDrag.fingerId)) {
+      if (this.isMouseBtnFinger(t.id)) {
         continue;
       }
       touches.push(t);
@@ -1150,6 +1197,13 @@ struct Index {
     const now: number = Date.now();
 
     if (event.type === TouchType.Cancel) {
+      if (this.maxTouchCount === 1 && (Math.abs(this.accDx) >= 1 || Math.abs(this.accDy) >= 1)) {
+        const sendX: number = Math.round(this.accDx);
+        const sendY: number = Math.round(this.accDy);
+        if (sendX !== 0 || sendY !== 0) {
+          this.server.sendFastMove(sendX, sendY);
+        }
+      }
       if (this.padDragActive) {
         this.padDragActive = false;
         this.releaseLeftLogical();
@@ -1173,7 +1227,14 @@ struct Index {
           this.server.sendFastMove(sendX, sendY);
         }
       }
-      if (this.padDragActive && count <= 1) {
+      // Compute true remaining pad fingers by excluding all lifted changedTouches IDs
+      let remainingCount: number = 0;
+      for (let i = 0; i < touches.length; i++) {
+        if (!this.hasTouchId(changedList, touches[i].id)) {
+          remainingCount += 1;
+        }
+      }
+      if (this.padDragActive && remainingCount === 0) {
         this.padDragActive = false;
         this.padDragArmed = false;
         this.releaseLeftLogical();
@@ -1181,8 +1242,8 @@ struct Index {
         return;
       }
 
-      // Only fire taps when the last finger lifts off (count may be 0 or 1 in ArkUI TouchType.Up)
-      if (count <= 1) {
+      // Only fire taps when all pad fingers have lifted off
+      if (remainingCount === 0) {
         const elapsed: number = now - this.downTouchTs;
         if (!this.multiGestureFired && this.twoFingerMode === 'none') {
           if (this.maxTouchCount >= 4 && elapsed < 280 && this.movedDist < 22) {
@@ -1472,7 +1533,8 @@ struct Index {
       } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
         const expectedFid: number = k.mod === 'ctrl' ? this.modCtrlFinger :
           (k.mod === 'shift' ? this.modShiftFinger : (k.mod === 'alt' ? this.modAltFinger : this.modWinFinger));
-        if (ev.type === TouchType.Up && expectedFid !== -1 && fid !== -1 && fid !== expectedFid) {
+        if (ev.type === TouchType.Up && expectedFid !== -1 && ev.changedTouches && ev.changedTouches.length > 0 &&
+          !this.hasTouchId(ev.changedTouches, expectedFid)) {
           return;
         }
         const tapWinSolo: boolean = (k.mod === 'win' && this.modWin && !this.modComboUsed && ev.type === TouchType.Up);
@@ -1535,7 +1597,8 @@ struct Index {
     }
 
     if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-      if (ev.type === TouchType.Up && this.activeRepeatFinger !== -1 && fid !== -1 && fid !== this.activeRepeatFinger) {
+      if (ev.type === TouchType.Up && this.activeRepeatFinger !== -1 && ev.changedTouches && ev.changedTouches.length > 0 &&
+        !this.hasTouchId(ev.changedTouches, this.activeRepeatFinger)) {
         return;
       }
       if (this.pressedKeyLabel === k.label) {
@@ -2718,7 +2781,7 @@ struct Index {
       // Ring Alert Banner
       if (this.ringing) {
         Row() {
-          Text(this.ringSilent ? '电脑正在震动查找此设备' : '电脑正在响铃查找此设备')
+          Text('电脑正在震动查找此设备（静音）')
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')

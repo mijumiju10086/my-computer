@@ -75,6 +75,11 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'My Computer EntryAbility onNewWant');
   }
 
+  onBackground(): void {
+    const prev: number = AppStorage.get<number>('bgReleaseSeq') ?? 0;
+    AppStorage.setOrCreate('bgReleaseSeq', prev + 1);
+  }
+
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {

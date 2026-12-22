@@ -16,6 +16,7 @@ import http.server
 import ipaddress
 import json
 import os
+import re
 import secrets
 import socket
 import socketserver
@@ -39,6 +40,7 @@ _LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
 CONFIG_DIR = os.path.join(_LOCAL_APPDATA, "MyComputer")
 os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
 RECEIVED_DIR = os.path.join(PROJECT_ROOT, "received_files")
 SYNCED_PHOTOS_DIR = os.path.join(PROJECT_ROOT, "synced_photos")
 LOCAL_TOKEN = secrets.token_hex(24)
@@ -47,6 +49,41 @@ DANGEROUS_DESKTOP_EXTS = {
     ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse",
     ".wsf", ".hta", ".scr", ".com", ".pif", ".lnk", ".reg", ".msc", ".cpl", ".dll", ".jar",
 }
+_WINDOWS_RESERVED_NAMES = {
+    "con", "prn", "aux", "nul",
+    "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+}
+
+
+def _parse_int(val: Any, default: int = 0, min_val: Optional[int] = None, max_val: Optional[int] = None) -> int:
+    try:
+        n = int(val)
+    except (ValueError, TypeError):
+        return default
+    if min_val is not None and n < min_val:
+        return min_val
+    if max_val is not None and n > max_val:
+        return max_val
+    return n
+
+
+def _write_local_token_file() -> None:
+    try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        tmp = f"{LOCAL_TOKEN_FILE}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(LOCAL_TOKEN)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, LOCAL_TOKEN_FILE)
+        if os.name != "nt":
+            try:
+                os.chmod(LOCAL_TOKEN_FILE, 0o600)
+            except OSError:
+                pass
+    except Exception:
+        pass
 
 
 def _is_private_or_loopback_host(host: str) -> bool:
@@ -60,10 +97,25 @@ def _is_private_or_loopback_host(host: str) -> bool:
         return False
 
 
-def _safe_unique_dest(target_dir: str, raw_name: str) -> str:
-    clean = os.path.basename(str(raw_name or "").replace("\\", "/")).strip()
+def _sanitize_filename(raw_name: str) -> str:
+    base = os.path.basename(str(raw_name or "").replace("\\", "/"))
+    clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).strip(" .").replace("..", "_").strip(" .")
     if not clean or clean in (".", ".."):
-        clean = f"file_{int(time.time())}.bin"
+        return f"file_{int(time.time())}.bin"
+    stem, ext = os.path.splitext(clean)
+    if stem.lower() in _WINDOWS_RESERVED_NAMES:
+        clean = f"_{stem}{ext}"
+    return clean
+
+
+def _is_dangerous_desktop_name(raw_name: str) -> bool:
+    clean = _sanitize_filename(raw_name)
+    ext = os.path.splitext(clean)[1].rstrip(" .").lower()
+    return ext in DANGEROUS_DESKTOP_EXTS
+
+
+def _safe_unique_dest(target_dir: str, raw_name: str) -> str:
+    clean = _sanitize_filename(raw_name)
     base, ext = os.path.splitext(clean)
     cand = os.path.join(target_dir, clean)
     idx = 1
@@ -233,6 +285,18 @@ class AppState:
             # Seamless migration: encrypt legacy plaintext token into %LOCALAPPDATA%\MyComputer\config.json
             if src == LEGACY_CONFIG_FILE or ("token" in cfg and cfg.get("token")):
                 self.save_config()
+                if os.path.exists(LEGACY_CONFIG_FILE):
+                    try:
+                        with open(LEGACY_CONFIG_FILE, "r", encoding="utf-8") as lf:
+                            lcfg = json.load(lf)
+                        if isinstance(lcfg, dict) and lcfg.get("token"):
+                            lcfg.pop("token", None)
+                            tmp_legacy = f"{LEGACY_CONFIG_FILE}.{os.getpid()}.tmp"
+                            with open(tmp_legacy, "w", encoding="utf-8") as lf:
+                                json.dump(lcfg, lf, ensure_ascii=False, indent=2)
+                            os.replace(tmp_legacy, LEGACY_CONFIG_FILE)
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -383,17 +447,19 @@ class AppState:
                     key = f"{fname}:{fitem.get('mtime', 0)}"
                     if not fname or key in self.known_phone_files:
                         continue
-                    ext = os.path.splitext(os.path.basename(fname))[1].lower()
                     diverted = False
-                    if direction == "from_phone_desktop" and ext in DANGEROUS_DESKTOP_EXTS:
+                    if direction == "from_phone_desktop" and _is_dangerous_desktop_name(fname):
                         target_dir = RECEIVED_DIR
                         diverted = True
                     else:
                         target_dir = DESKTOP_DIR if direction == "from_phone_desktop" else RECEIVED_DIR
                     dest = _safe_unique_dest(target_dir, fname)
                     tmp_dest = dest + f".{int(time.time() * 1000)}.part"
+                    expected_size = _parse_int(fitem.get("size", 0), default=0, min_val=0)
                     dl = cli.download_file(fname, tmp_dest)
-                    if dl.get("ok") and os.path.isfile(tmp_dest):
+                    actual_size = os.path.getsize(tmp_dest) if os.path.isfile(tmp_dest) else -1
+                    size_ok = expected_size <= 0 or actual_size == expected_size
+                    if dl.get("ok") and os.path.isfile(tmp_dest) and size_ok:
                         os.replace(tmp_dest, dest)
                         self.known_phone_files.add(key)
                         if diverted:
@@ -539,10 +605,13 @@ class AppState:
             conn_nonce = ""
             try:
                 for connect_host, is_usb in targets_to_try:
+                    s: Optional[socket.socket] = None
+                    rf = None
                     try:
                         s = socket.create_connection((connect_host, CTRL_STREAM_PORT), timeout=2.0)
                         s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                        s.settimeout(None)
+                        # Keep 2.0s timeout during AUTH handshake so stalled peers never hang the thread
+                        s.settimeout(2.0)
                         if is_usb:
                             conn_nonce = ""
                             auth_line = f"AUTH {cli.token} UDP=OFF\n"
@@ -551,20 +620,33 @@ class AppState:
                             conn_nonce = secrets.token_hex(8)
                             auth_line = f"AUTH {cli.token} UDP={local_ip}:{CTRL_UDP_PORT} NONCE={conn_nonce}\n"
                         s.sendall(auth_line.encode("utf-8"))
-                        rfile = s.makefile("r", encoding="utf-8", errors="replace")
-                        first = rfile.readline().strip()
+                        rf = s.makefile("r", encoding="utf-8", errors="replace")
+                        first = rf.readline().strip()
                         if first == "OK":
+                            # Heartbeat timeout: phone sends {"type":"ping"} every 1s
+                            s.settimeout(3.5)
                             sock = s
+                            rfile = rf
                             using_usb = is_usb
                             break
-                        rfile.close()
+                        rf.close()
                         s.close()
                         if is_usb:
                             _fport_last = 0.0
                     except Exception:
+                        if rf is not None:
+                            try:
+                                rf.close()
+                            except Exception:
+                                pass
+                        if s is not None:
+                            try:
+                                s.close()
+                            except Exception:
+                                pass
                         if is_usb:
                             _fport_last = 0.0
-                if sock is None:
+                if sock is None or rfile is None:
                     self.ctrl_transport = "offline"
                     time.sleep(0.6)
                     continue
@@ -580,15 +662,25 @@ class AppState:
                     self._udp_nonce = conn_nonce
                     self._udp_allowed_ip = cli.host
                     self.ctrl_transport = "wifi_tcp"
-                for line in rfile:
+                while True:
                     if self._pair_gen != conn_gen or not self.token:
+                        break
+                    try:
+                        line = rfile.readline()
+                    except socket.timeout:
+                        # Half-open link detected: break to finally so all inputs release immediately
+                        break
+                    if not line:
                         break
                     s_line = line.strip()
                     if not s_line:
                         continue
                     try:
                         cmd = json.loads(s_line)
-                        if cmd.get("type") == "files_changed":
+                        ctype = cmd.get("type")
+                        if ctype == "ping":
+                            execute_pc_command({"type": "heartbeat"})
+                        elif ctype == "files_changed":
                             threading.Thread(target=self._sync_phone_files_now, daemon=True).start()
                         else:
                             execute_pc_command(cmd)
@@ -660,11 +752,14 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _read_json(self) -> Optional[Dict[str, Any]]:
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0:
-            return {}
-        if length > 2 * 1024 * 1024:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, TypeError):
             return None
+        if length < 0 or length > 2 * 1024 * 1024:
+            return None
+        if length == 0:
+            return {}
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
         try:
             obj = json.loads(raw)
@@ -899,7 +994,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path != "/api/upload":
             ctype = (self.headers.get("Content-Type") or "").lower()
-            clen = int(self.headers.get("Content-Length") or 0)
+            try:
+                clen = int(self.headers.get("Content-Length") or 0)
+            except (ValueError, TypeError):
+                self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+                return
             if clen > 0 and "application/json" not in ctype:
                 self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})
                 return
@@ -1068,7 +1167,14 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if not cli or not cli.token:
                 self._send_json(400, {"ok": False, "error": "请先配对手机"})
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except (ValueError, TypeError):
+                self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+                return
+            if length < 0 or length > 5 * 1024 * 1024 * 1024:
+                self._send_json(400, {"ok": False, "error": "invalid upload size"})
+                return
             raw_name = self.headers.get("X-Filename") or f"upload_{int(time.time())}.bin"
             filename = urllib.parse.unquote(raw_name)
             tmp_fd, tmp_path = tempfile.mkstemp(prefix="pivotlink_")
@@ -1081,6 +1187,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                             break
                         f.write(chunk)
                         remaining -= len(chunk)
+                if remaining != 0:
+                    self._send_json(400, {"ok": False, "error": f"incomplete upload body ({length - remaining}/{length})"})
+                    return
                 res = cli.upload_file(tmp_path, remote_name=filename)
                 if res.get("ok"):
                     STATE.log(f"已发送文件到手机: {filename} ({length / 1024:.1f} KB)")
@@ -1096,7 +1205,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/geek/sync_photos":
             body = self._read_json() or {}
-            limit = int(body.get("limit", 12))
+            limit = _parse_int(body.get("limit", 12), default=12, min_val=1, max_val=200)
             res = GEEK.sync_recent_photos(limit=limit)
             if res.get("ok"):
                 STATE.log(f"相册增量同步完成：新增 {res.get('syncedCount', 0)} 张，跳过 {res.get('skippedCount', 0)} 张")
@@ -1106,7 +1215,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/geek/wireless":
             body = self._read_json() or {}
             ip = str(body.get("ip", "")).strip() or STATE.host
-            port = int(body.get("port", 5555))
+            port = _parse_int(body.get("port", 5555), default=5555, min_val=1, max_val=65535)
             pair_code = str(body.get("pairCode", "")).strip()
             if not ip:
                 self._send_json(400, {"ok": False, "error": "请先输入手机 IP 或 IP:端口"})
@@ -1171,15 +1280,15 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             body = self._read_json() or {}
             kind = str(body.get("type", ""))
             if kind == "click":
-                res = GEEK.touch_click(int(body.get("x", 0)), int(body.get("y", 0)))
+                res = GEEK.touch_click(_parse_int(body.get("x", 0)), _parse_int(body.get("y", 0)))
             elif kind == "swipe":
                 res = GEEK.touch_swipe(
-                    int(body.get("x1", 0)), int(body.get("y1", 0)),
-                    int(body.get("x2", 0)), int(body.get("y2", 0)),
-                    int(body.get("duration", 240)),
+                    _parse_int(body.get("x1", 0)), _parse_int(body.get("y1", 0)),
+                    _parse_int(body.get("x2", 0)), _parse_int(body.get("y2", 0)),
+                    _parse_int(body.get("duration", 240), default=240, min_val=20, max_val=5000),
                 )
             elif kind == "key":
-                res = GEEK.send_key(int(body.get("keycode", 0)))
+                res = GEEK.send_key(_parse_int(body.get("keycode", 0)))
             elif kind == "text":
                 res = GEEK.input_text(str(body.get("text", "")))
             else:
@@ -1196,6 +1305,7 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def main() -> None:
+    _write_local_token_file()
     try:
         import tablet_server
         def _on_harmony_paired(host: str, port: int, token: str, device_name: str) -> None:

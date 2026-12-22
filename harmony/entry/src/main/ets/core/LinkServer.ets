@@ -78,6 +78,8 @@ export class LinkServer {
   private server: socket.TCPSocketServer | null = null;
   private ctrlServer: socket.TCPSocketServer | null = null;
   private ctrlClient: socket.TCPSocketConnection | null = null;
+  private activeCtrlToken: string = '';
+  private ctrlPingTimer: number = -1;
   private udpCtrl: socket.UDPSocket | null = null;
   private udpTargetHost: string = '';
   private udpTargetPort: number = 0;
@@ -94,6 +96,7 @@ export class LinkServer {
   private phoneClipboard: ClipboardSnapshot = { text: '', updatedAt: 0, seq: 0 };
   private filesSeq: number = 1;
   private originMap: Map<string, string> = new Map<string, string>();
+  private activeUploadNames: Set<string> = new Set<string>();
   private pcCmdQueue: string[] = [];
   private pcWaitClient: socket.TCPSocketConnection | null = null;
   private pcWaitTimer: number = -1;
@@ -102,12 +105,42 @@ export class LinkServer {
   constructor(pairing: PairingManager, ring: RingManager) {
     this.pairing = pairing;
     this.ring = ring;
-    this.pairing.setOnRevoke(() => {
-      this.disconnectActiveControl();
+    this.pairing.setOnRevoke((_revokedHash?: string) => {
+      if (this.ctrlClient !== null && (this.activeCtrlToken.length === 0 || !this.pairing.verifyToken(this.activeCtrlToken))) {
+        this.disconnectActiveControl();
+      } else if (this.ctrlClient === null && this.pcWaitClient !== null) {
+        this.disconnectActiveControl();
+      }
     });
   }
 
+  private stopCtrlHeartbeat(): void {
+    if (this.ctrlPingTimer !== -1) {
+      clearInterval(this.ctrlPingTimer);
+      this.ctrlPingTimer = -1;
+    }
+  }
+
+  private startCtrlHeartbeat(): void {
+    this.stopCtrlHeartbeat();
+    this.ctrlPingTimer = setInterval(() => {
+      if (this.ctrlClient === null) {
+        this.stopCtrlHeartbeat();
+        return;
+      }
+      try {
+        this.ctrlClient.send({ data: '{"type":"ping"}\n' }).catch(() => {
+          this.clearCtrlClient();
+        });
+      } catch (_e) {
+        this.clearCtrlClient();
+      }
+    }, 1000);
+  }
+
   public disconnectActiveControl(): void {
+    this.stopCtrlHeartbeat();
+    this.activeCtrlToken = '';
     this.udpVerified = false;
     this.udpTargetHost = '';
     this.udpTargetPort = 0;
@@ -131,6 +164,7 @@ export class LinkServer {
       }
       this.sendJson(w, 401, '{"ok":false,"error":"revoked"}');
     }
+    this.notifyControlState(false);
   }
 
   public setEvents(events: ServerEvents): void {
@@ -243,7 +277,15 @@ export class LinkServer {
   private isReleaseCmd(cmdJson: string): boolean {
     return cmdJson.indexOf('"release_all"') >= 0 ||
       cmdJson.indexOf('"state":"up"') >= 0 ||
-      cmdJson.indexOf('"key_up"') >= 0;
+      cmdJson.indexOf('"key_up"') >= 0 ||
+      cmdJson.indexOf('"reset":true') >= 0 ||
+      cmdJson.indexOf('"disconnect":true') >= 0 ||
+      cmdJson.indexOf('"lt":0') >= 0 ||
+      cmdJson.indexOf('"rt":0') >= 0 ||
+      cmdJson.indexOf('"lx":0') >= 0 ||
+      cmdJson.indexOf('"ly":0') >= 0 ||
+      cmdJson.indexOf('"rx":0') >= 0 ||
+      cmdJson.indexOf('"ry":0') >= 0;
   }
 
   private notifyControlState(connected: boolean): void {
@@ -253,7 +295,9 @@ export class LinkServer {
   }
 
   private clearCtrlClient(): void {
+    this.stopCtrlHeartbeat();
     this.ctrlClient = null;
+    this.activeCtrlToken = '';
     this.udpVerified = false;
     this.udpNonce = '';
     this.udpTargetHost = '';
@@ -268,6 +312,18 @@ export class LinkServer {
     this.notifyControlState(false);
   }
 
+  private restoreReleaseBatch(batch: string[]): void {
+    const releases: string[] = [];
+    for (let i = 0; i < batch.length; i++) {
+      if (this.isReleaseCmd(batch[i])) {
+        releases.push(batch[i]);
+      }
+    }
+    if (releases.length > 0) {
+      this.pcCmdQueue = releases.concat(this.pcCmdQueue);
+    }
+  }
+
   private flushCtrlQueue(): void {
     if (this.ctrlClient === null || this.pcCmdQueue.length === 0) {
       return;
@@ -276,9 +332,11 @@ export class LinkServer {
     const payload: string = batch.join('\n') + '\n';
     try {
       this.ctrlClient.send({ data: payload }).catch(() => {
+        this.restoreReleaseBatch(batch);
         this.clearCtrlClient();
       });
     } catch (_e) {
+      this.restoreReleaseBatch(batch);
       this.clearCtrlClient();
     }
   }
@@ -291,10 +349,16 @@ export class LinkServer {
     if (this.ctrlClient !== null) {
       try {
         this.ctrlClient.send({ data: `${cmdJson}\n` }).catch(() => {
+          if (this.isReleaseCmd(cmdJson)) {
+            this.pcCmdQueue.push(cmdJson);
+          }
           this.clearCtrlClient();
         });
         return;
       } catch (_e) {
+        if (this.isReleaseCmd(cmdJson)) {
+          this.pcCmdQueue.push(cmdJson);
+        }
         this.clearCtrlClient();
       }
     }
@@ -309,7 +373,12 @@ export class LinkServer {
         }
       }
       if (!dropped && this.pcCmdQueue.length > 128) {
-        this.pcCmdQueue.shift();
+        for (let i = 0; i < this.pcCmdQueue.length - 1; i++) {
+          if (!this.isReleaseCmd(this.pcCmdQueue[i])) {
+            this.pcCmdQueue.splice(i, 1);
+            break;
+          }
+        }
       }
     }
     this.flushPcWaiter();
@@ -397,6 +466,12 @@ export class LinkServer {
       this.server = srv;
       const ctrlOk: boolean = await this.startCtrlStreamServer(DEFAULT_CTRL_PORT);
       if (!ctrlOk) {
+        try {
+          srv.off('connect');
+          srv.close().catch(() => {});
+        } catch (_ce) {
+        }
+        this.server = null;
         this.emitLog(`控制通道启动失败 :${DEFAULT_CTRL_PORT}`);
         return false;
       }
@@ -465,8 +540,10 @@ export class LinkServer {
               }
             }
             this.ctrlClient = client;
+            this.activeCtrlToken = token;
             this.configureUdpFastPath(token, udpSpec, udpNonce);
             this.notifyControlState(true);
+            this.startCtrlHeartbeat();
             client.send({ data: 'OK\n' }).then(() => {
               this.flushCtrlQueue();
             }).catch(() => {
@@ -553,6 +630,8 @@ export class LinkServer {
   }
 
   public stop(): void {
+    this.stopCtrlHeartbeat();
+    this.activeCtrlToken = '';
     if (this.udpCtrl !== null) {
       try {
         this.udpCtrl.close();
@@ -642,8 +721,14 @@ export class LinkServer {
       if (st.closed) {
         return;
       }
-      const chunk: Uint8Array = new Uint8Array(info.message);
-      this.onData(client, st, chunk);
+      try {
+        const chunk: Uint8Array = new Uint8Array(info.message);
+        this.onData(client, st, chunk);
+      } catch (_err) {
+        this.cleanupUpload(st, false);
+        this.sendJson(client, 400, '{"ok":false,"error":"bad request"}');
+        st.closed = true;
+      }
     });
 
     const onDrop = (): void => {
@@ -721,6 +806,7 @@ export class LinkServer {
         const rawName: string = st.headers.get('x-filename') ?? `file_${Date.now()}.bin`;
         const safeName: string = this.uniqueFilename(this.sanitizeFilename(this.safeDecodeURIComponent(rawName)));
         const dest: string = `${this.baseDir}/${safeName}`;
+        this.activeUploadNames.add(safeName);
         try {
           const f: fileIo.File = fileIo.openSync(
             dest,
@@ -731,6 +817,7 @@ export class LinkServer {
           st.uploadPath = dest;
           st.uploadFilename = safeName;
         } catch (err) {
+          this.activeUploadNames.delete(safeName);
           this.sendJson(client, 500, JSON.stringify({ ok: false, error: `open failed: ${String(err)}` }));
           st.closed = true;
           return;
@@ -827,7 +914,9 @@ export class LinkServer {
         req = JSON.parse(bodyStr) as PairRequest;
       } catch (_e) {
       }
-      const peer: PairedPeer | null = this.pairing.pairWithPin(req.pin ?? '', req.name ?? 'Desktop');
+      const pinVal: string = (typeof req.pin === 'string') ? req.pin : '';
+      const nameVal: string = (typeof req.name === 'string') ? req.name : 'Desktop';
+      const peer: PairedPeer | null = this.pairing.pairWithPin(pinVal, nameVal);
       if (peer === null) {
         this.sendJson(client, 403, '{"ok":false,"error":"invalid pin"}');
       } else {
@@ -1001,7 +1090,8 @@ export class LinkServer {
       const st: fileIo.Stat = fileIo.statSync(fullPath);
       const size: number = st.size;
       const asciiFallback: string = name.replace(/[^A-Za-z0-9._-]/g, '_') || 'download.bin';
-      const encodedName: string = encodeURIComponent(name);
+      const encodedName: string = encodeURIComponent(name)
+        .replace(/[!'()*]/g, (c: string) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
       const head: string =
         `HTTP/1.1 200 OK\r\n` +
         `Content-Type: application/octet-stream\r\n` +
@@ -1062,6 +1152,9 @@ export class LinkServer {
   }
 
   private cleanupUpload(st: ConnState, keepFile: boolean): void {
+    if (st.uploadFilename.length > 0) {
+      this.activeUploadNames.delete(st.uploadFilename);
+    }
     if (st.uploadFd >= 0) {
       try {
         fileIo.closeSync(st.uploadFd);
@@ -1112,7 +1205,8 @@ export class LinkServer {
     for (let i = 0; i < pairs.length; i++) {
       const idx: number = pairs[i].indexOf('=');
       if (idx > 0 && pairs[i].substring(0, idx) === key) {
-        return this.safeDecodeURIComponent(pairs[i].substring(idx + 1));
+        const rawVal: string = pairs[i].substring(idx + 1).replace(/\+/g, '%20');
+        return this.safeDecodeURIComponent(rawVal);
       }
     }
     return '';
@@ -1135,12 +1229,14 @@ export class LinkServer {
     const stem: string = dot > 0 ? cleanName.substring(0, dot) : cleanName;
     const ext: string = dot > 0 ? cleanName.substring(dot) : '';
     for (let i = 1; i <= 999; i++) {
-      try {
-        if (!fileIo.accessSync(`${this.baseDir}/${candidate}`)) {
+      if (!this.activeUploadNames.has(candidate)) {
+        try {
+          if (!fileIo.accessSync(`${this.baseDir}/${candidate}`)) {
+            return candidate;
+          }
+        } catch (_e) {
           return candidate;
         }
-      } catch (_e) {
-        return candidate;
       }
       candidate = `${stem}_${i}${ext}`;
     }

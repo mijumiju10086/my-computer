@@ -15,6 +15,7 @@ v1.6.1 Fixes:
 
 import hashlib
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -44,13 +45,30 @@ def _sha256(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
+_WINDOWS_RESERVED_NAMES = {
+    "con", "prn", "aux", "nul",
+    "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+}
+
+
+def _is_private_or_loopback_ip(ip_str: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(str(ip_str or "").strip())
+        return ip.is_private or ip.is_loopback or ip.is_link_local
+    except ValueError:
+        return False
+
+
 def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
-    decoded = urllib.parse.unquote(raw_name or "")
-    base = os.path.basename(decoded.replace("\\", "/"))
+    base = os.path.basename(str(raw_name or "").replace("\\", "/"))
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).replace("..", "_").strip(" .")
     if not cleaned:
         cleaned = f"tablet_{int(time.time())}.bin"
     stem, ext = os.path.splitext(cleaned)
+    if stem.lower() in _WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"
+        cleaned = f"{stem}{ext}"
     candidate = cleaned
     idx = 1
     while os.path.exists(os.path.join(target_dir, candidate)):
@@ -60,23 +78,36 @@ def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
 
 
 def detect_pc_lan_ip() -> str:
+    # Prefer local private non-loopback IPv4 interfaces without probing public DNS (zero external traffic).
+    candidates: List[str] = []
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                candidates.append(ip)
+    except Exception:
+        pass
+    for ip in candidates:
         try:
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-            if ip and not ip.startswith("127."):
+            if ipaddress.ip_address(ip).is_private:
                 return ip
-        finally:
-            s.close()
-    except Exception:
-        pass
-    try:
-        ip = socket.gethostbyname(socket.gethostname())
-        if ip and not ip.startswith("127."):
-            return ip
-    except Exception:
-        pass
+        except ValueError:
+            pass
+    if candidates:
+        return candidates[0]
+    # Fallback: local RFC1918 route table lookup (never sends packets on UDP connect)
+    for probe in ("192.168.0.1", "10.255.255.255"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.connect((probe, 1))
+                ip = s.getsockname()[0]
+                if ip and not ip.startswith("127."):
+                    return ip
+            finally:
+                s.close()
+        except Exception:
+            pass
     return "127.0.0.1"
 
 
@@ -433,9 +464,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 phone_port = int(body.get("phonePort", 19810))
             except (ValueError, TypeError):
-                phone_port = 19810
-            if not token or len(token) < 16 or not phone_ip:
-                self._send_json(400, {"ok": False, "error": "缺少设备凭证或地址"})
+                phone_port = -1
+            if (
+                not re.fullmatch(r"[0-9a-fA-F]{32,128}", token)
+                or not _is_private_or_loopback_ip(phone_ip)
+                or not (1 <= phone_port <= 65535)
+            ):
+                self._send_json(400, {"ok": False, "error": "设备凭证、端口或局域网地址无效"})
                 return
             if not TABLET_PEERS.verify_and_consume_pin(pin):
                 self._send_json(403, {"ok": False, "error": "配对码错误，请核对电脑端显示的 6 位数字"})

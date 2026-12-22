@@ -120,6 +120,23 @@ namespace MyComputerApp
             return false;
         }
 
+        internal static string ReadLocalToken()
+        {
+            try
+            {
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string tokPath = Path.Combine(localAppData, "MyComputer", "local_token");
+                if (File.Exists(tokPath))
+                {
+                    return File.ReadAllText(tokPath, Encoding.UTF8).Trim();
+                }
+            }
+            catch
+            {
+            }
+            return "";
+        }
+
         internal static string HttpRequest(string method, string path, string jsonBody)
         {
             try
@@ -128,6 +145,11 @@ namespace MyComputerApp
                 req.Method = method;
                 req.Timeout = 5000;
                 req.Proxy = null;
+                string tok = ReadLocalToken();
+                if (!string.IsNullOrEmpty(tok))
+                {
+                    req.Headers["X-Local-Token"] = tok;
+                }
                 if (jsonBody != null)
                 {
                     byte[] bytes = Encoding.UTF8.GetBytes(jsonBody);

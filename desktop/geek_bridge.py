@@ -453,12 +453,14 @@ class GeekBridge:
         full_real = os.path.realpath(full)
         if not safe or os.path.islink(full) or not full_real.startswith(base_real + os.sep) or not os.path.isfile(full):
             return None, "application/octet-stream"
+        ext = os.path.splitext(safe)[1].lower()
+        if ext not in IMAGE_EXTS:
+            return None, "application/octet-stream"
         if thumb:
             tp = self._ensure_thumbnail(full)
             if tp and os.path.isfile(tp):
                 with open(tp, "rb") as f:
                     return f.read(), "image/jpeg"
-        ext = os.path.splitext(safe)[1].lower()
         mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
         with open(full, "rb") as f:
             return f.read(), mime
