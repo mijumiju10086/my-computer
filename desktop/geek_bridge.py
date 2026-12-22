@@ -310,9 +310,9 @@ class GeekBridge:
             buckets = [str(i) for i in range(1, 17)]
 
         items: List[Dict[str, Any]] = []
-        # Batch query buckets in one shell call for speed
+        # Batch query buckets in one shell call for speed (quoted against shell injection)
         cmd = " ; ".join(
-            f"echo __B_{b}__ ; mediatool ls -l /storage/media/100/local/files/Photo/{b}"
+            f"echo __B_{b}__ ; mediatool ls -l {_shq(f'/storage/media/100/local/files/Photo/{b}')}"
             for b in buckets[:20]
         )
         rc2, out2, _ = self._run(["-t", target, "shell", cmd], timeout=20.0)
@@ -449,7 +449,9 @@ class GeekBridge:
     def get_photo_bytes(self, name: str, thumb: bool = False) -> Tuple[Optional[bytes], str]:
         safe = os.path.basename(name)
         full = os.path.join(self.synced_photos_dir, safe)
-        if not os.path.isfile(full):
+        base_real = os.path.realpath(self.synced_photos_dir)
+        full_real = os.path.realpath(full)
+        if not safe or os.path.islink(full) or not full_real.startswith(base_real + os.sep) or not os.path.isfile(full):
             return None, "application/octet-stream"
         if thumb:
             tp = self._ensure_thumbnail(full)

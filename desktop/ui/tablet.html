@@ -434,7 +434,7 @@
   if (!serverBase) {
     serverBase = (location.protocol === 'http:' || location.protocol === 'https:')
       ? location.origin
-      : 'http://127.0.0.1:19801';
+      : '';
   }
   let authed = false;
   let pcName = localStorage.getItem(KEY_PCNAME) || '';
@@ -843,9 +843,16 @@
       last.dy = (last.dy || 0) + (payload.dy || 0);
     } else {
       if (__cmdQueue.length >= 64) {
-        const dropIdx = __cmdQueue.findIndex((c) => c.type === 'move');
+        const isCritical = (c) => c && (
+          c.type === 'release_all'
+          || c.type === 'key_up'
+          || (c.type === 'mouse_btn' && c.state === 'up')
+          || (c.type === 'gamepad' && c.state === 'up')
+        );
+        let dropIdx = __cmdQueue.findIndex((c) => c.type === 'move' || c.type === 'scroll');
+        if (dropIdx < 0) dropIdx = __cmdQueue.findIndex((c) => !isCritical(c));
         if (dropIdx >= 0) __cmdQueue.splice(dropIdx, 1);
-        else __cmdQueue.shift();
+        else if (!isCritical(payload)) return;
       }
       __cmdQueue.push(payload);
     }
@@ -952,10 +959,35 @@
         list.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无最近接收文件</div>';
         return;
       }
-      list.innerHTML = files.slice(0, 12).map((f) => {
+      list.innerHTML = files.slice(0, 16).map((f) => {
         const dt = f.mtime ? new Date(f.mtime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inset);font-size:12px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(f.name)}</span><span style="color:var(--muted);flex-shrink:0;">${fmtBytes(f.size)} · ${dt}</span></div>`;
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inset);font-size:12px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(f.name)}</span><span style="color:var(--muted);flex-shrink:0;">${fmtBytes(f.size)} · ${dt}</span><button class="btn" data-dl="${escHtml(f.name)}" style="height:26px;padding:0 10px;font-size:11px;flex-shrink:0;">下载</button></div>`;
       }).join('');
+      list.querySelectorAll('[data-dl]').forEach((b) => {
+        b.addEventListener('click', async () => {
+          const fname = b.getAttribute('data-dl') || '';
+          if (!fname || !authed) return;
+          vib(10);
+          try {
+            const resp = await fetch(apiUrl('/api/files/download?name=' + encodeURIComponent(fname)), {
+              headers: { 'X-Tablet-Token': token }
+            });
+            if (!resp.ok) { showToast('下载失败 (HTTP ' + resp.status + ')'); return; }
+            const blob = await resp.blob();
+            const objUrl = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = objUrl;
+            a.download = fname;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
+            showToast('已开始下载: ' + fname);
+          } catch (_) {
+            showToast('下载失败，请检查网络连接');
+          }
+        });
+      });
     } catch (_) {}
   };
   $('btnRefreshFiles').addEventListener('click', () => { vib(10); loadFiles(); });
@@ -1004,7 +1036,7 @@
       }
       list.innerHTML = peers.map((p) => {
         const dt = p.pairedAt ? new Date(p.pairedAt * 1000).toLocaleString() : '未知时间';
-        return `<div class="peer-item"><div class="peer-head"><strong>${p.name || 'Android 设备'}</strong><span style="font-size:12px;color:var(--muted);">展开 ▾</span></div><div class="peer-detail"><div style="margin-bottom:8px;">配对时间：${dt}</div><button class="btn" data-revoke="${p.id}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除设备信任</button></div></div>`;
+        return `<div class="peer-item"><div class="peer-head"><strong>${escHtml(p.name || 'Android 设备')}</strong><span style="font-size:12px;color:var(--muted);">展开 ▾</span></div><div class="peer-detail"><div style="margin-bottom:8px;">配对时间：${escHtml(dt)}</div><button class="btn" data-revoke="${escHtml(p.id || '')}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除设备信任</button></div></div>`;
       }).join('');
       list.querySelectorAll('.peer-head').forEach((h) => {
         h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
@@ -1249,18 +1281,38 @@
   pad.addEventListener('pointerup', endPointer);
   pad.addEventListener('pointercancel', endPointer);
 
+  const __activeHeldPointers = new Map();
+  const __releaseHeldPointer = (pid) => {
+    const fn = __activeHeldPointers.get(pid);
+    if (fn) {
+      __activeHeldPointers.delete(pid);
+      fn();
+    }
+  };
+  window.addEventListener('pointerup', (e) => __releaseHeldPointer(e.pointerId));
+  window.addEventListener('pointercancel', (e) => __releaseHeldPointer(e.pointerId));
+  window.addEventListener('blur', () => {
+    for (const pid of Array.from(__activeHeldPointers.keys())) __releaseHeldPointer(pid);
+  });
+
   const bindMouseBtn = (el, btn) => {
-    el.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); el.classList.add('active'); vib(12);
-      sendCmd({ type: 'mouse_btn', button: btn, state: 'down' });
-    });
     const rel = (e) => {
+      if (e && typeof e.pointerId === 'number') __activeHeldPointers.delete(e.pointerId);
       if (!el.classList.contains('active')) return;
-      e.preventDefault(); el.classList.remove('active');
+      if (e && e.preventDefault) e.preventDefault();
+      el.classList.remove('active');
       sendCmd({ type: 'mouse_btn', button: btn, state: 'up' });
     };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      el.classList.add('active'); vib(12);
+      __activeHeldPointers.set(e.pointerId, () => rel(null));
+      sendCmd({ type: 'mouse_btn', button: btn, state: 'down' });
+    });
     el.addEventListener('pointerup', rel);
     el.addEventListener('pointercancel', rel);
+    el.addEventListener('lostpointercapture', rel);
   };
   bindMouseBtn($('mBtnLeft'), 'left');
   bindMouseBtn($('mBtnRight'), 'right');
@@ -1268,32 +1320,42 @@
   // Gamepad buttons, triggers & dual sticks
   document.querySelectorAll('[data-btn]').forEach((el) => {
     const btn = el.getAttribute('data-btn');
-    el.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); el.classList.add('active'); vib(12);
-      sendCmd({ type: 'gamepad', btn, state: 'down' });
-    });
-    const rel = () => {
+    const rel = (e) => {
+      if (e && typeof e.pointerId === 'number') __activeHeldPointers.delete(e.pointerId);
       if (!el.classList.contains('active')) return;
       el.classList.remove('active');
       sendCmd({ type: 'gamepad', btn, state: 'up' });
     };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      el.classList.add('active'); vib(12);
+      __activeHeldPointers.set(e.pointerId, () => rel(null));
+      sendCmd({ type: 'gamepad', btn, state: 'down' });
+    });
     el.addEventListener('pointerup', rel);
     el.addEventListener('pointercancel', rel);
+    el.addEventListener('lostpointercapture', rel);
   });
 
   document.querySelectorAll('[data-trig]').forEach((el) => {
     const trig = el.getAttribute('data-trig');
-    el.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); el.classList.add('active'); vib(14);
-      sendCmd({ type: 'gamepad', [trig]: 1.0 });
-    });
-    const rel = () => {
+    const rel = (e) => {
+      if (e && typeof e.pointerId === 'number') __activeHeldPointers.delete(e.pointerId);
       if (!el.classList.contains('active')) return;
       el.classList.remove('active');
       sendCmd({ type: 'gamepad', [trig]: 0.0 });
     };
+    el.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      el.classList.add('active'); vib(14);
+      __activeHeldPointers.set(e.pointerId, () => rel(null));
+      sendCmd({ type: 'gamepad', [trig]: 1.0 });
+    });
     el.addEventListener('pointerup', rel);
     el.addEventListener('pointercancel', rel);
+    el.addEventListener('lostpointercapture', rel);
   });
 
   const bindStick = (baseEl, knobEl, xKey, yKey) => {

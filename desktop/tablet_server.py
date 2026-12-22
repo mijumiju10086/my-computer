@@ -24,7 +24,7 @@ import socketserver
 import threading
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from clipboard_bridge import get_clipboard_text, set_clipboard_text
 from pc_control import execute_pc_command, get_last_uipi_blocked
@@ -86,6 +86,8 @@ class TabletPeerStore:
         self._lock = threading.Lock()
         self._peers: List[Dict[str, Any]] = []
         self.pin: str = ""
+        self._failed_pin_count: int = 0
+        self._pin_locked_until: float = 0.0
         self._rotate_pin()
         self._load()
 
@@ -108,11 +110,17 @@ class TabletPeerStore:
             self._peers = []
 
     def _save(self) -> None:
+        tmp = f"{self._path}.tmp.{os.getpid()}"
         try:
-            with open(self._path, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self._peers, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, self._path)
         except Exception:
-            pass
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
 
     def verify_token(self, token: str) -> bool:
         if not token:
@@ -126,16 +134,35 @@ class TabletPeerStore:
                     return True
             return False
 
+    def _check_pin_locked(self, pin: str) -> Tuple[bool, str]:
+        now = time.time()
+        if now < self._pin_locked_until:
+            rem = int(self._pin_locked_until - now) + 1
+            return False, f"配对码错误次数过多，请 {rem} 秒后重试"
+        if not pin or pin.strip() != self.pin:
+            self._failed_pin_count += 1
+            if self._failed_pin_count >= 5:
+                self._failed_pin_count = 0
+                self._pin_locked_until = now + 60.0
+                self._rotate_pin()
+                return False, "配对码连续错误 5 次，已刷新配对码并锁定 60 秒"
+            return False, "配对码错误，请核对电脑端显示的 6 位数字"
+        self._failed_pin_count = 0
+        self._pin_locked_until = 0.0
+        return True, ""
+
     def pair(self, pin: str, device_name: str) -> Optional[str]:
         with self._lock:
-            if pin.strip() != self.pin:
+            ok, _ = self._check_pin_locked(pin)
+            if not ok:
                 return None
             token = secrets.token_hex(24)
             peer_id = f"tab_{secrets.token_hex(4)}"
             now = int(time.time())
+            clean_name = re.sub(r"[<>\"'&\x00-\x1f\x7f]", "", (device_name or "Android 平板"))[:48].strip() or "Android 平板"
             self._peers.append({
                 "id": peer_id,
-                "name": (device_name or "Android 平板")[:48],
+                "name": clean_name,
                 "tokenHash": _sha256(token),
                 "pairedAt": now,
                 "lastSeen": now,
@@ -147,12 +174,15 @@ class TabletPeerStore:
 
     def rotate_pin(self) -> str:
         with self._lock:
+            self._failed_pin_count = 0
+            self._pin_locked_until = 0.0
             self._rotate_pin()
             return self.pin
 
     def verify_and_consume_pin(self, pin: str) -> bool:
         with self._lock:
-            if not pin or pin.strip() != self.pin:
+            ok, _ = self._check_pin_locked(pin)
+            if not ok:
                 return False
             self._rotate_pin()
             return True
@@ -233,7 +263,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except (ValueError, TypeError):
             return {}
-        if length <= 0 or length > 2 * 1024 * 1024:
+        if length <= 0:
+            return {}
+        if length > 2 * 1024 * 1024:
+            self.close_connection = True
             return {}
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
         try:
@@ -326,14 +359,51 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             items = []
             try:
                 for fn in os.listdir(RECEIVED_DIR):
+                    if fn.endswith(".part"):
+                        continue
                     fp = os.path.join(RECEIVED_DIR, fn)
-                    if os.path.isfile(fp):
+                    if os.path.isfile(fp) and not os.path.islink(fp):
                         st = os.stat(fp)
                         items.append({"name": fn, "size": st.st_size, "mtime": int(st.st_mtime)})
                 items.sort(key=lambda x: x["mtime"], reverse=True)
             except Exception:
                 pass
-            self._send_json(200, {"ok": True, "files": items[:20]})
+            self._send_json(200, {"ok": True, "files": items[:30]})
+            return
+
+        if path == "/api/files/download":
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_name = (qs.get("name") or [""])[0]
+            safe_name = os.path.basename(urllib.parse.unquote(raw_name).replace("\\", "/")).strip()
+            fp = os.path.join(RECEIVED_DIR, safe_name)
+            base_real = os.path.realpath(RECEIVED_DIR)
+            fp_real = os.path.realpath(fp)
+            if (
+                not safe_name
+                or safe_name in (".", "..")
+                or safe_name.endswith(".part")
+                or os.path.islink(fp)
+                or not fp_real.startswith(base_real + os.sep)
+                or not os.path.isfile(fp)
+            ):
+                self._send_json(404, {"ok": False, "error": "file not found"})
+                return
+            size = os.path.getsize(fp)
+            encoded = urllib.parse.quote(safe_name)
+            ascii_fallback = re.sub(r"[^A-Za-z0-9._-]", "_", safe_name) or "download.bin"
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Disposition", f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}")
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with open(fp, "rb") as f:
+                while True:
+                    chunk = f.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
             return
 
         self._send_json(404, {"ok": False, "error": "not found"})
@@ -418,14 +488,34 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "invalid size"})
                 return
+            part_path = f"{dest}.{secrets.token_hex(4)}.part"
             remaining = length
-            with open(dest, "wb") as out:
-                while remaining > 0:
-                    chunk = self.rfile.read(min(65536, remaining))
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    remaining -= len(chunk)
+            try:
+                with open(part_path, "wb") as out:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        remaining -= len(chunk)
+                if remaining != 0:
+                    try:
+                        os.unlink(part_path)
+                    except OSError:
+                        pass
+                    self.close_connection = True
+                    self._send_json(400, {"ok": False, "error": "incomplete upload"})
+                    return
+                os.replace(part_path, dest)
+            except Exception as e:
+                try:
+                    if os.path.exists(part_path):
+                        os.unlink(part_path)
+                except OSError:
+                    pass
+                self.close_connection = True
+                self._send_json(500, {"ok": False, "error": str(e)})
+                return
             self._send_json(200, {"ok": True, "saved": clean})
             return
 

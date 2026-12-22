@@ -135,6 +135,9 @@ class PcToPhoneInputShare:
         self.edge_enabled: bool = False
         self.edge_side: str = "right"
         self._cmd_q: "queue.Queue[str]" = queue.Queue(maxsize=256)
+        self._held_lock = threading.Lock()
+        self._held_ohos_keys: set[int] = set()
+        self._held_ohos_btns: set[int] = set()
         self._shell_proc: Optional[subprocess.Popen] = None
         self._hdc_ready: bool = False
         self._cached_hdc: str = ""
@@ -248,9 +251,31 @@ class PcToPhoneInputShare:
             except Exception:
                 pass
 
+    def _drain_and_release_phone_inputs(self) -> None:
+        # Clear pending commands so no queued down events fire after deactivation
+        while True:
+            try:
+                self._cmd_q.get_nowait()
+            except queue.Empty:
+                break
+        with self._held_lock:
+            btns = list(self._held_ohos_btns)
+            self._held_ohos_btns.clear()
+            keys = list(self._held_ohos_keys)
+            self._held_ohos_keys.clear()
+        for b in btns:
+            self._enqueue(f"__REL__:uinput -M -u {b}")
+        for k in keys:
+            self._enqueue(f"__REL__:uinput -K -u {k}")
+
     def _sender_loop(self) -> None:
         while True:
             cmd = self._cmd_q.get()
+            is_release = cmd.startswith("__REL__:")
+            if is_release:
+                cmd = cmd[8:]
+            elif not self.active:
+                continue
             proc = self._open_shell()
             if not proc or not proc.stdin:
                 if self.active:
@@ -315,6 +340,7 @@ class PcToPhoneInputShare:
             self._edge_hits = 0
             self._last_switch_ts = now
             self._sync_hooks()
+            self._drain_and_release_phone_inputs()
             if was_active:
                 # Always restore cursor clearly inside screen bounds
                 ret_x = int(max(80, min(self._screen_w - 80, self._screen_w - 120 if via_edge else self._screen_w // 2)))
@@ -385,15 +411,23 @@ class PcToPhoneInputShare:
                                 self._last_move_flush = now
                         return 1
                     if wParam == WM_LBUTTONDOWN:
+                        with self._held_lock:
+                            self._held_ohos_btns.add(0)
                         self._enqueue("uinput -M -d 0")
                         return 1
                     if wParam == WM_LBUTTONUP:
+                        with self._held_lock:
+                            self._held_ohos_btns.discard(0)
                         self._enqueue("uinput -M -u 0")
                         return 1
                     if wParam == WM_RBUTTONDOWN:
+                        with self._held_lock:
+                            self._held_ohos_btns.add(1)
                         self._enqueue("uinput -M -d 1")
                         return 1
                     if wParam == WM_RBUTTONUP:
+                        with self._held_lock:
+                            self._held_ohos_btns.discard(1)
                         self._enqueue("uinput -M -u 1")
                         return 1
                     if wParam == WM_MOUSEWHEEL:
@@ -425,8 +459,12 @@ class PcToPhoneInputShare:
                     if ohos is not None:
                         self._last_active_input = time.perf_counter()
                         if wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
+                            with self._held_lock:
+                                self._held_ohos_keys.add(ohos)
                             self._enqueue(f"uinput -K -d {ohos}")
                         elif wParam in (WM_KEYUP, WM_SYSKEYUP):
+                            with self._held_lock:
+                                self._held_ohos_keys.discard(ohos)
                             self._enqueue(f"uinput -K -u {ohos}")
                         return 1
             except Exception:

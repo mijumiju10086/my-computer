@@ -455,13 +455,9 @@
     <div class="dev-actions">
       <button class="btn sm" title="图书馆/安静场景：仅震动不发声" onclick="triggerRing('start', true)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><rect width="8" height="14" x="8" y="5" rx="1"/></svg>
-        震动
+        震动查找
       </button>
-      <button class="btn sm danger" title="大音量警报铃声 + 震动" onclick="triggerRing('start', false)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-        响铃
-      </button>
-      <button class="btn sm" onclick="triggerRing('stop', false)">停止</button>
+      <button class="btn sm" onclick="triggerRing('stop', true)">停止</button>
     </div>
   </div>
 
@@ -548,9 +544,9 @@
         <h2>概览</h2>
         <p>管理设备连接、剪贴板同步与文件互传</p>
       </div>
-      <button class="btn primary" onclick="switchTab('pair', document.querySelector('[data-tab=pair]')); scanDevices()">
+      <button class="btn primary" onclick="switchTab('pair', document.querySelector('[data-tab=pair]'))">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
-        扫描设备
+        查看配对码
       </button>
     </div>
 
@@ -1462,27 +1458,38 @@ window.addEventListener('paste', async e => {
 });
 
 // Delegated safe event handlers (no inline onclick XSS)
-document.getElementById('devList').addEventListener('click', e => {
-  const btn = e.target.closest('[data-pick-ip]');
-  if (!btn) return;
-  document.getElementById('ipInput').value = btn.dataset.pickIp || '';
-  document.getElementById('pinInput').focus();
-  toast('已填入 IP，请输入 6 位配对码');
-});
-document.getElementById('fileList').addEventListener('click', e => {
-  const btn = e.target.closest('[data-file-action]');
-  if (!btn) return;
-  const name = btn.dataset.fileName || '';
-  if (!name) return;
-  if (btn.dataset.fileAction === 'download') downloadFile(name);
-  else if (btn.dataset.fileAction === 'delete') deleteRemoteFile(name);
-});
-document.getElementById('photoGrid').addEventListener('click', e => {
-  const card = e.target.closest('[data-photo-name]');
-  if (!card) return;
-  const name = card.dataset.photoName || '';
-  if (name) openLightbox(name);
-});
+const devListEl = document.getElementById('devList');
+if (devListEl) {
+  devListEl.addEventListener('click', e => {
+    const btn = e.target.closest('[data-pick-ip]');
+    if (!btn) return;
+    const ipEl = document.getElementById('ipInput');
+    const pinEl = document.getElementById('pinInput');
+    if (ipEl) ipEl.value = btn.dataset.pickIp || '';
+    if (pinEl) pinEl.focus();
+    toast('已填入 IP，请输入 6 位配对码');
+  });
+}
+const fileListEl = document.getElementById('fileList');
+if (fileListEl) {
+  fileListEl.addEventListener('click', e => {
+    const btn = e.target.closest('[data-file-action]');
+    if (!btn) return;
+    const name = btn.dataset.fileName || '';
+    if (!name) return;
+    if (btn.dataset.fileAction === 'download') downloadFile(name);
+    else if (btn.dataset.fileAction === 'delete') deleteRemoteFile(name);
+  });
+}
+const photoGridEl = document.getElementById('photoGrid');
+if (photoGridEl) {
+  photoGridEl.addEventListener('click', e => {
+    const card = e.target.closest('[data-photo-name]');
+    if (!card) return;
+    const name = card.dataset.photoName || '';
+    if (name) openLightbox(name);
+  });
+}
 
 function applyTheme(theme) {
   const isDark = theme === 'dark';

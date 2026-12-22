@@ -10,6 +10,7 @@ import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 export interface PairedPeer {
   id: string;
   name: string;
+  host?: string;
   token: string;       // Only populated transiently in return value of pairWithPin; cleared before disk save
   tokenHash?: string;  // SHA-256 hex digest persisted to pivotlink_peers.json
   pairedAt: number;
@@ -295,10 +296,33 @@ export class PairingManager {
     return {
       id: storedPeer.id,
       name: storedPeer.name,
+      host: storedPeer.host,
       token: token,
       tokenHash: hash,
       pairedAt: storedPeer.pairedAt
     };
+  }
+
+  public updatePeerInfo(peerId: string, name: string, host?: string): void {
+    let changed: boolean = false;
+    for (let i = 0; i < this.peers.length; i++) {
+      if (this.peers[i].id === peerId) {
+        const cleanName: string = (name || '').trim();
+        if (cleanName.length > 0 && this.peers[i].name !== cleanName) {
+          this.peers[i].name = cleanName;
+          changed = true;
+        }
+        const cleanHost: string = (host || '').trim();
+        if (cleanHost.length > 0 && this.peers[i].host !== cleanHost) {
+          this.peers[i].host = cleanHost;
+          changed = true;
+        }
+        break;
+      }
+    }
+    if (changed) {
+      this.savePeers();
+    }
   }
 
   public verifyToken(token: string): boolean {

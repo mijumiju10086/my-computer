@@ -174,9 +174,7 @@ def release_all_inputs() -> bool:
         return False
     with _input_lock:
         btns = list(_held_mouse_buttons)
-        _held_mouse_buttons.clear()
         keys = list(_held_keys)
-        _held_keys.clear()
         ups: List[Any] = []
         for btn in btns:
             if btn == "right":
@@ -192,7 +190,11 @@ def release_all_inputs() -> bool:
             ups.append(_make_key_input(vk, key_up=True))
         if not ups:
             return True
-        return _send_inputs(ups)
+        ok = _send_inputs(ups)
+        if ok:
+            _held_mouse_buttons.clear()
+            _held_keys.clear()
+        return ok
 
 
 def click_mouse(button: str = "left") -> bool:
@@ -274,7 +276,11 @@ def type_unicode_text(text: str) -> bool:
             u.ki = KEYBDINPUT(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)
             seq.append(d)
             seq.append(u)
-    return _send_inputs(seq)
+    batch_size = 256
+    for idx in range(0, len(seq), batch_size):
+        if not _send_inputs(seq[idx : idx + batch_size]):
+            return False
+    return True
 
 
 SHORTCUT_MAP = {

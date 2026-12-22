@@ -97,6 +97,7 @@ struct Index {
   @State ringing: boolean = false;
   @State ringSilent: boolean = false;
   @State peerCount: number = 0;
+  @State pcConnected: boolean = false;
   @State statusMsg: string = '正在启动局域网服务...';
   @State lastClipboard: string = '';
   @State sharedFiles: SharedFileItem[] = [];
@@ -213,6 +214,16 @@ struct Index {
       },
       onLog: (msg: string) => {
         this.statusMsg = msg;
+      },
+      onControlStateChange: (connected: boolean) => {
+        this.pcConnected = connected;
+        if (connected) {
+          this.statusMsg = this.connectedPcName.length > 0
+            ? `已连接电脑：${this.connectedPcName}`
+            : '电脑控制通道已连接';
+        } else if (this.peerCount > 0) {
+          this.statusMsg = '电脑控制通道已断开，等待重连';
+        }
       }
     });
     this.bootServices();
@@ -226,6 +237,10 @@ struct Index {
     this.ring.stopRing();
     this.discovery.stop();
     this.server.stop();
+    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    if (ctx) {
+      this.keepAlive.stop(ctx).catch(() => {});
+    }
   }
 
   private async bootServices(): Promise<void> {
@@ -409,7 +424,24 @@ struct Index {
         rawName = decodeURIComponent(rawName);
       } catch (_e) {
       }
-      const cleanName: string = rawName.replace(/[\\/:*?"<>|]/g, '_') || `share_${Date.now()}_${i}`;
+      const baseClean: string = rawName
+        .replace(/[\x00-\x1f\x7f]/g, '')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .replace(/\.\./g, '_') || `share_${Date.now()}_${i}`;
+      let cleanName: string = baseClean;
+      const dotIdx: number = baseClean.lastIndexOf('.');
+      const stem: string = dotIdx > 0 ? baseClean.substring(0, dotIdx) : baseClean;
+      const ext: string = dotIdx > 0 ? baseClean.substring(dotIdx) : '';
+      for (let seq = 1; seq <= 999; seq++) {
+        try {
+          if (!fileIo.accessSync(`${destDir}/${cleanName}`)) {
+            break;
+          }
+        } catch (_ae) {
+          break;
+        }
+        cleanName = `${stem}_${seq}${ext}`;
+      }
       const dest: string = `${destDir}/${cleanName}`;
       try {
         const srcFile: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
@@ -577,68 +609,75 @@ struct Index {
     this.statusMsg = '正在连接电脑...';
     this.hapticBubble('key');
 
-    const rawHost: string = this.pcHostInput.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-    const candidates: string[] = [];
-    if (rawHost.length > 0) {
-      candidates.push(rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`);
-    }
-    if (!candidates.includes('http://127.0.0.1:19801')) {
-      candidates.push('http://127.0.0.1:19801');
-    }
-    if (!candidates.includes('http://192.168.43.10:19801')) {
-      candidates.push('http://192.168.43.10:19801');
-    }
-
-    const peer: PairedPeer = this.pairing.registerPcPeer('Windows PC');
-    const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
-      ? deviceInfo.marketName
-      : 'HarmonyOS 手机';
-    const payload: string = JSON.stringify({
-      pin: pin,
-      token: peer.token,
-      deviceName: devName,
-      phoneIp: this.lanIp && this.lanIp.includes('.') ? this.lanIp : '',
-      phonePort: DEFAULT_HTTP_PORT
-    });
-
-    let lastErr: string = '无法连接电脑，请确认电脑端已启动';
-    let okPc: string = '';
-    for (let i = 0; i < candidates.length; i++) {
-      const res: string = await this.postPairHarmony(`${candidates[i]}/api/pair_harmony`, payload);
-      if (res.startsWith('OK:')) {
-        okPc = res.substring(3);
-        break;
+    try {
+      const rawHost: string = this.pcHostInput.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+      const candidates: string[] = [];
+      if (rawHost.length > 0) {
+        candidates.push(rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`);
       }
-      if (res.startsWith('ERR:')) {
-        lastErr = res.substring(4);
-        break;
+      if (!candidates.includes('http://127.0.0.1:19801')) {
+        candidates.push('http://127.0.0.1:19801');
       }
-      lastErr = res.substring(4);
-    }
+      if (!candidates.includes('http://192.168.43.10:19801')) {
+        candidates.push('http://192.168.43.10:19801');
+      }
 
-    if (okPc.length > 0) {
-      this.pcPinInput = '';
-      this.connectedPcName = okPc;
-      this.pairedPeers = this.pairing.getPeers();
-      this.peerCount = this.pairedPeers.length;
-      this.statusMsg = `已连接电脑：${okPc}`;
-      this.showAddPcModal = false;
-      try {
-        if (this.themePrefs) {
-          this.themePrefs.putSync('lastPcHost', this.pcHostInput.trim());
-          this.themePrefs.putSync('lastPcName', okPc);
-          this.themePrefs.flush();
+      const peer: PairedPeer = this.pairing.registerPcPeer('Windows PC');
+      const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
+        ? deviceInfo.marketName
+        : 'HarmonyOS 手机';
+      const payload: string = JSON.stringify({
+        pin: pin,
+        token: peer.token,
+        deviceName: devName,
+        phoneIp: this.lanIp && this.lanIp.includes('.') ? this.lanIp : '',
+        phonePort: DEFAULT_HTTP_PORT
+      });
+
+      let lastErr: string = '无法连接电脑，请确认电脑端已启动';
+      let okPc: string = '';
+      let matchedHost: string = rawHost;
+      for (let i = 0; i < candidates.length; i++) {
+        const res: string = await this.postPairHarmony(`${candidates[i]}/api/pair_harmony`, payload);
+        if (res.startsWith('OK:')) {
+          okPc = res.substring(3);
+          matchedHost = candidates[i].replace(/^https?:\/\//, '').replace(/:19801$/, '');
+          break;
         }
-      } catch (_pe) {
+        if (res.startsWith('ERR:')) {
+          lastErr = res.substring(4);
+          break;
+        }
+        lastErr = res.substring(4);
       }
-      this.hapticBubble('click');
-    } else {
-      this.pairing.revokePeer(peer.id);
-      this.pairedPeers = this.pairing.getPeers();
-      this.peerCount = this.pairedPeers.length;
-      this.statusMsg = lastErr;
+
+      if (okPc.length > 0) {
+        this.pcPinInput = '';
+        this.pcHostInput = matchedHost.length > 0 ? matchedHost : this.pcHostInput.trim();
+        this.pairing.updatePeerInfo(peer.id, okPc, this.pcHostInput);
+        this.connectedPcName = okPc;
+        this.pairedPeers = this.pairing.getPeers();
+        this.peerCount = this.pairedPeers.length;
+        this.statusMsg = `已配对电脑：${okPc}`;
+        this.showAddPcModal = false;
+        try {
+          if (this.themePrefs) {
+            this.themePrefs.putSync('lastPcHost', this.pcHostInput);
+            this.themePrefs.putSync('lastPcName', okPc);
+            this.themePrefs.flush();
+          }
+        } catch (_pe) {
+        }
+        this.hapticBubble('click');
+      } else {
+        this.pairing.revokePeer(peer.id);
+        this.pairedPeers = this.pairing.getPeers();
+        this.peerCount = this.pairedPeers.length;
+        this.statusMsg = lastErr;
+      }
+    } finally {
+      this.pcPairBusy = false;
     }
-    this.pcPairBusy = false;
   }
 
   private formatPairedTime(ts: number): string {
@@ -839,6 +878,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.showAddPcModal) {
+      this.showAddPcModal = false;
+      return true;
+    }
     if (this.showSettings) {
       this.showSettings = false;
       return true;
@@ -1120,6 +1163,53 @@ struct Index {
       return;
     }
 
+    if (event.type === TouchType.Up) {
+      if (this.maxTouchCount === 1 && (Math.abs(this.accDx) >= 1 || Math.abs(this.accDy) >= 1)) {
+        const sendX: number = Math.round(this.accDx);
+        const sendY: number = Math.round(this.accDy);
+        this.accDx = 0;
+        this.accDy = 0;
+        if (sendX !== 0 || sendY !== 0) {
+          this.server.sendFastMove(sendX, sendY);
+        }
+      }
+      if (this.padDragActive && count <= 1) {
+        this.padDragActive = false;
+        this.padDragArmed = false;
+        this.releaseLeftLogical();
+        this.maxTouchCount = 0;
+        return;
+      }
+
+      // Only fire taps when the last finger lifts off (count may be 0 or 1 in ArkUI TouchType.Up)
+      if (count <= 1) {
+        const elapsed: number = now - this.downTouchTs;
+        if (!this.multiGestureFired && this.twoFingerMode === 'none') {
+          if (this.maxTouchCount >= 4 && elapsed < 280 && this.movedDist < 22) {
+            this.hapticBubble('gesture');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'notif_center' }));
+            this.showPadHud('四指轻点 · 通知中心');
+          } else if (this.maxTouchCount === 3 && elapsed < 260 && this.movedDist < 18) {
+            this.hapticBubble('gesture');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'win_search' }));
+            this.showPadHud('三指轻点 · Windows 搜索');
+          } else if (this.maxTouchCount === 2 && elapsed < 240 && this.movedDist < 14) {
+            this.hapticBubble('click');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
+          } else if (this.maxTouchCount === 1 && elapsed < 230 && this.movedDist < 10 && !this.leftBtnDown && !this.rightBtnDown) {
+            this.hapticBubble('key');
+            this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
+            this.lastTapUpTs = now;
+          }
+        }
+        this.padDragArmed = false;
+        this.maxTouchCount = 0;
+        this.twoFingerMode = 'none';
+        this.multiGestureFired = false;
+      }
+      return;
+    }
+
     if (count === 0) {
       return;
     }
@@ -1333,52 +1423,6 @@ struct Index {
         }
       }
       return;
-    }
-
-    if (event.type === TouchType.Up) {
-      if (this.maxTouchCount === 1 && (Math.abs(this.accDx) >= 1 || Math.abs(this.accDy) >= 1)) {
-        const sendX: number = Math.round(this.accDx);
-        const sendY: number = Math.round(this.accDy);
-        this.accDx = 0;
-        this.accDy = 0;
-        if (sendX !== 0 || sendY !== 0) {
-          this.server.sendFastMove(sendX, sendY);
-        }
-      }
-      if (this.padDragActive && count <= 1) {
-        this.padDragActive = false;
-        this.padDragArmed = false;
-        this.releaseLeftLogical();
-        this.maxTouchCount = 0;
-        return;
-      }
-
-      // Only fire taps when the last finger lifts off
-      if (count <= 1) {
-        const elapsed: number = now - this.downTouchTs;
-        if (!this.multiGestureFired && this.twoFingerMode === 'none') {
-          if (this.maxTouchCount >= 4 && elapsed < 280 && this.movedDist < 22) {
-            this.hapticBubble('gesture');
-            this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'notif_center' }));
-            this.showPadHud('四指轻点 · 通知中心');
-          } else if (this.maxTouchCount === 3 && elapsed < 260 && this.movedDist < 18) {
-            this.hapticBubble('gesture');
-            this.server.enqueuePcCommand(JSON.stringify({ type: 'action', name: 'win_search' }));
-            this.showPadHud('三指轻点 · Windows 搜索');
-          } else if (this.maxTouchCount === 2 && elapsed < 240 && this.movedDist < 14) {
-            this.hapticBubble('click');
-            this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
-          } else if (this.maxTouchCount === 1 && elapsed < 230 && this.movedDist < 10 && !this.leftBtnDown && !this.rightBtnDown) {
-            this.hapticBubble('key');
-            this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
-            this.lastTapUpTs = now;
-          }
-        }
-        this.padDragArmed = false;
-        this.maxTouchCount = 0;
-        this.twoFingerMode = 'none';
-        this.multiGestureFired = false;
-      }
     }
   }
 
@@ -1784,9 +1828,9 @@ struct Index {
       .width('100%')
       .height('100%')
 
-      // Floating "更多" Menu Popover (Top-Left aligned so it opens cleanly under the left "⋯ 更多" button)
+      // Floating "更多" Menu Popover (Bottom-Left when keyboard is open so it never covers keyboard keys; Top-Left when closed)
       if (this.showMoreMenu) {
-        Stack({ alignContent: Alignment.TopStart }) {
+        Stack({ alignContent: this.showKbBar ? Alignment.BottomStart : Alignment.TopStart }) {
           Column()
             .width('100%')
             .height('100%')
@@ -1859,7 +1903,7 @@ struct Index {
           }
           .width(228)
           .padding(10)
-          .margin({ top: 46, left: 10 })
+          .margin(this.showKbBar ? { bottom: 10, left: 10 } : { top: 46, left: 10 })
           .backgroundColor(this.bgSurface())
           .borderRadius(14)
           .border({ width: 0.5, color: this.lineStrong() })
@@ -2443,9 +2487,15 @@ struct Index {
                       .onClick(() => {
                         this.hapticBubble('click');
                         this.connectedPcName = peer.name;
+                        if (peer.host && peer.host.length > 0) {
+                          this.pcHostInput = peer.host;
+                        }
                         if (this.themePrefs) {
                           try {
                             this.themePrefs.putSync('lastPcName', peer.name);
+                            if (peer.host && peer.host.length > 0) {
+                              this.themePrefs.putSync('lastPcHost', peer.host);
+                            }
                             this.themePrefs.flush();
                           } catch (_e) {}
                         }
@@ -2824,28 +2874,32 @@ struct Index {
           .width('100%')
           .margin({ top: 10, bottom: 18 })
 
-          // Prominent Connected Device Status Banner (default to last connected PC)
+          // Prominent Connected Device Status Banner (reflects real control-channel online state)
           Row({ space: 10 }) {
             Row()
               .width(10)
               .height(10)
               .borderRadius(5)
-              .backgroundColor(this.peerCount > 0 ? this.okColor() : this.fgMuted())
+              .backgroundColor(this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.signalColor() : this.fgMuted()))
 
             Column({ space: 2 }) {
-              Text(this.peerCount > 0
+              Text(this.pcConnected
                 ? `当前已连接：${this.connectedPcName.length > 0 ? this.connectedPcName : (this.pairedPeers.length > 0 ? this.pairedPeers[this.pairedPeers.length - 1].name : 'Windows PC')}`
-                : '暂未连接电脑')
+                : (this.peerCount > 0
+                  ? `已配对（等待连接）：${this.connectedPcName.length > 0 ? this.connectedPcName : this.pairedPeers[this.pairedPeers.length - 1].name}`
+                  : '暂未连接电脑'))
                 .fontSize(14.5)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.fgInk())
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
-              Text(this.peerCount > 0
-                ? `${this.pcHostInput} · 默认自动重连上次电脑`
-                : '点右上角「+ 添加电脑」输入电脑 6 位配对码')
+              Text(this.pcConnected
+                ? `${this.pcHostInput} · 控制通道在线`
+                : (this.serverRunning
+                  ? (this.peerCount > 0 ? `${this.pcHostInput} · ${this.statusMsg}` : '点右上角「+ 添加电脑」输入电脑 6 位配对码')
+                  : `服务未就绪 · ${this.statusMsg}`))
                 .fontSize(11.5)
-                .fontColor(this.peerCount > 0 ? this.okColor() : this.fgMuted())
+                .fontColor(this.pcConnected ? this.okColor() : this.fgMuted())
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }

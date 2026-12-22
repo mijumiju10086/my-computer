@@ -235,6 +235,46 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertEqual(media["_http_status"], 403)
         self.assertEqual(media["code"], "geek_mode_required")
 
+    def test_v162_redlines_and_tablet_sync(self) -> None:
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        # 1. Hard silent redline: zero AudioRenderer / AVPlayer / MediaPlayer in RingManager.ets
+        ring_path = os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "RingManager.ets")
+        with open(ring_path, "r", encoding="utf-8") as f:
+            ring_src = f.read()
+        for forbidden in ("AudioRenderer", "AudioKit", "AVPlayer", "MediaPlayer", "startAudioAlarm"):
+            self.assertNotIn(forbidden, ring_src)
+
+        # 2. Desktop index.html must not have audible ring button or unguarded devList crash
+        idx_path = os.path.join(repo_root, "desktop", "ui", "index.html")
+        with open(idx_path, "r", encoding="utf-8") as f:
+            idx_src = f.read()
+        self.assertNotIn("triggerRing('start', false)", idx_src)
+        self.assertNotIn("document.getElementById('devList').addEventListener", idx_src)
+
+        # 3. Both tablet.html copies must be byte-for-byte identical
+        t1 = os.path.join(repo_root, "desktop", "ui", "tablet.html")
+        t2 = os.path.join(repo_root, "android_tablet", "assets", "tablet.html")
+        with open(t1, "rb") as f1, open(t2, "rb") as f2:
+            self.assertEqual(f1.read(), f2.read())
+
+        # 4. Zero StarPivot / 星枢 residual in README
+        readme_path = os.path.join(repo_root, "README.md")
+        with open(readme_path, "r", encoding="utf-8") as f:
+            readme_src = f.read()
+        self.assertNotIn("星枢", readme_src)
+        self.assertNotIn("StarPivot", readme_src)
+
+    def test_tablet_pin_lockout(self) -> None:
+        import tablet_server
+        tmp_peers = os.path.join(self.tmpdir, "test_tab_peers.json")
+        store = tablet_server.TabletPeerStore(tmp_peers)
+        old_pin = store.pin
+        for _ in range(5):
+            self.assertIsNone(store.pair("000000", "BadTab"))
+        # After 5 failures, PIN rotated and locked
+        self.assertNotEqual(store.pin, old_pin)
+        self.assertIsNone(store.pair(store.pin, "LockedTab"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

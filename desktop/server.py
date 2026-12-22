@@ -932,6 +932,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE.device_name = str(res.get("device", host))
                         STATE.online = True
                         STATE.auth_expired = False
+                        STATE.last_phone_clip_seq = 0
+                        STATE.last_files_seq = 0
+                        STATE.known_phone_files.clear()
+                        STATE.battery = None
+                        STATE.charging = False
                         STATE.save_config()
                     STATE.log(f"已配对手机: {STATE.device_name} ({host}:{port})")
                     self._send_json(200, {"ok": True, "device": STATE.device_name})
@@ -948,6 +953,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 STATE.online = False
                 STATE.auth_expired = False
                 STATE.latency_ms = None
+                STATE.last_phone_clip_seq = 0
+                STATE.last_files_seq = 0
+                STATE.known_phone_files.clear()
+                STATE.battery = None
+                STATE.charging = False
                 STATE.close_ctrl_connection()
                 STATE.save_config()
             STATE.log("已断开当前设备配对")
@@ -964,7 +974,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/settings":
-            body = self._read_json()
+            body = self._read_json() or {}
             with STATE.lock:
                 if "autoClipboard" in body:
                     STATE.auto_clipboard = bool(body["autoClipboard"])
@@ -982,7 +992,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/clipboard":
-            body = self._read_json()
+            body = self._read_json() or {}
             text = str(body.get("text", ""))
             cli = STATE.client()
             if not cli or not cli.token:
@@ -999,7 +1009,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/clipboard/copy_local":
-            body = self._read_json()
+            body = self._read_json() or {}
             text = str(body.get("text", ""))
             STATE.watcher.note_remote_text(text)
             ok = set_clipboard_text(text)
@@ -1014,8 +1024,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "invalid ring request"})
                 return
             action = str(body["action"])
-            raw_silent = body.get("silent")
-            silent = raw_silent if isinstance(raw_silent, bool) else True
+            # Hard silent redline: always vibration-only, never audible audio.
+            silent = True
             cli = STATE.client()
             if not cli or not cli.token:
                 self._send_json(400, {"ok": False, "error": "请先配对手机"})
@@ -1027,18 +1037,18 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         # Bring My Computer to foreground so HarmonyOS MiscdeviceService allows vibration
                         GEEK._run(["-t", target, "shell", "aa start -a EntryAbility -b com.pivotlink.harmony"], timeout=4.0)
                         time.sleep(0.25)
-                res = cli.ring(action=action, silent=silent)
+                res = cli.ring(action=action, silent=True)
                 if action == "stop":
-                    STATE.log("已停止手机查找提醒")
+                    STATE.log("已停止手机震动查找")
                 else:
-                    STATE.log("已触发手机静音震动查找" if silent else "已触发手机响铃查找")
+                    STATE.log("已触发手机静音震动查找")
                 self._send_json(200 if res.get("ok") else 502, res)
             except Exception as e:
                 self._send_json(502, {"ok": False, "error": str(e)})
             return
 
         if path == "/api/files/delete":
-            body = self._read_json()
+            body = self._read_json() or {}
             name = str(body.get("name", ""))
             cli = STATE.client()
             if not cli or not cli.token or not name:
@@ -1085,7 +1095,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/sync_photos":
-            body = self._read_json()
+            body = self._read_json() or {}
             limit = int(body.get("limit", 12))
             res = GEEK.sync_recent_photos(limit=limit)
             if res.get("ok"):
@@ -1094,7 +1104,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/wireless":
-            body = self._read_json()
+            body = self._read_json() or {}
             ip = str(body.get("ip", "")).strip() or STATE.host
             port = int(body.get("port", 5555))
             pair_code = str(body.get("pairCode", "")).strip()
@@ -1145,7 +1155,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/kvm":
-            body = self._read_json()
+            body = self._read_json() or {}
             if "edgeEnabled" in body:
                 KVM.set_edge_enabled(bool(body["edgeEnabled"]))
             if "enable" in body:
@@ -1158,7 +1168,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/input":
-            body = self._read_json()
+            body = self._read_json() or {}
             kind = str(body.get("type", ""))
             if kind == "click":
                 res = GEEK.touch_click(int(body.get("x", 0)), int(body.get("y", 0)))
@@ -1198,6 +1208,11 @@ def main() -> None:
                 STATE.device_name = device_name
                 STATE.online = True
                 STATE.auth_expired = False
+                STATE.last_phone_clip_seq = 0
+                STATE.last_files_seq = 0
+                STATE.known_phone_files.clear()
+                STATE.battery = None
+                STATE.charging = False
                 STATE.save_config()
             STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired

@@ -65,6 +65,7 @@ export interface ServerEvents {
   onFileListChange: (files: SharedFileItem[]) => void;
   onClipboardReceived: (text: string) => void;
   onLog: (msg: string) => void;
+  onControlStateChange?: (connected: boolean) => void;
 }
 
 /**
@@ -239,17 +240,62 @@ export class LinkServer {
       cmdJson.indexOf('"type":"zoom"') >= 0;
   }
 
+  private isReleaseCmd(cmdJson: string): boolean {
+    return cmdJson.indexOf('"release_all"') >= 0 ||
+      cmdJson.indexOf('"state":"up"') >= 0 ||
+      cmdJson.indexOf('"key_up"') >= 0;
+  }
+
+  private notifyControlState(connected: boolean): void {
+    if (this.events && this.events.onControlStateChange) {
+      this.events.onControlStateChange(connected);
+    }
+  }
+
+  private clearCtrlClient(): void {
+    this.ctrlClient = null;
+    this.udpVerified = false;
+    this.udpNonce = '';
+    this.udpTargetHost = '';
+    this.udpTargetPort = 0;
+    const kept: string[] = [];
+    for (let i = 0; i < this.pcCmdQueue.length; i++) {
+      if (this.isReleaseCmd(this.pcCmdQueue[i])) {
+        kept.push(this.pcCmdQueue[i]);
+      }
+    }
+    this.pcCmdQueue = kept;
+    this.notifyControlState(false);
+  }
+
+  private flushCtrlQueue(): void {
+    if (this.ctrlClient === null || this.pcCmdQueue.length === 0) {
+      return;
+    }
+    const batch: string[] = this.pcCmdQueue.splice(0, this.pcCmdQueue.length);
+    const payload: string = batch.join('\n') + '\n';
+    try {
+      this.ctrlClient.send({ data: payload }).catch(() => {
+        this.clearCtrlClient();
+      });
+    } catch (_e) {
+      this.clearCtrlClient();
+    }
+  }
+
+  public isControlConnected(): boolean {
+    return this.ctrlClient !== null;
+  }
+
   public enqueuePcCommand(cmdJson: string): void {
     if (this.ctrlClient !== null) {
       try {
         this.ctrlClient.send({ data: `${cmdJson}\n` }).catch(() => {
-          this.ctrlClient = null;
-          this.udpVerified = false;
+          this.clearCtrlClient();
         });
         return;
       } catch (_e) {
-        this.ctrlClient = null;
-        this.udpVerified = false;
+        this.clearCtrlClient();
       }
     }
     this.pcCmdQueue.push(cmdJson);
@@ -349,7 +395,11 @@ export class LinkServer {
         this.handleConnection(client);
       });
       this.server = srv;
-      this.startCtrlStreamServer(DEFAULT_CTRL_PORT);
+      const ctrlOk: boolean = await this.startCtrlStreamServer(DEFAULT_CTRL_PORT);
+      if (!ctrlOk) {
+        this.emitLog(`控制通道启动失败 :${DEFAULT_CTRL_PORT}`);
+        return false;
+      }
       this.emitLog(`局域网服务已启动 :${port}`);
       return true;
     } catch (err) {
@@ -359,9 +409,9 @@ export class LinkServer {
     }
   }
 
-  private async startCtrlStreamServer(ctrlPort: number): Promise<void> {
+  private async startCtrlStreamServer(ctrlPort: number): Promise<boolean> {
     if (this.ctrlServer !== null) {
-      return;
+      return true;
     }
     try {
       const csrv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
@@ -383,6 +433,10 @@ export class LinkServer {
             return;
           }
           authBuf += chunk;
+          if (authBuf.length > 4096) {
+            client.close().catch(() => {});
+            return;
+          }
           const nl: number = authBuf.indexOf('\n');
           if (nl < 0) {
             return;
@@ -412,7 +466,12 @@ export class LinkServer {
             }
             this.ctrlClient = client;
             this.configureUdpFastPath(token, udpSpec, udpNonce);
-            client.send({ data: 'OK\n' }).catch(() => {});
+            this.notifyControlState(true);
+            client.send({ data: 'OK\n' }).then(() => {
+              this.flushCtrlQueue();
+            }).catch(() => {
+              this.clearCtrlClient();
+            });
           } else {
             client.send({ data: 'ERR\n' }).finally(() => {
               client.close().catch(() => {});
@@ -421,28 +480,20 @@ export class LinkServer {
         });
         client.on('close', () => {
           if (this.ctrlClient === client) {
-            this.ctrlClient = null;
-            this.udpVerified = false;
-            this.udpNonce = '';
-            this.udpTargetHost = '';
-            this.udpTargetPort = 0;
-            this.pcCmdQueue = [];
+            this.clearCtrlClient();
           }
         });
         client.on('error', () => {
           if (this.ctrlClient === client) {
-            this.ctrlClient = null;
-            this.udpVerified = false;
-            this.udpNonce = '';
-            this.udpTargetHost = '';
-            this.udpTargetPort = 0;
-            this.pcCmdQueue = [];
+            this.clearCtrlClient();
           }
         });
       });
       this.ctrlServer = csrv;
+      return true;
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'CtrlStreamServer start failed: %{public}s', String(err));
+      return false;
     }
   }
 
@@ -534,6 +585,7 @@ export class LinkServer {
     if (this.ctrlServer !== null) {
       try {
         this.ctrlServer.off('connect');
+        this.ctrlServer.close().catch(() => {});
       } catch (_e) {
       }
       this.ctrlServer = null;
@@ -541,10 +593,14 @@ export class LinkServer {
     if (this.server !== null) {
       try {
         this.server.off('connect');
+        this.server.close().catch(() => {});
       } catch (_e) {
       }
       this.server = null;
     }
+    this.pcCmdQueue = [];
+    this.originMap.clear();
+    this.notifyControlState(false);
   }
 
   private getBatteryLevel(): number {
@@ -663,7 +719,7 @@ export class LinkServer {
           return;
         }
         const rawName: string = st.headers.get('x-filename') ?? `file_${Date.now()}.bin`;
-        const safeName: string = this.sanitizeFilename(this.safeDecodeURIComponent(rawName));
+        const safeName: string = this.uniqueFilename(this.sanitizeFilename(this.safeDecodeURIComponent(rawName)));
         const dest: string = `${this.baseDir}/${safeName}`;
         try {
           const f: fileIo.File = fileIo.openSync(
@@ -731,6 +787,9 @@ export class LinkServer {
 
     if (st.isStreamingUpload) {
       this.cleanupUpload(st, true);
+      if (this.originMap.size > 500) {
+        this.originMap.clear();
+      }
       this.originMap.set(st.uploadFilename, 'from_pc');
       this.emitLog(`收到电脑文件: ${st.uploadFilename} (${st.receivedBodyBytes} B)`);
       if (this.events) {
@@ -878,10 +937,10 @@ export class LinkServer {
         this.ring.stopRing();
         this.emitLog('查找提醒已停止');
       } else {
-        const silent: boolean = req.silent === false ? false : true;
+        // Hard silent redline: always vibration-only, never audible audio.
         const dur: number = (typeof req.duration === 'number' && Number.isFinite(req.duration)) ? req.duration : 25;
-        this.ring.startRing(dur, silent);
-        this.emitLog(silent ? '电脑触发了静音震动查找' : '电脑触发了响铃查找');
+        this.ring.startRing(dur, true);
+        this.emitLog('电脑触发了静音震动查找');
       }
       this.sendJson(client, 200, JSON.stringify({ ok: true, ringing: this.ring.isRinging() }));
       st.closed = true;
@@ -941,10 +1000,12 @@ export class LinkServer {
     try {
       const st: fileIo.Stat = fileIo.statSync(fullPath);
       const size: number = st.size;
+      const asciiFallback: string = name.replace(/[^A-Za-z0-9._-]/g, '_') || 'download.bin';
+      const encodedName: string = encodeURIComponent(name);
       const head: string =
         `HTTP/1.1 200 OK\r\n` +
         `Content-Type: application/octet-stream\r\n` +
-        `Content-Disposition: attachment; filename="${name}"\r\n` +
+        `Content-Disposition: attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodedName}\r\n` +
         `Content-Length: ${size}\r\n` +
         `Connection: close\r\n\r\n`;
       const f: fileIo.File = fileIo.openSync(fullPath, fileIo.OpenMode.READ_ONLY);
@@ -1065,8 +1126,33 @@ export class LinkServer {
     }
   }
 
+  private uniqueFilename(cleanName: string): string {
+    if (this.baseDir.length === 0) {
+      return cleanName;
+    }
+    let candidate: string = cleanName;
+    const dot: number = cleanName.lastIndexOf('.');
+    const stem: string = dot > 0 ? cleanName.substring(0, dot) : cleanName;
+    const ext: string = dot > 0 ? cleanName.substring(dot) : '';
+    for (let i = 1; i <= 999; i++) {
+      try {
+        if (!fileIo.accessSync(`${this.baseDir}/${candidate}`)) {
+          return candidate;
+        }
+      } catch (_e) {
+        return candidate;
+      }
+      candidate = `${stem}_${i}${ext}`;
+    }
+    return `${stem}_${Date.now()}${ext}`;
+  }
+
   private sanitizeFilename(name: string): string {
-    const cleaned: string = name.replace(/[\\/:*?"<>|]/g, '_').replace(/\.\./g, '_').trim();
+    const cleaned: string = name
+      .replace(/[\x00-\x1f\x7f]/g, '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\.\./g, '_')
+      .trim();
     return cleaned.length > 0 ? cleaned : `file_${Date.now()}.bin`;
   }
 
