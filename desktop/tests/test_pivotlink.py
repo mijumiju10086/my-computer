@@ -427,21 +427,108 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 1.7.0 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "1.7.0")
+        # Version 1.7.1 alignment across all 3 platforms + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "1.7.1")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="1.7.0"', am)
-        self.assertIn('versionCode="170"', am)
+        self.assertIn('versionName="1.7.1"', am)
+        self.assertIn('versionCode="171"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "1.7.0"', ha)
-        self.assertIn('"versionCode": 1000170', ha)
+        self.assertIn('"versionName": "1.7.1"', ha)
+        self.assertIn('"versionCode": 1000171', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
         self.assertTrue(svg.startswith("<svg ") and svg.endswith("</svg>"))
         self.assertIn("<rect ", svg)
+
+    def test_v171_static_gates_and_hotfixes(self) -> None:
+        import ast
+        import builtins
+        import time
+        import server
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        desktop_dir = os.path.join(repo_root, "desktop")
+
+        # 1. AST undefined global name checker across all desktop/*.py modules (prevents missing imports like hashlib)
+        builtin_names = set(dir(builtins)) | {"__file__", "__name__", "__package__", "__spec__", "__doc__"}
+
+        def _collect_defined(node: ast.AST) -> set[str]:
+            defined: set[str] = set()
+            for n in ast.walk(node):
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    defined.add(n.name)
+                elif isinstance(n, ast.Import):
+                    for a in n.names:
+                        defined.add(a.asname or a.name.split(".")[0])
+                elif isinstance(n, ast.ImportFrom):
+                    for a in n.names:
+                        if a.name != "*":
+                            defined.add(a.asname or a.name)
+                elif isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+                    defined.add(n.id)
+                elif isinstance(n, ast.arg):
+                    defined.add(n.arg)
+                elif isinstance(n, ast.ExceptHandler) and n.name:
+                    defined.add(n.name)
+                elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                    defined.update(n.names)
+            return defined
+
+        for fn in os.listdir(desktop_dir):
+            if not fn.endswith(".py"):
+                continue
+            fp = os.path.join(desktop_dir, fn)
+            with open(fp, "r", encoding="utf-8") as f:
+                tree = ast.parse(f.read(), filename=fp)
+            defined = _collect_defined(tree) | builtin_names
+            loaded = {
+                n.id for n in ast.walk(tree)
+                if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)
+            }
+            missing = sorted(loaded - defined)
+            self.assertEqual(missing, [], f"Undefined symbol(s) in desktop/{fn}: {missing}")
+
+        # 2. UI personal device / third-party app name lint
+        forbidden_ui_terms = ("Mate 80", "Xiaomi Pad 5 Pro", "微信/Word")
+        for rel in (
+            os.path.join("desktop", "ui", "index.html"),
+            os.path.join("desktop", "ui", "tablet.html"),
+            os.path.join("android_tablet", "assets", "tablet.html"),
+            os.path.join("harmony", "entry", "src", "main", "ets", "pages", "Index.ets"),
+        ):
+            with open(os.path.join(repo_root, rel), "r", encoding="utf-8") as f:
+                src = f.read()
+            for term in forbidden_ui_terms:
+                self.assertNotIn(term, src, f"Personal/hardcoded UI term '{term}' in {rel}")
+
+        # 3. LOCAL_TOKEN persistence across restarts
+        orig_tok_file = server.LOCAL_TOKEN_FILE
+        try:
+            tmp_tok = os.path.join(self.tmpdir, "local_token_test")
+            expected = "a" * 48
+            with open(tmp_tok, "w", encoding="utf-8") as f:
+                f.write(expected)
+            server.LOCAL_TOKEN_FILE = tmp_tok
+            self.assertEqual(server._load_or_create_local_token(), expected)
+        finally:
+            server.LOCAL_TOKEN_FILE = orig_tok_file
+
+        # 4. Clipboard history preview & 200KB cap
+        huge = "A" * (server.MAX_CLIP_HISTORY_CHARS + 5000)
+        server.STATE.add_clip_history("pc_to_phone", huge)
+        top = server.STATE.clip_history[0]
+        self.assertEqual(len(top["text"]), server.MAX_CLIP_HISTORY_CHARS)
+        self.assertLessEqual(len(top["preview"]), 245)
+        self.assertEqual(top["length"], len(huge))
+
+        # 5. Non-blocking _detect_network_profile() (<100ms)
+        t0 = time.monotonic()
+        _ = server._detect_network_profile()
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        self.assertLess(elapsed_ms, 100.0, f"_detect_network_profile() blocked for {elapsed_ms:.1f}ms")
 
 
 if __name__ == "__main__":

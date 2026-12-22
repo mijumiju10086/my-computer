@@ -59,7 +59,9 @@ namespace MyComputerApp
         {
             try
             {
-                string profileDir = Path.Combine(GetRootDir(), "desktop", ".app_profile");
+                string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                string dataDir = Path.Combine(localAppData, "MyComputer");
+                string profileDir = Path.Combine(dataDir, "edge_profile");
                 Directory.CreateDirectory(profileDir);
 
                 string edgeArgs = string.Format(
@@ -327,7 +329,17 @@ namespace MyComputerApp
                 {
                     return;
                 }
-                string py = File.Exists(@"D:\Python310\pythonw.exe") ? @"D:\Python310\pythonw.exe" : "pythonw.exe";
+                string py = ResolvePythonw(root);
+                if (string.IsNullOrEmpty(py))
+                {
+                    MessageBox.Show(
+                        "未检测到 Python 运行环境。请安装 Python 3.10+ 或使用完整绿色包运行 My Computer。",
+                        "My Computer",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning
+                    );
+                    return;
+                }
                 try
                 {
                     _serverProc = Process.Start(new ProcessStartInfo
@@ -347,6 +359,28 @@ namespace MyComputerApp
                 catch
                 {
                 }
+            }
+
+            private static string ResolvePythonw(string root)
+            {
+                string bundled = Path.Combine(root, "runtime", "pythonw.exe");
+                if (File.Exists(bundled)) return bundled;
+                string[] candidates = new string[] { "pythonw.exe", "pyw.exe", "python.exe" };
+                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                foreach (string cand in candidates)
+                {
+                    foreach (string dir in pathEnv.Split(';'))
+                    {
+                        string trimmed = dir.Trim();
+                        if (string.IsNullOrEmpty(trimmed)) continue;
+                        string full = Path.Combine(trimmed, cand);
+                        if (File.Exists(full) && full.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            return full;
+                        }
+                    }
+                }
+                return "pythonw.exe";
             }
 
             private void RefreshTrayStatus()

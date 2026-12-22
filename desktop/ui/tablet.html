@@ -416,7 +416,7 @@
   <div class="modal">
     <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">设置</span><button class="btn" id="btnCloseSettings" style="height:32px;padding:0 12px;">关闭</button></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">设备名称</div>
-    <div class="row" style="margin-bottom:16px;"><input class="text-in" id="deviceNameIn" placeholder="设备名称" value="Xiaomi Pad 5 Pro"></div>
+    <div class="row" style="margin-bottom:16px;"><input class="text-in" id="deviceNameIn" placeholder="设备名称" value="Android 平板"></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">每台设备只需配对一次即可自动免密重连。</div>
     <div id="peersList" style="margin-bottom:18px;"></div>
@@ -635,11 +635,12 @@
 
   let discoveredPcs = [];
   let manualUrlExpanded = false;
+  let manualExpandTimer = null;
   const syncManualUrlVisibility = () => {
     const wrap = $('manualUrlWrap');
     const hint = $('selectedPcHint');
     if (wrap) {
-      wrap.style.display = (manualUrlExpanded || (!discoveredPcs.length && !cleanBase(serverBase))) ? '' : 'none';
+      wrap.style.display = manualUrlExpanded ? '' : 'none';
     }
     if (hint) {
       const picked = discoveredPcs.find((p) => cleanBase(p.url) === cleanBase(serverBase));
@@ -648,8 +649,20 @@
       } else if (cleanBase(serverBase)) {
         hint.textContent = '目标电脑已就绪，输入电脑端显示的 6 位配对码即可永久免密重连。';
       } else {
-        hint.textContent = '正在自动搜索同一 Wi-Fi 下的电脑；如果电脑首次使用，请在电脑端首页点一下「一键开启局域网」。';
+        hint.textContent = '正在自动搜索同一 Wi-Fi 下的电脑；如果电脑首次使用，请在电脑端首页点一下「允许设备连接」。';
       }
+    }
+    if (!discoveredPcs.length && !cleanBase(serverBase) && !manualUrlExpanded && !manualExpandTimer) {
+      manualExpandTimer = setTimeout(() => {
+        manualExpandTimer = null;
+        if (!discoveredPcs.length && !cleanBase(serverBase) && !authed) {
+          manualUrlExpanded = true;
+          syncManualUrlVisibility();
+        }
+      }, 8000);
+    } else if ((discoveredPcs.length || cleanBase(serverBase)) && manualExpandTimer) {
+      clearTimeout(manualExpandTimer);
+      manualExpandTimer = null;
     }
   };
   $('btnToggleManualUrl').addEventListener('click', () => {
@@ -661,7 +674,7 @@
     const box = $('discoveredPcsList');
     if (!box) return;
     if (!discoveredPcs.length) {
-      box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:7px 10px;border-radius:8px;background:var(--inset);border:1px solid var(--line);width:100%;">暂未搜到附近电脑 · 请确认同 Wi-Fi，并在电脑端首页点一下「一键开启局域网」</div>';
+      box.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:7px 10px;border-radius:8px;background:var(--inset);border:1px solid var(--line);width:100%;">暂未搜到附近电脑 · 请确认同 Wi-Fi，并在电脑端首页点一下「允许设备连接」</div>';
       syncManualUrlVisibility();
       return;
     }
@@ -811,10 +824,19 @@
     return false;
   };
 
+  const getDefaultDeviceName = () => {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.getDeviceModel === 'function') {
+        const m = String(window.AndroidBridge.getDeviceModel() || '').trim();
+        if (m) return m;
+      }
+    } catch (_) {}
+    return 'Android 平板';
+  };
   $('serverUrlIn').value = serverBase;
-  $('deviceNameIn').value = localStorage.getItem(KEY_DEVNAME) || 'Xiaomi Pad 5 Pro';
+  $('deviceNameIn').value = localStorage.getItem(KEY_DEVNAME) || getDefaultDeviceName();
   $('deviceNameIn').addEventListener('change', () => {
-    localStorage.setItem(KEY_DEVNAME, $('deviceNameIn').value.trim() || 'Xiaomi Pad 5 Pro');
+    localStorage.setItem(KEY_DEVNAME, $('deviceNameIn').value.trim() || getDefaultDeviceName());
   });
 
   const doPair = async () => {
@@ -833,7 +855,7 @@
       const r = await fetchWithTimeout(apiUrl('/api/pair'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin, deviceName: $('deviceNameIn').value.trim() || 'Xiaomi Pad 5 Pro' })
+        body: JSON.stringify({ pin, deviceName: $('deviceNameIn').value.trim() || getDefaultDeviceName() })
       }, 4000);
       const j = await r.json();
       if (r.ok && j.ok && j.token) {
@@ -855,7 +877,7 @@
         $('pairErr').textContent = j.error || '配对失败，请检查配对码';
       }
     } catch (_) {
-      $('pairErr').textContent = '无法连接电脑：请确认与电脑在同一 Wi-Fi，并在电脑端首页点「一键放行防火墙」';
+      $('pairErr').textContent = '无法连接电脑：请确认与电脑在同一 Wi-Fi，并在电脑端首页点「允许设备连接」';
     }
   };
 
@@ -1075,6 +1097,10 @@
     }
     try {
       const r = await fetchWithTimeout(apiUrl('/api/files'), { headers: { 'X-Tablet-Token': token } }, 3000);
+      if (!r.ok) {
+        list.innerHTML = '<div style="font-size:12px;color:var(--muted);">读取文件列表失败，请检查连接</div>';
+        return;
+      }
       const j = await r.json();
       const files = j.files || [];
       $('fileCountNum').textContent = String(files.length);
@@ -1142,8 +1168,8 @@
   };
   $('btnPickPhoto').addEventListener('click', () => $('photoPicker').click());
   $('btnPickFile').addEventListener('click', () => $('filePicker').click());
-  $('photoPicker').addEventListener('change', (e) => { uploadFiles(e.target.files); e.target.value = ''; });
-  $('filePicker').addEventListener('change', (e) => { uploadFiles(e.target.files); e.target.value = ''; });
+  $('photoPicker').addEventListener('change', (e) => { const list = Array.from(e.target.files || []); e.target.value = ''; uploadFiles(list); });
+  $('filePicker').addEventListener('change', (e) => { const list = Array.from(e.target.files || []); e.target.value = ''; uploadFiles(list); });
 
   // Settings & trusted peers
   const loadPeers = async () => {
@@ -1155,6 +1181,10 @@
     }
     try {
       const r = await fetch(apiUrl('/api/peers'), { headers: { 'X-Tablet-Token': token } });
+      if (!r.ok) {
+        list.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">读取设备列表失败</div>';
+        return;
+      }
       const j = await r.json();
       const peers = j.peers || [];
       $('peerCountNum').textContent = String(peers.length);

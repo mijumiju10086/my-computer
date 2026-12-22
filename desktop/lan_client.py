@@ -28,7 +28,19 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         sock.settimeout(0.25)
-        targets = ["255.255.255.255", "192.168.43.1", "127.0.0.1"]
+        targets = ["255.255.255.255", "127.0.0.1"]
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                probe.connect(("8.8.8.8", 80))
+                local_ip = probe.getsockname()[0]
+                parts = local_ip.split(".")
+                if len(parts) == 4:
+                    targets.append(f"{parts[0]}.{parts[1]}.{parts[2]}.255")
+            finally:
+                probe.close()
+        except OSError:
+            pass
         for host in targets:
             try:
                 sock.sendto(b"PIVOTLINK_DISCOVER", (host, DISCOVERY_PORT))

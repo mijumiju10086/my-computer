@@ -59,6 +59,7 @@ interface ConnState {
   uploadPartPath: string;
   uploadFilename: string;
   closed: boolean;
+  idleTimer: number;
 }
 
 export interface ServerEvents {
@@ -287,7 +288,14 @@ export class LinkServer {
 
   private clearCtrlClient(): void {
     this.stopCtrlHeartbeat();
+    const old: socket.TCPSocketConnection | null = this.ctrlClient;
     this.ctrlClient = null;
+    if (old !== null) {
+      try {
+        old.close().catch(() => {});
+      } catch (_e) {
+      }
+    }
     this.activeCtrlToken = '';
     this.udpVerified = false;
     this.udpNonce = '';
@@ -562,6 +570,18 @@ export class LinkServer {
             this.ctrlClient = client;
             this.activeCtrlToken = token;
             this.configureUdpFastPath(token, udpSpec, udpNonce);
+            if (ctrlLineBuf.length > 0) {
+              let lnIdx: number = ctrlLineBuf.indexOf('\n');
+              while (lnIdx >= 0) {
+                const msgLine: string = ctrlLineBuf.substring(0, lnIdx).trim();
+                ctrlLineBuf = ctrlLineBuf.substring(lnIdx + 1);
+                if (this.ctrlClient === client && this.udpNonce.length > 0 &&
+                  msgLine === `UDP_OK ${this.udpNonce}`) {
+                  this.udpVerified = true;
+                }
+                lnIdx = ctrlLineBuf.indexOf('\n');
+              }
+            }
             this.notifyControlState(true);
             this.startCtrlHeartbeat();
             client.send({ data: 'OK\n' }).then(() => {
@@ -741,13 +761,37 @@ export class LinkServer {
       uploadPath: '',
       uploadPartPath: '',
       uploadFilename: '',
-      closed: false
+      closed: false,
+      idleTimer: -1
     };
+
+    const resetIdleTimer = (): void => {
+      if (st.idleTimer !== -1) {
+        clearTimeout(st.idleTimer);
+        st.idleTimer = -1;
+      }
+      if (st.closed || st.path === '/api/pc_wait') {
+        return;
+      }
+      st.idleTimer = setTimeout(() => {
+        st.idleTimer = -1;
+        if (!st.closed && st.path !== '/api/pc_wait') {
+          st.closed = true;
+          this.cleanupUpload(st, false);
+          try {
+            client.close().catch(() => {});
+          } catch (_e) {
+          }
+        }
+      }, 20000);
+    };
+    resetIdleTimer();
 
     client.on('message', (info: socket.SocketMessageInfo) => {
       if (st.closed) {
         return;
       }
+      resetIdleTimer();
       try {
         const chunk: Uint8Array = new Uint8Array(info.message);
         this.onData(client, st, chunk);
@@ -759,6 +803,10 @@ export class LinkServer {
     });
 
     const onDrop = (): void => {
+      if (st.idleTimer !== -1) {
+        clearTimeout(st.idleTimer);
+        st.idleTimer = -1;
+      }
       this.cleanupUpload(st, false);
       if (this.pcWaitClient === client) {
         this.pcWaitClient = null;
@@ -816,6 +864,13 @@ export class LinkServer {
           const v: string = lines[i].substring(colon + 1).trim();
           st.headers.set(k, v);
         }
+      }
+
+      const teHdr: string = (st.headers.get('transfer-encoding') ?? '').toLowerCase();
+      if (teHdr.indexOf('chunked') >= 0) {
+        this.sendJson(client, 411, '{"ok":false,"error":"chunked transfer-encoding not supported"}');
+        st.closed = true;
+        return;
       }
 
       const clTrim: string = (st.headers.get('content-length') ?? '0').trim();

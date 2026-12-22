@@ -36,10 +36,28 @@ TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
 ICON_FILE = os.path.abspath(
     os.path.join(BASE_DIR, "..", "harmony", "AppScope", "resources", "base", "media", "app_icon.png")
 )
-PEERS_FILE = os.path.join(BASE_DIR, "tablet_peers.json")
-PIN_FILE = os.path.join(BASE_DIR, "tablet_pin.txt")
+_LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+DATA_DIR = os.environ.get("MYCOMPUTER_DATA_DIR") or os.path.join(_LOCAL_APPDATA, "MyComputer")
+os.makedirs(DATA_DIR, exist_ok=True)
+PEERS_FILE = os.path.join(DATA_DIR, "tablet_peers.json")
+PIN_FILE = os.path.join(DATA_DIR, "tablet_pin.txt")
+for _legacy_name, _new_path in (
+    ("tablet_peers.json", PEERS_FILE),
+    ("tablet_pin.txt", PIN_FILE),
+):
+    _old_path = os.path.join(BASE_DIR, _legacy_name)
+    if os.path.isfile(_old_path) and not os.path.isfile(_new_path):
+        try:
+            with open(_old_path, "rb") as _src, open(_new_path, "wb") as _dst:
+                _dst.write(_src.read())
+        except Exception:
+            pass
 RECEIVED_DIR = os.path.join(os.path.dirname(BASE_DIR), "received_files")
-os.makedirs(RECEIVED_DIR, exist_ok=True)
+try:
+    os.makedirs(RECEIVED_DIR, exist_ok=True)
+except OSError:
+    RECEIVED_DIR = os.path.join(DATA_DIR, "received_files")
+    os.makedirs(RECEIVED_DIR, exist_ok=True)
 ON_TABLET_CLIPBOARD = None
 
 

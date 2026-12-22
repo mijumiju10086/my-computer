@@ -261,7 +261,10 @@ struct Index {
         }
       }
     });
-    this.bootServices();
+    this.bootServices().catch(() => {
+      this.serverRunning = false;
+      this.statusMsg = '本地服务启动失败，请重启应用或检查网络权限';
+    });
   }
 
   onPageShow(): void {
@@ -482,7 +485,7 @@ struct Index {
       }
     } catch (_e) {
     }
-    return '热点 192.168.43.1 或同 Wi-Fi';
+    return '同一 Wi-Fi 或个人热点';
   }
 
   private async copyUrisToSharedDir(uris: string[], direction: string = 'from_phone'): Promise<string[]> {
@@ -2792,7 +2795,7 @@ struct Index {
               .lineHeight(19)
               .width('100%')
           } else {
-            Text('同一 Wi-Fi 下会自动搜到电脑；如果首次使用，请先在电脑端首页点一下「一键开启局域网」。')
+            Text('同一 Wi-Fi 下会自动搜到电脑；如果首次使用，请先在电脑端首页点一下「允许设备连接」。')
               .fontSize(12.5)
               .fontColor(this.fgSub())
               .lineHeight(19)
@@ -2833,7 +2836,7 @@ struct Index {
               this.showManualIpInput = !this.showManualIpInput;
             })
 
-          if (this.showManualIpInput || this.discoveredPcs.length === 0) {
+          if (this.showManualIpInput) {
             Column({ space: 6 }) {
               Text('电脑局域网地址')
                 .fontSize(12.5)

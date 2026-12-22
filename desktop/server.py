@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import ctypes.wintypes as wt
+import hashlib
 import hmac
 import http.server
 import ipaddress
@@ -21,6 +22,7 @@ import secrets
 import socket
 import socketserver
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -38,23 +40,24 @@ PROJECT_ROOT = os.path.dirname(BASE_DIR)
 UI_FILE = os.path.join(BASE_DIR, "ui", "index.html")
 LEGACY_CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 _LOCAL_APPDATA = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-CONFIG_DIR = os.path.join(_LOCAL_APPDATA, "MyComputer")
+CONFIG_DIR = os.environ.get("MYCOMPUTER_DATA_DIR") or os.path.join(_LOCAL_APPDATA, "MyComputer")
 os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 PC_DISCOVERY_PORT = 19812
+MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
 _net_profile_cache: Dict[str, Any] = {"ts": 0.0, "profile": "Unknown"}
+_net_profile_lock = threading.Lock()
+_net_profile_wake = threading.Event()
+_net_profile_started = False
 
 
-def _detect_network_profile(force: bool = False) -> str:
+def _probe_network_profile_sync() -> str:
     if os.name != "nt":
         return "Private"
-    now = time.monotonic()
-    if not force and (now - float(_net_profile_cache["ts"])) < 20.0:
-        return str(_net_profile_cache["profile"])
     prof = "Unknown"
     try:
         # Fast check (<80ms): if our Windows Firewall allow rule is already installed, no warning needed
@@ -72,7 +75,9 @@ def _detect_network_profile(force: bool = False) -> str:
             r = subprocess.run(
                 [
                     "powershell", "-NoProfile", "-Command",
-                    "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public'} | Measure-Object).Count",
+                    "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public' "
+                    "-and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Hyper-V|TAP|TUN|WireGuard|Tailscale|ZeroTier|Clash|Mihomo|Loopback'} "
+                    "| Measure-Object).Count",
                 ],
                 capture_output=True, text=True, timeout=6,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -82,29 +87,112 @@ def _detect_network_profile(force: bool = False) -> str:
                 prof = "Public" if int(out) > 0 else "Private"
         except Exception:
             pass
-    _net_profile_cache["ts"] = now
-    _net_profile_cache["profile"] = prof
+    with _net_profile_lock:
+        _net_profile_cache["ts"] = time.monotonic()
+        _net_profile_cache["profile"] = prof
     return prof
+
+
+def _start_net_profile_monitor() -> None:
+    global _net_profile_started
+    if _net_profile_started or os.name != "nt":
+        return
+    _net_profile_started = True
+
+    def _worker() -> None:
+        while True:
+            try:
+                _probe_network_profile_sync()
+            except Exception:
+                pass
+            _net_profile_wake.wait(45.0)
+            _net_profile_wake.clear()
+
+    threading.Thread(target=_worker, name="NetProfileMonitor", daemon=True).start()
+
+
+def _detect_network_profile(force: bool = False) -> str:
+    if os.name != "nt":
+        return "Private"
+    if force:
+        return _probe_network_profile_sync()
+    if not _net_profile_started:
+        _start_net_profile_monitor()
+    with _net_profile_lock:
+        return str(_net_profile_cache["profile"])
+
+
+class _SHELLEXECUTEINFOW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("fMask", wt.ULONG),
+        ("hwnd", wt.HWND),
+        ("lpVerb", wt.LPCWSTR),
+        ("lpFile", wt.LPCWSTR),
+        ("lpParameters", wt.LPCWSTR),
+        ("lpDirectory", wt.LPCWSTR),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", wt.HINSTANCE),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", wt.LPCWSTR),
+        ("hkeyClass", wt.HKEY),
+        ("dwHotKey", wt.DWORD),
+        ("hIconOrMonitor", wt.HANDLE),
+        ("hProcess", wt.HANDLE),
+    ]
 
 
 def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
     if os.name != "nt":
         return False, "仅 Windows 支持自动配置防火墙"
     try:
-        import ctypes
+        py_exe = (sys.executable or "").replace("'", "''")
+        prog_rule = (
+            f"netsh advfirewall firewall delete rule name='My Computer Python Runtime' >$null 2>&1; "
+            f"netsh advfirewall firewall add rule name='My Computer Python Runtime' dir=in action=allow program='{py_exe}' profile=private,domain; "
+            if py_exe else ""
+        )
         ps_cmd = (
             "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19801' >$null 2>&1; "
             "netsh advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
             "netsh advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
-            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=any; "
-            "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=any; "
-            "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=any"
+            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain; "
+            "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain; "
+            "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain; "
+            + prog_rule
         )
         args = f'-NoProfile -WindowStyle Hidden -Command "{ps_cmd}"'
-        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", args, None, 0)
-        if rc > 32:
-            return True, "已弹出系统授权窗口，点击「是」后将自动放行局域网端口"
-        return False, f"授权被取消或启动失败 (code={rc})"
+        sei = _SHELLEXECUTEINFOW()
+        sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
+        sei.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
+        sei.lpVerb = "runas"
+        sei.lpFile = "powershell.exe"
+        sei.lpParameters = args
+        sei.nShow = 0
+        ok_launch = bool(ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)))
+        if not ok_launch:
+            err = ctypes.GetLastError()
+            if err == 1223:
+                return False, "已取消系统授权，如需放行可再次点击"
+            return False, f"授权窗口启动失败 (code={err})"
+        hproc = sei.hProcess
+        if hproc:
+            try:
+                wait_rc = ctypes.windll.kernel32.WaitForSingleObject(hproc, 25000)
+                if wait_rc == 0:
+                    exit_code = wt.DWORD(1)
+                    ctypes.windll.kernel32.GetExitCodeProcess(hproc, ctypes.byref(exit_code))
+                    prof = _detect_network_profile(force=True)
+                    if exit_code.value == 0 and prof == "Allowed":
+                        return True, "已完成局域网放行，手机和平板现在可以直接连接"
+                    if exit_code.value == 0:
+                        return True, "防火墙规则已写入，请刷新状态确认"
+                    return False, f"防火墙配置返回错误码 {exit_code.value}"
+                return True, "防火墙规则正在后台应用，请稍候几秒"
+            finally:
+                ctypes.windll.kernel32.CloseHandle(hproc)
+        _net_profile_wake.set()
+        return True, "已弹出系统授权窗口，点击「是」后将自动放行局域网端口"
     except Exception as e:
         return False, str(e)
 
@@ -165,9 +253,21 @@ def _start_pc_discovery_beacon() -> None:
             except Exception:
                 pass
     threading.Thread(target=_worker, name="PcDiscoveryBeacon", daemon=True).start()
+def _load_or_create_local_token() -> str:
+    try:
+        if os.path.isfile(LOCAL_TOKEN_FILE):
+            with open(LOCAL_TOKEN_FILE, "r", encoding="utf-8") as f:
+                existing = f.read().strip()
+            if len(existing) == 48 and all(c in "0123456789abcdef" for c in existing.lower()):
+                return existing
+    except Exception:
+        pass
+    return secrets.token_hex(24)
+
+
 RECEIVED_DIR = os.path.join(PROJECT_ROOT, "received_files")
 SYNCED_PHOTOS_DIR = os.path.join(PROJECT_ROOT, "synced_photos")
-LOCAL_TOKEN = secrets.token_hex(24)
+LOCAL_TOKEN = _load_or_create_local_token()
 SAFE_PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 DANGEROUS_DESKTOP_EXTS = {
     ".exe", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
@@ -382,15 +482,20 @@ class AppState:
             self.logs = self.logs[:50]
 
     def add_clip_history(self, direction: str, text: str) -> None:
+        orig_len = len(text)
+        stored_text = text[:MAX_CLIP_HISTORY_CHARS] if orig_len > MAX_CLIP_HISTORY_CHARS else text
+        preview = stored_text[:240] + ("…" if orig_len > 240 else "")
         item = {
-            "id": f"{int(time.time() * 1000)}",
+            "id": f"{int(time.time() * 1000)}_{secrets.token_hex(2)}",
             "direction": direction,  # "pc_to_phone" | "phone_to_pc"
-            "text": text,
+            "text": stored_text,
+            "preview": preview,
             "time": time.strftime("%H:%M:%S"),
-            "length": len(text),
+            "length": orig_len,
+            "truncated": orig_len > MAX_CLIP_HISTORY_CHARS,
         }
         with self.lock:
-            if self.clip_history and self.clip_history[0]["text"] == text and self.clip_history[0]["direction"] == direction:
+            if self.clip_history and self.clip_history[0]["text"] == stored_text and self.clip_history[0]["direction"] == direction:
                 self.clip_history[0]["time"] = item["time"]
                 return
             self.clip_history.insert(0, item)
@@ -982,7 +1087,17 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if not self._is_authorized(qs):
-            self._send_json(403, {"ok": False, "error": "unauthorized local request"})
+            self._send_json(403, {"ok": False, "code": "local_token_rotated", "error": "unauthorized local request"})
+            return
+
+        if path == "/api/clipboard/item":
+            item_id = (qs.get("id") or [""])[0].strip()
+            with STATE.lock:
+                found = next((x for x in STATE.clip_history if x.get("id") == item_id), None)
+            if not found:
+                self._send_json(404, {"ok": False, "error": "clipboard item not found"})
+            else:
+                self._send_json(200, {"ok": True, "id": found["id"], "text": found["text"], "length": found["length"]})
             return
 
         if path == "/api/qr.svg":
@@ -1017,11 +1132,21 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 pass
             net_prof = _detect_network_profile()
             with STATE.lock:
+                clip_previews = [
+                    {
+                        "id": x.get("id", ""),
+                        "direction": x.get("direction", ""),
+                        "preview": x.get("preview") if "preview" in x else (str(x.get("text", ""))[:240]),
+                        "time": x.get("time", ""),
+                        "length": x.get("length", len(str(x.get("text", "")))),
+                    }
+                    for x in STATE.clip_history[:20]
+                ]
                 self._send_json(200, {
                     "ok": True,
                     "version": APP_VERSION,
                     "networkProfile": net_prof,
-                    "firewallWarn": (os.name == "nt") and (net_prof != "Allowed"),
+                    "firewallWarn": (os.name == "nt") and (net_prof not in ("Allowed", "Unknown")),
                     "apkAvailable": os.path.isfile(APK_PATH),
                     "host": STATE.host,
                     "port": STATE.port,
@@ -1037,7 +1162,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "autoReceivePhoneFiles": STATE.auto_receive_phone_files,
                     "ctrlMode": STATE.ctrl_mode,
                     "ctrlTransport": STATE.ctrl_transport,
-                    "clipHistory": STATE.clip_history[:20],
+                    "clipHistory": clip_previews,
                     "receivedDir": RECEIVED_DIR,
                     "desktopDir": DESKTOP_DIR,
                     "syncedPhotosDir": SYNCED_PHOTOS_DIR,
@@ -1194,7 +1319,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(parsed.query)
 
         if not self._is_valid_host_and_origin() or not self._is_authorized(qs):
-            self._send_json(403, {"ok": False, "error": "unauthorized local request"})
+            self._send_json(403, {"ok": False, "code": "local_token_rotated", "error": "unauthorized local request"})
             return
 
         if path != "/api/upload":
@@ -1518,6 +1643,7 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main() -> None:
     _write_local_token_file()
+    _start_net_profile_monitor()
     try:
         import tablet_server
         def _on_harmony_paired(host: str, port: int, token: str, device_name: str) -> None:

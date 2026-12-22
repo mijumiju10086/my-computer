@@ -131,21 +131,22 @@ def get_clipboard_files() -> List[str]:
 def set_clipboard_text(text: str) -> bool:
     if IS_WINDOWS:
         data = text.encode("utf-16-le") + b"\x00\x00"
+        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not hmem:
+            return False
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            kernel32.GlobalFree(hmem)
+            return False
+        try:
+            ctypes.memmove(ptr, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(hmem)
         if not _win_open_clipboard():
+            kernel32.GlobalFree(hmem)
             return False
         try:
             user32.EmptyClipboard()
-            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
-            if not hmem:
-                return False
-            ptr = kernel32.GlobalLock(hmem)
-            if not ptr:
-                kernel32.GlobalFree(hmem)
-                return False
-            try:
-                ctypes.memmove(ptr, data, len(data))
-            finally:
-                kernel32.GlobalUnlock(hmem)
             if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
                 kernel32.GlobalFree(hmem)
                 return False
@@ -179,21 +180,22 @@ def set_clipboard_files(paths: List[str]) -> bool:
     header = struct.pack("<IiiII", 20, 0, 0, 0, 1)
     body = ("\0".join(valid) + "\0\0").encode("utf-16le")
     payload = header + body
+    hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
+    if not hmem:
+        return False
+    ptr = kernel32.GlobalLock(hmem)
+    if not ptr:
+        kernel32.GlobalFree(hmem)
+        return False
+    try:
+        ctypes.memmove(ptr, payload, len(payload))
+    finally:
+        kernel32.GlobalUnlock(hmem)
     if not _win_open_clipboard():
+        kernel32.GlobalFree(hmem)
         return False
     try:
         user32.EmptyClipboard()
-        hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
-        if not hmem:
-            return False
-        ptr = kernel32.GlobalLock(hmem)
-        if not ptr:
-            kernel32.GlobalFree(hmem)
-            return False
-        try:
-            ctypes.memmove(ptr, payload, len(payload))
-        finally:
-            kernel32.GlobalUnlock(hmem)
         if not user32.SetClipboardData(CF_HDROP, hmem):
             kernel32.GlobalFree(hmem)
             return False
@@ -262,6 +264,7 @@ class ClipboardWatcher:
                         files_changed = files != self._last_files
                         if files_changed:
                             self._last_files = files
+                            self._last_text = ""
                     if files_changed and self.on_local_files:
                         self.on_local_files(list(files))
                     continue
@@ -271,6 +274,7 @@ class ClipboardWatcher:
                     text_changed = bool(cur) and cur != self._last_text
                     if text_changed:
                         self._last_text = cur
+                        self._last_files = ()
                 if text_changed:
                     self.on_local_text(cur)
             except Exception:

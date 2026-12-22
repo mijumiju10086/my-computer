@@ -578,10 +578,10 @@
     <div id="fwWarnCard" class="card" style="display:none;border-color:rgba(217,119,6,0.45);background:rgba(217,119,6,0.07);">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
-          <div style="font-size:14px;font-weight:700;color:#b45309;">首次使用：开启局域网连接（仅需点 1 次）</div>
+          <div style="font-size:14px;font-weight:700;color:#b45309;">首次使用：允许手机与平板连接（仅需点 1 次）</div>
           <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">Windows 默认会拦截手机和平板连入，点右侧按钮一键放行，以后无需再做任何网络设置。</div>
         </div>
-        <button class="btn primary sm" onclick="fixFirewallRules()">一键开启局域网</button>
+        <button class="btn primary sm" onclick="fixFirewallRules()">允许设备连接</button>
       </div>
     </div>
 
@@ -595,19 +595,19 @@
           <div id="tabletPinVal" style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;color:var(--text);">------</div>
           <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">获取中...</div>
           <div class="row" style="margin-top:10px;flex-wrap:wrap;">
-            <button class="btn sm" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('tabletPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
+            <button class="btn sm" onclick="copyPinText('tabletPinVal')">复制配对码</button>
             <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
-            <button class="btn sm" onclick="fixFirewallRules()">放行防火墙</button>
+            <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
           </div>
         </div>
-        <div style="display:flex;align-items:center;gap:12px;">
+        <div style="display:flex;align-items:center;gap:14px;">
           <div style="text-align:center;">
-            <img id="qrPairImg" alt="扫码连接" style="width:104px;height:104px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">扫码即连（免输 IP）</div>
+            <img id="qrPairImg" alt="扫码连接" style="width:148px;height:148px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
+            <div style="font-size:11.5px;color:var(--muted);margin-top:5px;">扫码直连（免输 IP）</div>
           </div>
           <div id="qrApkWrap" style="text-align:center;display:none;">
-            <img id="qrApkImg" alt="扫码下载平板 APK" style="width:104px;height:104px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
-            <div style="font-size:11px;color:var(--muted);margin-top:4px;">平板扫码下 APK</div>
+            <img id="qrApkImg" alt="扫码下载平板 App" style="width:148px;height:148px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
+            <div style="font-size:11.5px;color:var(--muted);margin-top:5px;">平板扫码装 App</div>
           </div>
         </div>
       </div>
@@ -711,7 +711,7 @@
         <span id="photoGeekBadge" class="badge">正在检测极客通道...</span>
       </div>
       <div id="photoGrid" class="photo-grid">
-        <div class="empty" style="grid-column:1/-1">点击右上角「同步最新 12 张」增量拉取 Mate 80 最新照片与截图。</div>
+        <div class="empty" style="grid-column:1/-1">点击右上角「同步最新 12 张」增量拉取手机最新照片与截图。</div>
       </div>
     </div>
   </section>
@@ -802,7 +802,7 @@
           <div id="pairTabUrlVal" style="font-size:13px;color:var(--muted);margin-top:4px;">电脑地址：获取中...</div>
         </div>
         <div class="row">
-          <button class="btn primary" onclick="navigator.clipboard && navigator.clipboard.writeText(document.getElementById('pairTabPinVal').textContent); toast('已复制本机配对码')">复制配对码</button>
+          <button class="btn primary" onclick="copyPinText('pairTabPinVal')">复制配对码</button>
           <button class="btn" onclick="rotateUnifiedPin()">刷新配对码</button>
         </div>
       </div>
@@ -820,7 +820,7 @@
   <img id="lightboxImg" src="" alt="原图预览" />
   <div class="row" style="gap:10px">
     <span id="lightboxCaption" class="muted"></span>
-    <button class="btn sm primary" onclick="copySyncedPhoto(currentLightboxPhoto)">复制图片（可直接粘贴微信/Word）</button>
+    <button class="btn sm primary" onclick="copySyncedPhoto(currentLightboxPhoto)">复制图片（可直接粘贴到其他应用）</button>
     <button class="btn sm" onclick="openSyncedPhoto(currentLightboxPhoto)">系统看图打开</button>
     <button class="btn sm" onclick="document.getElementById('lightbox').classList.remove('open')">关闭</button>
   </div>
@@ -874,6 +874,7 @@ function renderClipCards(items, limit) {
   if (!slice.length) return '<div class="empty">暂无剪贴板同步记录。现在在电脑按一次 Ctrl+C 试试！</div>';
   return slice.map((it, idx) => {
     const isPc = it.direction === 'pc_to_phone';
+    const preview = it.preview !== undefined ? it.preview : (it.text || '');
     return `
       <div class="list-item clip-item">
         <div class="clip-top">
@@ -886,20 +887,47 @@ function renderClipCards(items, limit) {
             <button class="btn sm" onclick="repushHistory(${idx})">重发手机</button>
           </div>
         </div>
-        <div class="clip-body">${escapeHtml(it.text)}</div>
+        <div class="clip-body">${escapeHtml(preview)}</div>
       </div>
     `;
   }).join('');
 }
 
 let currentClipHistory = [];
+let _pollFailCount = 0;
+
+function copyPinText(elId) {
+  const txt = (document.getElementById(elId)?.textContent || '').trim();
+  if (!txt || txt === '------') { toast('配对码尚未就绪', true); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast('已复制本机配对码')).catch(() => toast('复制失败，请手动选中复制', true));
+  } else {
+    toast('当前浏览器不支持自动复制', true);
+  }
+}
+
+async function resolveClipText(it) {
+  if (!it) return '';
+  if (typeof it.text === 'string') return it.text;
+  if (it.id) {
+    try {
+      const r = await fetch('/api/clipboard/item?id=' + encodeURIComponent(it.id));
+      if (r.ok) {
+        const d = await r.json();
+        if (d.ok && typeof d.text === 'string') return d.text;
+      }
+    } catch (_) {}
+  }
+  return it.preview || '';
+}
 
 async function copyHistory(idx) {
   const it = currentClipHistory[idx];
   if (!it) return;
+  const text = await resolveClipText(it);
   const r = await fetch('/api/clipboard/copy_local', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ text: it.text })
+    body: JSON.stringify({ text })
   });
   const d = await r.json();
   toast(d.ok ? '已复制到电脑剪贴板' : '复制失败', !d.ok);
@@ -908,9 +936,10 @@ async function copyHistory(idx) {
 async function repushHistory(idx) {
   const it = currentClipHistory[idx];
   if (!it) return;
+  const text = await resolveClipText(it);
   const r = await fetch('/api/clipboard', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ text: it.text })
+    body: JSON.stringify({ text })
   });
   const d = await r.json();
   toast(d.ok ? '已重新推送到手机' : (d.error || '推送失败'), !d.ok);
@@ -924,7 +953,8 @@ async function fixFirewallRules() {
   try {
     const r = await fetch('/api/firewall/fix', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const d = await r.json();
-    toast(d.message || (d.ok ? '已发起防火墙放行' : '放行失败'), !d.ok);
+    toast(d.message || (d.ok ? '已完成局域网放行' : '放行失败'), !d.ok);
+    if (d.ok) refreshState();
   } catch (e) {
     toast('请求防火墙修复失败: ' + e.message, true);
   }
@@ -933,7 +963,19 @@ async function fixFirewallRules() {
 async function refreshState() {
   try {
     const r = await fetch('/api/state');
+    if (r.status === 401 || r.status === 403) {
+      const now = Date.now();
+      let lastReload = 0;
+      try { lastReload = Number(sessionStorage.getItem('mc_last_reload_ts') || '0'); } catch (_) {}
+      if (now - lastReload > 5000) {
+        try { sessionStorage.setItem('mc_last_reload_ts', String(now)); } catch (_) {}
+        location.reload();
+      }
+      return;
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
+    _pollFailCount = 0;
     const dot = document.getElementById('sideDot');
     const devName = document.getElementById('sideDevName');
     const status = document.getElementById('sideStatus');
@@ -1049,7 +1091,18 @@ async function refreshState() {
     }
 
     document.getElementById('logs').innerHTML = (d.logs || []).map(x => `<div>${escapeHtml(x)}</div>`).join('') || '就绪。';
-  } catch (e) {}
+  } catch (e) {
+    _pollFailCount++;
+    if (_pollFailCount >= 3) {
+      const dot = document.getElementById('sideDot');
+      const status = document.getElementById('sideStatus');
+      if (dot) dot.className = 'pulse';
+      if (status) {
+        status.textContent = '本地服务未连接 · 请确认电脑端已运行';
+        status.style.color = '#dc2626';
+      }
+    }
+  }
 }
 
 async function updateSettings() {
@@ -1090,6 +1143,7 @@ async function unpairDevice() {
 }
 
 async function rotateUnifiedPin() {
+  if (!confirm('刷新后旧配对码会立即失效，正在配对的新设备需输入新码（已连接的设备不受影响）。确认刷新？')) return;
   try {
     const r = await fetch('/api/pin/rotate', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
     const d = await r.json();
@@ -1268,7 +1322,7 @@ async function copySyncedPhoto(name) {
     body: JSON.stringify({ name })
   });
   const d = await r.json();
-  toast(d.ok ? `已复制 ${name}，可直接 Ctrl+V 粘贴到微信/Word` : (d.error || '复制失败'), !d.ok);
+  toast(d.ok ? `已复制 ${name}，可直接 Ctrl+V 粘贴到其他应用` : (d.error || '复制失败'), !d.ok);
 }
 
 async function openSyncedPhoto(name) {

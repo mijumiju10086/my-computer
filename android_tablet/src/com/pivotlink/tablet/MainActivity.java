@@ -303,6 +303,18 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cmdWorkerRunning = false;
+        synchronized (cmdQueueLock) {
+            cmdQueue.clear();
+            cmdQueueLock.notifyAll();
+        }
+        if (cmdWorkerThread != null) {
+            cmdWorkerThread.interrupt();
+            try {
+                cmdWorkerThread.join(300);
+            } catch (InterruptedException ignored) {
+            }
+        }
         final String relUrl = lastCmdUrl;
         final String relTok = lastCmdToken;
         if (relUrl != null && !relUrl.isEmpty() && relTok != null && !relTok.isEmpty()) {
@@ -314,14 +326,6 @@ public class MainActivity extends Activity {
                 flushThread.join(600);
             } catch (InterruptedException ignored) {
             }
-        }
-        cmdWorkerRunning = false;
-        synchronized (cmdQueueLock) {
-            cmdQueue.clear();
-            cmdQueueLock.notifyAll();
-        }
-        if (cmdWorkerThread != null) {
-            cmdWorkerThread.interrupt();
         }
         stopPcDiscovery();
         if (webView != null) {
@@ -502,36 +506,46 @@ public class MainActivity extends Activity {
                 }
                 long expected = conn.getContentLengthLong();
                 long got = 0;
-                OutputStream os;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ContentValues cv = new ContentValues();
-                    cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
-                    cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyComputer");
-                    cv.put(MediaStore.Downloads.IS_PENDING, 1);
-                    ContentResolver cr = getContentResolver();
-                    insertedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                    if (insertedUri == null) throw new Exception("MediaStore insert failed");
-                    os = cr.openOutputStream(insertedUri);
-                } else {
-                    File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
-                    if (!dir.exists()) dir.mkdirs();
-                    outFile = new File(dir, safeName);
-                    String canonDir = dir.getCanonicalPath();
-                    String canonOut = outFile.getCanonicalPath();
-                    if (!canonOut.startsWith(canonDir + File.separator)) {
-                        throw new SecurityException("invalid download path");
+                try (InputStream is = conn.getInputStream()) {
+                    OutputStream os;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                        cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyComputer");
+                        cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                        ContentResolver cr = getContentResolver();
+                        insertedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                        if (insertedUri == null) throw new Exception("MediaStore insert failed");
+                        os = cr.openOutputStream(insertedUri);
+                    } else {
+                        File dir;
+                        boolean canWritePublic = (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                == android.content.pm.PackageManager.PERMISSION_GRANTED);
+                        if (canWritePublic) {
+                            dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
+                        } else {
+                            File appDl = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                            dir = new File(appDl != null ? appDl : getFilesDir(), "MyComputer");
+                        }
+                        if (!dir.exists()) dir.mkdirs();
+                        outFile = new File(dir, safeName);
+                        String canonDir = dir.getCanonicalPath();
+                        String canonOut = outFile.getCanonicalPath();
+                        if (!canonOut.startsWith(canonDir + File.separator)) {
+                            throw new SecurityException("invalid download path");
+                        }
+                        os = new FileOutputStream(outFile);
                     }
-                    os = new FileOutputStream(outFile);
-                }
-                if (os == null) throw new Exception("OutputStream unavailable");
-                try (InputStream is = conn.getInputStream(); OutputStream out = os) {
-                    byte[] buf = new byte[32768];
-                    int n;
-                    while ((n = is.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                        got += n;
+                    if (os == null) throw new Exception("OutputStream unavailable");
+                    try (OutputStream out = os) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = is.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            got += n;
+                        }
+                        out.flush();
                     }
-                    out.flush();
                 }
                 if (expected > 0 && got != expected) {
                     throw new Exception("incomplete download (" + got + "/" + expected + ")");
@@ -594,7 +608,7 @@ public class MainActivity extends Activity {
         synchronized (cmdQueueLock) {
             if (isMove && !cmdQueue.isEmpty()) {
                 CmdTask tail = cmdQueue.peekLast();
-                if (tail != null && tail.isMove && tail.url.equals(targetUrl)) {
+                if (tail != null && tail.isMove && tail.url.equals(targetUrl) && tail.token.equals(token)) {
                     tail.dx += dx;
                     tail.dy += dy;
                     return;
@@ -751,6 +765,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void downloadFile(final String fileUrl, final String token, final String filename) {
             startNativeDownload(fileUrl, token, filename);
+        }
+
+        @JavascriptInterface
+        public String getDeviceModel() {
+            String m = Build.MODEL;
+            return (m != null && !m.trim().isEmpty()) ? m.trim() : "Android 平板";
         }
 
         @JavascriptInterface

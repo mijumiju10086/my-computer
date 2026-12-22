@@ -146,11 +146,11 @@ class GeekBridge:
                 if 1 <= p_num <= 65535:
                     port = p_num
             except ValueError:
-                return {"ok": False, "error": "端口格式不正确，请填写如 192.168.43.1:5555"}
+                return {"ok": False, "error": "端口格式不正确，请填写如 192.168.x.x:5555"}
         if not re.match(r"^\d{1,3}(\.\d{1,3}){3}$", raw):
             return {
                 "ok": False,
-                "error": "请填写正确的 IP 或 IP:端口（如 192.168.43.1:5555）；插着 USB 时可留空直接点连接，不能只填 6 位配对码",
+                "error": "请填写正确的 IP 或 IP:端口（如 192.168.x.x:5555）；插着 USB 时可留空直接点连接，不能只填 6 位配对码",
             }
         addr = f"{raw}:{port}"
         targets = self.list_targets()
