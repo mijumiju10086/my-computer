@@ -113,6 +113,9 @@ struct Index {
   @State leftBtnDown: boolean = false;
   @State rightBtnDown: boolean = false;
   @State padHudText: string = '';
+  @State zoomKnobX: number = 0;
+  @State zoomKnobY: number = 0;
+  @State zoomDragging: boolean = false;
   @State transferBannerVisible: boolean = false;
   @State transferBannerOk: boolean = true;
   @State transferBannerTitle: string = '';
@@ -160,6 +163,9 @@ struct Index {
   private accScrollY: number = 0;
   private accPinch: number = 0;
   private twoFingerMode: string = 'none';
+  private zoomLastPos: number = 0;
+  private zoomStartPos: number = 0;
+  private zoomAcc: number = 0;
   private multiGestureFired: boolean = false;
   private lastTapUpTs: number = 0;
   private padDragArmed: boolean = false;
@@ -1080,6 +1086,51 @@ struct Index {
     }
   }
 
+  private handleZoomSliderTouch(ev: TouchEvent, vertical: boolean): void {
+    const t: TouchObject | undefined = ev.changedTouches[0] ?? ev.touches[0];
+    if (!t) {
+      return;
+    }
+    const pos: number = vertical ? t.y : t.x;
+    const maxOff: number = vertical ? 24 : 20;
+    const stepVp: number = 14;
+    if (ev.type === TouchType.Down) {
+      this.zoomDragging = true;
+      this.zoomStartPos = pos;
+      this.zoomLastPos = pos;
+      this.zoomAcc = 0;
+      this.hapticBubble('key');
+      return;
+    }
+    if (ev.type === TouchType.Move && this.zoomDragging) {
+      const delta: number = pos - this.zoomLastPos;
+      this.zoomLastPos = pos;
+      const offset: number = Math.max(-maxOff, Math.min(maxOff, pos - this.zoomStartPos));
+      if (vertical) {
+        this.zoomKnobY = offset;
+      } else {
+        this.zoomKnobX = offset;
+      }
+      // Horizontal: right = zoom in (+), left = zoom out (-); Vertical: up = zoom in (+), down = zoom out (-)
+      const signedDelta: number = vertical ? -delta : delta;
+      this.zoomAcc += signedDelta;
+      while (Math.abs(this.zoomAcc) >= stepVp) {
+        const dir: number = this.zoomAcc > 0 ? 1 : -1;
+        this.zoomAcc -= dir * stepVp;
+        this.server.sendFastZoom(dir * 120);
+        this.showPadHud(dir > 0 ? '滑块放大' : '滑块缩小');
+        this.hapticBubble('key');
+      }
+      return;
+    }
+    if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      this.zoomDragging = false;
+      this.zoomAcc = 0;
+      this.zoomKnobX = 0;
+      this.zoomKnobY = 0;
+    }
+  }
+
   private showPadHud(msg: string): void {
     this.padHudText = msg;
     if (this.padHudTimer !== -1) {
@@ -1536,23 +1587,17 @@ struct Index {
         this.accScrollY += sdy;
         this.accPinch += dPinch;
 
+        // Pinch-to-zoom intentionally disabled on trackpad to prevent accidental zoom;
+        // two-finger drag is dedicated to smooth scrolling (use zoom slider for zoom).
         if (this.twoFingerMode === 'none') {
-          if (Math.abs(this.accPinch) >= 18 && Math.abs(this.accPinch) > Math.abs(this.accScrollY) * 1.15 && Math.abs(this.accPinch) > Math.abs(this.accScrollX) * 1.15) {
-            this.twoFingerMode = 'pinch';
-          } else if (Math.abs(this.accScrollY) >= 10 && Math.abs(this.accScrollY) >= Math.abs(this.accScrollX)) {
+          if (Math.abs(this.accScrollY) >= 10 && Math.abs(this.accScrollY) >= Math.abs(this.accScrollX)) {
             this.twoFingerMode = 'scroll_v';
           } else if (Math.abs(this.accScrollX) >= 14 && Math.abs(this.accScrollX) > Math.abs(this.accScrollY) * 1.2) {
             this.twoFingerMode = 'scroll_h';
           }
         }
 
-        if (this.twoFingerMode === 'pinch') {
-          if (Math.abs(this.accPinch) >= 16) {
-            const zDelta: number = this.accPinch > 0 ? 120 : -120;
-            this.accPinch = 0;
-            this.server.sendFastZoom(zDelta);
-          }
-        } else if (this.twoFingerMode === 'scroll_h') {
+        if (this.twoFingerMode === 'scroll_h') {
           if (Math.abs(this.accScrollX) >= 12) {
             const hDelta: number = Math.round(-this.accScrollX * 5);
             this.accScrollX = 0;
@@ -1840,7 +1885,7 @@ struct Index {
               ? this.padHudText
               : (this.showKbBar
                 ? '下方触控区 · 右侧左右键 · 按住 Ctrl 显示快捷键提示'
-                : '单指移动/双击拖拽 · 双指滚轮/缩放/右键 · 三指多任务/桌面 · 四指虚拟桌面'))
+                : '单指移动/双击拖拽 · 双指滚轮/右键 · 滑块缩放 · 三指多任务/桌面 · 四指虚拟桌面'))
               .fontSize(11)
               .fontColor(this.padHudText.length > 0 ? this.signalColor() : this.fgMuted())
               .padding({ left: this.showKbBar ? 74 : 16, right: this.showKbBar ? 74 : 16 })
@@ -1922,10 +1967,10 @@ struct Index {
           .alignItems(HorizontalAlign.Center)
           .hitTestBehavior(HitTestMode.Transparent)
 
-          // Embedded Bottom-Center Left/Right Buttons when keyboard is closed
+          // Embedded Bottom-Center Left/Right Buttons + Dedicated Zoom Slider when keyboard is closed
           if (!this.showKbBar) {
             Column() {
-              Row({ space: 2 }) {
+              Row({ space: 3 }) {
                 Text('左键')
                   .layoutWeight(1)
                   .height(42)
@@ -1939,6 +1984,70 @@ struct Index {
                     this.handleMouseBtnTouch('left', ev);
                   })
                   .hitTestBehavior(HitTestMode.Block)
+
+                // Dedicated horizontal zoom slider (- [●] +)
+                Row({ space: 4 }) {
+                  Text('−')
+                    .width(24)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(16)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.fgSub())
+                    .backgroundColor(this.bgBtn())
+                    .borderRadius(7)
+                    .onClick(() => {
+                      this.hapticBubble('key');
+                      this.server.sendFastZoom(-120);
+                      this.showPadHud('缩小');
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+
+                  Stack({ alignContent: Alignment.Center }) {
+                    Row()
+                      .width(52)
+                      .height(3)
+                      .borderRadius(2)
+                      .backgroundColor(this.lineStrong())
+                    Row()
+                      .width(22)
+                      .height(18)
+                      .borderRadius(9)
+                      .backgroundColor(this.signalColor())
+                      .translate({ x: this.zoomKnobX, y: 0 })
+                  }
+                  .width(66)
+                  .height(34)
+                  .backgroundColor(this.bgSurface())
+                  .borderRadius(17)
+                  .border({ width: 0.5, color: this.lineStrong() })
+                  .onTouch((ev: TouchEvent) => {
+                    this.handleZoomSliderTouch(ev, false);
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+
+                  Text('+')
+                    .width(24)
+                    .height(34)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(16)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.fgSub())
+                    .backgroundColor(this.bgBtn())
+                    .borderRadius(7)
+                    .onClick(() => {
+                      this.hapticBubble('key');
+                      this.server.sendFastZoom(120);
+                      this.showPadHud('放大');
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+                }
+                .height(42)
+                .padding({ left: 4, right: 4 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(this.bgInset())
+                .borderRadius(6)
+                .hitTestBehavior(HitTestMode.Block)
 
                 Text('右键')
                   .layoutWeight(1)
@@ -1954,7 +2063,7 @@ struct Index {
                   })
                   .hitTestBehavior(HitTestMode.Block)
               }
-              .width('58%')
+              .width('78%')
               .padding(3)
               .margin({ bottom: 14 })
               .backgroundColor(this.bgInset())
@@ -1966,6 +2075,81 @@ struct Index {
             .height('100%')
             .justifyContent(FlexAlign.End)
             .alignItems(HorizontalAlign.Center)
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+
+          // Embedded Far-Left Vertical Zoom Slider when keyboard is open
+          if (this.showKbBar) {
+            Column() {
+              Column({ space: 4 }) {
+                Text('+')
+                  .width(34)
+                  .height(24)
+                  .textAlign(TextAlign.Center)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.fgSub())
+                  .backgroundColor(this.bgBtn())
+                  .borderRadius(7)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.server.sendFastZoom(120);
+                    this.showPadHud('放大');
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+
+                Stack({ alignContent: Alignment.Center }) {
+                  Column()
+                    .width(3)
+                    .height('70%')
+                    .borderRadius(2)
+                    .backgroundColor(this.lineStrong())
+                  Row()
+                    .width(20)
+                    .height(22)
+                    .borderRadius(10)
+                    .backgroundColor(this.signalColor())
+                    .translate({ x: 0, y: this.zoomKnobY })
+                }
+                .width(34)
+                .layoutWeight(1)
+                .backgroundColor(this.bgSurface())
+                .borderRadius(17)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .onTouch((ev: TouchEvent) => {
+                  this.handleZoomSliderTouch(ev, true);
+                })
+                .hitTestBehavior(HitTestMode.Block)
+
+                Text('−')
+                  .width(34)
+                  .height(24)
+                  .textAlign(TextAlign.Center)
+                  .fontSize(15)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.fgSub())
+                  .backgroundColor(this.bgBtn())
+                  .borderRadius(7)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.server.sendFastZoom(-120);
+                    this.showPadHud('缩小');
+                  })
+                  .hitTestBehavior(HitTestMode.Block)
+              }
+              .width(44)
+              .height('84%')
+              .padding(4)
+              .margin({ top: 8, bottom: 8, left: 8 })
+              .backgroundColor(this.bgInset())
+              .borderRadius(11)
+              .border({ width: 0.5, color: this.lineStrong() })
+              .hitTestBehavior(HitTestMode.Block)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Start)
             .hitTestBehavior(HitTestMode.Transparent)
           }
 

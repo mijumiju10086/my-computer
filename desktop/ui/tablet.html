@@ -182,6 +182,31 @@
   }
   .mbtn + .mbtn { border-left: 1px solid var(--line-strong); }
   .mbtn.active { background: var(--btn-active); color: var(--btn-active-fg); }
+  .zoom-slider {
+    width: 176px; flex-shrink: 0; display: flex; align-items: center; gap: 4px;
+    padding: 0 6px; border-left: 1px solid var(--line-strong); border-right: 1px solid var(--line-strong);
+    background: var(--inset); user-select: none; touch-action: none;
+  }
+  .zoom-step {
+    width: 26px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center;
+    font-size: 16px; font-weight: 700; color: var(--sub); background: var(--btn);
+    border: 1px solid var(--line); cursor: pointer; flex-shrink: 0;
+  }
+  .zoom-step:active { background: var(--btn-active); color: var(--btn-active-fg); }
+  .zoom-track {
+    flex: 1; height: 28px; border-radius: 14px; background: var(--surface);
+    border: 1px solid var(--line-strong); position: relative; display: flex; align-items: center; justify-content: center;
+    touch-action: none; cursor: ew-resize;
+  }
+  .zoom-track::before {
+    content: ''; position: absolute; left: 10px; right: 10px; height: 2px; border-radius: 1px; background: var(--line-strong);
+  }
+  .zoom-knob {
+    width: 24px; height: 20px; border-radius: 10px; background: var(--accent);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.28); position: relative; z-index: 1;
+    transition: transform 0.14s ease-out; pointer-events: none;
+  }
+  .zoom-knob.dragging { transition: none; }
 
   /* FULL-SCREEN GAMEPAD */
   .gp-bar { display: flex; align-items: center; justify-content: space-between; padding: 10px 20px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
@@ -328,11 +353,19 @@
   <div class="pad-deck" id="padDeck">
     <div class="palm-rest left">
       <button class="pill-btn" id="btnDeckBack">← 返回主页</button>
-      <div class="palm-hint">左/右掌托防误触区<br>双指滚动 · 双指缩放</div>
+      <div class="palm-hint">左/右掌托防误触区<br>双指滚动 · 滑块缩放</div>
     </div>
     <div class="trackpad-shell">
       <div class="pad-surface" id="padSurface"><div class="pad-hud" id="padHud">精准触控板 · 轻点左键 · 双指轻点右键</div></div>
-      <div class="mouse-btns"><div class="mbtn" id="mBtnLeft">左键</div><div class="mbtn" id="mBtnRight">右键</div></div>
+      <div class="mouse-btns">
+        <div class="mbtn" id="mBtnLeft">左键</div>
+        <div class="zoom-slider" id="zoomSlider" title="滑动放大缩小">
+          <div class="zoom-step" id="zoomOutBtn">−</div>
+          <div class="zoom-track" id="zoomTrack"><div class="zoom-knob" id="zoomKnob"></div></div>
+          <div class="zoom-step" id="zoomInBtn">+</div>
+        </div>
+        <div class="mbtn" id="mBtnRight">右键</div>
+      </div>
     </div>
     <div class="palm-rest right">
       <button class="pill-btn" id="btnToggleKb">纯触控板</button>
@@ -1415,27 +1448,14 @@
         sendCmd({ type: 'move', dx: sx, dy: sy });
       }
     } else if (pointers.size === 2) {
-      const pts = Array.from(pointers.values());
-      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-      const pinchDelta = dist - lastPinch;
-      if (twoFingerMode === '' && Math.abs(pinchDelta) > 18) {
-        twoFingerMode = 'pinch';
-      } else if (twoFingerMode === '' && Math.abs(scrollAcc + dy) >= 12) {
-        twoFingerMode = 'scroll';
-      }
-      if (twoFingerMode === 'pinch') {
-        if (Math.abs(pinchDelta) > 18) {
-          lastPinch = dist;
-          sendCmd({ type: 'zoom', delta: pinchDelta > 0 ? 120 : -120 });
-          setHud(pinchDelta > 0 ? '双指放大' : '双指缩小', true);
-        }
-      } else {
-        scrollAcc += dy;
-        if (Math.abs(scrollAcc) >= 12) {
-          const step = Math.trunc(scrollAcc * 4);
-          scrollAcc = 0;
-          sendCmd({ type: 'scroll', delta: step });
-        }
+      // Pinch-to-zoom intentionally disabled on trackpad to prevent accidental zoom;
+      // two-finger drag is dedicated to smooth scrolling (use bottom zoom slider for zoom).
+      twoFingerMode = 'scroll';
+      scrollAcc += dy;
+      if (Math.abs(scrollAcc) >= 12) {
+        const step = Math.trunc(scrollAcc * 4);
+        scrollAcc = 0;
+        sendCmd({ type: 'scroll', delta: step });
       }
     }
   });
@@ -1500,6 +1520,68 @@
   };
   bindMouseBtn($('mBtnLeft'), 'left');
   bindMouseBtn($('mBtnRight'), 'right');
+
+  // Dedicated zoom slider (slide right = zoom in, slide left = zoom out, spring-return to center)
+  (() => {
+    const track = $('zoomTrack');
+    const knob = $('zoomKnob');
+    const btnOut = $('zoomOutBtn');
+    const btnIn = $('zoomInBtn');
+    if (!track || !knob) return;
+    let activePid = null;
+    let startX = 0;
+    let lastX = 0;
+    let accX = 0;
+    const maxOffset = 28;
+    const stepPx = 16;
+
+    const resetKnob = () => {
+      activePid = null;
+      accX = 0;
+      knob.classList.remove('dragging');
+      knob.style.transform = 'translateX(0px)';
+    };
+
+    track.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      try { track.setPointerCapture(e.pointerId); } catch (_) {}
+      activePid = e.pointerId;
+      startX = e.clientX;
+      lastX = e.clientX;
+      accX = 0;
+      knob.classList.add('dragging');
+      vib(8);
+    });
+    track.addEventListener('pointermove', (e) => {
+      if (activePid !== e.pointerId) return;
+      e.preventDefault();
+      const dx = e.clientX - lastX;
+      lastX = e.clientX;
+      const clamped = Math.max(-maxOffset, Math.min(maxOffset, e.clientX - startX));
+      knob.style.transform = `translateX(${clamped}px)`;
+      accX += dx;
+      while (Math.abs(accX) >= stepPx) {
+        const dir = accX > 0 ? 1 : -1;
+        accX -= dir * stepPx;
+        sendCmd({ type: 'zoom', delta: dir * 120 });
+        setHud(dir > 0 ? '滑块放大' : '滑块缩小', true);
+        vib(6);
+      }
+    });
+    track.addEventListener('pointerup', (e) => { if (activePid === e.pointerId) resetKnob(); });
+    track.addEventListener('pointercancel', (e) => { if (activePid === e.pointerId) resetKnob(); });
+    track.addEventListener('lostpointercapture', (e) => { if (activePid === e.pointerId) resetKnob(); });
+
+    if (btnOut) btnOut.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      vib(10); sendCmd({ type: 'zoom', delta: -120 }); setHud('缩小', true);
+    });
+    if (btnIn) btnIn.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      vib(10); sendCmd({ type: 'zoom', delta: 120 }); setHud('放大', true);
+    });
+  })();
 
   // Gamepad buttons, triggers & dual sticks
   document.querySelectorAll('[data-btn]').forEach((el) => {
