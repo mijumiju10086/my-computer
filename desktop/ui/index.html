@@ -1407,12 +1407,20 @@ async function refreshState() {
       for (const t of tabs) {
         const isOn = !!t.online;
         if (isOn) onlineTotal++;
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(t.name || 'Android 平板')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '已信任'}</span></div>`);
+        const tabLabel = t.displayName || t.alias || t.name || 'Android 平板';
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(tabLabel)}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '已信任'}</span><button type="button" class="btn sm danger" style="height:22px;padding:0 8px;font-size:11px;margin-left:4px;" data-revoke-tablet="${escapeHtml(t.id || '')}" data-tablet-name="${escapeHtml(tabLabel)}">移除</button></div>`);
       }
       if (!chips.length) {
         connRow.innerHTML = '<div class="muted" style="font-size:13px;">暂未连接手机或平板，请在手机/平板右上角点「+ 添加电脑」输入下方 6 位配对码。</div>';
       } else {
         connRow.innerHTML = chips.join('');
+        connRow.querySelectorAll('[data-revoke-tablet]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const tid = btn.getAttribute('data-revoke-tablet') || '';
+            const tname = btn.getAttribute('data-tablet-name') || 'Android 平板';
+            revokeTabletDevice(tid, tname);
+          });
+        });
       }
       if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台设备在线` : '等待设备连接';
     }
@@ -1525,6 +1533,27 @@ async function unpairDevice() {
   refreshState();
 }
 
+async function revokeTabletDevice(id, name) {
+  if (!id) return;
+  if (!confirm(`确认从电脑端移除平板「${name}」的信任凭证？移除后该平板将立即断开并需重新配对。`)) return;
+  try {
+    const r = await fetch('/api/tablet/revoke', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ id })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast(`已移除平板信任：${name}`);
+      refreshState();
+    } else {
+      toast(d.error || '移除失败', true);
+    }
+  } catch (e) {
+    toast('移除失败: ' + e, true);
+  }
+}
+
 async function rotateUnifiedPin() {
   if (!confirm('刷新后旧配对码会立即失效，正在配对的新设备需输入新码（已连接的设备不受影响）。确认刷新？')) return;
   try {
@@ -1630,6 +1659,7 @@ async function downloadFile(name) {
 }
 
 async function deleteRemoteFile(name) {
+  if (!confirm(`确认删除手机共享目录中的文件「${name}」？此操作不可撤销。`)) return;
   const r = await fetch('/api/files/delete', {
     method: 'POST', headers: {'Content-Type':'application/json'},
     body: JSON.stringify({ name })

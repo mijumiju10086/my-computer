@@ -1547,6 +1547,28 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
+        if path == "/api/tablet/revoke":
+            body = self._read_json() or {}
+            did = str(body.get("id", "") or body.get("deviceId", "")).strip()
+            if not did:
+                self._send_json(400, {"ok": False, "error": "missing deviceId"})
+                return
+            try:
+                from tablet_server import TABLET_PEERS, DEVICE_MANAGER, revoke_screen_tickets_for_peer
+                ok_peer = TABLET_PEERS.revoke(did)
+                dm_res = DEVICE_MANAGER.revoke_device(did)
+                revoked_tickets = revoke_screen_tickets_for_peer(did)
+                ok = bool(ok_peer or dm_res.get("ok"))
+                if ok:
+                    STATE.log(f"已从电脑端移除平板信任: {did}")
+                self._send_json(
+                    200 if ok else 404,
+                    {"ok": ok, "deviceId": did, "revokedTickets": revoked_tickets},
+                )
+            except Exception as e:
+                self._send_json(500, {"ok": False, "error": str(e)})
+            return
+
         if path == "/api/pin/rotate":
             try:
                 from tablet_server import TABLET_PEERS

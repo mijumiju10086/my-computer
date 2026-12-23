@@ -294,19 +294,14 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
     def test_tablet_pin_lockout(self) -> None:
         import tablet_server
-        orig_pin_file = tablet_server.PIN_FILE
-        try:
-            tablet_server.PIN_FILE = os.path.join(self.tmpdir, "test_tab_pin.txt")
-            tmp_peers = os.path.join(self.tmpdir, "test_tab_peers.json")
-            store = tablet_server.TabletPeerStore(tmp_peers)
-            old_pin = store.pin
-            for _ in range(5):
-                self.assertIsNone(store.pair("000000", "BadTab"))
-            # After 5 failures, PIN rotated and locked
-            self.assertNotEqual(store.pin, old_pin)
-            self.assertIsNone(store.pair(store.pin, "LockedTab"))
-        finally:
-            tablet_server.PIN_FILE = orig_pin_file
+        tmp_peers = os.path.join(self.tmpdir, "test_tab_peers.json")
+        store = tablet_server.TabletPeerStore(tmp_peers)
+        old_pin = store.pin
+        for _ in range(5):
+            self.assertIsNone(store.pair("000000", "BadTab"))
+        # After 5 failures, PIN rotated and locked (kept in memory only, no plaintext PIN file)
+        self.assertNotEqual(store.pin, old_pin)
+        self.assertIsNone(store.pair(store.pin, "LockedTab"))
 
     def test_v163_security_and_protocol_guards(self) -> None:
         import server
@@ -591,7 +586,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             am = f.read()
         self.assertIn("android.intent.action.SEND", am)
         self.assertIn("android.intent.action.SEND_MULTIPLE", am)
-        self.assertIn("android.intent.action.VIEW", am)
+        self.assertNotIn("android.intent.action.VIEW", am)
+        self.assertNotIn("android.intent.category.BROWSABLE", am)
         self.assertNotIn("sensorLandscape", am)
 
         # 2. PC UI sidebar displays both phone and tablet(s)

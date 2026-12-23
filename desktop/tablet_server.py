@@ -44,6 +44,7 @@ from screen_stream import (
     get_virtual_desktop_rect,
     issue_screen_ticket,
     list_monitors,
+    resolve_screen_ticket_peer,
     revoke_screen_tickets_for_peer,
     verify_screen_ticket,
 )
@@ -66,18 +67,13 @@ except OSError:
     DATA_DIR = os.path.join(tempfile.gettempdir(), "MyComputer")
     os.makedirs(DATA_DIR, exist_ok=True)
 PEERS_FILE = os.path.join(DATA_DIR, "tablet_peers.json")
-PIN_FILE = os.path.join(DATA_DIR, "tablet_pin.txt")
-for _legacy_name, _new_path in (
-    ("tablet_peers.json", PEERS_FILE),
-    ("tablet_pin.txt", PIN_FILE),
-):
-    _old_path = os.path.join(BASE_DIR, _legacy_name)
-    if os.path.isfile(_old_path) and not os.path.isfile(_new_path):
-        try:
-            with open(_old_path, "rb") as _src, open(_new_path, "wb") as _dst:
-                _dst.write(_src.read())
-        except Exception:
-            pass
+_old_peers_path = os.path.join(BASE_DIR, "tablet_peers.json")
+if os.path.isfile(_old_peers_path) and not os.path.isfile(PEERS_FILE):
+    try:
+        with open(_old_peers_path, "rb") as _src, open(PEERS_FILE, "wb") as _dst:
+            _dst.write(_src.read())
+    except Exception:
+        pass
 RECEIVED_DIR = os.path.join(DATA_DIR, "received_files")
 try:
     os.makedirs(RECEIVED_DIR, exist_ok=True)
@@ -86,10 +82,64 @@ except OSError:
     RECEIVED_DIR = os.path.join(tempfile.gettempdir(), "MyComputer", "received_files")
     os.makedirs(RECEIVED_DIR, exist_ok=True)
 ON_TABLET_CLIPBOARD = None
+ON_AUDIT_EVENT = None
 CLIPBOARD_HISTORY = ClipboardHistoryStore(max_items=20)
 USB_TUNNEL = UsbTunnelManager()
 DEVICE_MANAGER = DeviceManager()
 BT_STATUS_PROVIDER = None
+
+MAX_STREAM_CLIENTS = 3
+_ACTIVE_STREAMS_LOCK = threading.Lock()
+_ACTIVE_STREAMS: Dict[str, Tuple[str, threading.Event]] = {}
+
+_VDD_CACHE_LOCK = threading.Lock()
+_VDD_CACHE_TS: float = 0.0
+_VDD_CACHE_DATA: Optional[Dict[str, Any]] = None
+_VDD_CACHE_TTL_SEC: float = 20.0
+
+
+def _get_cached_virtual_displays(force_refresh: bool = False) -> Dict[str, Any]:
+    global _VDD_CACHE_TS, _VDD_CACHE_DATA
+    now = time.monotonic()
+    with _VDD_CACHE_LOCK:
+        if not force_refresh and _VDD_CACHE_DATA is not None and (now - _VDD_CACHE_TS) < _VDD_CACHE_TTL_SEC:
+            return dict(_VDD_CACHE_DATA)
+    try:
+        info = detect_virtual_displays()
+    except Exception:
+        info = {"hasVirtualDisplay": False, "virtualAdapters": [], "guide": ""}
+    with _VDD_CACHE_LOCK:
+        _VDD_CACHE_TS = time.monotonic()
+        _VDD_CACHE_DATA = dict(info)
+    return dict(info)
+
+
+def _is_allowed_cors_origin(origin: str) -> bool:
+    o = str(origin or "").strip()
+    if not o:
+        return False
+    if o == "null" or o.startswith("file://"):
+        return True
+    try:
+        u = urllib.parse.urlparse(o)
+        if u.scheme not in ("http", "https"):
+            return False
+        host = (u.hostname or "").strip().lower()
+        if not host:
+            return False
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return True
+        return _is_private_or_loopback_ip(host)
+    except Exception:
+        return False
+
+
+def _audit_action(action: str, peer_id: str, client_ip: str, detail: str = "") -> None:
+    if callable(ON_AUDIT_EVENT):
+        try:
+            ON_AUDIT_EVENT(action, peer_id, client_ip, detail)
+        except Exception:
+            pass
 
 
 def _sha256(s: str) -> str:
@@ -181,11 +231,6 @@ class TabletPeerStore:
 
     def _rotate_pin(self) -> None:
         self.pin = f"{secrets.randbelow(900000) + 100000}"
-        try:
-            with open(PIN_FILE, "w", encoding="utf-8") as f:
-                f.write(self.pin)
-        except Exception:
-            pass
 
     def _load(self) -> None:
         try:
@@ -343,16 +388,40 @@ class TabletPeerStore:
     def list_public(self) -> List[Dict[str, Any]]:
         now = int(time.time())
         with self._lock:
-            return [
-                {
-                    "id": p.get("id", ""),
-                    "name": p.get("name", "Android 设备"),
-                    "pairedAt": p.get("pairedAt", 0),
-                    "lastSeen": p.get("lastSeen", 0),
-                    "online": (now - int(p.get("lastSeen", 0))) <= 90,
-                }
-                for p in self._peers
-            ]
+            out: List[Dict[str, Any]] = []
+            for p in self._peers:
+                name = str(p.get("name") or "Android 设备")
+                alias = str(p.get("alias") or "").strip()
+                out.append(
+                    {
+                        "id": p.get("id", ""),
+                        "name": name,
+                        "alias": alias,
+                        "displayName": alias or name,
+                        "pairedAt": p.get("pairedAt", 0),
+                        "lastSeen": p.get("lastSeen", 0),
+                        "online": (now - int(p.get("lastSeen", 0))) <= 90,
+                    }
+                )
+            return out
+
+    def rename(self, peer_id: str, alias: str) -> Dict[str, Any]:
+        pid = str(peer_id or "").strip()
+        clean_alias = re.sub(r"[<>\"'&\x00-\x1f\x7f]", "", str(alias or ""))[:48].strip()
+        with self._lock:
+            for p in self._peers:
+                if str(p.get("id") or "") == pid:
+                    p["alias"] = clean_alias
+                    self._save()
+                    name = str(p.get("name") or "Android 设备")
+                    return {
+                        "ok": True,
+                        "deviceId": pid,
+                        "name": name,
+                        "alias": clean_alias,
+                        "displayName": clean_alias or name,
+                    }
+        return {"ok": False, "error": "peer not found"}
 
     def revoke(self, peer_id: str) -> bool:
         with self._lock:
@@ -381,6 +450,8 @@ def _sync_devices_from_peers() -> None:
                 device_type="tablet",
                 remote_ip="",
             )
+            if item.get("alias"):
+                DEVICE_MANAGER.rename_device(pid, str(item.get("alias")))
     except Exception:
         pass
 
@@ -413,12 +484,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         return
 
     def _send_cors(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token, X-MyComputer-Token")
-        self.send_header("Access-Control-Expose-Headers", "X-Screen-Meta")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
-        self.send_header("Access-Control-Max-Age", "86400")
+        origin = str(self.headers.get("Origin") or "").strip() if getattr(self, "headers", None) else ""
+        if origin and _is_allowed_cors_origin(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token, X-MyComputer-Token")
+            self.send_header("Access-Control-Expose-Headers", "X-Screen-Meta")
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+            self.send_header("Access-Control-Max-Age", "86400")
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -577,83 +651,108 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/stream":
             qs = urllib.parse.parse_qs(parsed.query)
             ticket = (qs.get("ticket") or [""])[0].strip()
-            authed_by_header = self._authed()
+            authed_peer = self._authed_peer_id()
+            authed_by_header = bool(authed_peer)
             authed_by_ticket = bool(ticket and verify_screen_ticket(ticket))
             if not (authed_by_header or authed_by_ticket):
                 self._send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            try:
-                mon_idx = int((qs.get("monitor") or ["0"])[0])
-            except (ValueError, TypeError):
-                mon_idx = 0
-            try:
-                max_w = int((qs.get("width") or ["1280"])[0])
-            except (ValueError, TypeError):
-                max_w = 1280
-            try:
-                qual = int((qs.get("quality") or ["60"])[0])
-            except (ValueError, TypeError):
-                qual = 60
-            try:
-                fps_cap = max(5, min(60, int((qs.get("fps") or ["30"])[0])))
-            except (ValueError, TypeError):
-                fps_cap = 30
-            show_cursor = str((qs.get("cursor") or ["1"])[0]).strip().lower() not in ("0", "false", "no")
-            min_interval = 1.0 / float(fps_cap)
-            boundary = "mycomputerframe"
-            self.close_connection = True
-            self.send_response(200)
-            self._send_cors()
-            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
-            self.send_header("Pragma", "no-cache")
-            self.send_header("Connection", "close")
-            self.end_headers()
-            try:
-                self.connection.settimeout(10.0)
-                try:
-                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
-                except OSError:
-                    pass
-                last_sent_ref: Any = None
-                last_send_ts = 0.0
-                while True:
-                    if authed_by_ticket:
-                        if not verify_screen_ticket(ticket):
-                            break
-                    else:
-                        if not self._authed():
-                            break
-                    t0 = time.monotonic()
-                    jpeg_bytes, meta = capture_jpeg(
-                        monitor_idx=mon_idx,
-                        max_width=max_w,
-                        quality=qual,
-                        show_cursor=show_cursor,
+            owner_key = (
+                authed_peer
+                or (resolve_screen_ticket_peer(ticket) if authed_by_ticket else "")
+                or str(self.client_address[0] if self.client_address else "unknown")
+            )
+            stream_id = secrets.token_hex(8)
+            stop_ev = threading.Event()
+            with _ACTIVE_STREAMS_LOCK:
+                for sid, (okey, old_ev) in list(_ACTIVE_STREAMS.items()):
+                    if okey == owner_key:
+                        old_ev.set()
+                        _ACTIVE_STREAMS.pop(sid, None)
+                if len(_ACTIVE_STREAMS) >= MAX_STREAM_CLIENTS:
+                    self._send_json(
+                        429,
+                        {"ok": False, "error": "too many active screen streams", "maxStreams": MAX_STREAM_CLIENTS},
                     )
-                    if jpeg_bytes:
-                        reused_same = (
-                            bool(meta.get("reused"))
-                            and jpeg_bytes is last_sent_ref
-                            and (t0 - last_send_ts) < 0.45
+                    return
+                _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev)
+            try:
+                try:
+                    mon_idx = int((qs.get("monitor") or ["0"])[0])
+                except (ValueError, TypeError):
+                    mon_idx = 0
+                try:
+                    max_w = int((qs.get("width") or ["1280"])[0])
+                except (ValueError, TypeError):
+                    max_w = 1280
+                try:
+                    qual = int((qs.get("quality") or ["60"])[0])
+                except (ValueError, TypeError):
+                    qual = 60
+                try:
+                    fps_cap = max(5, min(60, int((qs.get("fps") or ["30"])[0])))
+                except (ValueError, TypeError):
+                    fps_cap = 30
+                show_cursor = str((qs.get("cursor") or ["1"])[0]).strip().lower() not in ("0", "false", "no")
+                min_interval = 1.0 / float(fps_cap)
+                boundary = "mycomputerframe"
+                self.close_connection = True
+                self.send_response(200)
+                self._send_cors()
+                self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
+                self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                try:
+                    self.connection.settimeout(10.0)
+                    try:
+                        self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+                    except OSError:
+                        pass
+                    last_sent_ref: Any = None
+                    last_send_ts = 0.0
+                    while not stop_ev.is_set():
+                        if authed_by_ticket:
+                            if not verify_screen_ticket(ticket):
+                                break
+                        else:
+                            if not self._authed():
+                                break
+                        t0 = time.monotonic()
+                        jpeg_bytes, meta = capture_jpeg(
+                            monitor_idx=mon_idx,
+                            max_width=max_w,
+                            quality=qual,
+                            show_cursor=show_cursor,
                         )
-                        if not reused_same:
-                            hdr = (
-                                f"--{boundary}\r\n"
-                                f"Content-Type: image/jpeg\r\n"
-                                f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"
-                            ).encode("ascii")
-                            self.wfile.write(hdr + jpeg_bytes + b"\r\n")
-                            self.wfile.flush()
-                            last_sent_ref = jpeg_bytes
-                            last_send_ts = time.monotonic()
-                    elapsed = time.monotonic() - t0
-                    wait = min_interval - elapsed
-                    if wait > 0.002:
-                        time.sleep(wait)
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
-                pass
+                        if jpeg_bytes:
+                            reused_same = (
+                                bool(meta.get("reused"))
+                                and jpeg_bytes is last_sent_ref
+                                and (t0 - last_send_ts) < 0.45
+                            )
+                            if not reused_same:
+                                hdr = (
+                                    f"--{boundary}\r\n"
+                                    f"Content-Type: image/jpeg\r\n"
+                                    f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"
+                                ).encode("ascii")
+                                self.wfile.write(hdr + jpeg_bytes + b"\r\n")
+                                self.wfile.flush()
+                                last_sent_ref = jpeg_bytes
+                                last_send_ts = time.monotonic()
+                        elapsed = time.monotonic() - t0
+                        wait = min_interval - elapsed
+                        if wait > 0.002:
+                            if stop_ev.wait(wait):
+                                break
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                    pass
+            finally:
+                with _ACTIVE_STREAMS_LOCK:
+                    _ACTIVE_STREAMS.pop(stream_id, None)
             return
 
         if not self._authed():
@@ -674,7 +773,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/peers":
-            self._send_json(200, {"ok": True, "peers": TABLET_PEERS.list_public()})
+            caller_id = self._authed_peer_id()
+            peers = [
+                {**p, "isSelf": (str(p.get("id") or "") == caller_id)}
+                for p in TABLET_PEERS.list_public()
+            ]
+            self._send_json(200, {"ok": True, "selfId": caller_id, "peers": peers})
             return
 
         if path == "/api/clipboard":
@@ -783,13 +887,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/screen/monitors":
+            qs = urllib.parse.parse_qs(parsed.query)
+            force_refresh = str((qs.get("refresh") or ["0"])[0]).strip().lower() in ("1", "true", "yes")
             mons = list_monitors()
             virt = get_virtual_desktop_rect()
-            vdd_info: Dict[str, Any] = {"hasVirtualDisplay": False, "virtualAdapters": [], "guide": ""}
-            try:
-                vdd_info = detect_virtual_displays()
-            except Exception:
-                pass
+            vdd_info = _get_cached_virtual_displays(force_refresh=force_refresh)
             self._send_json(
                 200,
                 {
@@ -1069,17 +1171,22 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/display_mode":
             body = self._read_json()
             mode = str(body.get("mode", "")).strip().lower()
+            caller_id = self._authed_peer_id()
+            cip = str(self.client_address[0] if self.client_address else "")
             if os.name != "nt":
                 self._send_json(400, {"ok": False, "error": "仅支持 Windows 系统"})
                 return
             try:
                 if mode == "extend":
+                    _audit_action("screen.display_mode", caller_id, cip, "extend")
                     subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=0x08000000)
                     self._send_json(200, {"ok": True, "mode": "extend", "message": "已切换为 Windows 扩展显示模式"})
                 elif mode == "clone":
+                    _audit_action("screen.display_mode", caller_id, cip, "clone")
                     subprocess.Popen(["DisplaySwitch.exe", "/clone"], creationflags=0x08000000)
                     self._send_json(200, {"ok": True, "mode": "clone", "message": "已切换为 Windows 复制/镜像显示模式"})
                 elif mode == "open_settings":
+                    _audit_action("screen.display_mode", caller_id, cip, "open_settings")
                     os.startfile("ms-settings:display")
                     self._send_json(200, {"ok": True, "mode": "open_settings", "message": "已在电脑端打开 Windows 显示设置"})
                 else:
@@ -1090,8 +1197,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/usb/enable":
             body = self._read_json()
+            caller_id = self._authed_peer_id()
+            cip = str(self.client_address[0] if self.client_address else "")
+            serial = str(body.get("serial", ""))
+            _audit_action("usb.enable", caller_id, cip, serial)
             try:
-                res = USB_TUNNEL.enable(serial=str(body.get("serial", "")))
+                res = USB_TUNNEL.enable(serial=serial)
                 status = 400 if (not res.get("ok") and "serial" in str(res.get("error", "")).lower()) else 200
                 self._send_json(status, res)
             except ValueError as exc:
@@ -1100,8 +1211,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/usb/disable":
             body = self._read_json()
+            caller_id = self._authed_peer_id()
+            cip = str(self.client_address[0] if self.client_address else "")
+            serial = str(body.get("serial", ""))
+            _audit_action("usb.disable", caller_id, cip, serial)
             try:
-                res = USB_TUNNEL.disable(serial=str(body.get("serial", "")))
+                res = USB_TUNNEL.disable(serial=serial)
                 status = 400 if (not res.get("ok") and "serial" in str(res.get("error", "")).lower()) else 200
                 self._send_json(status, res)
             except ValueError as exc:
@@ -1110,13 +1225,25 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/devices/rename":
             body = self._read_json()
-            res = DEVICE_MANAGER.rename_device(str(body.get("deviceId", "")), str(body.get("alias", "")))
-            self._send_json(200 if res.get("ok") else 404, res)
+            caller_id = self._authed_peer_id()
+            did = str(body.get("deviceId", "") or body.get("id", "")).strip()
+            alias = str(body.get("alias", ""))
+            if not did or did != caller_id:
+                self._send_json(403, {"ok": False, "error": "forbidden: can only rename self"})
+                return
+            peer_res = TABLET_PEERS.rename(did, alias)
+            dm_res = DEVICE_MANAGER.rename_device(did, alias)
+            ok = bool(peer_res.get("ok") or dm_res.get("ok"))
+            self._send_json(200 if ok else 404, peer_res if peer_res.get("ok") else dm_res)
             return
 
         if path == "/api/devices/revoke":
             body = self._read_json()
+            caller_id = self._authed_peer_id()
             did = str(body.get("deviceId", "") or body.get("id", "")).strip()
+            if not did or did != caller_id:
+                self._send_json(403, {"ok": False, "error": "forbidden: can only revoke self"})
+                return
             ok_peer = TABLET_PEERS.revoke(did)
             res = DEVICE_MANAGER.revoke_device(did)
             revoked_tickets = revoke_screen_tickets_for_peer(did)
@@ -1128,7 +1255,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/peers/revoke":
             body = self._read_json()
+            caller_id = self._authed_peer_id()
             did = str(body.get("id", "") or body.get("deviceId", "")).strip()
+            if not did or did != caller_id:
+                self._send_json(403, {"ok": False, "error": "forbidden: can only revoke self"})
+                return
             ok = TABLET_PEERS.revoke(did)
             DEVICE_MANAGER.revoke_device(did)
             revoked_tickets = revoke_screen_tickets_for_peer(did)

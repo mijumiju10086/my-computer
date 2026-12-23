@@ -70,6 +70,18 @@ def verify_screen_ticket(ticket: str) -> bool:
         return True
 
 
+def resolve_screen_ticket_peer(ticket: str) -> str:
+    if not ticket:
+        return ""
+    now = time.monotonic()
+    with _ticket_lock:
+        entry = _screen_tickets.get(ticket)
+        if entry is None or entry[0] <= now:
+            _screen_tickets.pop(ticket, None)
+            return ""
+        return str(entry[1] or "")
+
+
 def revoke_screen_tickets_for_peer(peer_id: str) -> int:
     pid = str(peer_id or "").strip()
     if not pid:

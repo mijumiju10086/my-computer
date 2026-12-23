@@ -1441,13 +1441,20 @@
   });
 
   const tryUpgradeToHttps = async (currentBase, tlsEnabled, httpsPort, tlsFp) => {
-    const hasNativeTls = !!(window.AndroidBridge && typeof window.AndroidBridge.setPinnedFingerprint === 'function');
+    const hasNativeTls = !!(window.AndroidBridge && (
+      typeof window.AndroidBridge.setPinnedFingerprintForHost === 'function' ||
+      typeof window.AndroidBridge.setPinnedFingerprint === 'function'
+    ));
     if (!hasNativeTls || !tlsEnabled || !httpsPort || !tlsFp || tlsFp.length !== 64 || !currentBase) {
       return '';
     }
-    try { window.AndroidBridge.setPinnedFingerprint(tlsFp); } catch (_) {}
     try {
       const u = new URL(currentBase);
+      if (typeof window.AndroidBridge.setPinnedFingerprintForHost === 'function') {
+        window.AndroidBridge.setPinnedFingerprintForHost(u.hostname, tlsFp);
+      } else {
+        window.AndroidBridge.setPinnedFingerprint(tlsFp);
+      }
       if (u.protocol !== 'http:') return '';
       const candidate = cleanBase('https://' + u.hostname + ':' + httpsPort);
       const pr = await fetchWithTimeout(candidate + '/api/ping', {
@@ -2235,30 +2242,25 @@
         return;
       }
       try {
-        let r;
-        try {
-          r = await fetch(targetUrl, {
-            method: 'POST',
-            headers: { 'X-Tablet-Token': token },
-            body: f
-          });
-        } catch (tlsErr) {
-          // Chromium WebView rejects self-signed HTTPS binary File uploads; fall back to LAN HTTP 19801
-          const u = new URL(cleanBase(serverBase));
-          const fbUrl = 'http://' + u.hostname + ':19801' + path;
-          if (u.protocol === 'https:' && isAllowedLanUrl(fbUrl)) {
-            r = await fetch(fbUrl, {
-              method: 'POST',
-              headers: { 'X-Tablet-Token': token },
-              body: f
-            });
-          } else {
-            throw tlsErr;
-          }
+        const r = await fetch(targetUrl, {
+          method: 'POST',
+          headers: { 'X-Tablet-Token': token },
+          body: f
+        });
+        if (!r.ok) {
+          $('uploadLog').textContent = `上传失败（HTTP ${r.status}）：${f.name}`;
+          showToast(`文件上传失败：${f.name}`);
+          continue;
         }
         const j = await r.json();
         if (j.ok) okCnt++;
-      } catch (_) {}
+        else {
+          $('uploadLog').textContent = `上传失败：${j.error || f.name}`;
+        }
+      } catch (uploadErr) {
+        $('uploadLog').textContent = `上传失败（网络或 TLS 校验异常，未降级明文）：${f.name}`;
+        showToast('安全传输失败，请检查局域网连接后重试');
+      }
     }
     $('uploadLog').textContent = `已完成 ${okCnt}/${files.length} 个文件传输`;
     showToast(`已发送 ${okCnt} 个文件到电脑`);
@@ -2292,7 +2294,12 @@
       }
       list.innerHTML = peers.map((p) => {
         const dt = p.pairedAt ? new Date(p.pairedAt * 1000).toLocaleString() : '未知时间';
-        return `<div class="peer-item"><div class="peer-head"><strong>${escHtml(p.name || 'Android 设备')}</strong><span style="font-size:12px;color:var(--muted);">展开 ▾</span></div><div class="peer-detail"><div style="margin-bottom:8px;">配对时间：${escHtml(dt)}</div><button class="btn" data-revoke="${escHtml(p.id || '')}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除设备信任</button></div></div>`;
+        const label = p.displayName || p.alias || p.name || 'Android 设备';
+        const isSelf = p.isSelf !== false;
+        const actionHtml = isSelf
+          ? `<button class="btn" data-revoke="${escHtml(p.id || '')}" data-peer-name="${escHtml(label)}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除本机信任</button>`
+          : `<div style="font-size:11.5px;color:var(--muted);">其他已配对设备，如需移除请在电脑端操作</div>`;
+        return `<div class="peer-item"><div class="peer-head"><strong>${escHtml(label)}${isSelf ? '（本机）' : ''}</strong><span style="font-size:12px;color:var(--muted);">展开 ▾</span></div><div class="peer-detail"><div style="margin-bottom:8px;">配对时间：${escHtml(dt)}</div>${actionHtml}</div></div>`;
       }).join('');
       list.querySelectorAll('.peer-head').forEach((h) => {
         h.addEventListener('click', () => h.parentElement.classList.toggle('open'));
@@ -2300,13 +2307,19 @@
       list.querySelectorAll('[data-revoke]').forEach((b) => {
         b.addEventListener('click', async () => {
           const id = b.getAttribute('data-revoke');
-          await fetchWithTimeout(apiUrl('/api/peers/revoke'), {
+          const pname = b.getAttribute('data-peer-name') || '当前设备';
+          if (!confirm(`确认移除「${pname}」的信任凭证？移除后需要重新输入配对码连接电脑。`)) return;
+          const res = await fetchWithTimeout(apiUrl('/api/peers/revoke'), {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
             body: JSON.stringify({ id })
           }, 3000);
-          showToast('已移除设备信任');
-          loadPeers();
+          if (res.ok) {
+            showToast('已移除本机设备信任');
+            loadPeers();
+          } else {
+            showToast('移除失败：仅允许移除本机信任');
+          }
         });
       });
     } catch (_) {

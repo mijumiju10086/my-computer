@@ -2,6 +2,7 @@ package com.pivotlink.tablet;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.pm.ActivityInfo;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothClass;
@@ -266,26 +267,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String resolvePairedHost() {
+        try {
+            if (lastCmdUrl != null && !lastCmdUrl.isEmpty()) {
+                String h = new URL(lastCmdUrl).getHost();
+                if (h != null && !h.isEmpty()) return h.toLowerCase();
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
     private String getPinnedFpForHost(String host) {
         if (host != null && !host.isEmpty()) {
-            String v = pinnedTlsFpMap.get(host.toLowerCase());
+            String key = host.toLowerCase();
+            String v = pinnedTlsFpMap.get(key);
             if (v != null && !v.isEmpty()) return v;
+            String pairedHost = resolvePairedHost();
+            if (!pairedHost.isEmpty() && pairedHost.equals(key) && pinnedTlsFp != null && !pinnedTlsFp.isEmpty()) {
+                return pinnedTlsFp;
+            }
         }
         return "";
     }
 
     private void savePinnedFp(String fp) {
-        savePinnedFpForHost("", fp);
+        savePinnedFpForHost(resolvePairedHost(), fp, true);
     }
 
     private void savePinnedFpForHost(String host, String fp) {
+        savePinnedFpForHost(host, fp, false);
+    }
+
+    private void savePinnedFpForHost(String host, String fp, boolean allowOverwrite) {
         if (fp == null) return;
         String clean = fp.trim().toUpperCase();
         if (!clean.matches("[0-9A-F]{64}")) return;
-        pinnedTlsFp = clean;
-        if (host != null && !host.isEmpty()) {
-            pinnedTlsFpMap.put(host.toLowerCase(), clean);
+        String key = (host != null) ? host.trim().toLowerCase() : "";
+        if (!key.isEmpty()) {
+            String existing = pinnedTlsFpMap.get(key);
+            if (existing != null && !existing.isEmpty() && !existing.equalsIgnoreCase(clean) && !allowOverwrite) {
+                return;
+            }
+            pinnedTlsFpMap.put(key, clean);
+        } else if (!allowOverwrite && pinnedTlsFp != null && !pinnedTlsFp.isEmpty() && !pinnedTlsFp.equalsIgnoreCase(clean)) {
+            return;
         }
+        pinnedTlsFp = clean;
+        cachedSslSocketFactory = null;
+        cachedSslFp = "";
         try {
             JSONObject obj = new JSONObject();
             for (java.util.Map.Entry<String, String> entry : pinnedTlsFpMap.entrySet()) {
@@ -347,12 +377,15 @@ public class MainActivity extends Activity {
                 }
                 chain[0].checkValidity();
                 String fp = sha256Hex(chain[0].getEncoded());
-                if (expectedFp != null && !expectedFp.isEmpty()) {
-                    if (!expectedFp.equalsIgnoreCase(fp)) {
+                String pinned = (expectedFp != null && !expectedFp.isEmpty())
+                        ? expectedFp
+                        : getPinnedFpForHost(targetHost);
+                if (pinned != null && !pinned.isEmpty()) {
+                    if (!pinned.equalsIgnoreCase(fp)) {
                         throw new CertificateException("TLS fingerprint mismatch");
                     }
                 } else if (isPrivateOrLoopbackHost(targetHost) && fp.length() == 64) {
-                    savePinnedFpForHost(targetHost, fp);
+                    savePinnedFpForHost(targetHost, fp, false);
                 } else {
                     throw new CertificateException("Untrusted non-LAN TLS host");
                 }
@@ -464,11 +497,6 @@ public class MainActivity extends Activity {
                     if (u != null) uris.add(u);
                 }
             }
-        } else if (Intent.ACTION_VIEW.equals(action)) {
-            Uri data = intent.getData();
-            if (data != null && ("content".equalsIgnoreCase(data.getScheme()) || "file".equalsIgnoreCase(data.getScheme()))) {
-                uris.add(data);
-            }
         }
         if (uris.isEmpty()) return;
 
@@ -479,6 +507,66 @@ public class MainActivity extends Activity {
             return;
         }
         final List<Uri> batch = new ArrayList<>(uris);
+        final StringBuilder summary = new StringBuilder();
+        long totalBytes = 0;
+        int shown = 0;
+        for (Uri uri : batch) {
+            String fname = resolveDisplayName(uri);
+            long fsize = resolveDisplaySize(uri);
+            if (fsize > 0) totalBytes += fsize;
+            if (shown < 5) {
+                summary.append("• ").append(fname);
+                if (fsize >= 0) {
+                    summary.append(" (").append(formatByteSize(fsize)).append(")");
+                }
+                summary.append("\n");
+                shown++;
+            }
+        }
+        if (batch.size() > 5) {
+            summary.append("… 等共 ").append(batch.size()).append(" 个文件\n");
+        }
+        if (totalBytes > 0) {
+            summary.append("\n合计大小：").append(formatByteSize(totalBytes));
+        }
+        final String dialogMsg = summary.toString().trim();
+        runOnUiThread(() -> {
+            if (isFinishing()) return;
+            new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("确认发送到电脑？")
+                    .setMessage(dialogMsg)
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("确认发送", (dialog, which) -> startSharedUploadBatch(base, tok, batch))
+                    .show();
+        });
+    }
+
+    private long resolveDisplaySize(Uri uri) {
+        if (uri == null) return -1;
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !cursor.isNull(idx)) {
+                    return cursor.getLong(idx);
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return -1;
+    }
+
+    private static String formatByteSize(long bytes) {
+        if (bytes < 0) return "未知大小";
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024 * 1024) return String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0);
+        return String.format(java.util.Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void startSharedUploadBatch(final String base, final String tok, final List<Uri> batch) {
         Toast.makeText(this, "正在发送 " + batch.size() + " 个文件到电脑...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             int okCount = 0;
@@ -571,7 +659,7 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
         wv.addJavascriptInterface(new NativeBridge(), "AndroidBridge");
         wv.setWebViewClient(new WebViewClient() {
@@ -610,12 +698,16 @@ public class MainActivity extends Activity {
                                 if (error.getUrl() != null) errHost = new URL(error.getUrl()).getHost();
                             } catch (Exception ignored) {}
                             String hostFp = getPinnedFpForHost(errHost);
-                            if (!hostFp.isEmpty() && hostFp.equalsIgnoreCase(fp)) {
-                                handler.proceed();
+                            if (!hostFp.isEmpty()) {
+                                if (hostFp.equalsIgnoreCase(fp)) {
+                                    handler.proceed();
+                                    return;
+                                }
+                                handler.cancel();
                                 return;
                             }
-                            if (hostFp.isEmpty() && fp.length() == 64) {
-                                savePinnedFpForHost(errHost, fp);
+                            if (fp.length() == 64) {
+                                savePinnedFpForHost(errHost, fp, false);
                                 handler.proceed();
                                 return;
                             }
@@ -1466,6 +1558,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setPinnedFingerprint(final String fp) {
             savePinnedFp(fp);
+        }
+
+        @JavascriptInterface
+        public void setPinnedFingerprintForHost(final String host, final String fp) {
+            savePinnedFpForHost(host, fp, true);
         }
 
         @JavascriptInterface

@@ -265,6 +265,172 @@ class TestV220Modules(unittest.TestCase):
             finally:
                 tablet_server.DEVICE_MANAGER = orig_dm
 
+    def test_security_and_architecture_hardening_v220_r2(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import tablet_server
+
+        # 1. P2-NEW-01: No plaintext PIN_FILE disk write & CORS origin restriction
+        tablet_srv_src = (DESKTOP_DIR / "tablet_server.py").read_text(encoding="utf-8")
+        self.assertNotIn("tablet_pin.txt", tablet_srv_src)
+        self.assertTrue(tablet_server._is_allowed_cors_origin("null"))
+        self.assertTrue(tablet_server._is_allowed_cors_origin("http://192.168.1.5:19801"))
+        self.assertTrue(tablet_server._is_allowed_cors_origin("https://127.0.0.1:19802"))
+        self.assertFalse(tablet_server._is_allowed_cors_origin("https://evil.example.com"))
+        self.assertFalse(tablet_server._is_allowed_cors_origin(""))
+
+        # 2. P2-NEW-03: alias persisted in tablet_peers.json & exposed as displayName
+        with tempfile.TemporaryDirectory() as td:
+            peers_file = Path(td) / "peers.json"
+            store = tablet_server.TabletPeerStore(peers_file)
+            tok, pid = store.pair_with_id(store.pin, "Xiaomi Pad", client_ip="10.0.0.5", client_id="cid_alias_1")
+            self.assertIsNotNone(tok)
+            res = store.rename(pid, "书房平板")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["displayName"], "书房平板")
+            # Reload from disk to confirm persistence
+            store2 = tablet_server.TabletPeerStore(peers_file)
+            pubs = store2.list_public()
+            self.assertEqual(len(pubs), 1)
+            self.assertEqual(pubs[0]["alias"], "书房平板")
+            self.assertEqual(pubs[0]["displayName"], "书房平板")
+
+        # 3. P2-NEW-02: /api/screen/monitors virtual display TTL cache
+        with mock.patch.object(
+            tablet_server,
+            "detect_virtual_displays",
+            return_value={"hasVirtualDisplay": True, "virtualAdapters": ["VDD"], "guide": ""},
+        ) as m_vdd:
+            tablet_server._VDD_CACHE_DATA = None
+            tablet_server._VDD_CACHE_TS = 0.0
+            r1 = tablet_server._get_cached_virtual_displays(force_refresh=False)
+            r2 = tablet_server._get_cached_virtual_displays(force_refresh=False)
+            self.assertEqual(m_vdd.call_count, 1)
+            self.assertTrue(r1["hasVirtualDisplay"])
+            self.assertTrue(r2["hasVirtualDisplay"])
+            tablet_server._get_cached_virtual_displays(force_refresh=True)
+            self.assertEqual(m_vdd.call_count, 2)
+
+        # 4. P1-NEW-02: Tablet least-privilege (403 on cross-peer) & PC /api/tablet/revoke
+        self.assertIn("forbidden: can only revoke self", tablet_srv_src)
+        self.assertIn("forbidden: can only rename self", tablet_srv_src)
+        self.assertIn("MAX_STREAM_CLIENTS = 3", tablet_srv_src)
+        server_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn('if path == "/api/tablet/revoke":', server_src)
+
+        # 5. P1-NEW-01, P1-NEW-03, P2-NEW-01, P2-NEW-04, P2-NEW-05 static gates
+        repo_root = DESKTOP_DIR.parent
+        manifest_src = (repo_root / "android_tablet" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertNotIn("android.intent.category.BROWSABLE", manifest_src)
+        self.assertNotIn("android.intent.action.VIEW", manifest_src)
+        self.assertNotIn('android:usesCleartextTraffic="true"', manifest_src)
+        self.assertIn("network_security_config", manifest_src)
+
+        main_java_src = (
+            repo_root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("setPinnedFingerprintForHost", main_java_src)
+        self.assertIn("MIXED_CONTENT_NEVER_ALLOW", main_java_src)
+        self.assertIn("AlertDialog.Builder", main_java_src)
+        self.assertNotIn("MIXED_CONTENT_ALWAYS_ALLOW", main_java_src)
+
+        tablet_html_src = (DESKTOP_DIR / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertIn("setPinnedFingerprintForHost(u.hostname, tlsFp)", tablet_html_src)
+        self.assertNotIn("fall back to LAN HTTP 19801", tablet_html_src)
+        self.assertIn("confirm(`确认移除「${pname}」", tablet_html_src)
+
+        index_html_src = (DESKTOP_DIR / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("/api/tablet/revoke", index_html_src)
+        self.assertIn("确认删除手机共享目录中的文件", index_html_src)
+
+        installer_src = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
+        self.assertIn("CleanupFirewallRules()", installer_src)
+        self.assertIn("My Computer Companion TCP 19802", installer_src)
+        self.assertIn("edge_profile", installer_src)
+
+        privacy_src = (repo_root / "docs" / "隐私政策.md").read_text(encoding="utf-8")
+        self.assertIn("com.pivotlink.tablet", privacy_src)
+        self.assertIn("2.2.0", privacy_src)
+        self.assertNotIn("[填写", privacy_src)
+
+    def test_http_least_privilege_and_cors_live(self):
+        import http.client
+        import json
+        import tempfile
+        import threading
+        from pathlib import Path
+        import tablet_server
+        from device_manager import DeviceManager
+
+        with tempfile.TemporaryDirectory() as td:
+            orig_peers = tablet_server.TABLET_PEERS
+            orig_dm = tablet_server.DEVICE_MANAGER
+            test_peers = tablet_server.TabletPeerStore(Path(td) / "peers.json")
+            test_dm = DeviceManager()
+            tablet_server.TABLET_PEERS = test_peers
+            tablet_server.DEVICE_MANAGER = test_dm
+            srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                tok_a, id_a = test_peers.pair_with_id(test_peers.pin, "Pad A", client_ip="127.0.0.1", client_id="cid_a")
+                tok_b, id_b = test_peers.pair_with_id(test_peers.pin, "Pad B", client_ip="127.0.0.1", client_id="cid_b")
+                test_dm.register_or_touch(device_id=id_a, name="Pad A", device_type="tablet")
+                test_dm.register_or_touch(device_id=id_b, name="Pad B", device_type="tablet")
+
+                def req(method, path, headers=None, body=None):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    hdrs = dict(headers or {})
+                    raw = None
+                    if body is not None:
+                        raw = json.dumps(body).encode("utf-8")
+                        hdrs["Content-Type"] = "application/json"
+                    conn.request(method, path, body=raw, headers=hdrs)
+                    resp = conn.getresponse()
+                    data = resp.read().decode("utf-8", errors="replace")
+                    hdr_map = {k.lower(): v for k, v in resp.getheaders()}
+                    conn.close()
+                    return resp.status, hdr_map, json.loads(data) if data.startswith("{") else {}
+
+                # Cross-peer revoke must return 403
+                st, _, js = req("POST", "/api/peers/revoke", {"X-Tablet-Token": tok_a}, {"id": id_b})
+                self.assertEqual(st, 403)
+                self.assertFalse(js.get("ok"))
+                self.assertTrue(test_peers.verify_token(tok_b))
+
+                # Cross-peer rename must return 403
+                st, _, js = req("POST", "/api/devices/rename", {"X-Tablet-Token": tok_a}, {"deviceId": id_b, "alias": "Hijack"})
+                self.assertEqual(st, 403)
+
+                # Self rename succeeds and persists
+                st, _, js = req("POST", "/api/devices/rename", {"X-Tablet-Token": tok_a}, {"deviceId": id_a, "alias": "MyPadA"})
+                self.assertEqual(st, 200)
+                self.assertEqual(js.get("displayName"), "MyPadA")
+
+                # CORS: public origin gets NO ACAO / PNA; LAN origin gets reflected Origin
+                st, hdrs, _ = req("GET", "/api/info", {"Origin": "https://evil.example.com"})
+                self.assertEqual(st, 200)
+                self.assertNotIn("access-control-allow-origin", hdrs)
+                self.assertNotIn("access-control-allow-private-network", hdrs)
+
+                st, hdrs, _ = req("GET", "/api/info", {"Origin": "http://192.168.1.20:19801"})
+                self.assertEqual(st, 200)
+                self.assertEqual(hdrs.get("access-control-allow-origin"), "http://192.168.1.20:19801")
+                self.assertEqual(hdrs.get("access-control-allow-private-network"), "true")
+
+                # Self revoke succeeds
+                st, _, js = req("POST", "/api/peers/revoke", {"X-Tablet-Token": tok_a}, {"id": id_a})
+                self.assertEqual(st, 200)
+                self.assertTrue(js.get("ok"))
+                self.assertFalse(test_peers.verify_token(tok_a))
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                tablet_server.TABLET_PEERS = orig_peers
+                tablet_server.DEVICE_MANAGER = orig_dm
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

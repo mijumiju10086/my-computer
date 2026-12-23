@@ -31,6 +31,7 @@ namespace MyComputerInstallerApp
         {
             bool unattended = false;
             bool uninstall = false;
+            bool purgeData = false;
             bool noShortcuts = false;
             bool noAutoStart = false;
             bool noLaunch = false;
@@ -43,6 +44,8 @@ namespace MyComputerInstallerApp
                     unattended = true;
                 else if (a.Equals("--uninstall", StringComparison.OrdinalIgnoreCase))
                     uninstall = true;
+                else if (a.Equals("--purge", StringComparison.OrdinalIgnoreCase))
+                    purgeData = true;
                 else if (a.Equals("--no-shortcuts", StringComparison.OrdinalIgnoreCase))
                     noShortcuts = true;
                 else if (a.Equals("--no-autostart", StringComparison.OrdinalIgnoreCase))
@@ -58,7 +61,7 @@ namespace MyComputerInstallerApp
                 string dir = string.IsNullOrWhiteSpace(customDir)
                     ? (Path.GetDirectoryName(Application.ExecutablePath) ?? DefaultInstallDir())
                     : customDir;
-                return RunUninstall(dir, unattended);
+                return RunUninstall(dir, unattended, purgeData);
             }
 
             if (unattended)
@@ -319,20 +322,101 @@ namespace MyComputerInstallerApp
             }
         }
 
-        internal static int RunUninstall(string installDir, bool silent)
+        private static void CleanupFirewallRules()
+        {
+            string[] rules = new[]
+            {
+                "My Computer Python Runtime",
+                "My Computer Companion TCP 19801",
+                "My Computer Companion TCP 19802",
+                "My Computer Companion UDP 19814",
+                "My Computer Discovery UDP 19812",
+            };
+            foreach (string rule in rules)
+            {
+                try
+                {
+                    using (Process p = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "netsh.exe",
+                        Arguments = string.Format("advfirewall firewall delete rule name=\"{0}\"", rule),
+                        CreateNoWindow = true,
+                        UseShellExecute = false
+                    }))
+                    {
+                        if (p != null) p.WaitForExit(3000);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        internal static int RunUninstall(string installDir, bool silent, bool purgeData)
         {
             if (!silent)
             {
-                DialogResult dr = MessageBox.Show(
-                    "确定要卸载 My Computer 吗？\n\n（已配对设备与接收文件保留在个人数据目录中，不会误删您的文件。）",
-                    "卸载 My Computer",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question
-                );
-                if (dr != DialogResult.Yes) return 0;
+                Application.EnableVisualStyles();
+                using (Form dlg = new Form())
+                {
+                    dlg.Text = "卸载 My Computer";
+                    dlg.ClientSize = new Size(440, 178);
+                    dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
+                    dlg.MaximizeBox = false;
+                    dlg.MinimizeBox = false;
+                    dlg.StartPosition = FormStartPosition.CenterScreen;
+                    dlg.Font = new Font("Microsoft YaHei UI", 9.5f);
+
+                    Label msg = new Label
+                    {
+                        Text = "确定要卸载 My Computer 吗？\n\n已配对记录与接收文件默认保留，不会误删您的个人文件。",
+                        Location = new Point(20, 18),
+                        Size = new Size(400, 60)
+                    };
+                    CheckBox chkPurge = new CheckBox
+                    {
+                        Text = "同时清理内置浏览器缓存目录（%LOCALAPPDATA%\\MyComputer\\edge_profile）",
+                        Location = new Point(20, 86),
+                        Size = new Size(405, 28),
+                        Checked = purgeData
+                    };
+                    Button btnOk = new Button
+                    {
+                        Text = "确认卸载",
+                        DialogResult = DialogResult.Yes,
+                        Location = new Point(242, 128),
+                        Size = new Size(86, 30)
+                    };
+                    Button btnCancel = new Button
+                    {
+                        Text = "取消",
+                        DialogResult = DialogResult.Cancel,
+                        Location = new Point(336, 128),
+                        Size = new Size(84, 30)
+                    };
+                    dlg.Controls.AddRange(new Control[] { msg, chkPurge, btnOk, btnCancel });
+                    dlg.AcceptButton = btnOk;
+                    dlg.CancelButton = btnCancel;
+                    if (dlg.ShowDialog() != DialogResult.Yes) return 0;
+                    purgeData = chkPurge.Checked;
+                }
             }
 
             StopRunningInstances(installDir);
+            CleanupFirewallRules();
+
+            if (purgeData)
+            {
+                try
+                {
+                    string edgeProfile = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "MyComputer",
+                        "edge_profile"
+                    );
+                    if (Directory.Exists(edgeProfile)) Directory.Delete(edgeProfile, true);
+                }
+                catch { }
+            }
 
             try
             {
