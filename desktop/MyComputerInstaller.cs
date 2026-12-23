@@ -373,7 +373,49 @@ namespace MyComputerInstallerApp
                 };
                 using (Process p = Process.Start(psi))
                 {
-                    if (p != null) p.WaitForExit(15000);
+                    if (p == null)
+                    {
+                        string warn = "未能启动提权进程以清理以下防火墙规则：\n- "
+                            + string.Join("\n- ", existing.ToArray());
+                        if (!silent)
+                        {
+                            MessageBox.Show(warn, "防火墙规则清理提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                        else
+                        {
+                            Console.Error.WriteLine(warn);
+                        }
+                        return warn;
+                    }
+                    bool exited = p.WaitForExit(15000);
+                    if (!exited || !p.HasExited)
+                    {
+                        string warn = "清理以下防火墙规则超时（15 秒内未退出）：\n- "
+                            + string.Join("\n- ", existing.ToArray());
+                        if (!silent)
+                        {
+                            MessageBox.Show(warn, "防火墙规则清理提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                        else
+                        {
+                            Console.Error.WriteLine(warn);
+                        }
+                        return warn;
+                    }
+                    if (p.ExitCode != 0)
+                    {
+                        string warn = "未能自动清理以下防火墙规则（退出码：" + p.ExitCode + "）：\n- "
+                            + string.Join("\n- ", existing.ToArray());
+                        if (!silent)
+                        {
+                            MessageBox.Show(warn, "防火墙规则清理提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                        else
+                        {
+                            Console.Error.WriteLine(warn);
+                        }
+                        return warn;
+                    }
                 }
                 return "";
             }
@@ -385,6 +427,10 @@ namespace MyComputerInstallerApp
                 if (!silent)
                 {
                     MessageBox.Show(warn, "防火墙规则清理提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                else
+                {
+                    Console.Error.WriteLine(warn);
                 }
                 return warn;
             }
@@ -441,7 +487,7 @@ namespace MyComputerInstallerApp
             }
 
             StopRunningInstances(installDir);
-            CleanupFirewallRules(silent);
+            string fwWarn = CleanupFirewallRules(silent);
 
             if (purgeData)
             {
@@ -539,7 +585,7 @@ namespace MyComputerInstallerApp
             {
                 MessageBox.Show("My Computer 已成功卸载。", "卸载完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
-            return 0;
+            return (silent && !string.IsNullOrEmpty(fwWarn)) ? 2 : 0;
         }
 
         private class InstallerForm : Form

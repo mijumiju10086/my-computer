@@ -17,7 +17,7 @@
    - **TLS 证书指纹按主机固定**：`setPinnedFingerprintForHost(host, fp)` 绑定配对主机 IP，拒绝指纹不匹配与静默 TOFU 覆盖。
    - **最小权限与电脑端解绑**：新增电脑端 `POST /api/tablet/revoke`（仅本机回环 + 本地鉴权令牌）；平板端 `/api/devices/revoke`、`/api/peers/revoke`、`/api/devices/rename` 仅允许操作本机，越权返回 HTTP 403。
    - **传输与存储边界**：移除 `tablet_pin.txt` 磁盘明文写入；收紧 CORS 仅放行 `null` / 本机 / RFC1918 来源；Android `network_security_config.xml` 允许系统层局域网明文 HTTP（仅用于内网发现、首次 6 位配对码握手及携带短期 ticket 的 WebView MJPEG 画面流 `19801`，因 Android XML 不支持内网网段通配），配合 `MIXED_CONTENT_COMPATIBILITY_MODE` 与应用层严格 RFC1918/回环校验；配对后鉴权 API 与文件上传走 TLS `19802` + 按主机指纹固定校验（Android 端文件上传走原生 `AndroidBridge.uploadFilesNative` → `openDirectConnection`），禁止静默明文降级。
-   - **卸载清理**：Windows 卸载器检测到 5 条 My Computer 防火墙规则存在时，使用单次合并 `Verb = "runas"` 提权清理（取消授权或失败时明确弹窗提示，不再静默吞错），并提供可选复选框清理 `%LOCALAPPDATA%\MyComputer\edge_profile` 缓存目录。
+   - **卸载清理**：Windows 卸载器检测到 5 条 My Computer 防火墙规则存在时，使用单次合并 `Verb = "runas"` 提权清理（含 `p.HasExited` 15 秒超时与 `p.ExitCode != 0` 检查；非静默模式弹窗提示，静默模式写入 stderr 并返回非零退出码 `2`），并提供可选复选框清理 `%LOCALAPPDATA%\MyComputer\edge_profile` 缓存目录。
    - **审计与并发安全**：桌面端 `server.py` 将 `tablet_server.ON_AUDIT_EVENT` 绑定至 `STATE.log` 记录 `display_mode` 与 `usb` 操作；`/api/screen/stream` 429 响应移出 `_ACTIVE_STREAMS_LOCK`；`list_monitors` 3s 缓存补齐线程锁。
 4. **隐私与合规**
    - `docs/隐私政策.md` 与 `docs/privacy.html` 同步升级至 v2.0（对应应用 2.2.0），覆盖 HarmonyOS、Android（`com.pivotlink.tablet` 8 项实际清单权限）与 Windows 三端本地数据流及局域网明文边界说明。
@@ -40,8 +40,8 @@ Get-FileHash -Algorithm SHA256 .\MyComputerTablet.apk
 
 | 产物文件 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `dist/MyComputer-Setup-v2.2.0-win64.exe` | 9036800 | `e487de7b358a3bc6751d1417f18697295c2001450e9518cc235531773d9ee71d` |
-| `dist/MyComputer-v2.2.0-win64.zip` | 8985628 | `1de7d60d3509435f1c57c970baeb30cd67a376fa8b5a1da287786fb2c22c03af` |
-| `My Computer.exe` | 45568 | `73cc244c59b382dd5241eab8d07f3d7c592e2fe1d49c3b82151b49f1d7c56792` |
+| `dist/MyComputer-Setup-v2.2.0-win64.exe` | 9037312 | `8d80293117ba8ba927619c84eaa0a992d26814c21f38e83bedb0cd50b070b7b7` |
+| `dist/MyComputer-v2.2.0-win64.zip` | 8985629 | `4d92a5105244fbd222307f64f7cd8d82a9b2a5a855927ac4cc5a018837b38289` |
+| `My Computer.exe` | 45568 | `ff7e0b990b8ce7e7213e6846a8a076d431c94b5f757d33ecff9a7353db4efcea` |
 | `android_tablet/build/MyComputerTablet.apk` | 111223 | `6730483db3ee3d6d0d711c11703595fb4ab4687f3142b5b611b65363c0c73c64` |
 | `desktop/ui/MyComputerTablet.apk` | 111223 | `6730483db3ee3d6d0d711c11703595fb4ab4687f3142b5b611b65363c0c73c64` |

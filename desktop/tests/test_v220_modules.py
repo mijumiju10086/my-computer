@@ -354,6 +354,10 @@ class TestV220Modules(unittest.TestCase):
         installer_src = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
         self.assertIn("CleanupFirewallRules(silent)", installer_src)
         self.assertIn('Verb = "runas"', installer_src)
+        self.assertIn("p.HasExited", installer_src)
+        self.assertIn("p.ExitCode != 0", installer_src)
+        self.assertIn("Console.Error.WriteLine(warn)", installer_src)
+        self.assertIn("string fwWarn = CleanupFirewallRules(silent)", installer_src)
         self.assertIn("My Computer Companion TCP 19802", installer_src)
         self.assertIn("edge_profile", installer_src)
 
