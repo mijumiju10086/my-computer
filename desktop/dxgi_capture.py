@@ -25,6 +25,8 @@ IS_WINDOWS: bool = platform.system() == "Windows"
 
 DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
 DXGI_ERROR_ACCESS_LOST = 0x887A0026
+DXGI_ERROR_DEVICE_REMOVED = 0x887A0005
+DXGI_ERROR_DEVICE_RESET = 0x887A0007
 DXGI_ERROR_UNSUPPORTED = 0x887A0004
 DXGI_ERROR_NOT_FOUND = 0x887A0002
 E_ACCESSDENIED = 0x80070005
@@ -60,6 +62,25 @@ IID_IDXGIOutput1 = make_guid("00cddea8-939b-4b83-a340-a685226666cc")
 IID_ID3D11Texture2D = make_guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
 CLSID_JPEG_ENCODER = make_guid("557cf401-1a04-11d3-9a73-0000f81ef32e")
 ENCODER_QUALITY_GUID = make_guid("1d5be4b5-fa4a-452d-9cdd-5db35105e7eb")
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+class DXGI_OUTPUT_DESC(ctypes.Structure):
+    _fields_ = [
+        ("DeviceName", ctypes.c_wchar * 32),
+        ("DesktopCoordinates", RECT),
+        ("AttachedToDesktop", ctypes.c_int32),
+        ("Rotation", ctypes.c_uint32),
+        ("Monitor", ctypes.c_void_p),
+    ]
 
 
 class DXGI_OUTDUPL_DESC(ctypes.Structure):
@@ -189,6 +210,8 @@ class DxgiDuplicator:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._monitor_idx: int = -1
+        self._target_rect: Optional[Tuple[int, int, int, int]] = None
+        self._mon_rect: Tuple[int, int, int, int] = (0, 0, 0, 0)
         self._dev: Optional[ctypes.c_void_p] = None
         self._ctx: Optional[ctypes.c_void_p] = None
         self._dupl: Optional[ctypes.c_void_p] = None
@@ -203,7 +226,7 @@ class DxgiDuplicator:
         self._gdip_ready: bool = False
         self._last_jpeg: Optional[bytes] = None
         self._last_meta: Dict[str, Any] = {}
-        self._last_key: Tuple[int, int, int] = (-1, 0, 0)
+        self._last_key: Tuple[int, int, int, bool] = (-1, 0, 0, False)
         self._last_error: str = ""
         self._dlls_loaded: bool = False
         self._d3d11: Any = None
@@ -318,6 +341,8 @@ class DxgiDuplicator:
         self._ctx = None
         self._dev = None
         self._monitor_idx = -1
+        self._target_rect = None
+        self._mon_rect = (0, 0, 0, 0)
         self._src_w = 0
         self._src_h = 0
 
@@ -343,8 +368,16 @@ class DxgiDuplicator:
             self._release_d3d_unlocked()
             self._release_gdi_unlocked()
 
-    def _init_monitor_unlocked(self, monitor_idx: int) -> bool:
-        if self._dupl is not None and self._monitor_idx == monitor_idx:
+    def _init_monitor_unlocked(
+        self,
+        monitor_idx: int,
+        target_rect: Optional[Tuple[int, int, int, int]] = None,
+    ) -> bool:
+        if (
+            self._dupl is not None
+            and self._monitor_idx == monitor_idx
+            and self._target_rect == target_rect
+        ):
             return True
         self._release_d3d_unlocked()
         if not self._ensure_dlls():
@@ -382,12 +415,55 @@ class DxgiDuplicator:
                 self._last_error = f"GetAdapter hr=0x{_hr_u32(hr):08X}"
                 return False
 
-            hr = _com_vcall(
+            enum_fn = _com_vcall(
                 adapter, 7, ctypes.c_long, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)
-            )(adapter, int(monitor_idx), ctypes.byref(output))
-            if hr != 0:
-                self._last_error = f"EnumOutputs({monitor_idx}) hr=0x{_hr_u32(hr):08X}"
+            )
+            matched_output = ctypes.c_void_p()
+            matched_rect: Optional[Tuple[int, int, int, int]] = None
+            attached_idx = 0
+            fallback_output = ctypes.c_void_p()
+            fallback_rect: Optional[Tuple[int, int, int, int]] = None
+            for oi in range(16):
+                cand = ctypes.c_void_p()
+                hr_e = enum_fn(adapter, oi, ctypes.byref(cand))
+                if hr_e != 0 or not cand.value:
+                    break
+                odesc = DXGI_OUTPUT_DESC()
+                hr_d = _com_vcall(
+                    cand, 7, ctypes.c_long, ctypes.POINTER(DXGI_OUTPUT_DESC)
+                )(cand, ctypes.byref(odesc))
+                if hr_d == 0:
+                    rc = odesc.DesktopCoordinates
+                    orect = (int(rc.left), int(rc.top), int(rc.right), int(rc.bottom))
+                    if target_rect is not None and orect == target_rect:
+                        matched_output = cand
+                        matched_rect = orect
+                        break
+                    if odesc.AttachedToDesktop:
+                        if attached_idx == int(monitor_idx) and not fallback_output.value:
+                            fallback_output = cand
+                            fallback_rect = orect
+                            cand = ctypes.c_void_p()
+                        attached_idx += 1
+                _com_release(cand)
+            if matched_output.value:
+                _com_release(fallback_output)
+                output = matched_output
+                self._mon_rect = (
+                    matched_rect[0], matched_rect[1],
+                    matched_rect[2] - matched_rect[0], matched_rect[3] - matched_rect[1],
+                )
+            elif fallback_output.value and target_rect is None:
+                output = fallback_output
+                self._mon_rect = (
+                    fallback_rect[0], fallback_rect[1],
+                    fallback_rect[2] - fallback_rect[0], fallback_rect[3] - fallback_rect[1],
+                )
+            else:
+                _com_release(fallback_output)
+                self._last_error = f"EnumOutputs({monitor_idx}, rect={target_rect}) not found"
                 return False
+            self._target_rect = target_rect
 
             hr = _com_vcall(
                 output, 0, ctypes.c_long, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
@@ -502,19 +578,22 @@ class DxgiDuplicator:
         max_width: int = 1280,
         quality: int = 65,
         timeout_ms: int = 16,
+        target_rect: Optional[Tuple[int, int, int, int]] = None,
+        show_cursor: bool = False,
+        cursor_drawer: Any = None,
     ) -> Tuple[Optional[bytes], Dict[str, Any]]:
         if not IS_WINDOWS:
             return None, {"backend": "dxgi", "error": "not_windows"}
 
         with self._lock:
             t0 = time.perf_counter()
-            if not self._init_monitor_unlocked(monitor_idx):
+            if not self._init_monitor_unlocked(monitor_idx, target_rect=target_rect):
                 return None, {"backend": "dxgi", "error": self._last_error}
 
             scale = min(1.0, float(max_width) / float(max(1, self._src_w)))
             dst_w = max(160, int(round(self._src_w * scale)))
             dst_h = max(90, int(round(self._src_h * scale)))
-            cache_key = (int(monitor_idx), dst_w, int(quality))
+            cache_key = (int(monitor_idx), dst_w, int(quality), bool(show_cursor))
 
             finfo = DXGI_OUTDUPL_FRAME_INFO()
             res = ctypes.c_void_p()
@@ -533,12 +612,18 @@ class DxgiDuplicator:
                     return self._last_jpeg, meta
                 return None, {"backend": "dxgi", "error": "wait_timeout_no_cache"}
 
-            if u32 == DXGI_ERROR_ACCESS_LOST:
+            if u32 in (DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET):
                 self._release_d3d_unlocked()
-                self._last_error = "DXGI_ERROR_ACCESS_LOST"
-                return None, {"backend": "dxgi", "error": "access_lost"}
+                err_name = {
+                    DXGI_ERROR_ACCESS_LOST: "DXGI_ERROR_ACCESS_LOST",
+                    DXGI_ERROR_DEVICE_REMOVED: "DXGI_ERROR_DEVICE_REMOVED",
+                    DXGI_ERROR_DEVICE_RESET: "DXGI_ERROR_DEVICE_RESET",
+                }[u32]
+                self._last_error = err_name
+                return None, {"backend": "dxgi", "error": err_name.lower()}
 
             if hr != 0:
+                self._release_d3d_unlocked()
                 self._last_error = f"AcquireNextFrame hr=0x{u32:08X}"
                 return None, {"backend": "dxgi", "error": self._last_error}
 
@@ -585,6 +670,14 @@ class DxgiDuplicator:
                         0, 0, self._src_w, self._src_h,
                         mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
                     )
+                    if show_cursor and callable(cursor_drawer):
+                        try:
+                            ml, mt, mw, mh = self._mon_rect
+                            if mw <= 0 or mh <= 0:
+                                ml, mt, mw, mh = 0, 0, self._src_w, self._src_h
+                            cursor_drawer(self._hdc_mem, ml, mt, mw, mh, dst_w, dst_h)
+                        except Exception:
+                            pass
                 finally:
                     if old_bmp:
                         self._gdi32.SelectObject(self._hdc_mem, old_bmp)
@@ -631,10 +724,16 @@ def capture_jpeg_dxgi(
     max_width: int = 1280,
     quality: int = 65,
     timeout_ms: int = 16,
+    target_rect: Optional[Tuple[int, int, int, int]] = None,
+    show_cursor: bool = False,
+    cursor_drawer: Any = None,
 ) -> Tuple[Optional[bytes], Dict[str, Any]]:
     return _DEFAULT_DUPLICATOR.capture_jpeg(
         monitor_idx=monitor_idx,
         max_width=max_width,
         quality=quality,
         timeout_ms=timeout_ms,
+        target_rect=target_rect,
+        show_cursor=show_cursor,
+        cursor_drawer=cursor_drawer,
     )

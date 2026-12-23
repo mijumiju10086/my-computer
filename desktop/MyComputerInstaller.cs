@@ -358,10 +358,35 @@ namespace MyComputerInstallerApp
                 {
                     string fullDir = Path.GetFullPath(installDir).TrimEnd('\\', '/');
                     string root = (Path.GetPathRoot(fullDir) ?? "").TrimEnd('\\', '/');
+                    string[] forbiddenDirs = new[]
+                    {
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                        Environment.GetFolderPath(Environment.SpecialFolder.System),
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                    };
+                    bool isForbiddenDir = false;
+                    foreach (string fd in forbiddenDirs)
+                    {
+                        if (!string.IsNullOrWhiteSpace(fd))
+                        {
+                            string normFd = Path.GetFullPath(fd).TrimEnd('\\', '/');
+                            if (string.Equals(fullDir, normFd, StringComparison.OrdinalIgnoreCase))
+                            {
+                                isForbiddenDir = true;
+                                break;
+                            }
+                        }
+                    }
                     bool isSafeTarget =
                         !string.IsNullOrEmpty(fullDir)
                         && Path.IsPathRooted(fullDir)
                         && !string.Equals(fullDir, root, StringComparison.OrdinalIgnoreCase)
+                        && !isForbiddenDir
                         && fullDir.IndexOfAny(new[] { '"', '&', '|', '<', '>', '^', '%', '\r', '\n' }) < 0
                         && (File.Exists(Path.Combine(fullDir, "My Computer.exe"))
                             || File.Exists(Path.Combine(fullDir, "Uninstall.exe"))
@@ -612,6 +637,10 @@ namespace MyComputerInstallerApp
                             _btnInstall.Enabled = true;
                             _btnBrowse.Enabled = true;
                             _dirBox.Enabled = true;
+                            _chkDesktop.Enabled = true;
+                            _chkStartMenu.Enabled = true;
+                            _chkAutoStart.Enabled = true;
+                            _chkLaunch.Enabled = true;
                             _statusLabel.Text = "安装失败：" + ex.Message;
                             MessageBox.Show("安装过程中出错：\n" + ex.Message, "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         }));

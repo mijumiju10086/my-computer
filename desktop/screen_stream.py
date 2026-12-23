@@ -431,15 +431,24 @@ def capture_jpeg(
         if mon_idx >= 0:
             try:
                 from dxgi_capture import capture_jpeg_dxgi
+                mons = list_monitors()
+                rect = mons[mon_idx] if mon_idx < len(mons) else None
+                t_rect = (
+                    (int(rect["left"]), int(rect["top"]), int(rect["left"]) + int(rect["width"]), int(rect["top"]) + int(rect["height"]))
+                    if rect else None
+                )
                 dx_jpg, dx_meta = capture_jpeg_dxgi(
                     monitor_idx=mon_idx,
                     max_width=max_w,
                     quality=qual,
                     timeout_ms=16,
+                    target_rect=t_rect,
+                    show_cursor=show_cursor,
+                    cursor_drawer=_draw_cursor_on_dc,
                 )
                 if dx_jpg:
-                    mons = list_monitors()
-                    rect = mons[mon_idx] if mon_idx < len(mons) else {"left": 0, "top": 0, "width": dx_meta.get("srcWidth", 0), "height": dx_meta.get("srcHeight", 0)}
+                    if not rect:
+                        rect = {"left": 0, "top": 0, "width": dx_meta.get("srcWidth", 0), "height": dx_meta.get("srcHeight", 0)}
                     meta = {
                         "backend": "dxgi",
                         "monitor": mon_idx,

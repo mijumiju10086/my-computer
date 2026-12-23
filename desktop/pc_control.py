@@ -89,6 +89,10 @@ if IS_WINDOWS:
     user32.SendInput.restype = wt.UINT
     user32.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
     user32.MapVirtualKeyW.restype = wt.UINT
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.LockWorkStation.argtypes = []
+    user32.LockWorkStation.restype = wt.BOOL
 
 
 _input_lock = threading.RLock()

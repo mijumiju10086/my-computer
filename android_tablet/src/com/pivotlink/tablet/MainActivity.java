@@ -96,11 +96,13 @@ public class MainActivity extends Activity {
     private static final String PREF_SERVER_URL = "paired_url";
     private static final String PREF_TOKEN = "paired_token";
     private static final String PREF_TLS_FP = "pinned_tls_fp";
+    private static final String PREF_TLS_FPS = "pinned_tls_fps";
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int REQ_CAMERA_PERM = 1002;
     private static final int REQ_BT_PERM = 1003;
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private volatile String pinnedTlsFp = "";
+    private final java.util.concurrent.ConcurrentHashMap<String, String> pinnedTlsFpMap = new java.util.concurrent.ConcurrentHashMap<>();
     private PermissionRequest pendingWebPermRequest = null;
 
     // Native Bluetooth SPP (RFCOMM) zero-Wi-Fi client state
@@ -232,22 +234,65 @@ public class MainActivity extends Activity {
             String u = sp.getString(PREF_SERVER_URL, "");
             String t = sp.getString(PREF_TOKEN, "");
             String fp = sp.getString(PREF_TLS_FP, "");
+            String fpsJson = sp.getString(PREF_TLS_FPS, "");
             if (u != null && !u.isEmpty()) lastCmdUrl = u;
             if (t != null && !t.isEmpty()) lastCmdToken = t;
-            if (fp != null && !fp.isEmpty()) pinnedTlsFp = fp.trim().toUpperCase();
+            if (fpsJson != null && !fpsJson.isEmpty()) {
+                JSONObject obj = new JSONObject(fpsJson);
+                java.util.Iterator<String> it = obj.keys();
+                while (it.hasNext()) {
+                    String h = it.next();
+                    String v = obj.optString(h, "").trim().toUpperCase();
+                    if (h != null && !h.isEmpty() && v.matches("[0-9A-F]{64}")) {
+                        pinnedTlsFpMap.put(h.toLowerCase(), v);
+                    }
+                }
+            }
+            if (fp != null && !fp.isEmpty()) {
+                String cleanFp = fp.trim().toUpperCase();
+                pinnedTlsFp = cleanFp;
+                if (u != null && !u.isEmpty()) {
+                    try {
+                        String host = new URL(u).getHost();
+                        if (host != null && !host.isEmpty() && !pinnedTlsFpMap.containsKey(host.toLowerCase())) {
+                            pinnedTlsFpMap.put(host.toLowerCase(), cleanFp);
+                        }
+                    } catch (Exception ignored) {}
+                }
+            }
         } catch (Exception ignored) {
         }
     }
 
+    private String getPinnedFpForHost(String host) {
+        if (host != null && !host.isEmpty()) {
+            String v = pinnedTlsFpMap.get(host.toLowerCase());
+            if (v != null && !v.isEmpty()) return v;
+        }
+        return "";
+    }
+
     private void savePinnedFp(String fp) {
+        savePinnedFpForHost("", fp);
+    }
+
+    private void savePinnedFpForHost(String host, String fp) {
         if (fp == null) return;
         String clean = fp.trim().toUpperCase();
         if (!clean.matches("[0-9A-F]{64}")) return;
         pinnedTlsFp = clean;
+        if (host != null && !host.isEmpty()) {
+            pinnedTlsFpMap.put(host.toLowerCase(), clean);
+        }
         try {
+            JSONObject obj = new JSONObject();
+            for (java.util.Map.Entry<String, String> entry : pinnedTlsFpMap.entrySet()) {
+                obj.put(entry.getKey(), entry.getValue());
+            }
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .edit()
                     .putString(PREF_TLS_FP, clean)
+                    .putString(PREF_TLS_FPS, obj.toString())
                     .apply();
         } catch (Exception ignored) {
         }
@@ -305,7 +350,7 @@ public class MainActivity extends Activity {
                         throw new CertificateException("TLS fingerprint mismatch");
                     }
                 } else if (isPrivateOrLoopbackHost(targetHost) && fp.length() == 64) {
-                    savePinnedFp(fp);
+                    savePinnedFpForHost(targetHost, fp);
                 } else {
                     throw new CertificateException("Untrusted non-LAN TLS host");
                 }
@@ -322,7 +367,7 @@ public class MainActivity extends Activity {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
         if (conn instanceof HttpsURLConnection) {
             HttpsURLConnection https = (HttpsURLConnection) conn;
-            https.setSSLSocketFactory(getPinnedSslSocketFactory(pinnedTlsFp, url.getHost()));
+            https.setSSLSocketFactory(getPinnedSslSocketFactory(getPinnedFpForHost(url.getHost()), url.getHost()));
             https.setHostnameVerifier(new HostnameVerifier() {
                 @Override
                 public boolean verify(String hostname, SSLSession session) {
@@ -474,31 +519,32 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("Content-Type", "application/octet-stream");
 
             File tmp = File.createTempFile("mc_share_", ".tmp", getCacheDir());
-            long totalLen = 0;
-            try (InputStream in = getContentResolver().openInputStream(uri);
-                 OutputStream fos = new FileOutputStream(tmp)) {
-                if (in == null) {
-                    tmp.delete();
-                    return false;
+            try {
+                long totalLen = 0;
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream fos = new FileOutputStream(tmp)) {
+                    if (in == null) {
+                        return false;
+                    }
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        totalLen += n;
+                    }
                 }
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    fos.write(buf, 0, n);
-                    totalLen += n;
+                conn.setFixedLengthStreamingMode(totalLen);
+                try (InputStream fis = new java.io.FileInputStream(tmp);
+                     OutputStream out = conn.getOutputStream()) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
                 }
-            }
-            conn.setFixedLengthStreamingMode(totalLen);
-            try (InputStream fis = new java.io.FileInputStream(tmp);
-                 OutputStream out = conn.getOutputStream()) {
-                byte[] buf = new byte[65536];
-                int n;
-                while ((n = fis.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                }
-                out.flush();
             } finally {
-                tmp.delete();
+                if (tmp.exists()) tmp.delete();
             }
             int code = conn.getResponseCode();
             return code >= 200 && code < 300;
@@ -557,12 +603,17 @@ public class MainActivity extends Activity {
                         }
                         if (encoded != null) {
                             String fp = sha256Hex(encoded);
-                            if (!pinnedTlsFp.isEmpty() && pinnedTlsFp.equalsIgnoreCase(fp)) {
+                            String errHost = "";
+                            try {
+                                if (error.getUrl() != null) errHost = new URL(error.getUrl()).getHost();
+                            } catch (Exception ignored) {}
+                            String hostFp = getPinnedFpForHost(errHost);
+                            if (!hostFp.isEmpty() && hostFp.equalsIgnoreCase(fp)) {
                                 handler.proceed();
                                 return;
                             }
-                            if (pinnedTlsFp.isEmpty() && fp.length() == 64) {
-                                savePinnedFp(fp);
+                            if (hostFp.isEmpty() && fp.length() == 64) {
+                                savePinnedFpForHost(errHost, fp);
                                 handler.proceed();
                                 return;
                             }
@@ -675,8 +726,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        startPcDiscovery();
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
+        stopPcDiscovery();
         if (webView != null) {
             webView.evaluateJavascript("window.__onNativePause && window.__onNativePause()", null);
         }

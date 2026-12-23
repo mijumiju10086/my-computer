@@ -150,6 +150,16 @@ if IS_WINDOWS:
     user32.GetAsyncKeyState.restype = ctypes.c_short
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.SetProcessDPIAware.argtypes = []
+    user32.SetProcessDPIAware.restype = wt.BOOL
+    user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+    user32.GetMessageW.restype = wt.BOOL
+    user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
+    user32.TranslateMessage.restype = wt.BOOL
+    user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+    user32.DispatchMessageW.restype = LRESULT
+    ctypes.windll.kernel32.GetCurrentThreadId.argtypes = []
+    ctypes.windll.kernel32.GetCurrentThreadId.restype = wt.DWORD
 
 
 class PcToPhoneInputShare:

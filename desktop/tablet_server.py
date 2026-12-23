@@ -334,6 +334,27 @@ class TabletPeerStore:
 
 
 TABLET_PEERS = TabletPeerStore(PEERS_FILE)
+_PEER_TOUCH_LOCK = threading.Lock()
+_PEER_TOUCH_TS: Dict[str, float] = {}
+
+
+def _sync_devices_from_peers() -> None:
+    try:
+        for item in TABLET_PEERS.list_public():
+            pid = str(item.get("id") or "").strip()
+            if not pid:
+                continue
+            DEVICE_MANAGER.register_or_touch(
+                device_id=pid,
+                name=str(item.get("name") or pid),
+                device_type="tablet",
+                remote_ip="",
+            )
+    except Exception:
+        pass
+
+
+_sync_devices_from_peers()
 TABLET_PORT = int(os.environ.get("PIVOTLINK_TABLET_PORT", "19801"))
 TABLET_HTTPS_PORT = int(os.environ.get("PIVOTLINK_TABLET_HTTPS_PORT", "19802"))
 TLS_ENABLED: bool = False
@@ -418,7 +439,22 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
     def _authed_peer_id(self) -> str:
         tok = (self.headers.get("X-MyComputer-Token") or self.headers.get("X-Tablet-Token") or "").strip()
-        return TABLET_PEERS.resolve_peer_id(tok)
+        pid = TABLET_PEERS.resolve_peer_id(tok)
+        if pid:
+            now_m = time.monotonic()
+            should_touch = False
+            with _PEER_TOUCH_LOCK:
+                last_m = _PEER_TOUCH_TS.get(pid, 0.0)
+                if (now_m - last_m) >= 5.0:
+                    _PEER_TOUCH_TS[pid] = now_m
+                    should_touch = True
+            if should_touch:
+                try:
+                    cip = str(self.client_address[0] if self.client_address else "")
+                    DEVICE_MANAGER.register_or_touch(device_id=pid, remote_ip=cip)
+                except Exception:
+                    pass
+        return pid
 
     def _authed(self) -> bool:
         return bool(self._authed_peer_id())
@@ -510,7 +546,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/stream":
             qs = urllib.parse.parse_qs(parsed.query)
             ticket = (qs.get("ticket") or [""])[0].strip()
-            if not (self._authed() or verify_screen_ticket(ticket)):
+            authed_by_header = self._authed()
+            authed_by_ticket = bool(ticket and verify_screen_ticket(ticket))
+            if not (authed_by_header or authed_by_ticket):
                 self._send_json(401, {"ok": False, "error": "unauthorized"})
                 return
             try:
@@ -543,8 +581,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 self.connection.settimeout(10.0)
                 while True:
-                    if ticket and not verify_screen_ticket(ticket):
-                        break
+                    if authed_by_ticket:
+                        if not verify_screen_ticket(ticket):
+                            break
+                    else:
+                        if not self._authed():
+                            break
                     t0 = time.monotonic()
                     jpeg_bytes, _meta = capture_jpeg(
                         monitor_idx=mon_idx,
@@ -618,7 +660,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/diagnostics":
-            bt_st = BT_STATUS_PROVIDER() if callable(BT_STATUS_PROVIDER) else None
+            bt_st = None
+            if callable(BT_STATUS_PROVIDER):
+                try:
+                    bt_st = BT_STATUS_PROVIDER()
+                except Exception as exc:
+                    bt_st = {"available": False, "error": str(exc)}
             self._send_json(200, run_diagnostics(bt_status=bt_st, usb_status=USB_TUNNEL.status()))
             return
 

@@ -181,19 +181,29 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
         sei.lpFile = "powershell.exe"
         sei.lpParameters = args
         sei.nShow = 0
-        ok_launch = bool(ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)))
+        _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        _shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SHELLEXECUTEINFOW)]
+        _shell32.ShellExecuteExW.restype = wt.BOOL
+        _kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+        _kernel32.WaitForSingleObject.restype = wt.DWORD
+        _kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+        _kernel32.GetExitCodeProcess.restype = wt.BOOL
+        _kernel32.CloseHandle.argtypes = [wt.HANDLE]
+        _kernel32.CloseHandle.restype = wt.BOOL
+        ok_launch = bool(_shell32.ShellExecuteExW(ctypes.byref(sei)))
         if not ok_launch:
-            err = ctypes.GetLastError()
+            err = ctypes.get_last_error()
             if err == 1223:
                 return False, "已取消系统授权，如需放行可再次点击"
             return False, f"授权窗口启动失败 (code={err})"
         hproc = sei.hProcess
         if hproc:
             try:
-                wait_rc = ctypes.windll.kernel32.WaitForSingleObject(hproc, 25000)
+                wait_rc = _kernel32.WaitForSingleObject(hproc, 25000)
                 if wait_rc == 0:
                     exit_code = wt.DWORD(1)
-                    ctypes.windll.kernel32.GetExitCodeProcess(hproc, ctypes.byref(exit_code))
+                    _kernel32.GetExitCodeProcess(hproc, ctypes.byref(exit_code))
                     prof = _detect_network_profile(force=True)
                     if exit_code.value == 0 and prof == "Allowed":
                         return True, "已完成局域网放行，手机和平板现在可以直接连接"
@@ -202,7 +212,7 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
                     return False, f"防火墙配置返回错误码 {exit_code.value}"
                 return True, "防火墙规则正在后台应用，请稍候几秒"
             finally:
-                ctypes.windll.kernel32.CloseHandle(hproc)
+                _kernel32.CloseHandle(hproc)
         _net_profile_wake.set()
         return True, "已弹出系统授权窗口，点击「是」后将自动放行局域网端口"
     except Exception as e:
@@ -381,6 +391,26 @@ class _DATA_BLOB(ctypes.Structure):
     _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
 
 
+if os.name == "nt":
+    _crypt32_win = ctypes.WinDLL("crypt32", use_last_error=True)
+    _kernel32_win = ctypes.WinDLL("kernel32", use_last_error=True)
+    _shell32_win = ctypes.WinDLL("shell32", use_last_error=True)
+    _crypt32_win.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), wt.LPCWSTR, ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    _crypt32_win.CryptProtectData.restype = wt.BOOL
+    _crypt32_win.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), ctypes.POINTER(wt.LPWSTR), ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wt.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    _crypt32_win.CryptUnprotectData.restype = wt.BOOL
+    _kernel32_win.LocalFree.argtypes = [ctypes.c_void_p]
+    _kernel32_win.LocalFree.restype = ctypes.c_void_p
+    _shell32_win.SHChangeNotify.argtypes = [ctypes.c_long, wt.UINT, wt.LPCWSTR, ctypes.c_void_p]
+    _shell32_win.SHChangeNotify.restype = None
+
+
 def _dpapi_protect(plain: str) -> str:
     if not plain:
         return ""
@@ -391,14 +421,15 @@ def _dpapi_protect(plain: str) -> str:
         buf = ctypes.create_string_buffer(raw, len(raw))
         blob_in = _DATA_BLOB(len(raw), buf)
         blob_out = _DATA_BLOB()
-        if ctypes.windll.crypt32.CryptProtectData(
+        if _crypt32_win.CryptProtectData(
             ctypes.byref(blob_in), "MyComputerToken", None, None, None, 0, ctypes.byref(blob_out)
         ):
             try:
                 enc = ctypes.string_at(blob_out.pbData, blob_out.cbData)
                 return "dpapi:" + base64.b64encode(enc).decode("ascii")
             finally:
-                ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+                if blob_out.pbData:
+                    _kernel32_win.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
     except Exception as e:
         raise RuntimeError(f"DPAPI protect failed: {e}") from e
     raise RuntimeError("DPAPI CryptProtectData returned 0")
@@ -416,14 +447,15 @@ def _dpapi_unprotect(stored: str) -> str:
         buf = ctypes.create_string_buffer(raw, len(raw))
         blob_in = _DATA_BLOB(len(raw), buf)
         blob_out = _DATA_BLOB()
-        if ctypes.windll.crypt32.CryptUnprotectData(
+        if _crypt32_win.CryptUnprotectData(
             ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
         ):
             try:
                 dec = ctypes.string_at(blob_out.pbData, blob_out.cbData)
                 return dec.decode("utf-8")
             finally:
-                ctypes.windll.kernel32.LocalFree(blob_out.pbData)
+                if blob_out.pbData:
+                    _kernel32_win.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
     except Exception:
         pass
     return ""
@@ -824,7 +856,7 @@ class AppState:
                         elif direction == "from_phone_desktop":
                             if os.name == "nt":
                                 try:
-                                    ctypes.windll.shell32.SHChangeNotify(0x00001000, 0x0005, target_dir, None)
+                                    _shell32_win.SHChangeNotify(0x00001000, 0x0005, target_dir, None)
                                 except Exception:
                                     pass
                             self.log(f"已直达电脑桌面: {os.path.basename(dest)}")

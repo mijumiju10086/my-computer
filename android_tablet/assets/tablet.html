@@ -2841,8 +2841,14 @@
         }
       }
     };
+    const cancelPtr = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      moved = true;
+    };
     stage.addEventListener('pointerup', endPtr);
-    stage.addEventListener('pointercancel', endPtr);
+    stage.addEventListener('pointercancel', cancelPtr);
     stage.addEventListener('lostpointercapture', (e) => {
       pts.delete(e.pointerId);
       if (longTimer) { clearTimeout(longTimer); longTimer = null; }
