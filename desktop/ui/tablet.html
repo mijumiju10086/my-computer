@@ -483,9 +483,10 @@
         </div>
       </div>
       <div class="card">
-        <div class="card-title"><span>剪贴板同步</span><div class="row" style="gap:6px;flex-wrap:wrap;"><button class="btn" id="btnPullClip" style="height:32px;padding:0 10px;font-size:12px;">拉文本</button><button class="btn primary" id="btnPushClip" style="height:32px;padding:0 10px;font-size:12px;">推文本</button><button class="btn" id="btnPullImgClip" style="height:32px;padding:0 10px;font-size:12px;">拉图片</button><button class="btn" id="btnPushImgClip" style="height:32px;padding:0 10px;font-size:12px;">推图片</button><input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none"></div></div>
-        <div class="card-sub">局域网直连双向同步文本与图片，不经过云端</div>
+        <div class="card-title"><span>剪贴板同步</span><div class="row" style="gap:6px;flex-wrap:wrap;"><button class="btn" id="btnPullClip" style="height:32px;padding:0 10px;font-size:12px;">拉文本</button><button class="btn primary" id="btnPushClip" style="height:32px;padding:0 10px;font-size:12px;">推文本</button><button class="btn" id="btnPullImgClip" style="height:32px;padding:0 10px;font-size:12px;">拉图片</button><button class="btn" id="btnPushImgClip" style="height:32px;padding:0 10px;font-size:12px;">推图片</button><button class="btn" id="btnClipHistory" style="height:32px;padding:0 10px;font-size:12px;">历史</button><input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none"></div></div>
+        <div class="card-sub">局域网直连双向同步文本与图片，纯内存历史不落盘</div>
         <div class="clip-box" id="clipPreview">暂无剪贴板记录</div>
+        <div id="clipHistoryList" style="display:none;flex-direction:column;gap:6px;margin-top:8px;max-height:160px;overflow-y:auto;"></div>
         <img id="clipImgPreview" alt="剪贴板图片预览" style="display:none;max-width:100%;max-height:140px;object-fit:contain;border-radius:8px;margin-top:8px;border:1px solid var(--line);background:var(--inset);">
       </div>
       <div class="card">
@@ -668,6 +669,12 @@
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">每台设备只需配对一次即可自动免密重连。</div>
     <div id="peersList" style="margin-bottom:18px;"></div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">连接自检与 USB 有线直连</div>
+    <div class="row" style="gap:8px;margin-bottom:10px;">
+      <button class="btn" id="btnRunDiag" style="flex:1;height:36px;font-size:12.5px;">一键自检</button>
+      <button class="btn" id="btnUseUsb" style="flex:1;height:36px;font-size:12.5px;">切 USB 有线隧道</button>
+    </div>
+    <div id="diagResultBox" style="display:none;font-size:12px;line-height:1.6;padding:10px;border-radius:10px;background:var(--inset);border:1px solid var(--line);margin-bottom:16px;"></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:8px;">隐私声明</div>
     <div class="card" style="margin-bottom:0;font-size:12.5px;line-height:1.65;color:var(--sub);">
       <div><strong>1. 纯局域网直连：</strong>所有键盘、触控、手柄、剪贴板与文件均仅在当前局域网或本地隧道直连电脑，不经过云端，无需账号。</div>
@@ -2712,7 +2719,7 @@
     const img = $('screenImg');
     const pts = new Map();
     let downX = 0, downY = 0, lastX = 0, lastY = 0, moved = false, longTimer = null, longFired = false;
-    let twoFingerY = 0;
+    let twoFingerY = 0, twoFingerDist = 0;
 
     const mapClientToNorm = (clientX, clientY) => {
       const r = img.getBoundingClientRect();
@@ -2772,6 +2779,7 @@
         if (longTimer) { clearTimeout(longTimer); longTimer = null; }
         const arr = Array.from(pts.values());
         twoFingerY = (arr[0].y + arr[1].y) / 2;
+        twoFingerDist = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
       }
     });
 
@@ -2782,8 +2790,14 @@
       if (pts.size === 2) {
         const arr = Array.from(pts.values());
         const midY = (arr[0].y + arr[1].y) / 2;
+        const dist = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
+        const dPinch = dist - twoFingerDist;
         const dy = midY - twoFingerY;
-        if (Math.abs(dy) >= 6) {
+        if (Math.abs(dPinch) >= 18) {
+          sendCmd({ type: 'zoom', delta: dPinch > 0 ? 120 : -120 });
+          twoFingerDist = dist;
+          twoFingerY = midY;
+        } else if (Math.abs(dy) >= 6) {
           sendCmd({ type: 'scroll', delta: Math.round(dy * 3) });
           twoFingerY = midY;
         }
@@ -2834,6 +2848,90 @@
       restartActiveDisplay();
     }
   });
+
+  // v2.2.0: Clipboard history drawer + one-click diagnostics + USB wired endpoint switch
+  (() => {
+    const histBtn = $('btnClipHistory');
+    const histBox = $('clipHistoryList');
+    if (histBtn && histBox) {
+      histBtn.addEventListener('click', async () => {
+        vib(8);
+        if (histBox.style.display === 'flex') {
+          histBox.style.display = 'none';
+          return;
+        }
+        if (!authed) { showToast('请先连接电脑'); return; }
+        histBox.style.display = 'flex';
+        histBox.innerHTML = '<div style="font-size:12px;color:var(--muted);">正在加载内存剪贴板历史...</div>';
+        try {
+          const r = await api('/api/clipboard/history', 'GET');
+          const items = (r && Array.isArray(r.items)) ? r.items : [];
+          if (!items.length) {
+            histBox.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无剪贴板历史</div>';
+            return;
+          }
+          histBox.innerHTML = '';
+          items.forEach((it) => {
+            const row = document.createElement('button');
+            row.className = 'btn';
+            row.style.cssText = 'justify-content:space-between;text-align:left;height:auto;padding:8px 10px;font-size:12px;';
+            const label = it.kind === 'image'
+              ? `[图片 ${it.width || 0}×${it.height || 0}] ${it.filename || ''}`
+              : String(it.preview || '').replace(/\s+/g, ' ').slice(0, 64);
+            row.textContent = label || '(空)';
+            row.addEventListener('click', async () => {
+              vib(8);
+              const res = await api('/api/clipboard/apply', 'POST', { id: it.id });
+              showToast(res && res.ok ? '已回填到电脑剪贴板，可直接 Ctrl+V' : ((res && res.error) || '回填失败'));
+            });
+            histBox.appendChild(row);
+          });
+        } catch (_) {
+          histBox.innerHTML = '<div style="font-size:12px;color:var(--signal);">加载失败</div>';
+        }
+      });
+    }
+    const diagBtn = $('btnRunDiag');
+    const diagBox = $('diagResultBox');
+    if (diagBtn && diagBox) {
+      diagBtn.addEventListener('click', async () => {
+        vib(8);
+        if (!authed) { showToast('请先连接电脑'); return; }
+        diagBox.style.display = 'block';
+        diagBox.textContent = '正在执行局域网 / DXGI / 蓝牙 / USB 自检...';
+        try {
+          const r = await api('/api/diagnostics', 'GET');
+          const checks = (r && Array.isArray(r.checks)) ? r.checks : [];
+          const icon = (lvl) => (lvl === 'green' ? '🟢' : (lvl === 'yellow' ? '🟡' : '🔴'));
+          diagBox.innerHTML = checks.map((c) => (
+            `<div style="margin-bottom:6px;"><strong>${icon(c.level)} ${c.title}</strong>：${c.detail || ''}`
+            + (c.hint ? `<div style="color:var(--muted);padding-left:18px;">${c.hint}</div>` : '')
+            + '</div>'
+          )).join('');
+        } catch (_) {
+          diagBox.textContent = '自检请求失败，请检查当前连接。';
+        }
+      });
+    }
+    const usbBtn = $('btnUseUsb');
+    if (usbBtn) {
+      usbBtn.addEventListener('click', async () => {
+        vib(10);
+        const loopbackHost = [127, 0, 0, 1].join('.');
+        let targetUrl = 'http://' + loopbackHost + ':19801';
+        if (authed) {
+          try {
+            const st = await api('/api/usb/status', 'GET');
+            if (st && st.wiredUrl) targetUrl = st.wiredUrl;
+          } catch (_) {}
+        }
+        serverBase = targetUrl;
+        localStorage.setItem(KEY_URL, serverBase);
+        if ($('serverUrlIn')) $('serverUrlIn').value = serverBase;
+        showToast('已切换到 USB 有线隧道 ' + serverBase);
+      });
+    }
+  })();
 
   // Adaptive form-factor detector (phone / folded cover / unfolded foldable / tablet)
   const syncForceLandscape = () => {

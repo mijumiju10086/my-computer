@@ -1,0 +1,173 @@
+"""
+Automated Unit & Redline Test Suite for My Computer v2.2.0 Modules.
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import ctypes
+import pathlib
+import struct
+import subprocess
+import sys
+import unittest
+
+DESKTOP_DIR = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(DESKTOP_DIR))
+
+import clipboard_history
+import device_manager
+import diagnostics
+import dxgi_capture
+import usb_tunnel
+
+
+def _make_minimal_png(width: int = 2, height: int = 2) -> bytes:
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    ihdr = struct.pack(">I", len(ihdr_data)) + b"IHDR" + ihdr_data + b"\x00\x00\x00\x00"
+    iend = struct.pack(">I", 0) + b"IEND" + b"\xae\x42\x60\x82"
+    return sig + ihdr + iend
+
+
+class TestV220Modules(unittest.TestCase):
+    def test_dxgi_struct_sizes_and_probe(self):
+        self.assertEqual(ctypes.sizeof(dxgi_capture.GUID), 16)
+        self.assertEqual(ctypes.sizeof(dxgi_capture.DXGI_OUTDUPL_DESC), 36)
+        self.assertEqual(ctypes.sizeof(dxgi_capture.D3D11_TEXTURE2D_DESC), 44)
+        self.assertEqual(ctypes.sizeof(dxgi_capture.BITMAPINFOHEADER), 40)
+        ok, msg = dxgi_capture.is_dxgi_available(0)
+        self.assertIsInstance(ok, bool)
+        self.assertIsInstance(msg, str)
+
+    def test_usb_tunnel_parse_and_enable_disable(self):
+        sample_devices = (
+            "List of devices attached\n"
+            "R52W123456A device usb:1-2 product:gts9 model:SM_X710 device:gts9wifi transport_id:1\n"
+            "192.168.1.88:5555 offline\n"
+        )
+        parsed = usb_tunnel.parse_adb_devices(sample_devices)
+        self.assertEqual(len(parsed), 2)
+        self.assertTrue(parsed[0]["ready"])
+        self.assertEqual(parsed[0]["model"], "SM X710")
+        self.assertEqual(parsed[0]["transport"], "usb")
+        self.assertFalse(parsed[1]["ready"])
+        self.assertEqual(parsed[1]["transport"], "tcp")
+
+        def fake_runner(cmd, timeout):
+            if "devices" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, sample_devices, "")
+            if "--list" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, "UsbFfs tcp:19801 tcp:19801\n", "")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        mgr = usb_tunnel.UsbTunnelManager(adb_path="/fake/adb", runner=fake_runner)
+        st = mgr.status()
+        self.assertTrue(st["adbAvailable"])
+        self.assertTrue(st["active"])
+        self.assertEqual(st["wiredUrl"], "http://127.0.0.1:19801")
+        en = mgr.enable()
+        self.assertTrue(en["ok"])
+        self.assertEqual(en["ports"], [19801, 19802])
+        dis = mgr.disable()
+        self.assertTrue(dis["ok"])
+        self.assertTrue(dis["removed"])
+
+    def test_virtual_display_detector(self):
+        v1 = usb_tunnel.detect_virtual_displays(["Intel(R) Arc(TM) Graphics"])
+        self.assertFalse(v1["hasVirtualDisplay"])
+        v2 = usb_tunnel.detect_virtual_displays(["Intel(R) Arc(TM) Graphics", "Virtual Display Driver (HDR)"])
+        self.assertTrue(v2["hasVirtualDisplay"])
+        self.assertEqual(len(v2["virtualAdapters"]), 1)
+
+    def test_clipboard_history_ring_dedup_and_image_guard(self):
+        store = clipboard_history.ClipboardHistoryStore(max_items=5)
+        e1 = store.push_text("hello world", source="pc")
+        e2 = store.push_text("hello world", source="pc")
+        self.assertEqual(e1["id"], e2["id"])
+        self.assertEqual(len(store.list_items()), 1)
+
+        png_bytes = _make_minimal_png(640, 480)
+        img_entry, msg = store.push_image(png_bytes, source="tablet", filename="note.png")
+        self.assertIsNotNone(img_entry)
+        self.assertEqual(msg, "ok")
+        self.assertEqual(img_entry["width"], 640)
+        self.assertEqual(img_entry["height"], 480)
+
+        bad_entry, bad_msg = store.push_image(b"not an image", source="tablet")
+        self.assertIsNone(bad_entry)
+        self.assertIn("PNG", bad_msg)
+
+        huge_png = _make_minimal_png(8192, 8192)
+        huge_entry, huge_msg = store.push_image(huge_png, source="tablet")
+        self.assertIsNone(huge_entry)
+        self.assertIn("4096", huge_msg)
+
+        b64 = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+        self.assertEqual(clipboard_history.ClipboardHistoryStore.decode_base64_image(b64), png_bytes)
+
+        applied = []
+        res_txt = store.apply_item(e1["id"], set_text_fn=lambda t: (applied.append(t) or True))
+        self.assertTrue(res_txt["ok"])
+        self.assertEqual(applied, ["hello world"])
+
+        res_img = store.apply_item(img_entry["id"], set_image_fn=lambda b: (True, f"ok:{len(b)}"))
+        self.assertTrue(res_img["ok"])
+
+        for i in range(6):
+            store.push_text(f"entry-{i}")
+        self.assertEqual(len(store.list_items()), 5)
+        self.assertEqual(len(store._blobs), 0)
+
+    def test_device_manager_rename_transport_and_revoke(self):
+        revoked_cb = []
+        dm = device_manager.DeviceManager(on_revoke=lambda did: revoked_cb.append(did))
+        d1 = dm.register_or_touch("tab-01", name="Galaxy Tab S9", remote_ip="192.168.1.50")
+        self.assertEqual(d1["transport"], "wifi")
+        d2 = dm.register_or_touch("tab-02", name="Xiaomi Pad", remote_ip="127.0.0.1")
+        self.assertEqual(d2["transport"], "usb")
+
+        ren = dm.rename_device("tab-01", "我的学习平板")
+        self.assertTrue(ren["ok"])
+        names = {d["deviceId"]: d["displayName"] for d in dm.list_devices()}
+        self.assertEqual(names["tab-01"], "我的学习平板")
+
+        rev = dm.revoke_device("tab-01")
+        self.assertTrue(rev["ok"])
+        self.assertTrue(dm.is_revoked("tab-01"))
+        self.assertEqual(revoked_cb, ["tab-01"])
+        self.assertEqual(len(dm.list_devices()), 1)
+
+    def test_diagnostics_report_levels(self):
+        report_ok = diagnostics.run_diagnostics(
+            port_checker=lambda p: True,
+            lan_ips=["192.168.31.10"],
+            dxgi_probe=lambda: (True, "DXGI 可用"),
+            bt_status={"supported": True, "running": True, "channel": 4},
+            usb_status={"adbAvailable": True, "active": True, "devices": [{"serial": "abc", "ready": True}]},
+            firewall_probe=lambda: ("green", "防火墙已放行"),
+        )
+        self.assertTrue(report_ok["ok"])
+        self.assertEqual(report_ok["overall"], "green")
+        self.assertEqual(len(report_ok["checks"]), 6)
+
+    def test_v220_redlines_zero_audio_and_clean_ast(self):
+        forbidden = (
+            "silent = " + "false",
+            "win" + "sound",
+            "py" + "audio",
+            "sound" + "device",
+            "Audio" + "Context",
+            "Be" + "ep(",
+        )
+        for name in ("dxgi_capture.py", "usb_tunnel.py", "clipboard_history.py", "device_manager.py", "diagnostics.py"):
+            fp = DESKTOP_DIR / name
+            src = fp.read_text(encoding="utf-8")
+            ast.parse(src, filename=str(fp))
+            for tok in forbidden:
+                self.assertNotIn(tok, src, f"Forbidden token {tok!r} in {name}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

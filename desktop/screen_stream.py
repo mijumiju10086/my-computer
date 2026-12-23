@@ -415,6 +415,40 @@ def capture_jpeg(
         ):
             return _last_frame_bytes, dict(_last_frame_meta)
 
+        # v2.2.0: Prefer DXGI Desktop Duplication hardware capture for physical monitors
+        if mon_idx >= 0:
+            try:
+                from dxgi_capture import capture_jpeg_dxgi
+                dx_jpg, dx_meta = capture_jpeg_dxgi(
+                    monitor_idx=mon_idx,
+                    max_width=max_w,
+                    quality=qual,
+                    timeout_ms=16,
+                )
+                if dx_jpg:
+                    mons = list_monitors()
+                    rect = mons[mon_idx] if mon_idx < len(mons) else {"left": 0, "top": 0, "width": dx_meta.get("srcWidth", 0), "height": dx_meta.get("srcHeight", 0)}
+                    meta = {
+                        "backend": "dxgi",
+                        "monitor": mon_idx,
+                        "monLeft": int(rect.get("left", 0)),
+                        "monTop": int(rect.get("top", 0)),
+                        "monWidth": int(rect.get("width", dx_meta.get("srcWidth", 0))),
+                        "monHeight": int(rect.get("height", dx_meta.get("srcHeight", 0))),
+                        "outWidth": int(dx_meta.get("width", 0)),
+                        "outHeight": int(dx_meta.get("height", 0)),
+                        "bytes": len(dx_jpg),
+                        "captureMs": int(round(float(dx_meta.get("captureMs", 0)))),
+                        "reused": bool(dx_meta.get("reused", False)),
+                    }
+                    _last_frame_key = key
+                    _last_frame_ts = time.monotonic()
+                    _last_frame_bytes = dx_jpg
+                    _last_frame_meta = meta
+                    return dx_jpg, dict(meta)
+            except Exception:
+                pass
+
         if not _ensure_gdiplus():
             return None, {"error": "gdiplus_init_failed"}
 

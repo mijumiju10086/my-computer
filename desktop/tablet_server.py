@@ -34,6 +34,9 @@ from clipboard_bridge import (
     set_clipboard_image_png,
     set_clipboard_text,
 )
+from clipboard_history import ClipboardHistoryStore, set_windows_clipboard_image_bytes
+from device_manager import DeviceManager
+from diagnostics import run_diagnostics
 from pc_control import execute_pc_command, get_last_uipi_blocked
 from screen_stream import (
     capture_jpeg,
@@ -43,6 +46,7 @@ from screen_stream import (
     verify_screen_ticket,
 )
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
+from usb_tunnel import UsbTunnelManager, detect_virtual_displays
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
@@ -80,6 +84,10 @@ except OSError:
     RECEIVED_DIR = os.path.join(tempfile.gettempdir(), "MyComputer", "received_files")
     os.makedirs(RECEIVED_DIR, exist_ok=True)
 ON_TABLET_CLIPBOARD = None
+CLIPBOARD_HISTORY = ClipboardHistoryStore(max_items=20)
+USB_TUNNEL = UsbTunnelManager()
+DEVICE_MANAGER = DeviceManager()
+BT_STATUS_PROVIDER = None
 
 
 def _sha256(s: str) -> str:
@@ -573,7 +581,34 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/clipboard":
-            self._send_json(200, {"ok": True, "text": get_clipboard_text() or ""})
+            cur_txt = get_clipboard_text() or ""
+            if cur_txt:
+                CLIPBOARD_HISTORY.push_text(cur_txt, source="pc")
+            self._send_json(200, {"ok": True, "text": cur_txt})
+            return
+
+        if path == "/api/clipboard/history":
+            cur_txt = get_clipboard_text() or ""
+            if cur_txt:
+                CLIPBOARD_HISTORY.push_text(cur_txt, source="pc")
+            self._send_json(200, {"ok": True, "items": CLIPBOARD_HISTORY.list_items(include_text=True)})
+            return
+
+        if path == "/api/usb/status":
+            self._send_json(200, USB_TUNNEL.status())
+            return
+
+        if path == "/api/screen/virtual-displays":
+            self._send_json(200, {"ok": True, **detect_virtual_displays()})
+            return
+
+        if path == "/api/devices":
+            self._send_json(200, {"ok": True, "devices": DEVICE_MANAGER.list_devices(), "peers": TABLET_PEERS.list_public()})
+            return
+
+        if path == "/api/diagnostics":
+            bt_st = BT_STATUS_PROVIDER() if callable(BT_STATUS_PROVIDER) else None
+            self._send_json(200, run_diagnostics(bt_status=bt_st, usb_status=USB_TUNNEL.status()))
             return
 
         if path == "/api/clipboard/image":
@@ -699,6 +734,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not token:
                 self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
                 return
+            try:
+                DEVICE_MANAGER.register_or_touch(
+                    device_id=_sha256(token)[:16],
+                    name=str(body.get("deviceName", "")) or "平板设备",
+                    device_type=str(body.get("deviceType", "tablet")),
+                    remote_ip=client_ip,
+                )
+            except Exception:
+                pass
             self._send_json(
                 200,
                 {
@@ -779,6 +823,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             body = self._read_json()
             txt = str(body.get("text", ""))
             if txt:
+                CLIPBOARD_HISTORY.push_text(txt, source="tablet")
                 if callable(ON_TABLET_CLIPBOARD):
                     try:
                         ON_TABLET_CLIPBOARD(txt)
@@ -788,7 +833,37 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
+        if path == "/api/clipboard/apply":
+            body = self._read_json()
+            item_id = str(body.get("id", "")).strip()
+            res = CLIPBOARD_HISTORY.apply_item(
+                item_id,
+                set_text_fn=set_clipboard_text,
+                set_image_fn=set_windows_clipboard_image_bytes,
+            )
+            self._send_json(200 if res.get("ok") else 400, res)
+            return
+
         if path == "/api/clipboard/image":
+            ctype = str(self.headers.get("Content-Type") or "").lower()
+            if "application/json" in ctype:
+                body = self._read_json()
+                try:
+                    raw = ClipboardHistoryStore.decode_base64_image(str(body.get("dataBase64", "")))
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "invalid base64 image"})
+                    return
+                entry, msg = CLIPBOARD_HISTORY.push_image(
+                    raw, source="tablet", filename=str(body.get("filename", ""))
+                )
+                if not entry:
+                    self._send_json(400, {"ok": False, "error": msg})
+                    return
+                ok, cmsg = set_windows_clipboard_image_bytes(raw)
+                if not ok:
+                    ok = set_clipboard_image_png(raw)
+                self._send_json(200 if ok else 400, {"ok": ok, "item": entry, "message": cmsg, "bytes": len(raw)})
+                return
             cl_hdr = self.headers.get("Content-Length")
             try:
                 length = int(str(cl_hdr or "").strip())
@@ -803,12 +878,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "incomplete image upload"})
                 return
+            CLIPBOARD_HISTORY.push_image(raw, source="tablet")
             try:
                 ok = set_clipboard_image_png(raw)
+                if not ok:
+                    ok, _ = set_windows_clipboard_image_bytes(raw)
             except Exception:
                 ok = False
             if not ok:
-                self._send_json(400, {"ok": False, "error": "unsupported image format (PNG/BMP required)"})
+                self._send_json(400, {"ok": False, "error": "unsupported image format (PNG/JPEG/BMP required)"})
                 return
             self._send_json(200, {"ok": True, "bytes": len(raw)})
             return
@@ -864,9 +942,35 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(), "ttl": 600})
             return
 
+        if path == "/api/usb/enable":
+            body = self._read_json()
+            self._send_json(200, USB_TUNNEL.enable(serial=str(body.get("serial", ""))))
+            return
+
+        if path == "/api/usb/disable":
+            body = self._read_json()
+            self._send_json(200, USB_TUNNEL.disable(serial=str(body.get("serial", ""))))
+            return
+
+        if path == "/api/devices/rename":
+            body = self._read_json()
+            res = DEVICE_MANAGER.rename_device(str(body.get("deviceId", "")), str(body.get("alias", "")))
+            self._send_json(200 if res.get("ok") else 404, res)
+            return
+
+        if path == "/api/devices/revoke":
+            body = self._read_json()
+            did = str(body.get("deviceId", "") or body.get("id", ""))
+            ok_peer = TABLET_PEERS.revoke(did)
+            res = DEVICE_MANAGER.revoke_device(did)
+            self._send_json(200, {"ok": bool(ok_peer or res.get("ok")), "deviceId": did})
+            return
+
         if path == "/api/peers/revoke":
             body = self._read_json()
-            ok = TABLET_PEERS.revoke(str(body.get("id", "")))
+            did = str(body.get("id", ""))
+            ok = TABLET_PEERS.revoke(did)
+            DEVICE_MANAGER.revoke_device(did)
             self._send_json(200, {"ok": ok})
             return
 

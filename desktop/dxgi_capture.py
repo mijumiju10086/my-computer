@@ -1,0 +1,586 @@
+"""
+DXGI Desktop Duplication Hardware Screen Capture for My Computer (v2.2.0).
+
+Zero third-party dependencies (pure ctypes + Windows system DLLs: d3d11, dxgi, gdi32, gdiplus, ole32).
+Designed as a drop-in high-speed capture engine for desktop/screen_stream.py:
+- Reads directly from DWM desktop swapchain surface asynchronously (target 8-15 ms/frame).
+- Reuses cached JPEG on DXGI_ERROR_WAIT_TIMEOUT (0 ms CPU when screen is static).
+- Auto-recovers on DXGI_ERROR_ACCESS_LOST (UAC / display mode switch / lock screen).
+- Gracefully reports unavailable on non-Windows, RDP, or unsupported GPU sessions so
+  screen_stream.py seamlessly falls back to GDI StretchBlt.
+- Strictly silent: zero audio APIs.
+"""
+
+from __future__ import annotations
+
+import atexit
+import ctypes
+import platform
+import threading
+import time
+import uuid
+from typing import Any, Dict, Optional, Tuple
+
+IS_WINDOWS: bool = platform.system() == "Windows"
+
+DXGI_ERROR_WAIT_TIMEOUT = 0x887A0027
+DXGI_ERROR_ACCESS_LOST = 0x887A0026
+DXGI_ERROR_UNSUPPORTED = 0x887A0004
+DXGI_ERROR_NOT_FOUND = 0x887A0002
+E_ACCESSDENIED = 0x80070005
+
+D3D_DRIVER_TYPE_HARDWARE = 1
+D3D11_SDK_VERSION = 7
+D3D11_USAGE_STAGING = 3
+D3D11_CPU_ACCESS_READ = 0x20000
+D3D11_MAP_READ = 1
+HALFTONE = 4
+DIB_RGB_COLORS = 0
+SRCCOPY = 0x00CC0020
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_uint32),
+        ("Data2", ctypes.c_uint16),
+        ("Data3", ctypes.c_uint16),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+def make_guid(guid_str: str) -> GUID:
+    u = uuid.UUID(guid_str)
+    g = GUID()
+    ctypes.memmove(ctypes.byref(g), u.bytes_le, 16)
+    return g
+
+
+IID_IDXGIDevice = make_guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c")
+IID_IDXGIOutput1 = make_guid("00cddea8-939b-4b83-a340-a685226666cc")
+IID_ID3D11Texture2D = make_guid("6f15aaf2-d208-4e89-9ab4-489535d34f9c")
+CLSID_JPEG_ENCODER = make_guid("557cf401-1a04-11d3-9a73-0000f81ef32e")
+ENCODER_QUALITY_GUID = make_guid("1d5be4b5-fa4a-452d-9cdd-5db35105e7eb")
+
+
+class DXGI_OUTDUPL_DESC(ctypes.Structure):
+    _fields_ = [
+        ("Width", ctypes.c_uint32),
+        ("Height", ctypes.c_uint32),
+        ("RefreshNum", ctypes.c_uint32),
+        ("RefreshDen", ctypes.c_uint32),
+        ("Format", ctypes.c_uint32),
+        ("ScanlineOrdering", ctypes.c_uint32),
+        ("Scaling", ctypes.c_uint32),
+        ("Rotation", ctypes.c_uint32),
+        ("DesktopImageInSystemMemory", ctypes.c_int32),
+    ]
+
+
+class D3D11_TEXTURE2D_DESC(ctypes.Structure):
+    _fields_ = [
+        ("Width", ctypes.c_uint32),
+        ("Height", ctypes.c_uint32),
+        ("MipLevels", ctypes.c_uint32),
+        ("ArraySize", ctypes.c_uint32),
+        ("Format", ctypes.c_uint32),
+        ("SampleCount", ctypes.c_uint32),
+        ("SampleQuality", ctypes.c_uint32),
+        ("Usage", ctypes.c_uint32),
+        ("BindFlags", ctypes.c_uint32),
+        ("CPUAccessFlags", ctypes.c_uint32),
+        ("MiscFlags", ctypes.c_uint32),
+    ]
+
+
+class DXGI_OUTDUPL_POINTER_POSITION(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int32),
+        ("y", ctypes.c_int32),
+        ("Visible", ctypes.c_int32),
+    ]
+
+
+class DXGI_OUTDUPL_FRAME_INFO(ctypes.Structure):
+    _fields_ = [
+        ("LastPresentTime", ctypes.c_int64),
+        ("LastMouseUpdateTime", ctypes.c_int64),
+        ("AccumulatedFrames", ctypes.c_uint32),
+        ("RectsCoalesced", ctypes.c_int32),
+        ("ProtectedContentMaskedOut", ctypes.c_int32),
+        ("PointerPosition", DXGI_OUTDUPL_POINTER_POSITION),
+        ("TotalMetadataBufferSize", ctypes.c_uint32),
+        ("PointerShapeBufferSize", ctypes.c_uint32),
+    ]
+
+
+class D3D11_MAPPED_SUBRESOURCE(ctypes.Structure):
+    _fields_ = [
+        ("pData", ctypes.c_void_p),
+        ("RowPitch", ctypes.c_uint32),
+        ("DepthPitch", ctypes.c_uint32),
+    ]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", ctypes.c_uint32),
+        ("biWidth", ctypes.c_int32),
+        ("biHeight", ctypes.c_int32),
+        ("biPlanes", ctypes.c_uint16),
+        ("biBitCount", ctypes.c_uint16),
+        ("biCompression", ctypes.c_uint32),
+        ("biSizeImage", ctypes.c_uint32),
+        ("biXPelsPerMeter", ctypes.c_int32),
+        ("biYPelsPerMeter", ctypes.c_int32),
+        ("biClrUsed", ctypes.c_uint32),
+        ("biClrImportant", ctypes.c_uint32),
+    ]
+
+
+class GdiplusStartupInput(ctypes.Structure):
+    _fields_ = [
+        ("GdiplusVersion", ctypes.c_uint32),
+        ("DebugEventCallback", ctypes.c_void_p),
+        ("SuppressBackgroundThread", ctypes.c_int32),
+        ("SuppressExternalCodecs", ctypes.c_int32),
+    ]
+
+
+class EncoderParameter(ctypes.Structure):
+    _fields_ = [
+        ("Guid", GUID),
+        ("NumberOfValues", ctypes.c_uint32),
+        ("Type", ctypes.c_uint32),
+        ("Value", ctypes.c_void_p),
+    ]
+
+
+class EncoderParameters(ctypes.Structure):
+    _fields_ = [
+        ("Count", ctypes.c_uint32),
+        ("Parameter", EncoderParameter * 1),
+    ]
+
+
+def _com_vcall(obj: ctypes.c_void_p, idx: int, restype: Any, *argtypes: Any) -> Any:
+    vtbl = ctypes.cast(obj, ctypes.POINTER(ctypes.c_void_p)).contents.value
+    fn_addr = ctypes.cast(
+        vtbl + idx * ctypes.sizeof(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+    ).contents.value
+    return ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)(fn_addr)
+
+
+def _com_release(obj: Optional[ctypes.c_void_p]) -> None:
+    if obj and getattr(obj, "value", None):
+        try:
+            _com_vcall(obj, 2, ctypes.c_uint32)(obj)
+        except Exception:
+            pass
+
+
+def _hr_u32(hr: int) -> int:
+    return int(hr) & 0xFFFFFFFF
+
+
+class DxgiDuplicator:
+    """Thread-safe DXGI Desktop Duplication capturer with GDI+ JPEG encoder."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._monitor_idx: int = -1
+        self._dev: Optional[ctypes.c_void_p] = None
+        self._ctx: Optional[ctypes.c_void_p] = None
+        self._dupl: Optional[ctypes.c_void_p] = None
+        self._staging: Optional[ctypes.c_void_p] = None
+        self._src_w: int = 0
+        self._src_h: int = 0
+        self._hdc_screen: Optional[int] = None
+        self._hdc_mem: Optional[int] = None
+        self._hbmp: Optional[int] = None
+        self._hbmp_size: Tuple[int, int] = (0, 0)
+        self._gdip_token = ctypes.c_ulong(0)
+        self._gdip_ready: bool = False
+        self._last_jpeg: Optional[bytes] = None
+        self._last_meta: Dict[str, Any] = {}
+        self._last_key: Tuple[int, int, int] = (-1, 0, 0)
+        self._last_error: str = ""
+        self._dlls_loaded: bool = False
+        self._d3d11: Any = None
+        self._gdi32: Any = None
+        self._user32: Any = None
+        self._gdiplus: Any = None
+        self._ole32: Any = None
+        self._kernel32: Any = None
+        atexit.register(self.close)
+
+    def _ensure_dlls(self) -> bool:
+        if not IS_WINDOWS:
+            self._last_error = "DXGI only supported on Windows"
+            return False
+        if self._dlls_loaded:
+            return True
+        try:
+            self._d3d11 = ctypes.WinDLL("d3d11")
+            self._gdi32 = ctypes.WinDLL("gdi32")
+            self._user32 = ctypes.WinDLL("user32")
+            self._gdiplus = ctypes.WinDLL("gdiplus")
+            self._ole32 = ctypes.WinDLL("ole32")
+            self._kernel32 = ctypes.WinDLL("kernel32")
+
+            self._gdi32.StretchDIBits.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+            ]
+            self._gdi32.StretchDIBits.restype = ctypes.c_int
+            self._kernel32.GlobalSize.argtypes = [ctypes.c_void_p]
+            self._kernel32.GlobalSize.restype = ctypes.c_size_t
+            self._kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+            self._kernel32.GlobalLock.restype = ctypes.c_void_p
+            self._kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            self._kernel32.GlobalUnlock.restype = ctypes.c_int
+
+            if not self._gdip_ready:
+                si = GdiplusStartupInput(1, None, 0, 0)
+                rc = self._gdiplus.GdiplusStartup(
+                    ctypes.byref(self._gdip_token), ctypes.byref(si), None
+                )
+                if rc != 0:
+                    self._last_error = f"GdiplusStartup failed: {rc}"
+                    return False
+                self._gdip_ready = True
+
+            self._dlls_loaded = True
+            return True
+        except Exception as exc:
+            self._last_error = f"DLL init failed: {exc}"
+            return False
+
+    def _release_d3d_unlocked(self) -> None:
+        _com_release(self._staging)
+        _com_release(self._dupl)
+        _com_release(self._ctx)
+        _com_release(self._dev)
+        self._staging = None
+        self._dupl = None
+        self._ctx = None
+        self._dev = None
+        self._monitor_idx = -1
+        self._src_w = 0
+        self._src_h = 0
+
+    def _release_gdi_unlocked(self) -> None:
+        if not self._dlls_loaded:
+            return
+        try:
+            if self._hbmp:
+                self._gdi32.DeleteObject(self._hbmp)
+                self._hbmp = None
+            if self._hdc_mem:
+                self._gdi32.DeleteDC(self._hdc_mem)
+                self._hdc_mem = None
+            if self._hdc_screen:
+                self._user32.ReleaseDC(None, self._hdc_screen)
+                self._hdc_screen = None
+            self._hbmp_size = (0, 0)
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._release_d3d_unlocked()
+            self._release_gdi_unlocked()
+
+    def _init_monitor_unlocked(self, monitor_idx: int) -> bool:
+        if self._dupl is not None and self._monitor_idx == monitor_idx:
+            return True
+        self._release_d3d_unlocked()
+        if not self._ensure_dlls():
+            return False
+
+        dev = ctypes.c_void_p()
+        ctx = ctypes.c_void_p()
+        fl = ctypes.c_uint32()
+        hr = self._d3d11.D3D11CreateDevice(
+            None, D3D_DRIVER_TYPE_HARDWARE, None, 0, None, 0, D3D11_SDK_VERSION,
+            ctypes.byref(dev), ctypes.byref(fl), ctypes.byref(ctx),
+        )
+        if hr != 0:
+            self._last_error = f"D3D11CreateDevice hr=0x{_hr_u32(hr):08X}"
+            return False
+
+        dxgi_dev = ctypes.c_void_p()
+        adapter = ctypes.c_void_p()
+        output = ctypes.c_void_p()
+        output1 = ctypes.c_void_p()
+        dupl = ctypes.c_void_p()
+        staging = ctypes.c_void_p()
+        try:
+            hr = _com_vcall(
+                dev, 0, ctypes.c_long, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
+            )(dev, ctypes.byref(IID_IDXGIDevice), ctypes.byref(dxgi_dev))
+            if hr != 0:
+                self._last_error = f"QI IDXGIDevice hr=0x{_hr_u32(hr):08X}"
+                return False
+
+            hr = _com_vcall(dxgi_dev, 7, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))(
+                dxgi_dev, ctypes.byref(adapter)
+            )
+            if hr != 0:
+                self._last_error = f"GetAdapter hr=0x{_hr_u32(hr):08X}"
+                return False
+
+            hr = _com_vcall(
+                adapter, 7, ctypes.c_long, ctypes.c_uint32, ctypes.POINTER(ctypes.c_void_p)
+            )(adapter, int(monitor_idx), ctypes.byref(output))
+            if hr != 0:
+                self._last_error = f"EnumOutputs({monitor_idx}) hr=0x{_hr_u32(hr):08X}"
+                return False
+
+            hr = _com_vcall(
+                output, 0, ctypes.c_long, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
+            )(output, ctypes.byref(IID_IDXGIOutput1), ctypes.byref(output1))
+            if hr != 0:
+                self._last_error = f"QI IDXGIOutput1 hr=0x{_hr_u32(hr):08X}"
+                return False
+
+            hr = _com_vcall(
+                output1, 22, ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            )(output1, dev, ctypes.byref(dupl))
+            if hr != 0:
+                self._last_error = f"DuplicateOutput hr=0x{_hr_u32(hr):08X}"
+                return False
+
+            desc = DXGI_OUTDUPL_DESC()
+            _com_vcall(dupl, 7, None, ctypes.POINTER(DXGI_OUTDUPL_DESC))(
+                dupl, ctypes.byref(desc)
+            )
+
+            tdesc = D3D11_TEXTURE2D_DESC(
+                desc.Width, desc.Height, 1, 1, desc.Format, 1, 0,
+                D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0,
+            )
+            hr = _com_vcall(
+                dev, 5, ctypes.c_long,
+                ctypes.POINTER(D3D11_TEXTURE2D_DESC), ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+            )(dev, ctypes.byref(tdesc), None, ctypes.byref(staging))
+            if hr != 0:
+                self._last_error = f"CreateTexture2D hr=0x{_hr_u32(hr):08X}"
+                return False
+
+            self._dev = dev
+            self._ctx = ctx
+            self._dupl = dupl
+            self._staging = staging
+            self._monitor_idx = int(monitor_idx)
+            self._src_w = int(desc.Width)
+            self._src_h = int(desc.Height)
+            self._last_error = ""
+            dev = ctx = dupl = staging = None  # type: ignore[assignment]
+            return True
+        finally:
+            _com_release(output1)
+            _com_release(output)
+            _com_release(adapter)
+            _com_release(dxgi_dev)
+            _com_release(staging)
+            _com_release(dupl)
+            _com_release(ctx)
+            _com_release(dev)
+
+    def _ensure_gdi_surface_unlocked(self, dst_w: int, dst_h: int) -> bool:
+        if self._hdc_screen is None:
+            self._hdc_screen = self._user32.GetDC(None)
+        if self._hdc_mem is None:
+            self._hdc_mem = self._gdi32.CreateCompatibleDC(self._hdc_screen)
+        if self._hbmp is None or self._hbmp_size != (dst_w, dst_h):
+            if self._hbmp:
+                self._gdi32.DeleteObject(self._hbmp)
+            self._hbmp = self._gdi32.CreateCompatibleBitmap(self._hdc_screen, dst_w, dst_h)
+            self._gdi32.SelectObject(self._hdc_mem, self._hbmp)
+            self._hbmp_size = (dst_w, dst_h)
+        return bool(self._hdc_mem and self._hbmp)
+
+    def _encode_hbmp_jpeg_unlocked(self, quality: int) -> Optional[bytes]:
+        gp_bmp = ctypes.c_void_p()
+        if self._gdiplus.GdipCreateBitmapFromHBITMAP(self._hbmp, None, ctypes.byref(gp_bmp)) != 0:
+            return None
+        stream = ctypes.c_void_p()
+        try:
+            if self._ole32.CreateStreamOnHGlobal(None, 1, ctypes.byref(stream)) != 0:
+                return None
+            q_val = ctypes.c_uint32(max(20, min(95, int(quality))))
+            ep = EncoderParameters()
+            ep.Count = 1
+            ep.Parameter[0].Guid = ENCODER_QUALITY_GUID
+            ep.Parameter[0].NumberOfValues = 1
+            ep.Parameter[0].Type = 4
+            ep.Parameter[0].Value = ctypes.addressof(q_val)
+            rc = self._gdiplus.GdipSaveImageToStream(
+                gp_bmp, stream, ctypes.byref(CLSID_JPEG_ENCODER), ctypes.byref(ep)
+            )
+            if rc != 0:
+                return None
+            hglobal = ctypes.c_void_p()
+            if self._ole32.GetHGlobalFromStream(stream, ctypes.byref(hglobal)) != 0:
+                return None
+            size = int(self._kernel32.GlobalSize(hglobal))
+            if size <= 0:
+                return None
+            ptr = self._kernel32.GlobalLock(hglobal)
+            if not ptr:
+                return None
+            try:
+                return ctypes.string_at(ptr, size)
+            finally:
+                self._kernel32.GlobalUnlock(hglobal)
+        finally:
+            _com_release(stream)
+            self._gdiplus.GdipDisposeImage(gp_bmp)
+
+    def is_available(self, monitor_idx: int = 0) -> Tuple[bool, str]:
+        if not IS_WINDOWS:
+            return False, "非 Windows 平台，自动使用 GDI 回退"
+        with self._lock:
+            ok = self._init_monitor_unlocked(monitor_idx)
+            return ok, ("DXGI 硬件抓屏可用" if ok else (self._last_error or "DXGI 初始化失败"))
+
+    def capture_jpeg(
+        self,
+        monitor_idx: int = 0,
+        max_width: int = 1280,
+        quality: int = 65,
+        timeout_ms: int = 16,
+    ) -> Tuple[Optional[bytes], Dict[str, Any]]:
+        if not IS_WINDOWS:
+            return None, {"backend": "dxgi", "error": "not_windows"}
+
+        with self._lock:
+            t0 = time.perf_counter()
+            if not self._init_monitor_unlocked(monitor_idx):
+                return None, {"backend": "dxgi", "error": self._last_error}
+
+            scale = min(1.0, float(max_width) / float(max(1, self._src_w)))
+            dst_w = max(160, int(round(self._src_w * scale)))
+            dst_h = max(90, int(round(self._src_h * scale)))
+            cache_key = (int(monitor_idx), dst_w, int(quality))
+
+            finfo = DXGI_OUTDUPL_FRAME_INFO()
+            res = ctypes.c_void_p()
+            acquire_fn = _com_vcall(
+                self._dupl, 8, ctypes.c_long,
+                ctypes.c_uint32, ctypes.POINTER(DXGI_OUTDUPL_FRAME_INFO), ctypes.POINTER(ctypes.c_void_p),
+            )
+            hr = acquire_fn(self._dupl, int(timeout_ms), ctypes.byref(finfo), ctypes.byref(res))
+            u32 = _hr_u32(hr)
+
+            if u32 == DXGI_ERROR_WAIT_TIMEOUT:
+                if self._last_jpeg is not None and self._last_key == cache_key:
+                    meta = dict(self._last_meta)
+                    meta["reused"] = True
+                    meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                    return self._last_jpeg, meta
+                return None, {"backend": "dxgi", "error": "wait_timeout_no_cache"}
+
+            if u32 == DXGI_ERROR_ACCESS_LOST:
+                self._release_d3d_unlocked()
+                self._last_error = "DXGI_ERROR_ACCESS_LOST"
+                return None, {"backend": "dxgi", "error": "access_lost"}
+
+            if hr != 0:
+                self._last_error = f"AcquireNextFrame hr=0x{u32:08X}"
+                return None, {"backend": "dxgi", "error": self._last_error}
+
+            tex = ctypes.c_void_p()
+            mapped = D3D11_MAPPED_SUBRESOURCE()
+            mapped_ok = False
+            try:
+                hr_qi = _com_vcall(
+                    res, 0, ctypes.c_long, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
+                )(res, ctypes.byref(IID_ID3D11Texture2D), ctypes.byref(tex))
+                if hr_qi != 0:
+                    return None, {"backend": "dxgi", "error": f"QI Texture2D hr=0x{_hr_u32(hr_qi):08X}"}
+
+                _com_vcall(self._ctx, 47, None, ctypes.c_void_p, ctypes.c_void_p)(
+                    self._ctx, self._staging, tex
+                )
+                hr_map = _com_vcall(
+                    self._ctx, 14, ctypes.c_long,
+                    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+                    ctypes.POINTER(D3D11_MAPPED_SUBRESOURCE),
+                )(self._ctx, self._staging, 0, D3D11_MAP_READ, 0, ctypes.byref(mapped))
+                if hr_map != 0 or not mapped.pData:
+                    return None, {"backend": "dxgi", "error": f"Map hr=0x{_hr_u32(hr_map):08X}"}
+                mapped_ok = True
+
+                if not self._ensure_gdi_surface_unlocked(dst_w, dst_h):
+                    return None, {"backend": "dxgi", "error": "gdi_surface_failed"}
+
+                row_pixels = max(self._src_w, int(mapped.RowPitch) // 4)
+                bmi = BITMAPINFOHEADER()
+                bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+                bmi.biWidth = row_pixels
+                bmi.biHeight = -self._src_h
+                bmi.biPlanes = 1
+                bmi.biBitCount = 32
+                bmi.biCompression = 0
+
+                self._gdi32.SetStretchBltMode(self._hdc_mem, HALFTONE if quality >= 75 else 3)
+                self._gdi32.StretchDIBits(
+                    self._hdc_mem,
+                    0, 0, dst_w, dst_h,
+                    0, 0, self._src_w, self._src_h,
+                    mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
+                )
+                jpg = self._encode_hbmp_jpeg_unlocked(quality)
+                if not jpg:
+                    return None, {"backend": "dxgi", "error": "jpeg_encode_failed"}
+
+                meta = {
+                    "backend": "dxgi",
+                    "width": dst_w,
+                    "height": dst_h,
+                    "srcWidth": self._src_w,
+                    "srcHeight": self._src_h,
+                    "bytes": len(jpg),
+                    "reused": False,
+                    "captureMs": round((time.perf_counter() - t0) * 1000.0, 2),
+                }
+                self._last_jpeg = jpg
+                self._last_meta = meta
+                self._last_key = cache_key
+                return jpg, meta
+            finally:
+                if mapped_ok:
+                    _com_vcall(self._ctx, 15, None, ctypes.c_void_p, ctypes.c_uint32)(
+                        self._ctx, self._staging, 0
+                    )
+                _com_release(tex)
+                _com_release(res)
+                try:
+                    _com_vcall(self._dupl, 14, ctypes.c_long)(self._dupl)
+                except Exception:
+                    pass
+
+
+_DEFAULT_DUPLICATOR = DxgiDuplicator()
+
+
+def is_dxgi_available(monitor_idx: int = 0) -> Tuple[bool, str]:
+    return _DEFAULT_DUPLICATOR.is_available(monitor_idx)
+
+
+def capture_jpeg_dxgi(
+    monitor_idx: int = 0,
+    max_width: int = 1280,
+    quality: int = 65,
+    timeout_ms: int = 16,
+) -> Tuple[Optional[bytes], Dict[str, Any]]:
+    return _DEFAULT_DUPLICATOR.capture_jpeg(
+        monitor_idx=monitor_idx,
+        max_width=max_width,
+        quality=quality,
+        timeout_ms=timeout_ms,
+    )
