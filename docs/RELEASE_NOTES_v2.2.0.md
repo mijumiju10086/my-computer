@@ -12,6 +12,7 @@
    - 扩展屏与虚拟显示器检测增加 20 秒 TTL 缓存（支持 `?refresh=1` 强制刷新）；投屏流限制并发上限（`MAX_STREAM_CLIENTS = 3`）并自动替换同设备旧流。
 2. **界面重构与交互安全**
    - 桌面端与平板端第一屏聚焦连接状态、常用功能与同步开关，低频/极客功能折叠收纳。
+   - 鸿蒙手机端「电脑设备管理」页面新增「本机 6 位配对码」展示与刷新按钮（`phoneLocalPinCode` / `phoneRefreshPinBtn`），供电脑端配对本机使用，不写入日志或网络明文外泄。
    - 危险操作全量二次确认：响铃/震动查找、电脑端移除平板信任、平板端移除本机信任、电脑端删除手机共享文件、Android 系统分享文件上传前原生弹窗确认文件名与大小。
 3. **安全加固**
    - **TLS 证书指纹按主机固定**：`setPinnedFingerprintForHost(host, fp)` 绑定配对主机 IP，拒绝指纹不匹配与静默 TOFU 覆盖。
@@ -40,8 +41,9 @@ Get-FileHash -Algorithm SHA256 .\MyComputerTablet.apk
 
 | 产物文件 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `dist/MyComputer-Setup-v2.2.0-win64.exe` | 9037312 | `8d80293117ba8ba927619c84eaa0a992d26814c21f38e83bedb0cd50b070b7b7` |
-| `dist/MyComputer-v2.2.0-win64.zip` | 8985629 | `4d92a5105244fbd222307f64f7cd8d82a9b2a5a855927ac4cc5a018837b38289` |
-| `My Computer.exe` | 45568 | `ff7e0b990b8ce7e7213e6846a8a076d431c94b5f757d33ecff9a7353db4efcea` |
+| `dist/MyComputer-Setup-v2.2.0-win64.exe` | 9037312 | `85f25887b1406e21a2e91da2aceca1821cfd99fdda9290cdec4661a49976079c` |
+| `dist/MyComputer-v2.2.0-win64.zip` | 8985628 | `79e879386657da665ab8e99780fd0c446d46494c418825b265277a66af658a1f` |
+| `My Computer.exe` | 45568 | `3c48a54bae0d20c515ad40698d5afcb51bcbdbb737ff50b04729f65d45080770` |
 | `android_tablet/build/MyComputerTablet.apk` | 111223 | `6730483db3ee3d6d0d711c11703595fb4ab4687f3142b5b611b65363c0c73c64` |
 | `desktop/ui/MyComputerTablet.apk` | 111223 | `6730483db3ee3d6d0d711c11703595fb4ab4687f3142b5b611b65363c0c73c64` |
+| `harmony/entry/build/default/outputs/default/entry-default-signed.hap`（调试签名 `com.pivotlink.harmony`） | 896688 | `c08c2b6332e9736bd67bca2d5974e738230024980bae856ea1c42eb9b74f2047` |

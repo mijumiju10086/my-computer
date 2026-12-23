@@ -3012,6 +3012,43 @@ struct Index {
 
       Scroll() {
         Column({ space: 14 }) {
+          // Local 6-digit Pairing PIN (for PC -> Phone pairing)
+          Row({ space: 12 }) {
+            Column({ space: 4 }) {
+              Text('本机 6 位配对码')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+              Text('供电脑端配对本机使用，切勿外泄')
+                .fontSize(11)
+                .fontColor(this.fgMuted())
+            }
+            .alignItems(HorizontalAlign.Start)
+            Blank()
+            Text(this.pinCode)
+              .id('phoneLocalPinCode')
+              .fontSize(20)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.fgInk())
+              .letterSpacing(3)
+            Button('刷新')
+              .id('phoneRefreshPinBtn')
+              .fontSize(12)
+              .height(30)
+              .backgroundColor(this.bgInset())
+              .fontColor(this.fgInk())
+              .borderRadius(8)
+              .border({ width: 0.5, color: this.lineColor() })
+              .onClick(() => {
+                this.pinCode = this.pairing.rotatePin();
+              })
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .backgroundColor(this.bgInset())
+          .borderRadius(12)
+          .border({ width: 0.5, color: this.lineColor() })
+
           // Connected & Paired PCs inside Add/Manage PC Modal
           Column({ space: 8 }) {
             Text(`已连接与已配对电脑 (${this.pairedPeers.length})`)
