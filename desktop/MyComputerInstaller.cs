@@ -8,6 +8,13 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: AssemblyTitle("My Computer Setup")]
+[assembly: AssemblyDescription("My Computer Windows Standalone Installer")]
+[assembly: AssemblyCompany("My Computer")]
+[assembly: AssemblyProduct("My Computer")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
+
 namespace MyComputerInstallerApp
 {
     internal static class Program

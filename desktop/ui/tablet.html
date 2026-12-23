@@ -2884,13 +2884,16 @@
     });
   }
 
+  const releaseDispDragLock = () => {
+    if (!dispDragLocked) return;
+    dispDragLocked = false;
+    if ($('btnDispMDrag')) $('btnDispMDrag').classList.remove('active');
+    sendCmd({ type: 'mouse_btn', button: 'left', state: 'up' });
+  };
+
   function stopDisplayStream() {
     dispRunning = false;
-    if (dispDragLocked) {
-      dispDragLocked = false;
-      if ($('btnDispMDrag')) $('btnDispMDrag').classList.remove('active');
-      sendCmd({ type: 'mouse_btn', button: 'left', state: 'up' });
-    }
+    releaseDispDragLock();
     if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
     stopMjpegStream();
   }
@@ -3054,10 +3057,12 @@
       $('btnDispMode').textContent = '触控板模式';
       $('btnDispMode').classList.add('active');
     } else if (dispTouchMode === 'trackpad') {
+      releaseDispDragLock();
       dispTouchMode = 'view';
       $('btnDispMode').textContent = '仅观看';
       $('btnDispMode').classList.remove('active');
     } else {
+      releaseDispDragLock();
       dispTouchMode = 'touch';
       $('btnDispMode').textContent = '触屏直点';
       $('btnDispMode').classList.add('active');
@@ -3077,13 +3082,25 @@
       const r = img.getBoundingClientRect();
       if (!r || r.width < 2 || r.height < 2) return null;
       const rotated = document.body.classList.contains('force-landscape');
+      const cw = rotated ? r.height : r.width;
+      const ch = rotated ? r.width : r.height;
+      const lx = rotated ? (clientY - r.top) : (clientX - r.left);
+      const ly = rotated ? (r.width - (clientX - r.left)) : (clientY - r.top);
+      if (lx < 0 || lx > cw || ly < 0 || ly > ch) return null;
       let nx, ny;
-      if (rotated) {
-        nx = (clientY - r.top) / r.height;
-        ny = 1.0 - (clientX - r.left) / r.width;
+      const nw = img.naturalWidth || 0;
+      const nh = img.naturalHeight || 0;
+      if (nw > 0 && nh > 0) {
+        const scale = dispFitCover ? Math.max(cw / nw, ch / nh) : Math.min(cw / nw, ch / nh);
+        const renderedW = nw * scale;
+        const renderedH = nh * scale;
+        const offsetX = (cw - renderedW) * 0.5;
+        const offsetY = (ch - renderedH) * 0.5;
+        nx = (lx - offsetX) / renderedW;
+        ny = (ly - offsetY) / renderedH;
       } else {
-        nx = (clientX - r.left) / r.width;
-        ny = (clientY - r.top) / r.height;
+        nx = lx / cw;
+        ny = ly / ch;
       }
       if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
       return { nx: Math.max(0, Math.min(1, nx)), ny: Math.max(0, Math.min(1, ny)) };

@@ -4,11 +4,19 @@ using System.Drawing;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
+
+[assembly: AssemblyTitle("My Computer")]
+[assembly: AssemblyDescription("My Computer Cross-Device LAN Companion")]
+[assembly: AssemblyCompany("My Computer")]
+[assembly: AssemblyProduct("My Computer")]
+[assembly: AssemblyVersion("2.2.0.0")]
+[assembly: AssemblyFileVersion("2.2.0.0")]
 
 namespace MyComputerApp
 {

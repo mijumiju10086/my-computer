@@ -1353,11 +1353,23 @@ public class MainActivity extends Activity {
                             return;
                         }
                         // Fallback directly to PC SPP RFCOMM channel 4 when SDP cache lags
-                        sock = (BluetoothSocket) dev.getClass()
-                                .getMethod("createRfcommSocket", int.class)
-                                .invoke(dev, 4);
-                        pendingBtSocket = sock;
-                        sock.connect();
+                        try {
+                            sock = (BluetoothSocket) dev.getClass()
+                                    .getMethod("createRfcommSocket", int.class)
+                                    .invoke(dev, 4);
+                            if (sock == null) {
+                                throw new Exception("蓝牙通道 4 创建失败");
+                            }
+                            pendingBtSocket = sock;
+                            sock.connect();
+                        } catch (Exception fallbackErr) {
+                            if (sock != null) {
+                                try { sock.close(); } catch (Exception ignored) {}
+                                sock = null;
+                            }
+                            pendingBtSocket = null;
+                            throw fallbackErr;
+                        }
                     }
                 }
                 if (isDestroyed() || isFinishing()) {
