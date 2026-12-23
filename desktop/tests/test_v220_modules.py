@@ -203,6 +203,67 @@ class TestV220Modules(unittest.TestCase):
         self.assertIn("const api = async (path", tablet_src)
         self.assertIn("escHtml(c.title", tablet_src)
         self.assertIn("lostpointercapture", tablet_src)
+        self.assertIn("clientId: getOrCreateClientId()", tablet_src)
+        self.assertGreaterEqual(tablet_src.count("releaseDispDragLock()"), 5)
+
+        # 5. server.py never prints plaintext PIN to stdout
+        server_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertNotIn("t_info.get('pin')", server_src)
+
+    def test_peer_pair_client_id_dedup_and_revoke_cleanup(self):
+        import tempfile
+        from pathlib import Path
+        import screen_stream
+        import tablet_server
+        from device_manager import DeviceManager
+
+        with tempfile.TemporaryDirectory() as td:
+            peers_file = Path(td) / "peers.json"
+            orig_dm = tablet_server.DEVICE_MANAGER
+            test_dm = DeviceManager()
+            tablet_server.DEVICE_MANAGER = test_dm
+            try:
+                store = tablet_server.TabletPeerStore(peers_file)
+
+                # Two same-name devices with different clientIds must NOT kick each other
+                tok_a1, id_a1 = store.pair_with_id(store.pin, "Xiaomi Pad 6", client_ip="10.0.0.1", client_id="cid_pad_a")
+                self.assertIsNotNone(tok_a1)
+                test_dm.register_or_touch(device_id=id_a1, name="Xiaomi Pad 6", device_type="tablet")
+
+                tok_b1, id_b1 = store.pair_with_id(store.pin, "Xiaomi Pad 6", client_ip="10.0.0.2", client_id="cid_pad_b")
+                self.assertIsNotNone(tok_b1)
+                test_dm.register_or_touch(device_id=id_b1, name="Xiaomi Pad 6", device_type="tablet")
+
+                self.assertEqual(len(store.list_public()), 2)
+                self.assertTrue(store.verify_token(tok_a1))
+                self.assertTrue(store.verify_token(tok_b1))
+
+                # Issue screen tickets for both peers
+                ticket_a1 = screen_stream.issue_screen_ticket(peer_id=id_a1)
+                ticket_b1 = screen_stream.issue_screen_ticket(peer_id=id_b1)
+                self.assertTrue(screen_stream.verify_screen_ticket(ticket_a1))
+                self.assertTrue(screen_stream.verify_screen_ticket(ticket_b1))
+
+                # Re-pairing cid_pad_a replaces ONLY id_a1, revokes it in DEVICE_MANAGER, and revokes its screen ticket
+                tok_a2, id_a2 = store.pair_with_id(store.pin, "Xiaomi Pad 6", client_ip="10.0.0.1", client_id="cid_pad_a")
+                self.assertIsNotNone(tok_a2)
+                self.assertNotEqual(id_a2, id_a1)
+                self.assertEqual(len(store.list_public()), 2)
+                self.assertFalse(store.verify_token(tok_a1))
+                self.assertTrue(store.verify_token(tok_a2))
+                self.assertTrue(store.verify_token(tok_b1))
+
+                # Old peer revoked in DeviceManager & old screen ticket invalidated immediately
+                dm_ids = {d["deviceId"] for d in test_dm.list_devices()}
+                self.assertNotIn(id_a1, dm_ids)
+                self.assertTrue(test_dm.is_revoked(id_a1))
+                self.assertIn(id_b1, dm_ids)
+                self.assertFalse(screen_stream.verify_screen_ticket(ticket_a1))
+                self.assertTrue(screen_stream.verify_screen_ticket(ticket_b1))
+
+                screen_stream.revoke_screen_tickets_for_peer(id_b1)
+            finally:
+                tablet_server.DEVICE_MANAGER = orig_dm
 
 
 if __name__ == "__main__":

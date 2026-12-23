@@ -1476,11 +1476,30 @@
       return;
     }
     $('pairErr').textContent = '正在配对...';
+    const getOrCreateClientId = () => {
+      try {
+        let cid = localStorage.getItem('pl_client_id') || '';
+        if (!cid) {
+          const rnd = (window.crypto && crypto.getRandomValues)
+            ? Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('')
+            : Math.random().toString(16).slice(2, 18);
+          cid = `cid_${Date.now().toString(36)}_${rnd}`;
+          localStorage.setItem('pl_client_id', cid);
+        }
+        return cid;
+      } catch {
+        return '';
+      }
+    };
     try {
       const r = await fetchWithTimeout(apiUrl('/api/pair'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin, deviceName: $('deviceNameIn').value.trim() || getDefaultDeviceName() })
+        body: JSON.stringify({
+          pin,
+          deviceName: $('deviceNameIn').value.trim() || getDefaultDeviceName(),
+          clientId: getOrCreateClientId()
+        })
       }, 4000);
       const j = await r.json();
       if (r.ok && j.ok && j.token) {
@@ -3313,11 +3332,13 @@
     window.addEventListener('blur', () => {
       pts.clear();
       if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      releaseDispDragLock();
     });
   })();
 
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
+      releaseDispDragLock();
       if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
       stopMjpegStream();
     } else if (currentScreen === 'display' && dispRunning && !dispPaused) {

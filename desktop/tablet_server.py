@@ -264,7 +264,7 @@ class TabletPeerStore:
         self._last_pin_error = ""
         return True, ""
 
-    def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global") -> Tuple[Optional[str], str]:
+    def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global", client_id: str = "") -> Tuple[Optional[str], str]:
         replaced_ids: List[str] = []
         with self._lock:
             ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
@@ -274,36 +274,49 @@ class TabletPeerStore:
             peer_id = f"tab_{secrets.token_hex(4)}"
             now = int(time.time())
             clean_name = re.sub(r"[<>\"'&\x00-\x1f\x7f]", "", (device_name or "Android 平板"))[:48].strip() or "Android 平板"
-            # Deduplicate re-pairing from the same device name so PC does not accumulate duplicate tablet cards
+            clean_cid = re.sub(r"[^A-Za-z0-9_.:-]", "", str(client_id or "").strip())[:64]
+            # Deduplicate only the same persistent clientId (avoid kicking another same-model device).
+            # Legacy clients without clientId only deduplicate legacy peers lacking clientId with the same name.
             norm_key = clean_name.lower()
             kept: List[Dict[str, Any]] = []
             for p in self._peers:
-                if str(p.get("name", "")).strip().lower() == norm_key:
+                existing_cid = str(p.get("clientId", "")).strip()
+                if clean_cid:
+                    is_dup = (existing_cid == clean_cid)
+                else:
+                    is_dup = (not existing_cid) and (str(p.get("name", "")).strip().lower() == norm_key)
+                if is_dup:
                     old_id = str(p.get("id", "")).strip()
                     if old_id:
                         replaced_ids.append(old_id)
                 else:
                     kept.append(p)
-            kept.append({
+            peer_rec: Dict[str, Any] = {
                 "id": peer_id,
                 "name": clean_name,
                 "tokenHash": _sha256(token),
                 "pairedAt": now,
                 "lastSeen": now,
-            })
+            }
+            if clean_cid:
+                peer_rec["clientId"] = clean_cid
+            kept.append(peer_rec)
             self._peers = kept[-12:]
             self._save()
             self._rotate_pin()
         for old_id in replaced_ids:
             try:
-                DEVICE_MANAGER.revoke(old_id)
+                DEVICE_MANAGER.revoke_device(old_id)
+            except Exception:
+                pass
+            try:
                 revoke_screen_tickets_for_peer(old_id)
             except Exception:
                 pass
         return token, peer_id
 
-    def pair(self, pin: str, device_name: str, client_ip: str = "global") -> Optional[str]:
-        token, _ = self.pair_with_id(pin, device_name, client_ip=client_ip)
+    def pair(self, pin: str, device_name: str, client_ip: str = "global", client_id: str = "") -> Optional[str]:
+        token, _ = self.pair_with_id(pin, device_name, client_ip=client_ip, client_id=client_id)
         return token
 
     def rotate_pin(self) -> str:
@@ -833,8 +846,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/pair":
             body = self._read_json()
             client_ip = str(self.client_address[0] if self.client_address else "global")
+            client_id = str(body.get("clientId", "") or body.get("client_id", ""))
             token, peer_id = TABLET_PEERS.pair_with_id(
-                str(body.get("pin", "")), str(body.get("deviceName", "")), client_ip=client_ip
+                str(body.get("pin", "")),
+                str(body.get("deviceName", "")),
+                client_ip=client_ip,
+                client_id=client_id,
             )
             if not token:
                 self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})

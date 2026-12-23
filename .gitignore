@@ -6,6 +6,7 @@ harmony/.idea/
 android_tablet/build/
 *.jks
 *.apk
+*.idsig
 *.hap
 
 # HarmonyOS build outputs & caches
@@ -14,8 +15,11 @@ harmony/build/
 harmony/entry/build/
 harmony/oh_modules/
 harmony/local.properties
+harmony/*.log
+harmony/build_harmony_*.jpeg
 
 # Desktop runtime data, personal files, secrets & caches
+**/__pycache__/
 desktop/__pycache__/
 desktop/*.pyc
 desktop/.app_profile/
@@ -32,6 +36,7 @@ received_files/
 synced_photos/
 My Computer.exe
 dist/
+release/
 runtime_cache/
 
 # OS / IDE junk
