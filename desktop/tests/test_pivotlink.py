@@ -428,12 +428,12 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version alignment (PC & Android v2.1.0; HarmonyOS v2.0.0 in AGC internal test) + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "2.1.0")
+        # Version alignment (PC & Android v2.2.0; HarmonyOS v2.0.0 in AGC internal test) + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "2.2.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="2.1.0"', am)
-        self.assertIn('versionCode="210"', am)
+        self.assertIn('versionName="2.2.0"', am)
+        self.assertIn('versionCode="220"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
         self.assertIn('"versionName": "2.0.0"', ha)

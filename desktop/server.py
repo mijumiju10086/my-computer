@@ -47,7 +47,7 @@ os.makedirs(CONFIG_DIR, exist_ok=True)
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
@@ -1831,6 +1831,7 @@ def main() -> None:
             on_clipboard=STATE.watcher.note_remote_text,
             on_log=STATE.log,
         )
+        tablet_server.BT_STATUS_PROVIDER = BT_SERVER.status
         tls_note = f" | TLS: {t_info.get('httpsUrl')}" if t_info.get("tlsEnabled") else ""
         print(f"Unified Companion Server: {t_info.get('url')}{tls_note} (PIN: {t_info.get('pin')})", flush=True)
         _start_pc_discovery_beacon()

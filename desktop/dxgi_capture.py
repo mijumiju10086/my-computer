@@ -199,7 +199,7 @@ class DxgiDuplicator:
         self._hdc_mem: Optional[int] = None
         self._hbmp: Optional[int] = None
         self._hbmp_size: Tuple[int, int] = (0, 0)
-        self._gdip_token = ctypes.c_ulong(0)
+        self._gdip_token = ctypes.c_size_t(0)
         self._gdip_ready: bool = False
         self._last_jpeg: Optional[bytes] = None
         self._last_meta: Dict[str, Any] = {}
@@ -228,6 +228,31 @@ class DxgiDuplicator:
             self._ole32 = ctypes.WinDLL("ole32")
             self._kernel32 = ctypes.WinDLL("kernel32")
 
+            self._d3d11.D3D11CreateDevice.argtypes = [
+                ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint32),
+                ctypes.POINTER(ctypes.c_void_p),
+            ]
+            self._d3d11.D3D11CreateDevice.restype = ctypes.c_long
+
+            self._user32.GetDC.argtypes = [ctypes.c_void_p]
+            self._user32.GetDC.restype = ctypes.c_void_p
+            self._user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            self._user32.ReleaseDC.restype = ctypes.c_int
+
+            self._gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+            self._gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
+            self._gdi32.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+            self._gdi32.CreateCompatibleBitmap.restype = ctypes.c_void_p
+            self._gdi32.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            self._gdi32.SelectObject.restype = ctypes.c_void_p
+            self._gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+            self._gdi32.DeleteObject.restype = ctypes.c_int
+            self._gdi32.DeleteDC.argtypes = [ctypes.c_void_p]
+            self._gdi32.DeleteDC.restype = ctypes.c_int
+            self._gdi32.SetStretchBltMode.argtypes = [ctypes.c_void_p, ctypes.c_int]
+            self._gdi32.SetStretchBltMode.restype = ctypes.c_int
             self._gdi32.StretchDIBits.argtypes = [
                 ctypes.c_void_p,
                 ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
@@ -235,6 +260,31 @@ class DxgiDuplicator:
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
             ]
             self._gdi32.StretchDIBits.restype = ctypes.c_int
+
+            self._gdiplus.GdiplusStartup.argtypes = [
+                ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p
+            ]
+            self._gdiplus.GdiplusStartup.restype = ctypes.c_int
+            self._gdiplus.GdipCreateBitmapFromHBITMAP.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            ]
+            self._gdiplus.GdipCreateBitmapFromHBITMAP.restype = ctypes.c_int
+            self._gdiplus.GdipSaveImageToStream.argtypes = [
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(GUID), ctypes.POINTER(EncoderParameters)
+            ]
+            self._gdiplus.GdipSaveImageToStream.restype = ctypes.c_int
+            self._gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
+            self._gdiplus.GdipDisposeImage.restype = ctypes.c_int
+
+            self._ole32.CreateStreamOnHGlobal.argtypes = [
+                ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)
+            ]
+            self._ole32.CreateStreamOnHGlobal.restype = ctypes.c_long
+            self._ole32.GetHGlobalFromStream.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+            ]
+            self._ole32.GetHGlobalFromStream.restype = ctypes.c_long
+
             self._kernel32.GlobalSize.argtypes = [ctypes.c_void_p]
             self._kernel32.GlobalSize.restype = ctypes.c_size_t
             self._kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
@@ -399,7 +449,6 @@ class DxgiDuplicator:
             if self._hbmp:
                 self._gdi32.DeleteObject(self._hbmp)
             self._hbmp = self._gdi32.CreateCompatibleBitmap(self._hdc_screen, dst_w, dst_h)
-            self._gdi32.SelectObject(self._hdc_mem, self._hbmp)
             self._hbmp_size = (dst_w, dst_h)
         return bool(self._hdc_mem and self._hbmp)
 
@@ -527,13 +576,18 @@ class DxgiDuplicator:
                 bmi.biBitCount = 32
                 bmi.biCompression = 0
 
-                self._gdi32.SetStretchBltMode(self._hdc_mem, HALFTONE if quality >= 75 else 3)
-                self._gdi32.StretchDIBits(
-                    self._hdc_mem,
-                    0, 0, dst_w, dst_h,
-                    0, 0, self._src_w, self._src_h,
-                    mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
-                )
+                old_bmp = self._gdi32.SelectObject(self._hdc_mem, self._hbmp)
+                try:
+                    self._gdi32.SetStretchBltMode(self._hdc_mem, HALFTONE if quality >= 75 else 3)
+                    self._gdi32.StretchDIBits(
+                        self._hdc_mem,
+                        0, 0, dst_w, dst_h,
+                        0, 0, self._src_w, self._src_h,
+                        mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
+                    )
+                finally:
+                    if old_bmp:
+                        self._gdi32.SelectObject(self._hdc_mem, old_bmp)
                 jpg = self._encode_hbmp_jpeg_unlocked(quality)
                 if not jpg:
                     return None, {"backend": "dxgi", "error": "jpeg_encode_failed"}

@@ -168,6 +168,42 @@ class TestV220Modules(unittest.TestCase):
             for tok in forbidden:
                 self.assertNotIn(tok, src, f"Forbidden token {tok!r} in {name}")
 
+    def test_v220_static_audit_fixes(self):
+        import screen_stream
+        import usb_tunnel
+        from clipboard_history import ClipboardHistoryStore
+
+        # 1. Screen ticket bound to peer_id & revoked immediately on peer revocation
+        t1 = screen_stream.issue_screen_ticket(peer_id="tab_peer1")
+        t2 = screen_stream.issue_screen_ticket(peer_id="tab_peer2")
+        self.assertTrue(screen_stream.verify_screen_ticket(t1))
+        self.assertTrue(screen_stream.verify_screen_ticket(t2))
+        revoked = screen_stream.revoke_screen_tickets_for_peer("tab_peer1")
+        self.assertGreaterEqual(revoked, 1)
+        self.assertFalse(screen_stream.verify_screen_ticket(t1))
+        self.assertTrue(screen_stream.verify_screen_ticket(t2))
+        screen_stream.revoke_screen_tickets_for_peer("tab_peer2")
+
+        # 2. Strict adb serial whitelist rejects flag/command injection
+        self.assertEqual(usb_tunnel.validate_adb_serial("ABC1234567"), "ABC1234567")
+        self.assertEqual(usb_tunnel.validate_adb_serial("192.168.1.5:5555"), "192.168.1.5:5555")
+        self.assertEqual(usb_tunnel.validate_adb_serial(""), "")
+        for bad in ("--server", "-s", "abc;calc", "a b", "../x"):
+            with self.assertRaises(ValueError):
+                usb_tunnel.validate_adb_serial(bad)
+
+        # 3. Crafted 0x0 JPEG rejected by clipboard history
+        bad_jpeg = b"\xff\xd8\xff\xc0\x00\x0b\x08\x00\x00\x00\x00\x03\x01\x11\x00\xff\xd9"
+        store = ClipboardHistoryStore()
+        entry, _ = store.push_image(bad_jpeg, source="test")
+        self.assertIsNone(entry)
+
+        # 4. tablet.html defines api() helper & escapes diagnostics HTML
+        tablet_src = (DESKTOP_DIR / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertIn("const api = async (path", tablet_src)
+        self.assertIn("escHtml(c.title", tablet_src)
+        self.assertIn("lostpointercapture", tablet_src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

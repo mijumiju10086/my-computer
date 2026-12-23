@@ -2719,7 +2719,7 @@
     const img = $('screenImg');
     const pts = new Map();
     let downX = 0, downY = 0, lastX = 0, lastY = 0, moved = false, longTimer = null, longFired = false;
-    let twoFingerY = 0, twoFingerDist = 0;
+    let twoFingerX = 0, twoFingerY = 0, twoFingerDist = 0;
 
     const mapClientToNorm = (clientX, clientY) => {
       const r = img.getBoundingClientRect();
@@ -2778,6 +2778,7 @@
       } else if (pts.size === 2) {
         if (longTimer) { clearTimeout(longTimer); longTimer = null; }
         const arr = Array.from(pts.values());
+        twoFingerX = (arr[0].x + arr[1].x) / 2;
         twoFingerY = (arr[0].y + arr[1].y) / 2;
         twoFingerDist = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
       }
@@ -2789,16 +2790,20 @@
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 2) {
         const arr = Array.from(pts.values());
+        const midX = (arr[0].x + arr[1].x) / 2;
         const midY = (arr[0].y + arr[1].y) / 2;
         const dist = Math.hypot(arr[0].x - arr[1].x, arr[0].y - arr[1].y);
         const dPinch = dist - twoFingerDist;
-        const dy = midY - twoFingerY;
+        const rotated = document.body.classList.contains('force-landscape');
+        const dScroll = rotated ? -(midX - twoFingerX) : (midY - twoFingerY);
         if (Math.abs(dPinch) >= 18) {
           sendCmd({ type: 'zoom', delta: dPinch > 0 ? 120 : -120 });
           twoFingerDist = dist;
+          twoFingerX = midX;
           twoFingerY = midY;
-        } else if (Math.abs(dy) >= 6) {
-          sendCmd({ type: 'scroll', delta: Math.round(dy * 3) });
+        } else if (Math.abs(dScroll) >= 6) {
+          sendCmd({ type: 'scroll', delta: Math.round(dScroll * 3) });
+          twoFingerX = midX;
           twoFingerY = midY;
         }
         moved = true;
@@ -2838,6 +2843,14 @@
     };
     stage.addEventListener('pointerup', endPtr);
     stage.addEventListener('pointercancel', endPtr);
+    stage.addEventListener('lostpointercapture', (e) => {
+      pts.delete(e.pointerId);
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+    });
+    window.addEventListener('blur', () => {
+      pts.clear();
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+    });
   })();
 
   document.addEventListener('visibilitychange', () => {
@@ -2849,7 +2862,24 @@
     }
   });
 
-  // v2.2.0: Clipboard history drawer + one-click diagnostics + USB wired endpoint switch
+  // v2.2.0: Authenticated JSON helper + Clipboard history drawer + one-click diagnostics + USB wired endpoint switch
+  const api = async (path, method = 'GET', body = null, timeoutMs = 4500) => {
+    const headers = {};
+    if (token) headers['X-Tablet-Token'] = token;
+    const opts = { method: method || 'GET', headers };
+    if (body !== null && body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      opts.body = typeof body === 'string' ? body : JSON.stringify(body);
+    }
+    const res = await fetchWithTimeout(apiUrl(path), opts, timeoutMs);
+    if (!res) return { ok: false, error: 'no_response' };
+    try {
+      return await res.json();
+    } catch (_) {
+      return { ok: !!res.ok, status: res.status || 0 };
+    }
+  };
+
   (() => {
     const histBtn = $('btnClipHistory');
     const histBox = $('clipHistoryList');
@@ -2904,8 +2934,8 @@
           const checks = (r && Array.isArray(r.checks)) ? r.checks : [];
           const icon = (lvl) => (lvl === 'green' ? '🟢' : (lvl === 'yellow' ? '🟡' : '🔴'));
           diagBox.innerHTML = checks.map((c) => (
-            `<div style="margin-bottom:6px;"><strong>${icon(c.level)} ${c.title}</strong>：${c.detail || ''}`
-            + (c.hint ? `<div style="color:var(--muted);padding-left:18px;">${c.hint}</div>` : '')
+            `<div style="margin-bottom:6px;"><strong>${icon(c.level)} ${escHtml(c.title || '')}</strong>：${escHtml(c.detail || '')}`
+            + (c.hint ? `<div style="color:var(--muted);padding-left:18px;">${escHtml(c.hint)}</div>` : '')
             + '</div>'
           )).join('');
         } catch (_) {

@@ -43,6 +43,7 @@ from screen_stream import (
     get_virtual_desktop_rect,
     issue_screen_ticket,
     list_monitors,
+    revoke_screen_tickets_for_peer,
     verify_screen_ticket,
 )
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
@@ -208,9 +209,9 @@ class TabletPeerStore:
             except OSError:
                 pass
 
-    def verify_token(self, token: str) -> bool:
+    def resolve_peer_id(self, token: str) -> str:
         if not token:
-            return False
+            return ""
         h = _sha256(token)
         now = int(time.time())
         with self._lock:
@@ -218,8 +219,11 @@ class TabletPeerStore:
                 stored_h = str(p.get("tokenHash") or "")
                 if stored_h and hmac.compare_digest(stored_h, h):
                     p["lastSeen"] = now
-                    return True
-            return False
+                    return str(p.get("id") or "")
+            return ""
+
+    def verify_token(self, token: str) -> bool:
+        return bool(self.resolve_peer_id(token))
 
     def _check_pin_locked(self, pin: str, client_ip: str = "global") -> Tuple[bool, str]:
         now = time.time()
@@ -259,11 +263,11 @@ class TabletPeerStore:
         self._last_pin_error = ""
         return True, ""
 
-    def pair(self, pin: str, device_name: str, client_ip: str = "global") -> Optional[str]:
+    def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global") -> Tuple[Optional[str], str]:
         with self._lock:
             ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
             if not ok:
-                return None
+                return None, ""
             token = secrets.token_hex(24)
             peer_id = f"tab_{secrets.token_hex(4)}"
             now = int(time.time())
@@ -278,7 +282,11 @@ class TabletPeerStore:
             self._peers = self._peers[-12:]
             self._save()
             self._rotate_pin()
-            return token
+            return token, peer_id
+
+    def pair(self, pin: str, device_name: str, client_ip: str = "global") -> Optional[str]:
+        token, _ = self.pair_with_id(pin, device_name, client_ip=client_ip)
+        return token
 
     def rotate_pin(self) -> str:
         with self._lock:
@@ -376,14 +384,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json(self) -> Dict[str, Any]:
+    def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> Dict[str, Any]:
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except (ValueError, TypeError):
             return {}
         if length <= 0:
             return {}
-        if length > 2 * 1024 * 1024:
+        if length > max_bytes:
             self.close_connection = True
             return {}
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
@@ -408,9 +416,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.close_connection = True
 
-    def _authed(self) -> bool:
+    def _authed_peer_id(self) -> str:
         tok = (self.headers.get("X-MyComputer-Token") or self.headers.get("X-Tablet-Token") or "").strip()
-        return TABLET_PEERS.verify_token(tok)
+        return TABLET_PEERS.resolve_peer_id(tok)
+
+    def _authed(self) -> bool:
+        return bool(self._authed_peer_id())
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -730,13 +741,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/pair":
             body = self._read_json()
             client_ip = str(self.client_address[0] if self.client_address else "global")
-            token = TABLET_PEERS.pair(str(body.get("pin", "")), str(body.get("deviceName", "")), client_ip=client_ip)
+            token, peer_id = TABLET_PEERS.pair_with_id(
+                str(body.get("pin", "")), str(body.get("deviceName", "")), client_ip=client_ip
+            )
             if not token:
                 self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
                 return
             try:
                 DEVICE_MANAGER.register_or_touch(
-                    device_id=_sha256(token)[:16],
+                    device_id=peer_id,
                     name=str(body.get("deviceName", "")) or "平板设备",
                     device_type=str(body.get("deviceType", "tablet")),
                     remote_ip=client_ip,
@@ -748,6 +761,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "token": token,
+                    "deviceId": peer_id,
                     "pcName": socket.gethostname(),
                     "httpsPort": TABLET_HTTPS_PORT,
                     "tlsEnabled": TLS_ENABLED,
@@ -847,7 +861,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/clipboard/image":
             ctype = str(self.headers.get("Content-Type") or "").lower()
             if "application/json" in ctype:
-                body = self._read_json()
+                body = self._read_json(max_bytes=6 * 1024 * 1024)
                 try:
                     raw = ClipboardHistoryStore.decode_base64_image(str(body.get("dataBase64", "")))
                 except Exception:
@@ -939,17 +953,28 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/screen/ticket":
-            self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(), "ttl": 600})
+            peer_id = self._authed_peer_id()
+            self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(peer_id=peer_id), "ttl": 600})
             return
 
         if path == "/api/usb/enable":
             body = self._read_json()
-            self._send_json(200, USB_TUNNEL.enable(serial=str(body.get("serial", ""))))
+            try:
+                res = USB_TUNNEL.enable(serial=str(body.get("serial", "")))
+                status = 400 if (not res.get("ok") and "serial" in str(res.get("error", "")).lower()) else 200
+                self._send_json(status, res)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/usb/disable":
             body = self._read_json()
-            self._send_json(200, USB_TUNNEL.disable(serial=str(body.get("serial", ""))))
+            try:
+                res = USB_TUNNEL.disable(serial=str(body.get("serial", "")))
+                status = 400 if (not res.get("ok") and "serial" in str(res.get("error", "")).lower()) else 200
+                self._send_json(status, res)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/devices/rename":
@@ -960,18 +985,23 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/devices/revoke":
             body = self._read_json()
-            did = str(body.get("deviceId", "") or body.get("id", ""))
+            did = str(body.get("deviceId", "") or body.get("id", "")).strip()
             ok_peer = TABLET_PEERS.revoke(did)
             res = DEVICE_MANAGER.revoke_device(did)
-            self._send_json(200, {"ok": bool(ok_peer or res.get("ok")), "deviceId": did})
+            revoked_tickets = revoke_screen_tickets_for_peer(did)
+            self._send_json(
+                200,
+                {"ok": bool(ok_peer or res.get("ok")), "deviceId": did, "revokedTickets": revoked_tickets},
+            )
             return
 
         if path == "/api/peers/revoke":
             body = self._read_json()
-            did = str(body.get("id", ""))
+            did = str(body.get("id", "") or body.get("deviceId", "")).strip()
             ok = TABLET_PEERS.revoke(did)
             DEVICE_MANAGER.revoke_device(did)
-            self._send_json(200, {"ok": ok})
+            revoked_tickets = revoke_screen_tickets_for_peer(did)
+            self._send_json(200, {"ok": ok, "revokedTickets": revoked_tickets})
             return
 
         self._drain_small_body()

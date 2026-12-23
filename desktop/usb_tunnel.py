@@ -11,9 +11,21 @@ from __future__ import annotations
 import os
 import pathlib
 import platform
+import re
 import shutil
 import subprocess
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+_ADB_SERIAL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
+
+
+def validate_adb_serial(serial: str) -> str:
+    s = str(serial or "").strip()
+    if not s:
+        return ""
+    if not _ADB_SERIAL_RE.fullmatch(s):
+        raise ValueError("invalid adb serial")
+    return s
 
 IS_WINDOWS: bool = platform.system() == "Windows"
 CREATE_NO_WINDOW: int = 0x08000000 if IS_WINDOWS else 0
@@ -185,7 +197,7 @@ class UsbTunnelManager:
         ready = [d for d in st.get("devices", []) if d.get("ready")]
         if not ready:
             return {"ok": False, "error": "未检测到已开启 USB 调试的安卓设备"}
-        target_serial = serial or ready[0]["serial"]
+        target_serial = validate_adb_serial(serial) if serial else validate_adb_serial(ready[0]["serial"])
         mapped: List[int] = []
         for port in ports:
             p = int(port)
@@ -208,7 +220,7 @@ class UsbTunnelManager:
         ready = [d for d in st.get("devices", []) if d.get("ready")]
         if not ready:
             return {"ok": True, "removed": False}
-        target_serial = serial or ready[0]["serial"]
+        target_serial = validate_adb_serial(serial) if serial else validate_adb_serial(ready[0]["serial"])
         res = self._run_adb(["-s", target_serial, "reverse", "--remove-all"])
         return {"ok": res.returncode == 0, "serial": target_serial, "removed": res.returncode == 0}
 

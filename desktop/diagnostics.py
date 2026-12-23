@@ -144,7 +144,16 @@ def run_diagnostics(
         "hint": "" if dxgi_ok else "当前会自动回退到 GDI 兼容抓屏，不影响使用。",
     })
 
-    bt = bt_status or {"supported": False, "running": False}
+    if bt_status is not None:
+        bt = bt_status
+    else:
+        bt_supported_fallback = False
+        try:
+            import bt_bridge
+            bt_supported_fallback = bool(getattr(bt_bridge, "BT_SUPPORTED", False))
+        except Exception:
+            pass
+        bt = {"supported": bt_supported_fallback, "running": False}
     bt_sup = bool(bt.get("supported"))
     bt_run = bool(bt.get("running"))
     checks.append({

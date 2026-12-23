@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 IS_WINDOWS = platform.system() == "Windows"
 
 _gdiplus_lock = threading.Lock()
-_gdiplus_token: Optional[ctypes.c_ulong] = None
+_gdiplus_token: Optional[ctypes.c_size_t] = None
 _capture_lock = threading.Lock()
 _last_frame_key: Tuple[int, int, int, bool] = (-99, 0, 0, False)
 _last_frame_ts: float = 0.0
@@ -37,22 +37,23 @@ _gdi_hdc_mem: Any = None
 _gdi_hbmp: Any = None
 
 _ticket_lock = threading.Lock()
-_screen_tickets: Dict[str, float] = {}
+_screen_tickets: Dict[str, Tuple[float, str]] = {}
 _TICKET_TTL_SEC = 600.0
 
 
-def issue_screen_ticket() -> str:
-    """Issue a short-lived, screen-stream-only ticket (cannot access cmd/clipboard/files)."""
+def issue_screen_ticket(peer_id: str = "") -> str:
+    """Issue a short-lived, screen-stream-only ticket bound to an optional peer_id."""
     now = time.monotonic()
     tok = secrets.token_hex(16)
+    pid = str(peer_id or "").strip()
     with _ticket_lock:
-        expired = [k for k, exp in _screen_tickets.items() if exp <= now]
+        expired = [k for k, (exp, _p) in _screen_tickets.items() if exp <= now]
         for k in expired:
             _screen_tickets.pop(k, None)
         if len(_screen_tickets) >= 16:
-            oldest = min(_screen_tickets, key=_screen_tickets.get)
+            oldest = min(_screen_tickets, key=lambda k: _screen_tickets[k][0])
             _screen_tickets.pop(oldest, None)
-        _screen_tickets[tok] = now + _TICKET_TTL_SEC
+        _screen_tickets[tok] = (now + _TICKET_TTL_SEC, pid)
     return tok
 
 
@@ -61,12 +62,23 @@ def verify_screen_ticket(ticket: str) -> bool:
         return False
     now = time.monotonic()
     with _ticket_lock:
-        exp = _screen_tickets.get(ticket)
-        if exp is None or exp <= now:
+        entry = _screen_tickets.get(ticket)
+        if entry is None or entry[0] <= now:
             _screen_tickets.pop(ticket, None)
             return False
-        _screen_tickets[ticket] = now + _TICKET_TTL_SEC
+        _screen_tickets[ticket] = (now + _TICKET_TTL_SEC, entry[1])
         return True
+
+
+def revoke_screen_tickets_for_peer(peer_id: str) -> int:
+    pid = str(peer_id or "").strip()
+    if not pid:
+        return 0
+    with _ticket_lock:
+        to_remove = [k for k, (_exp, p) in _screen_tickets.items() if p == pid]
+        for k in to_remove:
+            _screen_tickets.pop(k, None)
+        return len(to_remove)
 
 
 def _release_gdi_cache() -> None:
@@ -232,7 +244,7 @@ if IS_WINDOWS:
     gdi32.SetBrushOrgEx.restype = wt.BOOL
 
     gdiplus.GdiplusStartup.argtypes = [
-        ctypes.POINTER(ctypes.c_ulong), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p
+        ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p
     ]
     gdiplus.GdiplusStartup.restype = ctypes.c_int
     gdiplus.GdipCreateBitmapFromHBITMAP.argtypes = [
@@ -277,7 +289,7 @@ if IS_WINDOWS:
         with _gdiplus_lock:
             if _gdiplus_token is not None:
                 return True
-            tok = ctypes.c_ulong(0)
+            tok = ctypes.c_size_t(0)
             inp = GdiplusStartupInput(1, None, False, False)
             status = gdiplus.GdiplusStartup(ctypes.byref(tok), ctypes.byref(inp), None)
             if status == 0:

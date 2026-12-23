@@ -13,7 +13,7 @@ namespace MyComputerInstallerApp
     internal static class Program
     {
         private const string AppName = "My Computer";
-        private const string AppVersion = "2.1.0";
+        private const string AppVersion = "2.2.0";
         private const string PayloadResourceName = "MyComputerPayload.zip";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MyComputer";
@@ -223,6 +223,7 @@ namespace MyComputerInstallerApp
             }
             catch { }
 
+            string cleanInstallDir = Path.GetFullPath(installDir).TrimEnd('\\', '/');
             try
             {
                 using (RegistryKey key = Registry.CurrentUser.CreateSubKey(UninstallRegKey))
@@ -232,9 +233,9 @@ namespace MyComputerInstallerApp
                         key.SetValue("DisplayName", AppName);
                         key.SetValue("DisplayVersion", AppVersion);
                         key.SetValue("Publisher", "My Computer");
-                        key.SetValue("InstallLocation", installDir);
+                        key.SetValue("InstallLocation", cleanInstallDir);
                         if (File.Exists(iconPath)) key.SetValue("DisplayIcon", iconPath);
-                        key.SetValue("UninstallString", string.Format("\"{0}\" --uninstall --dir \"{1}\"", uninstallExe, installDir));
+                        key.SetValue("UninstallString", string.Format("\"{0}\" --uninstall --dir \"{1}\"", uninstallExe, cleanInstallDir));
                         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
                         key.SetValue("EstimatedSize", 26000, RegistryValueKind.DWord);
@@ -272,8 +273,8 @@ namespace MyComputerInstallerApp
                 CreateShortcut(
                     Path.Combine(menuDir, "卸载 My Computer.lnk"),
                     uninstallExe,
-                    string.Format("--uninstall --dir \"{0}\"", installDir),
-                    installDir,
+                    string.Format("--uninstall --dir \"{0}\"", cleanInstallDir),
+                    cleanInstallDir,
                     iconPath,
                     "卸载 My Computer"
                 );
@@ -355,14 +356,26 @@ namespace MyComputerInstallerApp
             {
                 try
                 {
-                    string safeDir = installDir.Replace("\"", "");
-                    Process.Start(new ProcessStartInfo
+                    string fullDir = Path.GetFullPath(installDir).TrimEnd('\\', '/');
+                    string root = (Path.GetPathRoot(fullDir) ?? "").TrimEnd('\\', '/');
+                    bool isSafeTarget =
+                        !string.IsNullOrEmpty(fullDir)
+                        && Path.IsPathRooted(fullDir)
+                        && !string.Equals(fullDir, root, StringComparison.OrdinalIgnoreCase)
+                        && fullDir.IndexOfAny(new[] { '"', '&', '|', '<', '>', '^', '%', '\r', '\n' }) < 0
+                        && (File.Exists(Path.Combine(fullDir, "My Computer.exe"))
+                            || File.Exists(Path.Combine(fullDir, "Uninstall.exe"))
+                            || File.Exists(Path.Combine(fullDir, "desktop", "server.py")));
+                    if (isSafeTarget)
                     {
-                        FileName = "cmd.exe",
-                        Arguments = string.Format("/c ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\"", safeDir),
-                        CreateNoWindow = true,
-                        UseShellExecute = false
-                    });
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = "cmd.exe",
+                            Arguments = string.Format("/c ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\"", fullDir),
+                            CreateNoWindow = true,
+                            UseShellExecute = false
+                        });
+                    }
                 }
                 catch { }
             }

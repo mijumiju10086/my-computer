@@ -34,6 +34,10 @@ GMEM_MOVEABLE = 0x0002
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 JPEG_MAGIC = b"\xff\xd8\xff"
 
+_CLIP_GDIP_LOCK = threading.Lock()
+_CLIP_GDIP_TOKEN = ctypes.c_size_t(0)
+_CLIP_GDIP_READY: bool = False
+
 
 def detect_image_mime_and_dims(data: bytes) -> Tuple[Optional[str], int, int]:
     if not data or len(data) < 16:
@@ -80,8 +84,8 @@ def set_windows_clipboard_image_bytes(image_bytes: bytes) -> Tuple[bool, str]:
         return False, "仅支持 PNG 或 JPEG 图片"
     if len(image_bytes) > MAX_IMAGE_BYTES:
         return False, "图片超过 4MB 上限"
-    if w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
-        return False, f"图片分辨率超过 {MAX_IMAGE_DIM}x{MAX_IMAGE_DIM} 上限"
+    if w <= 0 or h <= 0 or w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
+        return False, f"图片分辨率非法或超过 {MAX_IMAGE_DIM}x{MAX_IMAGE_DIM} 上限"
 
     try:
         gdiplus = ctypes.WinDLL("gdiplus")
@@ -122,15 +126,58 @@ def set_windows_clipboard_image_bytes(image_bytes: bytes) -> Tuple[bool, str]:
         kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
         kernel32.GlobalFree.restype = ctypes.c_void_p
 
-        token = ctypes.c_ulong(0)
-        si = GdiplusStartupInput(1, None, 0, 0)
-        if gdiplus.GdiplusStartup(ctypes.byref(token), ctypes.byref(si), None) != 0:
-            return False, "GDI+ 启动失败"
+        ole32.CreateStreamOnHGlobal.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
+        ole32.CreateStreamOnHGlobal.restype = ctypes.c_long
+
+        gdiplus.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p]
+        gdiplus.GdiplusStartup.restype = ctypes.c_int
+        gdiplus.GdipCreateBitmapFromStream.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+        gdiplus.GdipCreateBitmapFromStream.restype = ctypes.c_int
+        gdiplus.GdipGetImageWidth.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        gdiplus.GdipGetImageWidth.restype = ctypes.c_int
+        gdiplus.GdipGetImageHeight.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        gdiplus.GdipGetImageHeight.restype = ctypes.c_int
+        gdiplus.GdipCreateHBITMAPFromBitmap.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_uint32]
+        gdiplus.GdipCreateHBITMAPFromBitmap.restype = ctypes.c_int
+        gdiplus.GdipDisposeImage.argtypes = [ctypes.c_void_p]
+        gdiplus.GdipDisposeImage.restype = ctypes.c_int
+
+        user32.GetDC.argtypes = [ctypes.c_void_p]
+        user32.GetDC.restype = ctypes.c_void_p
+        user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.ReleaseDC.restype = ctypes.c_int
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_int
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = ctypes.c_int
+        user32.SetClipboardData.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_int
+
+        gdi32.GetDIBits.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
+        ]
+        gdi32.GetDIBits.restype = ctypes.c_int
+        gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+        gdi32.DeleteObject.restype = ctypes.c_int
+
+        global _CLIP_GDIP_READY
+        with _CLIP_GDIP_LOCK:
+            if not _CLIP_GDIP_READY:
+                si = GdiplusStartupInput(1, None, 0, 0)
+                if gdiplus.GdiplusStartup(ctypes.byref(_CLIP_GDIP_TOKEN), ctypes.byref(si), None) != 0:
+                    return False, "GDI+ 启动失败"
+                _CLIP_GDIP_READY = True
 
         hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(image_bytes))
         if not hmem:
             return False, "内存分配失败"
         ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            kernel32.GlobalFree(hmem)
+            return False, "锁定内存失败"
         ctypes.memmove(ptr, image_bytes, len(image_bytes))
         kernel32.GlobalUnlock(hmem)
 
@@ -171,6 +218,9 @@ def set_windows_clipboard_image_bytes(image_bytes: bytes) -> Tuple[bool, str]:
                 return False, "DIB 内存分配失败"
 
             dib_ptr = kernel32.GlobalLock(hdib)
+            if not dib_ptr:
+                kernel32.GlobalFree(hdib)
+                return False, "锁定 DIB 内存失败"
             ctypes.memmove(dib_ptr, ctypes.byref(bmi), ctypes.sizeof(BITMAPINFOHEADER))
             hdc = user32.GetDC(None)
             try:
@@ -260,8 +310,8 @@ class ClipboardHistoryStore:
         mime, w, h = detect_image_mime_and_dims(image_bytes)
         if not mime:
             return None, "仅支持 PNG 或 JPEG 格式"
-        if w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
-            return None, f"图片分辨率超过 {MAX_IMAGE_DIM}x{MAX_IMAGE_DIM}"
+        if w <= 0 or h <= 0 or w > MAX_IMAGE_DIM or h > MAX_IMAGE_DIM:
+            return None, f"图片分辨率非法或超过 {MAX_IMAGE_DIM}x{MAX_IMAGE_DIM}"
 
         digest = hashlib.sha256(image_bytes).hexdigest()
         with self._lock:
