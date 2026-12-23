@@ -191,13 +191,14 @@ class UsbTunnelManager:
             }
 
     def enable(self, serial: str = "", ports: Sequence[int] = DEFAULT_TUNNEL_PORTS) -> Dict[str, Any]:
+        clean_serial = validate_adb_serial(serial) if serial else ""
         st = self.status()
         if not st.get("adbAvailable"):
             return {"ok": False, "error": "未找到 adb，请先安装 Android Platform-Tools"}
         ready = [d for d in st.get("devices", []) if d.get("ready")]
         if not ready:
             return {"ok": False, "error": "未检测到已开启 USB 调试的安卓设备"}
-        target_serial = validate_adb_serial(serial) if serial else validate_adb_serial(ready[0]["serial"])
+        target_serial = clean_serial or validate_adb_serial(ready[0]["serial"])
         mapped: List[int] = []
         for port in ports:
             p = int(port)
@@ -214,13 +215,14 @@ class UsbTunnelManager:
         }
 
     def disable(self, serial: str = "") -> Dict[str, Any]:
+        clean_serial = validate_adb_serial(serial) if serial else ""
         st = self.status()
         if not st.get("adbAvailable"):
             return {"ok": True, "removed": False}
         ready = [d for d in st.get("devices", []) if d.get("ready")]
         if not ready:
             return {"ok": True, "removed": False}
-        target_serial = validate_adb_serial(serial) if serial else validate_adb_serial(ready[0]["serial"])
+        target_serial = clean_serial or validate_adb_serial(ready[0]["serial"])
         res = self._run_adb(["-s", target_serial, "reverse", "--remove-all"])
         return {"ok": res.returncode == 0, "serial": target_serial, "removed": res.returncode == 0}
 
