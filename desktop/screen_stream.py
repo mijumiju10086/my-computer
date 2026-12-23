@@ -6,9 +6,11 @@ Strictly silent: zero audio APIs.
 """
 from __future__ import annotations
 
+import atexit
 import ctypes
 import ctypes.wintypes as wt
 import platform
+import secrets
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,7 +24,72 @@ _last_frame_key: Tuple[int, int, int, bool] = (-99, 0, 0, False)
 _last_frame_ts: float = 0.0
 _last_frame_bytes: bytes = b""
 _last_frame_meta: Dict[str, Any] = {}
-_CACHE_TTL_SEC = 0.025  # 25ms coalescing (~40 FPS cap)
+_CACHE_TTL_SEC = 0.012  # 12ms coalescing (~80 FPS cap)
+
+_mon_cache_ts: float = 0.0
+_mon_cache_list: List[Dict[str, Any]] = []
+_MON_CACHE_TTL_SEC = 3.0
+
+_gdi_cache_w: int = 0
+_gdi_cache_h: int = 0
+_gdi_hdc_screen: Any = None
+_gdi_hdc_mem: Any = None
+_gdi_hbmp: Any = None
+
+_ticket_lock = threading.Lock()
+_screen_tickets: Dict[str, float] = {}
+_TICKET_TTL_SEC = 600.0
+
+
+def issue_screen_ticket() -> str:
+    """Issue a short-lived, screen-stream-only ticket (cannot access cmd/clipboard/files)."""
+    now = time.monotonic()
+    tok = secrets.token_hex(16)
+    with _ticket_lock:
+        expired = [k for k, exp in _screen_tickets.items() if exp <= now]
+        for k in expired:
+            _screen_tickets.pop(k, None)
+        if len(_screen_tickets) >= 16:
+            oldest = min(_screen_tickets, key=_screen_tickets.get)
+            _screen_tickets.pop(oldest, None)
+        _screen_tickets[tok] = now + _TICKET_TTL_SEC
+    return tok
+
+
+def verify_screen_ticket(ticket: str) -> bool:
+    if not ticket:
+        return False
+    now = time.monotonic()
+    with _ticket_lock:
+        exp = _screen_tickets.get(ticket)
+        if exp is None or exp <= now:
+            _screen_tickets.pop(ticket, None)
+            return False
+        _screen_tickets[ticket] = now + _TICKET_TTL_SEC
+        return True
+
+
+def _release_gdi_cache() -> None:
+    global _gdi_cache_w, _gdi_cache_h, _gdi_hdc_screen, _gdi_hdc_mem, _gdi_hbmp
+    if not IS_WINDOWS:
+        return
+    try:
+        if _gdi_hbmp:
+            gdi32.DeleteObject(_gdi_hbmp)
+        if _gdi_hdc_mem:
+            gdi32.DeleteDC(_gdi_hdc_mem)
+        if _gdi_hdc_screen:
+            user32.ReleaseDC(None, _gdi_hdc_screen)
+    except Exception:
+        pass
+    _gdi_cache_w = 0
+    _gdi_cache_h = 0
+    _gdi_hdc_screen = None
+    _gdi_hdc_mem = None
+    _gdi_hbmp = None
+
+
+atexit.register(_release_gdi_cache)
 
 if IS_WINDOWS:
     user32 = ctypes.windll.user32
@@ -229,9 +296,13 @@ def get_virtual_desktop_rect() -> Dict[str, int]:
     return {"left": left, "top": top, "width": width, "height": height}
 
 
-def list_monitors() -> List[Dict[str, Any]]:
+def list_monitors(force_refresh: bool = False) -> List[Dict[str, Any]]:
+    global _mon_cache_ts, _mon_cache_list
     if not IS_WINDOWS:
         return [{"id": 0, "name": "主显示器", "left": 0, "top": 0, "width": 1920, "height": 1080, "primary": True}]
+    now = time.monotonic()
+    if not force_refresh and _mon_cache_list and (now - _mon_cache_ts) < _MON_CACHE_TTL_SEC:
+        return [dict(m) for m in _mon_cache_list]
     raw_monitors: List[Dict[str, Any]] = []
 
     def _cb(hmon: int, hdc: int, lprc: Any, lparam: int) -> bool:
@@ -278,7 +349,9 @@ def list_monitors() -> List[Dict[str, Any]]:
             "height": m["height"],
             "primary": m["primary"],
         })
-    return out
+    _mon_cache_list = out
+    _mon_cache_ts = time.monotonic()
+    return [dict(m) for m in out]
 
 
 def _draw_cursor_on_dc(
@@ -367,30 +440,44 @@ def capture_jpeg(
             out_w = src_w
             out_h = src_h
 
-        hdc_screen = None
-        hdc_mem = None
-        hbmp = None
+        global _gdi_cache_w, _gdi_cache_h, _gdi_hdc_screen, _gdi_hdc_mem, _gdi_hbmp
         old_bmp = None
         gp_bmp = ctypes.c_void_p(0)
         istream = ctypes.c_void_p(0)
         jpeg_bytes: Optional[bytes] = None
         err = ""
         try:
-            hdc_screen = user32.GetDC(None)
-            if not hdc_screen:
-                return None, {"error": "get_dc_failed"}
-            hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
-            if not hdc_mem:
-                return None, {"error": "create_dc_failed"}
-            hbmp = gdi32.CreateCompatibleBitmap(hdc_screen, out_w, out_h)
-            if not hbmp:
-                return None, {"error": "create_bitmap_failed"}
+            if (
+                not _gdi_hdc_screen
+                or not _gdi_hdc_mem
+                or not _gdi_hbmp
+                or _gdi_cache_w != out_w
+                or _gdi_cache_h != out_h
+            ):
+                _release_gdi_cache()
+                _gdi_hdc_screen = user32.GetDC(None)
+                if not _gdi_hdc_screen:
+                    return None, {"error": "get_dc_failed"}
+                _gdi_hdc_mem = gdi32.CreateCompatibleDC(_gdi_hdc_screen)
+                if not _gdi_hdc_mem:
+                    _release_gdi_cache()
+                    return None, {"error": "create_dc_failed"}
+                _gdi_hbmp = gdi32.CreateCompatibleBitmap(_gdi_hdc_screen, out_w, out_h)
+                if not _gdi_hbmp:
+                    _release_gdi_cache()
+                    return None, {"error": "create_bitmap_failed"}
+                _gdi_cache_w = out_w
+                _gdi_cache_h = out_h
+
+            hdc_screen = _gdi_hdc_screen
+            hdc_mem = _gdi_hdc_mem
+            hbmp = _gdi_hbmp
             old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
 
             if out_w == src_w and out_h == src_h:
                 ok_blt = gdi32.BitBlt(
                     hdc_mem, 0, 0, out_w, out_h,
-                    hdc_screen, src_l, src_t, SRCCOPY | CAPTUREBLT,
+                    hdc_screen, src_l, src_t, SRCCOPY,
                 )
             else:
                 gdi32.SetStretchBltMode(hdc_mem, HALFTONE if qual >= 75 else COLORONCOLOR)
@@ -398,9 +485,10 @@ def capture_jpeg(
                     gdi32.SetBrushOrgEx(hdc_mem, 0, 0, None)
                 ok_blt = gdi32.StretchBlt(
                     hdc_mem, 0, 0, out_w, out_h,
-                    hdc_screen, src_l, src_t, src_w, src_h, SRCCOPY | CAPTUREBLT,
+                    hdc_screen, src_l, src_t, src_w, src_h, SRCCOPY,
                 )
             if not ok_blt:
+                _release_gdi_cache()
                 return None, {"error": "bitblt_failed"}
 
             if show_cursor:
@@ -453,19 +541,14 @@ def capture_jpeg(
         except Exception as e:
             err = str(e)
             jpeg_bytes = None
+            _release_gdi_cache()
         finally:
             if istream.value:
                 _com_release(istream)
             if gp_bmp.value:
                 gdiplus.GdipDisposeImage(gp_bmp)
-            if old_bmp and hdc_mem:
-                gdi32.SelectObject(hdc_mem, old_bmp)
-            if hbmp:
-                gdi32.DeleteObject(hbmp)
-            if hdc_mem:
-                gdi32.DeleteDC(hdc_mem)
-            if hdc_screen:
-                user32.ReleaseDC(None, hdc_screen)
+            if old_bmp and _gdi_hdc_mem:
+                gdi32.SelectObject(_gdi_hdc_mem, old_bmp)
 
         if not jpeg_bytes:
             return None, {"error": err or "capture_failed"}

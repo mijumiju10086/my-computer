@@ -934,6 +934,31 @@ class PivotLinkIntegrationTest(unittest.TestCase):
                 raw_jpg = resp_f.read()
             self.assertIn("image/jpeg", ctype)
             self.assertTrue(raw_jpg.startswith(b"\xff\xd8") and raw_jpg.endswith(b"\xff\xd9"))
+
+            # MJPEG stream requires ticket or token
+            with self.assertRaises(urllib.error.HTTPError) as ctx3:
+                urllib.request.urlopen(f"{base}/api/screen/stream", timeout=3)
+            self.assertEqual(ctx3.exception.code, 401)
+
+            req_tk = urllib.request.Request(
+                f"{base}/api/screen/ticket",
+                data=b"{}",
+                headers={"X-MyComputer-Token": tok, "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req_tk, timeout=3) as resp_tk:
+                jtk = json.loads(resp_tk.read().decode("utf-8"))
+            self.assertTrue(jtk["ok"] and len(jtk["ticket"]) >= 16)
+
+            with urllib.request.urlopen(
+                f"{base}/api/screen/stream?ticket={jtk['ticket']}&monitor=0&width=480&quality=50&fps=15",
+                timeout=5,
+            ) as resp_s:
+                self.assertIn("multipart/x-mixed-replace", resp_s.headers.get("Content-Type", ""))
+                chunk = resp_s.read(4096)
+                self.assertIn(b"--mycomputerframe", chunk)
+                self.assertIn(b"image/jpeg", chunk)
+                self.assertIn(b"\xff\xd8", chunk)
         finally:
             srv.shutdown()
             srv.server_close()

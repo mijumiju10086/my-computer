@@ -35,7 +35,13 @@ from clipboard_bridge import (
     set_clipboard_text,
 )
 from pc_control import execute_pc_command, get_last_uipi_blocked
-from screen_stream import capture_jpeg, get_virtual_desktop_rect, list_monitors
+from screen_stream import (
+    capture_jpeg,
+    get_virtual_desktop_rect,
+    issue_screen_ticket,
+    list_monitors,
+    verify_screen_ticket,
+)
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -482,6 +488,69 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(chunk)
             return
 
+        if path == "/api/screen/stream":
+            qs = urllib.parse.parse_qs(parsed.query)
+            ticket = (qs.get("ticket") or [""])[0].strip()
+            if not (self._authed() or verify_screen_ticket(ticket)):
+                self._send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+            try:
+                mon_idx = int((qs.get("monitor") or ["0"])[0])
+            except (ValueError, TypeError):
+                mon_idx = 0
+            try:
+                max_w = int((qs.get("width") or ["1280"])[0])
+            except (ValueError, TypeError):
+                max_w = 1280
+            try:
+                qual = int((qs.get("quality") or ["60"])[0])
+            except (ValueError, TypeError):
+                qual = 60
+            try:
+                fps_cap = max(5, min(60, int((qs.get("fps") or ["30"])[0])))
+            except (ValueError, TypeError):
+                fps_cap = 30
+            show_cursor = str((qs.get("cursor") or ["1"])[0]).strip().lower() not in ("0", "false", "no")
+            min_interval = 1.0 / float(fps_cap)
+            boundary = "mycomputerframe"
+            self.close_connection = True
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", f"multipart/x-mixed-replace; boundary={boundary}")
+            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Pragma", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            try:
+                self.connection.settimeout(10.0)
+                while True:
+                    if ticket and not verify_screen_ticket(ticket):
+                        break
+                    t0 = time.monotonic()
+                    jpeg_bytes, _meta = capture_jpeg(
+                        monitor_idx=mon_idx,
+                        max_width=max_w,
+                        quality=qual,
+                        show_cursor=show_cursor,
+                    )
+                    if jpeg_bytes:
+                        hdr = (
+                            f"--{boundary}\r\n"
+                            f"Content-Type: image/jpeg\r\n"
+                            f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"
+                        ).encode("ascii")
+                        self.wfile.write(hdr)
+                        self.wfile.write(jpeg_bytes)
+                        self.wfile.write(b"\r\n")
+                        self.wfile.flush()
+                    elapsed = time.monotonic() - t0
+                    wait = min_interval - elapsed
+                    if wait > 0.002:
+                        time.sleep(wait)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
+                pass
+            return
+
         if not self._authed():
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
@@ -789,6 +858,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(e)})
                 return
             self._send_json(200, {"ok": True, "saved": clean})
+            return
+
+        if path == "/api/screen/ticket":
+            self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(), "ttl": 600})
             return
 
         if path == "/api/peers/revoke":
