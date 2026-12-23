@@ -7,69 +7,83 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FCFCFD' stroke='%23D3D7DD' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='16' r='3.5' fill='%23CF0A2C'/%3E%3Cline x1='12.5' y1='16' x2='19.5' y2='16' stroke='%23CF0A2C' stroke-width='2.2'/%3E%3Ccircle cx='23' cy='16' r='3.5' fill='%23FCFCFD' stroke='%23CF0A2C' stroke-width='2.2'/%3E%3C/svg%3E">
 <style>
   :root {
-    --bg: #E9EBEE;
-    --sidebar: #F4F5F7;
-    --surface: #FCFCFD;
-    --surface-2: #F1F2F4;
-    --inset: #F1F2F4;
-    --hover: #E6E8EC;
-    --border: #E1E4E9;
-    --border-strong: #D3D7DD;
+    --bg: #E6E9EE;
+    --sidebar: #F2F4F7;
+    --surface: #FFFFFF;
+    --surface-2: #F6F7F9;
+    --inset: #EEF0F4;
+    --hover: #E4E7EC;
+    --border: rgba(15, 23, 42, 0.085);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 14px -4px rgba(15, 23, 42, 0.06);
+    --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 14px 32px -10px rgba(15, 23, 42, 0.10);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.85);
     --signal: #CF0A2C;
-    --signal-soft: #FBE9EC;
-    --signal-border: #F2C3CC;
-    --accent: #16191E;
+    --signal-soft: #FDF1F3;
+    --signal-border: #F2C2CB;
+    --accent: #141820;
     --accent-2: #CF0A2C;
-    --accent-soft: #ECEEF1;
-    --green: #1E7A46;
-    --green-soft: #EAF5EE;
-    --green-border: #C4E3CF;
+    --accent-soft: #E9ECF1;
+    --green: #177843;
+    --green-soft: #E9F6EE;
+    --green-border: #BCE0CA;
+    --amber: #B45309;
+    --amber-soft: #FEF6E7;
+    --amber-border: #F4D299;
     --red: #CF0A2C;
-    --red-soft: #FBE9EC;
-    --text: #16191E;
-    --text-2: #454C55;
-    --muted: #5F6771;
-    --ink-btn-bg: #16191E;
-    --ink-btn-fg: #FCFCFD;
-    --ink-btn-hover: #2A2F38;
+    --red-soft: #FDF1F3;
+    --text: #141820;
+    --text-2: #414954;
+    --muted: #626B78;
+    --ink-btn-bg: #141820;
+    --ink-btn-fg: #FFFFFF;
+    --ink-btn-hover: #272E3B;
     --input-bg: #FFFFFF;
-    --log-bg: #F4F5F7;
-    --log-fg: #454C55;
-    --toast-bg: #16191E;
-    --toast-fg: #FCFCFD;
-    --radius: 10px;
+    --log-bg: #F3F5F8;
+    --log-fg: #414954;
+    --toast-bg: #141820;
+    --toast-fg: #F8FAFC;
+    --radius: 12px;
   }
   html[data-theme="dark"] {
-    --bg: #101216;
-    --sidebar: #15181D;
-    --surface: #1B1E24;
-    --surface-2: #22262E;
-    --inset: #13161B;
-    --hover: #282D37;
-    --border: #262B34;
-    --border-strong: #353C49;
-    --signal: #E8263F;
-    --signal-soft: rgba(232, 38, 63, 0.14);
-    --signal-border: rgba(232, 38, 63, 0.32);
-    --accent: #EFF1F4;
-    --accent-2: #E8263F;
+    --bg: #0D1015;
+    --sidebar: #13171F;
+    --surface: #1A1F29;
+    --surface-2: #202633;
+    --inset: #13171F;
+    --hover: #262D3B;
+    --border: rgba(255, 255, 255, 0.075);
+    --border-strong: rgba(255, 255, 255, 0.15);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32), 0 10px 24px -8px rgba(0, 0, 0, 0.45);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5), 0 20px 44px -12px rgba(0, 0, 0, 0.55);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --signal: #F0374F;
+    --signal-soft: rgba(240, 55, 79, 0.14);
+    --signal-border: rgba(240, 55, 79, 0.34);
+    --accent: #F1F4F8;
+    --accent-2: #F0374F;
     --accent-soft: rgba(255, 255, 255, 0.08);
-    --green: #3FA96B;
-    --green-soft: rgba(63, 169, 107, 0.14);
-    --green-border: rgba(63, 169, 107, 0.30);
-    --red: #E8263F;
-    --red-soft: rgba(232, 38, 63, 0.14);
-    --text: #EFF1F4;
-    --text-2: #B0B7C3;
-    --muted: #7F8896;
-    --ink-btn-bg: #EFF1F4;
-    --ink-btn-fg: #101216;
+    --green: #42B874;
+    --green-soft: rgba(66, 184, 116, 0.14);
+    --green-border: rgba(66, 184, 116, 0.30);
+    --amber: #F59E0B;
+    --amber-soft: rgba(245, 158, 11, 0.12);
+    --amber-border: rgba(245, 158, 11, 0.32);
+    --red: #F0374F;
+    --red-soft: rgba(240, 55, 79, 0.14);
+    --text: #F1F4F8;
+    --text-2: #B3BCC9;
+    --muted: #828C9C;
+    --ink-btn-bg: #F1F4F8;
+    --ink-btn-fg: #0D1015;
     --ink-btn-hover: #FFFFFF;
-    --input-bg: #13161B;
-    --log-bg: #121419;
-    --log-fg: #A1A9B7;
-    --toast-bg: #252A33;
-    --toast-fg: #EFF1F4;
+    --input-bg: #13171F;
+    --log-bg: #11151C;
+    --log-fg: #A3ADBC;
+    --toast-bg: #232A37;
+    --toast-fg: #F1F4F8;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
@@ -85,29 +99,24 @@
 
   /* Sidebar */
   .sidebar {
-    width: 276px;
+    width: 264px;
     flex-shrink: 0;
     background: var(--sidebar);
     border-right: 1px solid var(--border);
+    box-shadow: 1px 0 0 var(--border);
     display: flex;
     flex-direction: column;
-    padding: 16px 14px;
+    padding: 16px 14px 14px;
     gap: 12px;
     overflow-y: auto;
   }
   .brand {
     display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px;
   }
-  .brand-left { display: flex; flex-direction: column; gap: 4px; }
-  .brand-motif {
-    display: inline-flex; align-items: center; gap: 0;
-  }
-  .brand-motif .dot-solid {
-    width: 7px; height: 7px; border-radius: 50%; background: var(--signal);
-  }
-  .brand-motif .line-link {
-    width: 22px; height: 2px; background: var(--signal);
-  }
+  .brand-left { display: flex; flex-direction: column; gap: 3px; }
+  .brand-motif { display: inline-flex; align-items: center; }
+  .brand-motif .dot-solid { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
+  .brand-motif .line-link { width: 22px; height: 2px; background: var(--signal); }
   .brand-motif .dot-ring {
     width: 7px; height: 7px; border-radius: 50%;
     border: 1.8px solid var(--signal); background: var(--sidebar);
@@ -115,31 +124,34 @@
   .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1.15; }
   .brand span { font-size: 11px; color: var(--muted); display: block; }
   .theme-btn {
-    width: 32px; height: 32px; border-radius: 8px;
+    width: 32px; height: 32px; border-radius: 9px;
     background: var(--surface); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-xs), var(--specular);
     color: var(--text-2); cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center;
-    transition: background 0.14s, color 0.14s, border-color 0.14s;
+    transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.1s;
     flex-shrink: 0;
   }
   .theme-btn:hover { background: var(--hover); color: var(--text); }
+  .theme-btn:active { transform: scale(0.96); }
   .theme-btn svg { width: 15px; height: 15px; }
 
   /* Device Hero Card */
   .device-card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 10px;
+    box-shadow: var(--shadow-sm), var(--specular);
+    border-radius: 12px;
     padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     position: relative;
     flex-shrink: 0;
   }
-  .dev-top { display: flex; align-items: center; gap: 11px; }
+  .dev-top { display: flex; align-items: center; gap: 10px; }
   .phone-icon {
-    width: 36px; height: 44px; border-radius: 8px;
+    width: 36px; height: 42px; border-radius: 9px;
     background: var(--inset); border: 1px solid var(--border-strong);
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     color: var(--text-2);
@@ -154,50 +166,38 @@
   }
   .bat-pill.low { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
   .dev-sub { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
-  .pulse {
-    width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0;
-  }
-  .pulse.on { background: var(--green); }
-  .dev-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-  .dev-actions .btn.sm { padding: 5px 5px; font-size: 11.5px; }
+  .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .pulse.on { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
 
-  /* Channel-Track Nav (v4 signature) */
+  /* Grouped Navigation */
   .nav {
-    display: flex; flex-direction: column; gap: 2px; flex-shrink: 0;
-    position: relative; padding-left: 16px;
+    display: flex; flex-direction: column; gap: 10px; flex-shrink: 0;
   }
-  .nav::before {
-    content: "";
-    position: absolute; left: 6px; top: 15px; bottom: 15px; width: 1.5px;
-    background: var(--border-strong);
+  .nav-group { display: flex; flex-direction: column; gap: 2px; }
+  .nav-group-label {
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.04em;
+    color: var(--muted); padding: 0 10px 3px; text-transform: uppercase;
   }
   .nav-btn {
     display: flex; align-items: center; gap: 9px;
-    padding: 8px 10px; border-radius: 8px;
+    padding: 8px 11px; border-radius: 9px;
     background: transparent; border: 1px solid transparent;
     color: var(--text-2); font-size: 13px; font-weight: 500;
-    cursor: pointer; text-align: left; transition: background 0.14s, color 0.14s, border-color 0.14s;
+    cursor: pointer; text-align: left;
+    transition: background 0.14s, color 0.14s, border-color 0.14s, box-shadow 0.14s;
     position: relative;
   }
-  .nav-btn::before {
-    content: "";
-    position: absolute; left: -13px; top: 50%; transform: translateY(-50%);
-    width: 7px; height: 7px; border-radius: 50%;
-    background: var(--sidebar); border: 1.5px solid var(--border-strong);
-    transition: background 0.14s, border-color 0.14s, transform 0.14s;
-  }
   .nav-btn:hover { background: var(--hover); color: var(--text); }
-  .nav-btn:hover::before { border-color: var(--text-2); }
   .nav-btn.active {
     background: var(--surface);
     border-color: var(--border);
+    box-shadow: var(--shadow-xs), var(--specular);
     color: var(--text);
     font-weight: 600;
   }
   .nav-btn.active::before {
-    background: var(--signal);
-    border-color: var(--signal);
-    transform: translateY(-50%) scale(1.12);
+    content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 3px;
+    border-radius: 0 3px 3px 0; background: var(--signal);
   }
   .nav-btn svg { width: 15px; height: 15px; opacity: 0.78; flex-shrink: 0; }
   .nav-btn.active svg { color: var(--signal); opacity: 1; }
@@ -207,29 +207,68 @@
     margin-top: auto;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 10px 11px;
+    box-shadow: var(--shadow-xs), var(--specular);
+    border-radius: 12px;
+    padding: 11px 12px;
     display: flex; flex-direction: column; gap: 9px;
     flex-shrink: 0;
+  }
+  .footer-section-title {
+    font-size: 11px; font-weight: 600; color: var(--muted);
+    display: flex; align-items: center; justify-content: space-between;
   }
   .toggle-row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     font-size: 12px; font-weight: 500; color: var(--text); cursor: pointer;
   }
   .toggle-row small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); margin-top: 1px; }
-  .switch {
-    position: relative; width: 34px; height: 19px; flex-shrink: 0;
-  }
+  .switch { position: relative; width: 34px; height: 19px; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; }
   .slider {
     position: absolute; inset: 0; background: var(--border-strong); border-radius: 999px; transition: 0.18s;
   }
   .slider::before {
     content: ""; position: absolute; left: 2.5px; top: 2.5px; width: 14px; height: 14px;
-    border-radius: 50%; background: var(--surface); transition: 0.18s;
+    border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,0.2); transition: 0.18s;
   }
   .switch input:checked + .slider { background: var(--ink-btn-bg); }
   .switch input:checked + .slider::before { transform: translateX(15px); background: var(--ink-btn-fg); }
+
+  /* Collapsible Fold Panels */
+  details.fold-card {
+    border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px;
+  }
+  details.fold-card > summary {
+    list-style: none; cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--text-2);
+    display: flex; align-items: center; justify-content: space-between; user-select: none; padding: 2px 0;
+  }
+  details.fold-card > summary::-webkit-details-marker { display: none; }
+  details.fold-card > summary::after {
+    content: "▸"; font-size: 11px; color: var(--muted); transition: transform 0.16s ease;
+  }
+  details.fold-card[open] > summary::after { transform: rotate(90deg); }
+  .fold-card-body { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+
+  details.fold-panel {
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 0; overflow: hidden;
+  }
+  details.fold-panel > summary {
+    list-style: none; cursor: pointer; padding: 10px 14px;
+    font-size: 12.5px; font-weight: 600; color: var(--text-2);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    user-select: none; transition: background 0.14s;
+  }
+  details.fold-panel > summary::-webkit-details-marker { display: none; }
+  details.fold-panel > summary:hover { background: var(--hover); color: var(--text); }
+  details.fold-panel > summary .fold-chevron {
+    font-size: 11px; color: var(--muted); transition: transform 0.16s ease;
+  }
+  details.fold-panel[open] > summary .fold-chevron { transform: rotate(90deg); }
+  .fold-panel-body {
+    padding: 12px 14px; border-top: 1px solid var(--border);
+    background: var(--surface); display: flex; flex-direction: column; gap: 10px;
+  }
 
   /* Main Area */
   .main {
@@ -237,39 +276,56 @@
     display: flex;
     flex-direction: column;
     overflow-y: auto;
-    padding: 26px 32px;
+    padding: 22px 28px;
     gap: 16px;
     background: var(--bg);
   }
   .page-head {
-    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
     padding-bottom: 12px; border-bottom: 1px solid var(--border);
   }
   .page-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
-  .page-head p { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+  .page-head p { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 
-  .tab { display: none; flex-direction: column; gap: 14px; max-width: 1060px; width: 100%; }
+  .tab { display: none; flex-direction: column; gap: 14px; max-width: 1140px; width: 100%; }
   .tab.active { display: flex; }
 
-  /* Stat strip */
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-  .stat {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: var(--radius); padding: 13px 16px;
+  /* Compact Telemetry Strip inside Hero */
+  .telemetry-bar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
-  .stat-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
-  .stat-val { font-size: 18px; font-weight: 600; letter-spacing: -0.02em; margin-top: 5px; display: flex; align-items: center; gap: 6px; color: var(--text); }
+  .metric-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 8px;
+    background: var(--inset); border: 1px solid var(--border);
+    font-size: 12px; color: var(--text-2);
+  }
+  .metric-pill strong { color: var(--text); font-weight: 600; }
+
+  /* Two-Column Home Workspace */
+  .home-grid {
+    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr); gap: 14px; align-items: start;
+  }
+  .home-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  @media (max-width: 1080px) {
+    .home-grid { grid-template-columns: 1fr; }
+  }
 
   /* Cards */
   .card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    box-shadow: var(--shadow-sm), var(--specular);
+    border-radius: 13px;
     padding: 16px 18px;
     display: flex; flex-direction: column; gap: 12px;
   }
+  .card.hero-card {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-md), var(--specular);
+  }
   .card-head {
-    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   }
   .card-head h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
   .card-head h3 svg { width: 15px; height: 15px; color: var(--muted); }
@@ -284,47 +340,80 @@
   .dropzone {
     border: 1.5px dashed var(--border-strong);
     background: var(--inset);
-    border-radius: 10px;
-    padding: 30px 20px;
+    border-radius: 11px;
+    padding: 26px 18px;
     text-align: center;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s;
+    transition: border-color 0.15s, background 0.15s, transform 0.12s;
   }
   .dropzone:hover, .dropzone.over {
     border-color: var(--signal);
     background: var(--signal-soft);
   }
   .dropzone svg { color: var(--text-2); }
-  .dropzone-title { font-size: 13.5px; font-weight: 600; color: var(--text); margin-top: 8px; }
+  .dropzone-title { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 8px; }
   .dropzone-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
-  /* Inputs & Buttons */
+  /* Inputs & 4-Tier Button Hierarchy */
   .row { display: flex; gap: 8px; align-items: center; }
   input[type="text"], textarea {
     width: 100%; background: var(--input-bg); color: var(--text);
-    border: 1px solid var(--border-strong); border-radius: 8px;
+    border: 1px solid var(--border-strong); border-radius: 9px;
     padding: 8px 12px; font-size: 13px; outline: none; font-family: inherit;
-    transition: border-color 0.14s, background 0.14s;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: border-color 0.14s, background 0.14s, box-shadow 0.14s;
   }
-  input[type="text"]:focus, textarea:focus { border-color: var(--text); }
+  input[type="text"]:focus, textarea:focus { border-color: var(--text); box-shadow: 0 0 0 3px var(--accent-soft); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    padding: 7px 13px; border-radius: 8px; font-size: 12.5px; font-weight: 500;
+    padding: 7px 14px; border-radius: 9px; font-size: 12.5px; font-weight: 500;
     background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
-    cursor: pointer; white-space: nowrap; transition: background 0.14s, border-color 0.14s, color 0.14s;
+    box-shadow: var(--shadow-xs), var(--specular);
+    cursor: pointer; white-space: nowrap;
+    transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.08s, box-shadow 0.14s;
   }
   .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
   .btn:hover { background: var(--hover); border-color: var(--border-strong); }
+  .btn:active { transform: translateY(1px); }
+  /* Tier 1: Primary */
   .btn.primary {
-    background: var(--ink-btn-bg); color: var(--ink-btn-fg); border-color: var(--ink-btn-bg); font-weight: 500;
+    background: var(--ink-btn-bg); color: var(--ink-btn-fg); border-color: var(--ink-btn-bg);
+    font-weight: 600;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.primary:hover { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
+  /* Tier 3: Quiet Ghost */
+  .btn.ghost {
+    background: transparent; color: var(--text-2); border-color: transparent; box-shadow: none;
+  }
+  .btn.ghost:hover { background: var(--hover); color: var(--text); border-color: var(--border); }
+  /* Tier 4: Danger */
   .btn.danger {
-    background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border);
+    background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); box-shadow: none;
+    font-weight: 600;
   }
   .btn.danger:hover { background: var(--signal); color: #FFFFFF; border-color: var(--signal); }
-  .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .btn.sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
   .btn.sm svg { width: 13px; height: 13px; }
+  .btn.lg { padding: 9px 18px; font-size: 13.5px; border-radius: 10px; }
+
+  /* Confirmation Modal */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 1050;
+    background: rgba(13, 16, 21, 0.56); backdrop-filter: blur(6px);
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal-dialog {
+    width: min(420px, 100%);
+    background: var(--surface); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-md), var(--specular);
+    border-radius: 14px; padding: 20px 22px;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .modal-dialog h4 { font-size: 16px; font-weight: 700; color: var(--text); }
+  .modal-dialog p { font-size: 13px; color: var(--text-2); line-height: 1.6; }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 
   /* Lists */
   .list { display: flex; flex-direction: column; gap: 0; }
@@ -452,102 +541,110 @@
         </div>
       </div>
     </div>
-    <div class="dev-actions">
-      <button class="btn sm" title="图书馆/安静场景：仅震动不发声" onclick="triggerRing('start', true)">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><rect width="8" height="14" x="8" y="5" rx="1"/></svg>
-        震动查找
-      </button>
-      <button class="btn sm" onclick="triggerRing('stop', true)">停止</button>
-    </div>
     <div id="sideTabletList" style="display:none;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid var(--border);"></div>
   </div>
 
   <nav class="nav">
-    <button class="nav-btn active" data-tab="home" onclick="switchTab('home', this)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
-      概览与秒传
-    </button>
-    <button class="nav-btn" data-tab="clip" onclick="switchTab('clip', this)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/></svg>
-      剪贴板流
-    </button>
-    <button class="nav-btn" data-tab="files" onclick="switchTab('files', this)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-      文件中心
-    </button>
-    <button class="nav-btn" data-tab="photos" onclick="switchTab('photos', this)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-      相册同步
-    </button>
-    <button class="nav-btn" data-tab="mirror" onclick="switchTab('mirror', this)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-      投屏反控
-    </button>
-    <button class="nav-btn" data-tab="pair" onclick="switchTab('pair', this)">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-      设备与日志
-    </button>
+    <div class="nav-group">
+      <div class="nav-group-label">核心互联</div>
+      <button class="nav-btn active" data-tab="home" onclick="switchTab('home', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        概览与秒传
+      </button>
+      <button class="nav-btn" data-tab="clip" onclick="switchTab('clip', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/></svg>
+        剪贴板流
+      </button>
+      <button class="nav-btn" data-tab="files" onclick="switchTab('files', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        文件中心
+      </button>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-label">设备扩展</div>
+      <button class="nav-btn" data-tab="photos" onclick="switchTab('photos', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        相册同步
+      </button>
+      <button class="nav-btn" data-tab="mirror" onclick="switchTab('mirror', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        投屏反控
+      </button>
+    </div>
+    <div class="nav-group">
+      <div class="nav-group-label">系统</div>
+      <button class="nav-btn" data-tab="pair" onclick="switchTab('pair', this)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        设备与设置
+      </button>
+    </div>
   </nav>
 
   <div class="sidebar-footer">
+    <div class="footer-section-title">
+      <span>核心同步开关</span>
+      <button id="btnClipPause" class="btn sm ghost" style="padding:2px 7px;font-size:11px;" onclick="toggleClipPause()">暂停 5 分钟</button>
+    </div>
     <label class="toggle-row">
-      <span>自动同步剪贴板<small>电脑 Ctrl+C 直接秒到手机</small></span>
+      <span>自动同步剪贴板<small>Ctrl+C 无感互通</small></span>
       <span class="switch">
         <input id="autoClip" type="checkbox" onchange="updateSettings()" />
         <span class="slider"></span>
       </span>
     </label>
-    <div style="margin:-2px 0 8px 0;">
-      <button id="btnClipPause" class="btn sm" style="width:100%;justify-content:center;" onclick="toggleClipPause()">隐私暂停剪贴板 5 分钟</button>
-    </div>
     <label class="toggle-row">
-      <span>复制文件自动秒传<small>资源管理器 Ctrl+C 文件直传</small></span>
+      <span>复制文件自动秒传<small>Ctrl+C 文件直传</small></span>
       <span class="switch">
         <input id="autoFiles" type="checkbox" onchange="updateSettings()" />
         <span class="slider"></span>
       </span>
     </label>
     <label class="toggle-row">
-      <span>自动接收手机文件<small>手机发来的照片/文件自动保存</small></span>
+      <span>自动接收手机文件<small>自动保存照片与文件</small></span>
       <span class="switch">
         <input id="autoRecv" type="checkbox" onchange="updateSettings()" />
         <span class="slider"></span>
       </span>
     </label>
-    <label class="toggle-row">
-      <span>边缘滑入键鼠共享<small>右边缘滑入设备 · Esc/F12切回</small></span>
-      <span class="switch">
-        <input id="edgeKvm" type="checkbox" onchange="toggleEdgeKvm()" />
-        <span class="slider"></span>
-      </span>
-    </label>
-    <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;padding-top:6px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span>键鼠跨屏目标</span>
-        <small id="kvmTargetBadge" style="color:var(--accent);font-weight:600;">自动</small>
+    <details class="fold-card">
+      <summary>高级跨屏与传输</summary>
+      <div class="fold-card-body">
+        <label class="toggle-row">
+          <span>边缘滑入键鼠共享<small>Esc/F12 随时切回</small></span>
+          <span class="switch">
+            <input id="edgeKvm" type="checkbox" onchange="toggleEdgeKvm()" />
+            <span class="slider"></span>
+          </span>
+        </label>
+        <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:5px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span>键鼠跨屏目标</span>
+            <small id="kvmTargetBadge" style="color:var(--accent);font-weight:600;">自动</small>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;">
+            <button id="btnKvmAuto" class="btn sm" onclick="setKvmTarget('auto')">自动</button>
+            <button id="btnKvmHarmony" class="btn sm" onclick="setKvmTarget('harmony')">鸿蒙</button>
+            <button id="btnKvmAndroid" class="btn sm" onclick="setKvmTarget('android')">安卓</button>
+          </div>
+        </div>
+        <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:5px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span>触控传输模式</span>
+            <small id="ctrlTransportBadge" style="color:var(--accent);font-weight:600;">检测中</small>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+            <button id="btnModeUsb" class="btn sm" onclick="setCtrlMode('usb')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>
+              USB
+            </button>
+            <button id="btnModeWifi" class="btn sm" onclick="setCtrlMode('wifi')">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
+              Wi-Fi
+            </button>
+          </div>
+        </div>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
-        <button id="btnKvmAuto" class="btn sm" onclick="setKvmTarget('auto')">自动</button>
-        <button id="btnKvmHarmony" class="btn sm" onclick="setKvmTarget('harmony')">鸿蒙</button>
-        <button id="btnKvmAndroid" class="btn sm" onclick="setKvmTarget('android')">安卓</button>
-      </div>
-    </div>
-    <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;padding-top:6px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <span>触控传输模式</span>
-        <small id="ctrlTransportBadge" style="color:var(--accent);font-weight:600;">检测中</small>
-      </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-        <button id="btnModeUsb" class="btn sm" onclick="setCtrlMode('usb')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>
-          有线 USB
-        </button>
-        <button id="btnModeWifi" class="btn sm" onclick="setCtrlMode('wifi')">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
-          无线 Wi-Fi
-        </button>
-      </div>
-    </div>
+    </details>
   </div>
 </aside>
 
@@ -557,108 +654,126 @@
     <div class="page-head">
       <div>
         <h2>概览</h2>
-        <p>管理设备连接、剪贴板同步与文件互传</p>
+        <p>局域网零账号直连 · 设备状态、文件秒传与剪贴板同步</p>
       </div>
-      <button class="btn primary" onclick="switchTab('pair', document.querySelector('[data-tab=pair]'))">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
-        查看配对码
-      </button>
-    </div>
-
-    <div class="stats">
-      <div class="stat">
-        <div class="stat-label">连接延迟</div>
-        <div id="statLatency" class="stat-val">-- ms</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">剪贴板同步</div>
-        <div id="statClipMode" class="stat-val">自动同步</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">最近记录</div>
-        <div id="statClipCount" class="stat-val">0 条</div>
+      <div class="row">
+        <button class="btn ghost" onclick="switchTab('mirror', document.querySelector('[data-tab=mirror]'))">投屏反控</button>
+        <button class="btn primary lg" onclick="document.getElementById('filePicker').click()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          发送文件
+        </button>
       </div>
     </div>
 
-    <div class="card" style="border-color:var(--border-strong);">
+    <div id="fwWarnCard" class="card" style="display:none;border-color:var(--amber-border);background:var(--amber-soft);">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13.5px;font-weight:700;color:var(--amber);">首次使用：允许手机与平板连接（仅需点 1 次）</div>
+          <div style="font-size:12px;color:var(--text-2);margin-top:2px;">Windows 默认拦截局域网连入，点击右侧一键放行后即可自动发现本机。</div>
+        </div>
+        <button class="btn primary sm" onclick="fixFirewallRules()">允许设备连接</button>
+      </div>
+    </div>
+
+    <div class="card hero-card">
       <div class="card-head">
         <h3>当前已连接设备</h3>
-        <span id="connectedSummaryBadge" class="badge">检测中...</span>
+        <div class="telemetry-bar">
+          <span class="metric-pill">延迟 <strong id="statLatency">-- ms</strong></span>
+          <span class="metric-pill">剪贴板 <strong id="statClipMode">自动同步</strong></span>
+          <span class="metric-pill">记录 <strong id="statClipCount">0 条</strong></span>
+          <span id="connectedSummaryBadge" class="badge">检测中...</span>
+        </div>
       </div>
       <div id="connectedDevicesRow" style="display:flex;flex-wrap:wrap;gap:10px;padding:2px 0;">
         <div class="muted" style="font-size:13px;">正在检测已连接的手机与平板...</div>
       </div>
     </div>
 
-    <div id="fwWarnCard" class="card" style="display:none;border-color:rgba(217,119,6,0.45);background:rgba(217,119,6,0.07);">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-        <div>
-          <div style="font-size:14px;font-weight:700;color:#b45309;">首次使用：允许手机与平板连接（仅需点 1 次）</div>
-          <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">Windows 默认会拦截手机和平板连入，点右侧按钮一键放行，以后无需再做任何网络设置。</div>
+    <div class="home-grid">
+      <div class="home-col">
+        <div class="card">
+          <div class="card-head">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              发送文件到设备
+            </h3>
+            <span class="badge">拖拽 / 点击 / Ctrl+V</span>
+          </div>
+          <div id="dropzone" class="dropzone" onclick="document.getElementById('filePicker').click()">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <div class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
+            <div id="uploadStatus" class="dropzone-sub">局域网直传，不经过云端</div>
+            <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
+          </div>
         </div>
-        <button class="btn primary sm" onclick="fixFirewallRules()">允许设备连接</button>
-      </div>
-    </div>
 
-    <div class="card">
-      <div class="card-head">
-        <h3>连接手机 / 平板（免填 IP）</h3>
-        <span id="tabletPeerBadge" class="badge">打开 App 自动发现本机</span>
-      </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
-        <div style="flex:1;min-width:220px;">
-          <div id="tabletPinVal" style="font-size:30px;font-weight:700;letter-spacing:6px;font-family:Consolas,monospace;color:var(--text);">------</div>
-          <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:2px;">获取中...</div>
-          <div id="tlsStatusVal" style="font-size:11.5px;color:var(--green);margin-top:3px;display:none;"></div>
-          <div class="row" style="margin-top:10px;flex-wrap:wrap;">
-            <button class="btn sm" onclick="copyPinText('tabletPinVal')">复制配对码</button>
-            <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
-            <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
-            <button class="btn sm" onclick="setupUsbTunnel()">USB 直连（绕过校园网）</button>
-            <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
+        <div class="card">
+          <div class="card-head">
+            <h3>最近剪贴板</h3>
+            <button class="btn sm ghost" onclick="switchTab('clip', document.querySelector('[data-tab=clip]'))">查看全部</button>
           </div>
-          <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);margin-top:6px;"></div>
-        </div>
-        <div style="display:flex;align-items:center;gap:14px;">
-          <div style="text-align:center;">
-            <img id="qrPairImg" alt="扫码连接" style="width:148px;height:148px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
-            <div style="font-size:11.5px;color:var(--muted);margin-top:5px;">扫码直连（免输 IP）</div>
-          </div>
-          <div id="qrApkWrap" style="text-align:center;display:none;">
-            <img id="qrApkImg" alt="扫码下载平板 App" style="width:148px;height:148px;border-radius:10px;border:1px solid var(--border);background:#fff;display:block;" />
-            <div style="font-size:11.5px;color:var(--muted);margin-top:5px;">平板扫码装 App</div>
+          <div id="homeClipList" class="list">
+            <div class="empty">暂无记录，复制一段文字即可自动同步</div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="card">
-      <div class="card-head">
-        <h3>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          发送文件到手机
-        </h3>
-        <span class="badge">拖拽 / 点击 / Ctrl+V</span>
-      </div>
-      <div id="dropzone" class="dropzone" onclick="document.getElementById('filePicker').click()">
-        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="17 8 12 3 7 8"/>
-          <line x1="12" y1="3" x2="12" y2="15"/>
-        </svg>
-        <div class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
-        <div id="uploadStatus" class="dropzone-sub">局域网直传，不经过云端</div>
-        <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
-      </div>
-    </div>
+      <div class="home-col">
+        <div class="card">
+          <div class="card-head">
+            <h3>连接手机 / 平板</h3>
+            <span id="tabletPeerBadge" class="badge">打开 App 自动发现</span>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+            <div style="flex:1;min-width:170px;">
+              <div style="font-size:11.5px;color:var(--muted);margin-bottom:2px;">一次性 6 位配对码</div>
+              <div id="tabletPinVal" style="font-size:28px;font-weight:700;letter-spacing:5px;font-family:Consolas,monospace;color:var(--text);">------</div>
+              <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:3px;word-break:break-all;">获取中...</div>
+              <div id="tlsStatusVal" style="font-size:11px;color:var(--green);margin-top:3px;display:none;"></div>
+              <div class="row" style="margin-top:12px;flex-wrap:wrap;">
+                <button class="btn primary sm" onclick="copyPinText('tabletPinVal')">复制配对码</button>
+                <button class="btn ghost sm" onclick="rotateUnifiedPin()">刷新配对码</button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-shrink:0;">
+              <div style="text-align:center;">
+                <img id="qrPairImg" alt="扫码连接" style="width:128px;height:128px;border-radius:10px;border:1px solid var(--border-strong);background:#fff;display:block;padding:4px;" />
+                <div style="font-size:11px;color:var(--muted);margin-top:4px;">扫码直连</div>
+              </div>
+              <div id="qrApkWrap" style="text-align:center;display:none;">
+                <img id="qrApkImg" alt="扫码下载平板 App" style="width:128px;height:128px;border-radius:10px;border:1px solid var(--border-strong);background:#fff;display:block;padding:4px;" />
+                <div style="font-size:11px;color:var(--muted);margin-top:4px;">扫码装平板 App</div>
+              </div>
+            </div>
+          </div>
 
-    <div class="card">
-      <div class="card-head">
-        <h3>最近剪贴板</h3>
-        <button class="btn sm" onclick="switchTab('clip', document.querySelector('[data-tab=clip]'))">查看全部</button>
-      </div>
-      <div id="homeClipList" class="list">
-        <div class="empty">暂无记录，复制一段文字即可自动同步</div>
+          <details class="fold-panel">
+            <summary>
+              <span>高级通道与查找设备（低频工具）</span>
+              <span class="fold-chevron">▸</span>
+            </summary>
+            <div class="fold-panel-body">
+              <div class="row" style="flex-wrap:wrap;">
+                <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
+                <button class="btn sm" onclick="setupUsbTunnel()">USB 直连（绕过校园网）</button>
+                <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
+              </div>
+              <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);"></div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
+                <span style="font-size:12px;color:var(--text-2);">查找手机（默认仅静音震动，需二次确认）</span>
+                <div class="row">
+                  <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
+                  <button class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
       </div>
     </div>
   </section>
@@ -834,11 +949,43 @@
       <div style="font-size:12.5px;color:var(--muted);margin-top:6px;">打开鸿蒙手机或安卓平板上的 My Computer，在主页输入上方 6 位配对码即可自动连接本机，电脑端无需输入任何配对码。</div>
     </div>
     <div class="card">
-      <div class="card-head"><h3>实时日志</h3></div>
-      <div id="logs" class="logs">就绪。</div>
+      <div class="card-head">
+        <h3>设备查找与危险操作</h3>
+        <span class="badge">安全隔离</span>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div style="font-size:13px;font-weight:600;color:var(--text);">查找已配对手机</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;">默认仅静音震动（usage: touch），点击后需二次确认，防止误触扰民。</div>
+        </div>
+        <div class="row">
+          <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
+          <button class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
+        </div>
+      </div>
     </div>
+    <details class="fold-panel">
+      <summary>
+        <span>运行日志与诊断输出（排障用）</span>
+        <span class="fold-chevron">▸</span>
+      </summary>
+      <div class="fold-panel-body">
+        <div id="logs" class="logs">就绪。</div>
+      </div>
+    </details>
   </section>
 </main>
+
+<div id="ringConfirmModal" class="modal-backdrop" onclick="if(event.target===this)closeRingConfirm()">
+  <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ringConfirmTitle">
+    <h4 id="ringConfirmTitle">确认查找手机？</h4>
+    <p>将向已配对的手机发送<strong>静音震动提示</strong>（默认不发声，震动通道为 touch），适用于图书馆或安静办公场景。请确认是否立即触发。</p>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeRingConfirm()">取消</button>
+      <button class="btn primary" onclick="confirmRingStart()">确认发送震动</button>
+    </div>
+  </div>
+</div>
 
 <div id="toasts" class="toasts"></div>
 <div id="lightbox" class="lightbox" onclick="if(event.target===this)this.classList.remove('open')">
@@ -1236,8 +1383,8 @@ async function refreshState() {
     const pauseBtn = document.getElementById('btnClipPause');
     if (pauseBtn) {
       pauseBtn.dataset.paused = clipPaused ? '1' : '0';
-      pauseBtn.textContent = clipPaused ? `已暂停 (${fmtRem(clipRem)}) · 点击恢复` : '隐私暂停剪贴板 5 分钟';
-      pauseBtn.className = clipPaused ? 'btn sm primary' : 'btn sm';
+      pauseBtn.textContent = clipPaused ? `已暂停 (${fmtRem(clipRem)})` : '暂停 5 分钟';
+      pauseBtn.className = clipPaused ? 'btn sm primary' : 'btn sm ghost';
     }
     document.getElementById('autoClip').checked = !!d.autoClipboard;
     document.getElementById('autoFiles').checked = !!d.autoSendCopiedFiles;
@@ -1326,6 +1473,7 @@ async function setCtrlMode(ctrlMode) {
 }
 
 async function unpairDevice() {
+  if (!confirm('确认断开当前手机配对？断开后需重新输入配对码连接。')) return;
   await fetch('/api/unpair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
   toast('已断开手机配对');
   refreshState();
@@ -1358,6 +1506,18 @@ async function sendManualClip() {
   else toast(d.error || '推送失败', true);
 }
 
+function openRingConfirm() {
+  const m = document.getElementById('ringConfirmModal');
+  if (m) m.classList.add('open');
+}
+function closeRingConfirm() {
+  const m = document.getElementById('ringConfirmModal');
+  if (m) m.classList.remove('open');
+}
+async function confirmRingStart() {
+  closeRingConfirm();
+  await triggerRing('start');
+}
 async function triggerRing(action) {
   const r = await fetch('/api/ring', {
     method: 'POST', headers: {'Content-Type':'application/json'},

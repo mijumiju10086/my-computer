@@ -11,20 +11,28 @@
 <title>My Computer</title>
 <style>
   :root {
-    --bg: #FCFCFD; --inset: #F1F2F4; --input: #ECEEF1; --btn: #FFFFFF;
-    --btn-active: #16191E; --btn-active-fg: #FCFCFD;
-    --ink: #16191E; --sub: #454C55; --muted: #5F6771;
-    --line: #E1E4E9; --line-strong: #CFD4DC;
-    --signal: #CF0A2C; --signal-soft: #FDF2F4; --signal-border: #F3C7CF;
-    --ok: #1E7A46; --ok-soft: #F2F8F4;
+    --bg: #E8ECF1; --surface: #FFFFFF; --inset: #F2F4F8; --input: #FFFFFF; --btn: #FFFFFF;
+    --btn-hover: #EEF1F5; --btn-active: #141820; --btn-active-fg: #FFFFFF;
+    --ink: #141820; --sub: #414954; --muted: #626B78;
+    --line: rgba(15, 23, 42, 0.09); --line-strong: rgba(15, 23, 42, 0.17);
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 6px 16px -6px rgba(15, 23, 42, 0.07);
+    --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.09), 0 14px 30px -10px rgba(15, 23, 42, 0.11);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --signal: #CF0A2C; --signal-soft: #FDF1F3; --signal-border: #F2C2CB;
+    --ok: #177843; --ok-soft: #E9F6EE; --accent: #141820;
   }
   [data-theme="dark"] {
-    --bg: #101216; --inset: #1B1E24; --input: #15181D; --btn: #22262E;
-    --btn-active: #EFF1F4; --btn-active-fg: #101216;
-    --ink: #EFF1F4; --sub: #B0B7C3; --muted: #7F8896;
-    --line: #262B34; --line-strong: #353C49;
-    --signal: #E8263F; --signal-soft: #2E1A1E; --signal-border: #592931;
-    --ok: #3FA96B; --ok-soft: #17261D;
+    --bg: #0D1015; --surface: #1A1F29; --inset: #13171F; --input: #13171F; --btn: #212734;
+    --btn-hover: #2A3242; --btn-active: #F1F4F8; --btn-active-fg: #0D1015;
+    --ink: #F1F4F8; --sub: #B3BCC9; --muted: #828C9C;
+    --line: rgba(255, 255, 255, 0.08); --line-strong: rgba(255, 255, 255, 0.16);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.48);
+    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.52), 0 18px 40px -12px rgba(0, 0, 0, 0.56);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    --signal: #F0374F; --signal-soft: rgba(240, 55, 79, 0.15); --signal-border: rgba(240, 55, 79, 0.35);
+    --ok: #42B874; --ok-soft: rgba(66, 184, 116, 0.15); --accent: #F1F4F8;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   html, body {
@@ -66,36 +74,79 @@
     max-width: 1120px; width: 100%; margin: 0 auto;
   }
   .cta-row { display: flex; gap: 10px; width: 100%; }
+  .conn-hero {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    padding: 14px 16px; border-radius: 14px;
+    border: 1px solid var(--line-strong); background: var(--surface);
+    box-shadow: var(--shadow-md), var(--specular);
+  }
   .cta-primary {
-    flex: 1.45; height: 54px; border-radius: 12px; border: none;
+    flex: 1.45; height: 54px; border-radius: 13px; border: 1px solid var(--btn-active);
     background: var(--btn-active); color: var(--btn-active-fg);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.14);
     font-size: 15.5px; font-weight: 600; cursor: pointer;
     display: flex; align-items: center; justify-content: center; gap: 8px;
+    transition: transform 0.08s, opacity 0.14s;
   }
+  .cta-primary:active, .cta-secondary:active { transform: translateY(1px); }
   .cta-secondary {
-    flex: 1; height: 54px; border-radius: 12px; border: 1px solid var(--line-strong);
-    background: var(--btn); color: var(--ink);
-    font-size: 15px; font-weight: 600; cursor: pointer;
+    flex: 1; height: 54px; border-radius: 13px; border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--ink);
+    box-shadow: var(--shadow-sm), var(--specular);
+    font-size: 14.5px; font-weight: 600; cursor: pointer;
     display: flex; align-items: center; justify-content: center; gap: 8px;
+    transition: transform 0.08s, background 0.14s;
   }
+  .cta-secondary:hover { background: var(--btn-hover); }
   .cta-primary svg, .cta-secondary svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .quick-type-row { display: flex; gap: 8px; width: 100%; }
   .text-in {
-    flex: 1; height: 42px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-strong);
+    flex: 1; height: 42px; padding: 0 13px; border-radius: 10px; border: 1px solid var(--line-strong);
     background: var(--input); color: var(--ink); font-size: 14px; outline: none;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
     user-select: text; -webkit-user-select: text;
   }
   .btn {
-    height: 42px; padding: 0 16px; border-radius: 9px; border: 1px solid var(--line-strong);
-    background: var(--btn); color: var(--ink); font-size: 13.5px; font-weight: 500; cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 40px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink); font-size: 13px; font-weight: 500; cursor: pointer;
+    box-shadow: var(--shadow-xs), var(--specular);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+    transition: background 0.14s, border-color 0.14s, transform 0.08s;
   }
-  .btn.primary { background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active); }
-  .btn.danger { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
+  .btn:hover { background: var(--btn-hover); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary {
+    background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
+    font-weight: 600; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  }
+  .btn.ghost { background: transparent; color: var(--sub); border-color: transparent; box-shadow: none; }
+  .btn.ghost:hover { background: var(--btn-hover); color: var(--ink); border-color: var(--line); }
+  .btn.danger {
+    background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border);
+    box-shadow: none; font-weight: 600;
+  }
+  .btn.sm { height: 32px; padding: 0 11px; font-size: 12px; border-radius: 8px; }
   .cards-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
   .card {
-    background: var(--inset); border: 1px solid var(--line); border-radius: 12px;
-    padding: 15px 16px; display: flex; flex-direction: column; gap: 8px;
+    background: var(--surface); border: 1px solid var(--line);
+    box-shadow: var(--shadow-sm), var(--specular);
+    border-radius: 14px; padding: 15px 16px; display: flex; flex-direction: column; gap: 9px;
+  }
+  details.fold-panel {
+    grid-column: 1 / -1; background: var(--surface); border: 1px solid var(--line);
+    box-shadow: var(--shadow-xs), var(--specular); border-radius: 14px; overflow: hidden;
+  }
+  details.fold-panel > summary {
+    list-style: none; cursor: pointer; padding: 13px 16px;
+    font-size: 13.5px; font-weight: 600; color: var(--sub);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  details.fold-panel > summary::-webkit-details-marker { display: none; }
+  details.fold-panel > summary::after { content: "▸"; font-size: 12px; color: var(--muted); transition: transform 0.16s ease; }
+  details.fold-panel[open] > summary::after { transform: rotate(90deg); }
+  .fold-body {
+    padding: 12px 16px 15px; border-top: 1px solid var(--line);
+    display: flex; flex-wrap: wrap; gap: 8px;
   }
   .card.full { grid-column: 1 / -1; }
   .card-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -459,18 +510,18 @@
     </div>
   </div>
   <div class="home-scroll">
-    <div id="connBanner" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-radius:12px;border:1px solid var(--line-strong);background:var(--inset);margin-bottom:14px;">
-      <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+    <div id="connBanner" class="conn-hero">
+      <div style="display:flex;align-items:center;gap:11px;min-width:0;">
         <span class="status-dot" id="statusDot" style="width:10px;height:10px;flex-shrink:0;"></span>
         <div style="min-width:0;">
           <div id="connTitle" style="font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">正在连接上次电脑...</div>
           <div id="statusText" style="font-size:12px;color:var(--muted);margin-top:2px;">自动重连上次设备 · 局域网直连</div>
         </div>
       </div>
-      <div class="row" style="flex-shrink:0;">
-        <button class="btn" id="btnHomeBt" style="height:34px;padding:0 12px;font-size:12.5px;">蓝牙直连</button>
-        <button class="btn" id="btnBannerRetry" style="height:34px;padding:0 12px;font-size:12.5px;">重连</button>
-        <button class="btn primary" id="btnBannerSwitch" style="height:34px;padding:0 12px;font-size:12.5px;">切换电脑</button>
+      <div class="row" style="flex-shrink:0;gap:6px;">
+        <button class="btn ghost sm" id="btnHomeBt">蓝牙直连</button>
+        <button class="btn ghost sm" id="btnBannerRetry">重连</button>
+        <button class="btn primary sm" id="btnBannerSwitch">切换电脑</button>
       </div>
     </div>
     <div class="cta-row" style="flex-wrap:wrap;">
@@ -492,30 +543,30 @@
       <button class="btn primary" id="btnTypeSend">发送</button>
     </div>
     <div class="cards-grid">
-      <div class="card full">
-        <div class="card-title"><span>电脑快捷控制</span><span style="font-size:12px;color:var(--muted);">一键远程操作电脑</span></div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;">
-          <button class="btn" data-act="ime_switch" style="height:36px;padding:0 12px;font-size:12.5px;">切换中英</button>
-          <button class="btn" data-act="play_pause" style="height:36px;padding:0 12px;font-size:12.5px;">播放/暂停</button>
-          <button class="btn" data-act="vol_down" style="height:36px;padding:0 12px;font-size:12.5px;">音量 -</button>
-          <button class="btn" data-act="vol_up" style="height:36px;padding:0 12px;font-size:12.5px;">音量 +</button>
-          <button class="btn" data-act="vol_mute" style="height:36px;padding:0 12px;font-size:12.5px;">静音</button>
-          <button class="btn" data-act="desktop" style="height:36px;padding:0 12px;font-size:12.5px;">显示桌面</button>
-          <button class="btn" data-act="task_view" style="height:36px;padding:0 12px;font-size:12.5px;">任务视图</button>
-          <button class="btn" data-act="ppt_prev" style="height:36px;padding:0 12px;font-size:12.5px;">PPT 上一页</button>
-          <button class="btn" data-act="ppt_next" style="height:36px;padding:0 12px;font-size:12.5px;">PPT 下一页</button>
-          <button class="btn" data-act="lock" style="height:36px;padding:0 12px;font-size:12.5px;color:var(--signal);">锁屏</button>
+      <div class="card">
+        <div class="card-title">
+          <span>剪贴板同步</span>
+          <div class="row" style="gap:6px;">
+            <button class="btn sm" id="btnPullClip">拉文本</button>
+            <button class="btn primary sm" id="btnPushClip">推文本</button>
+          </div>
         </div>
-      </div>
-      <div class="card">
-        <div class="card-title"><span>剪贴板同步</span><div class="row" style="gap:6px;flex-wrap:wrap;"><button class="btn" id="btnPullClip" style="height:32px;padding:0 10px;font-size:12px;">拉文本</button><button class="btn primary" id="btnPushClip" style="height:32px;padding:0 10px;font-size:12px;">推文本</button><button class="btn" id="btnPullImgClip" style="height:32px;padding:0 10px;font-size:12px;">拉图片</button><button class="btn" id="btnPushImgClip" style="height:32px;padding:0 10px;font-size:12px;">推图片</button><button class="btn" id="btnClipHistory" style="height:32px;padding:0 10px;font-size:12px;">历史</button><input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none"></div></div>
-        <div class="card-sub">局域网直连双向同步文本与图片，纯内存历史不落盘</div>
+        <div class="card-sub">局域网直连双向同步文本与图片，纯内存不落盘</div>
         <div class="clip-box" id="clipPreview">暂无剪贴板记录</div>
-        <div id="clipHistoryList" style="display:none;flex-direction:column;gap:6px;margin-top:8px;max-height:160px;overflow-y:auto;"></div>
-        <img id="clipImgPreview" alt="剪贴板图片预览" style="display:none;max-width:100%;max-height:140px;object-fit:contain;border-radius:8px;margin-top:8px;border:1px solid var(--line);background:var(--inset);">
+        <div class="row" style="gap:4px;flex-wrap:wrap;">
+          <button class="btn ghost sm" id="btnPullImgClip">拉图片</button>
+          <button class="btn ghost sm" id="btnPushImgClip">推图片</button>
+          <button class="btn ghost sm" id="btnClipHistory">历史记录</button>
+          <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
+        </div>
+        <div id="clipHistoryList" style="display:none;flex-direction:column;gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;"></div>
+        <img id="clipImgPreview" alt="剪贴板图片预览" style="display:none;max-width:100%;max-height:140px;object-fit:contain;border-radius:8px;margin-top:6px;border:1px solid var(--line);background:var(--inset);">
       </div>
       <div class="card">
-        <div class="card-title"><span>照片与文件 (<span id="fileCountNum">0</span>)</span><button class="btn" id="btnRefreshFiles" style="height:30px;padding:0 10px;font-size:12px;">刷新</button></div>
+        <div class="card-title">
+          <span>照片与文件 (<span id="fileCountNum">0</span>)</span>
+          <button class="btn ghost sm" id="btnRefreshFiles">刷新</button>
+        </div>
         <div class="card-sub">上传后自动保存到电脑接收目录</div>
         <div class="row">
           <input type="file" id="filePicker" multiple style="display:none">
@@ -526,6 +577,21 @@
         <div id="uploadLog" style="font-size:12.5px;color:var(--muted);"></div>
         <div id="filesList" style="display:flex;flex-direction:column;gap:6px;max-height:130px;overflow-y:auto;"></div>
       </div>
+      <details class="fold-panel" id="quickCtrlFold">
+        <summary>更多电脑快捷控制（媒体 / 演示 / 锁屏）</summary>
+        <div class="fold-body">
+          <button class="btn sm" data-act="ime_switch">切换中英</button>
+          <button class="btn sm" data-act="play_pause">播放/暂停</button>
+          <button class="btn sm" data-act="vol_down">音量 -</button>
+          <button class="btn sm" data-act="vol_up">音量 +</button>
+          <button class="btn sm" data-act="vol_mute">静音</button>
+          <button class="btn sm" data-act="desktop">显示桌面</button>
+          <button class="btn sm" data-act="task_view">任务视图</button>
+          <button class="btn sm" data-act="ppt_prev">PPT 上一页</button>
+          <button class="btn sm" data-act="ppt_next">PPT 下一页</button>
+          <button class="btn danger sm" data-act="lock">锁屏</button>
+        </div>
+      </details>
     </div>
   </div>
 </div>
@@ -1927,7 +1993,7 @@
           const rb = document.createElement('button');
           rb.className = 'btn primary';
           rb.style.cssText = 'width:100%;height:34px;font-size:12.5px;';
-          rb.textContent = `⚡ 一键回连上次蓝牙电脑：${lastName || lastAddr}`;
+          rb.textContent = `一键回连上次蓝牙电脑：${lastName || lastAddr}`;
           rb.addEventListener('click', () => connectBtDevice(lastAddr, lastName || lastAddr));
           lastRow.appendChild(rb);
         } else {
@@ -1956,7 +2022,7 @@
         const b = document.createElement('button');
         b.className = 'btn' + (isCur ? ' primary' : '');
         b.style.cssText = 'height:30px;padding:0 10px;font-size:12px;';
-        const prefix = isCur ? '✓ ' : (d.isComputer ? '💻 ' : '');
+        const prefix = isCur ? '[已连] ' : (d.isComputer ? '[电脑] ' : '');
         const tag = (!d.isComputer && d.deviceType) ? ` (${d.deviceType})` : '';
         b.textContent = prefix + (d.name || d.address) + tag;
         b.addEventListener('click', () => connectBtDevice(d.address, d.name || d.address));
@@ -2043,7 +2109,9 @@
     el.addEventListener('click', () => {
       if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
       vib(12);
-      sendCmd({ type: 'action', name: el.getAttribute('data-act') });
+      const act = el.getAttribute('data-act');
+      if (act === 'lock' && !confirm('确认立即锁定电脑屏幕？')) return;
+      sendCmd({ type: 'action', name: act });
       if (el.closest('#deckMoreModal')) $('deckMoreModal').classList.remove('show');
     });
   });
@@ -3027,6 +3095,7 @@
   $('btnDispPause').addEventListener('click', () => {
     vib(8);
     dispPaused = !dispPaused;
+    if (dispPaused) releaseDispDragLock();
     $('btnDispPause').textContent = dispPaused ? '继续' : '暂停';
     $('btnDispPause').classList.toggle('active', dispPaused);
     if (dispPaused) {
