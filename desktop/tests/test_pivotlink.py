@@ -904,6 +904,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
+        temp_peer_id = ""
         try:
             base = f"http://127.0.0.1:{port}"
             # Unauthenticated request must be rejected with 401
@@ -916,7 +917,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
             # Pair a temporary peer token
             pin = tablet_server.TABLET_PEERS.rotate_pin()
-            tok = tablet_server.TABLET_PEERS.pair(pin, "ScreenTestTablet", client_ip="127.0.0.1")
+            tok, temp_peer_id = tablet_server.TABLET_PEERS.pair_with_id(pin, "ScreenTestTablet", client_ip="127.0.0.1")
             self.assertIsNotNone(tok)
 
             req_m = urllib.request.Request(f"{base}/api/screen/monitors", headers={"X-MyComputer-Token": tok})
@@ -960,6 +961,13 @@ class PivotLinkIntegrationTest(unittest.TestCase):
                 self.assertIn(b"image/jpeg", chunk)
                 self.assertIn(b"\xff\xd8", chunk)
         finally:
+            if temp_peer_id:
+                try:
+                    tablet_server.TABLET_PEERS.revoke(temp_peer_id)
+                    tablet_server.DEVICE_MANAGER.revoke(temp_peer_id)
+                    tablet_server.revoke_screen_tickets_for_peer(temp_peer_id)
+                except Exception:
+                    pass
             srv.shutdown()
             srv.server_close()
 

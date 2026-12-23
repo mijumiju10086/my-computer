@@ -444,6 +444,7 @@
         </div>
       </div>
       <div class="row" style="flex-shrink:0;">
+        <button class="btn" id="btnHomeBt" style="height:34px;padding:0 12px;font-size:12.5px;">蓝牙直连</button>
         <button class="btn" id="btnBannerRetry" style="height:34px;padding:0 12px;font-size:12.5px;">重连</button>
         <button class="btn primary" id="btnBannerSwitch" style="height:34px;padding:0 12px;font-size:12.5px;">切换电脑</button>
       </div>
@@ -708,18 +709,58 @@
   let kbExpanded = true;
   let darkMode = localStorage.getItem(KEY_THEME) === 'dark';
 
+  const _pcHostOf = (u) => {
+    try { return new URL(String(u || '').trim()).hostname.toLowerCase(); } catch (_) { return ''; }
+  };
+  const _dedupSavedPcs = (arr) => {
+    const out = [];
+    for (const item of (Array.isArray(arr) ? arr : [])) {
+      if (!item || !item.url) continue;
+      const cleanU = String(item.url).trim().replace(/\/+$/, '');
+      if (!cleanU) continue;
+      const normName = String(item.name || '').trim().toLowerCase();
+      const host = _pcHostOf(cleanU);
+      const isHttps = /^https:\/\//i.test(cleanU);
+      const idx = out.findIndex((x) => {
+        const xHost = _pcHostOf(x.url);
+        const xName = String(x.name || '').trim().toLowerCase();
+        if (host && xHost && host === xHost) return true;
+        if (normName && xName && normName === xName && normName !== '我的电脑') return true;
+        return x.url === cleanU;
+      });
+      if (idx === -1) {
+        out.push(Object.assign({}, item, { url: cleanU }));
+      } else {
+        const cur = out[idx];
+        const curHttps = /^https:\/\//i.test(cur.url);
+        const curTs = Number(cur.lastUsed || 0);
+        const newTs = Number(item.lastUsed || 0);
+        if ((!curHttps && isHttps && (item.token || !cur.token)) || (curHttps === isHttps && newTs > curTs)) {
+          out[idx] = Object.assign({}, item, { url: cleanU, token: item.token || cur.token || '' });
+        } else if (!cur.token && item.token) {
+          out[idx].token = item.token;
+        }
+      }
+    }
+    return out.slice(0, 8);
+  };
   const loadSavedPcs = () => {
     try {
-      const arr = JSON.parse(localStorage.getItem(KEY_SAVED_PCS) || '[]');
-      return Array.isArray(arr) ? arr : [];
+      const raw = JSON.parse(localStorage.getItem(KEY_SAVED_PCS) || '[]');
+      const deduped = _dedupSavedPcs(raw);
+      if (Array.isArray(raw) && deduped.length !== raw.length) {
+        localStorage.setItem(KEY_SAVED_PCS, JSON.stringify(deduped));
+      }
+      return deduped;
     } catch (_) { return []; }
   };
   const savePcRecord = (name, url, tk) => {
     const cleanU = String(url || '').trim().replace(/\/+$/, '');
     if (!cleanU) return;
-    const list = loadSavedPcs().filter((x) => x.url !== cleanU);
-    list.unshift({ name: name || '我的电脑', url: cleanU, token: tk || '', lastUsed: Date.now() });
-    localStorage.setItem(KEY_SAVED_PCS, JSON.stringify(list.slice(0, 8)));
+    const raw = loadSavedPcs();
+    raw.unshift({ name: name || '我的电脑', url: cleanU, token: tk || '', lastUsed: Date.now() });
+    const list = _dedupSavedPcs(raw);
+    localStorage.setItem(KEY_SAVED_PCS, JSON.stringify(list));
   };
 
   const vib = (ms = 26) => {
@@ -1155,7 +1196,12 @@
 
   let filesLoadedOnce = false;
   let promptedAddPcOnce = false;
+  let _connMissCount = 0;
   const detectAndAuth = async (quiet = false) => {
+    if (quiet && typeof btSppConnected !== 'undefined' && btSppConnected) {
+      authed = true;
+      return true;
+    }
     const isFileProto = location.protocol === 'file:';
     const candidates = [];
     const inputVal = cleanBase($('serverUrlIn').value);
@@ -1177,6 +1223,7 @@
       const res = await probeOne(c);
       if (res.reachable) {
         if (res.authed) {
+          _connMissCount = 0;
           serverBase = res.base;
           const upgraded = await tryUpgradeToHttps(serverBase, res.tlsEnabled, res.httpsPort, res.tlsFingerprint);
           if (upgraded) serverBase = upgraded;
@@ -1198,12 +1245,25 @@
       }
     }
     if (firstReachable) {
+      _connMissCount = 0;
       serverBase = firstReachable.base;
       localStorage.setItem(KEY_URL, serverBase);
       $('serverUrlIn').value = serverBase;
       authed = false;
       setStatus('warn', '点击右上角「+ 添加电脑」输入 6 位配对码');
       return false;
+    }
+    if (quiet && authed) {
+      _connMissCount += 1;
+      if (_connMissCount < 2) {
+        return true;
+      }
+    }
+    _connMissCount = 0;
+    if (typeof btSppConnected !== 'undefined' && btSppConnected) {
+      authed = true;
+      setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+      return true;
     }
     authed = false;
     setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
@@ -1771,6 +1831,12 @@
       btSppConnected = !!res.connected;
       btSppName = res.connectedName || '';
       if (disBtn) disBtn.style.display = btSppConnected ? '' : 'none';
+      const homeBtBtn = $('btnHomeBt');
+      if (homeBtBtn) {
+        homeBtBtn.textContent = btSppConnected ? '蓝牙已连' : '蓝牙直连';
+        homeBtBtn.style.borderColor = btSppConnected ? 'var(--ok)' : '';
+        homeBtBtn.style.color = btSppConnected ? 'var(--ok)' : '';
+      }
       if (res.needPerm) {
         listEl.innerHTML = '<div style="font-size:12px;color:var(--sub);">请在系统弹窗中授予「附近设备 / 蓝牙」权限后点刷新。</div>';
         return;
@@ -1832,6 +1898,14 @@
       }
     } catch (_) {}
   };
+  if ($('btnHomeBt')) $('btnHomeBt').addEventListener('click', () => {
+    openAddPcModal();
+    refreshBluetoothSection();
+    setTimeout(() => {
+      const sec = $('btSppSection');
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  });
   if ($('btnBtRefresh')) $('btnBtRefresh').addEventListener('click', () => { vib(10); refreshBluetoothSection(); });
   if ($('btnBtDisconnect')) $('btnBtDisconnect').addEventListener('click', () => {
     vib(10);
@@ -2894,6 +2968,8 @@
         vib(8);
         if (histBox.style.display === 'flex') {
           histBox.style.display = 'none';
+          const prevEl = $('clipPreview');
+          if (prevEl) prevEl.style.display = '';
           return;
         }
         if (!authed) { showToast('请先连接电脑'); return; }
@@ -2902,9 +2978,14 @@
         try {
           const r = await api('/api/clipboard/history', 'GET');
           const items = (r && Array.isArray(r.items)) ? r.items : [];
+          const prevEl = $('clipPreview');
           if (!items.length) {
+            if (prevEl) prevEl.style.display = '';
             histBox.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无剪贴板历史</div>';
             return;
+          }
+          if (prevEl && prevEl.textContent.trim() === '暂无剪贴板记录') {
+            prevEl.style.display = 'none';
           }
           histBox.innerHTML = '';
           items.forEach((it) => {
@@ -3031,7 +3112,17 @@
   }
   setInterval(() => {
     if (!document.hidden) detectAndAuth(true);
-  }, 15000);
+  }, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) detectAndAuth(true);
+  });
+  window.addEventListener('online', () => detectAndAuth(true));
+  window.addEventListener('offline', () => {
+    if (!(typeof btSppConnected !== 'undefined' && btSppConnected)) {
+      _connMissCount = 2;
+      detectAndAuth(true);
+    }
+  });
 })();
 </script>
 </body>

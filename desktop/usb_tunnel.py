@@ -60,6 +60,7 @@ def find_adb_executable(extra_candidates: Optional[Sequence[str]] = None) -> Opt
         candidates.append(str(pathlib.Path(local_app) / "Android" / "Sdk" / "platform-tools" / "adb.exe"))
     if IS_WINDOWS:
         candidates.extend([
+            r"D:\Tools\Android\platform-tools\adb.exe",
             r"D:\Tools\Android\sdk\platform-tools\adb.exe",
             r"C:\Android\Sdk\platform-tools\adb.exe",
             r"C:\platform-tools\adb.exe",

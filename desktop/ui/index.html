@@ -769,10 +769,16 @@
       <div style="display:flex;flex-direction:column;gap:14px">
         <div class="card">
           <div class="card-head">
-            <h3>极客通道状态（USB / 无线调试）</h3>
+            <h3>极客通道状态（手机 HDC / 平板 ADB）</h3>
             <span id="mirrorGeekBadge" class="badge">检测中...</span>
           </div>
-          <p class="muted" style="line-height:1.6">插着数据线时留空直接点「开启无线极客连接」，开启 5555 端口后拔线也能继续无线反控；或同 Wi-Fi 下填写手机无线调试显示的 IP:端口。</p>
+          <div class="row" style="margin-bottom:10px">
+            <select id="geekDeviceSelect" onchange="selectGeekDevice(this.value)" style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)">
+              <option value="">自动选择可用设备...</option>
+            </select>
+            <button class="btn sm" onclick="refreshGeekStatus()">刷新设备</button>
+          </div>
+          <p class="muted" style="line-height:1.6">支持同时识别鸿蒙手机（HDC）与安卓平板（ADB，含 USB 与无线调试），上方下拉框可一键切换反控目标。插线时留空点「开启无线极客连接」可开启 5555 端口。</p>
           <div class="row">
             <input id="wirelessIp" type="text" placeholder="IP 或 IP:端口（插线时留空自动连 5555）" />
             <input id="wirelessPairCode" type="text" maxlength="6" style="max-width:130px" placeholder="配对码(可选)" />
@@ -1449,17 +1455,57 @@ async function refreshGeekStatus() {
   try {
     const r = await fetch('/api/geek/status');
     const d = await r.json();
+    const backendTag = d.activeBackend ? String(d.activeBackend).toUpperCase() : 'HDC';
     const label = d.connected
-      ? `已连接 · ${d.activeTarget}${d.wifiTargets && d.wifiTargets.length ? ' (含无线)' : ' (USB)'}`
-      : '未检测到 HDC 设备';
+      ? `已连接 · ${backendTag} · ${d.activeTarget}`
+      : '未检测到 HDC / ADB 设备';
     const cls = d.connected ? 'badge phone' : 'badge';
     const b1 = document.getElementById('photoGeekBadge');
     const b2 = document.getElementById('mirrorGeekBadge');
     if (b1) { b1.textContent = label; b1.className = cls; }
     if (b2) { b2.textContent = label; b2.className = cls; }
+    const sel = document.getElementById('geekDeviceSelect');
+    if (sel) {
+      const devices = Array.isArray(d.devices) ? d.devices : [];
+      if (devices.length === 0) {
+        sel.innerHTML = '<option value="">未检测到可用设备（请检查 USB 或无线调试）</option>';
+      } else {
+        sel.innerHTML = devices.map(dev => {
+          const val = escapeHtml(dev.id || '');
+          const txt = escapeHtml(dev.label || dev.id || '');
+          const chosen = (dev.id && dev.id === d.activeDeviceId) ? ' selected' : '';
+          return `<option value="${val}"${chosen}>${txt}</option>`;
+        }).join('');
+      }
+    }
     if (d.screenWidth) geekScreenW = d.screenWidth;
     if (d.screenHeight) geekScreenH = d.screenHeight;
   } catch (e) {}
+}
+
+async function selectGeekDevice(deviceId) {
+  if (!deviceId) return;
+  try {
+    const r = await fetch('/api/geek/select', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ deviceId })
+    });
+    const d = await r.json();
+    if (d.ok) {
+      toast(`已切换反控目标：${d.activeTarget || deviceId}`);
+      await refreshGeekStatus();
+      if (mirrorRunning) {
+        stopMirrorLoop(false);
+        toggleMirrorLoop();
+      } else {
+        refreshMirrorOnce();
+      }
+    } else {
+      toast(d.error || '切换设备失败', true);
+    }
+  } catch (e) {
+    toast('切换设备失败: ' + e.message, true);
+  }
 }
 
 async function loadLocalPhotos() {

@@ -264,6 +264,7 @@ class TabletPeerStore:
         return True, ""
 
     def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global") -> Tuple[Optional[str], str]:
+        replaced_ids: List[str] = []
         with self._lock:
             ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
             if not ok:
@@ -272,17 +273,33 @@ class TabletPeerStore:
             peer_id = f"tab_{secrets.token_hex(4)}"
             now = int(time.time())
             clean_name = re.sub(r"[<>\"'&\x00-\x1f\x7f]", "", (device_name or "Android 平板"))[:48].strip() or "Android 平板"
-            self._peers.append({
+            # Deduplicate re-pairing from the same device name so PC does not accumulate duplicate tablet cards
+            norm_key = clean_name.lower()
+            kept: List[Dict[str, Any]] = []
+            for p in self._peers:
+                if str(p.get("name", "")).strip().lower() == norm_key:
+                    old_id = str(p.get("id", "")).strip()
+                    if old_id:
+                        replaced_ids.append(old_id)
+                else:
+                    kept.append(p)
+            kept.append({
                 "id": peer_id,
                 "name": clean_name,
                 "tokenHash": _sha256(token),
                 "pairedAt": now,
                 "lastSeen": now,
             })
-            self._peers = self._peers[-12:]
+            self._peers = kept[-12:]
             self._save()
             self._rotate_pin()
-            return token, peer_id
+        for old_id in replaced_ids:
+            try:
+                DEVICE_MANAGER.revoke(old_id)
+                revoke_screen_tickets_for_peer(old_id)
+            except Exception:
+                pass
+        return token, peer_id
 
     def pair(self, pin: str, device_name: str, client_ip: str = "global") -> Optional[str]:
         token, _ = self.pair_with_id(pin, device_name, client_ip=client_ip)

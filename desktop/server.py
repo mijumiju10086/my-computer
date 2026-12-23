@@ -1422,8 +1422,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if data is None:
                 self._send_json(502, {"ok": False, "error": err or "截屏失败"})
                 return
+            ctype = "image/png" if data.startswith(b"\x89PNG") else "image/jpeg"
             self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Screen-Width", str(GEEK.screen_width))
             self.send_header("X-Screen-Height", str(GEEK.screen_height))
@@ -1450,9 +1451,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         time.sleep(0.3)
                         continue
                     fail_streak = 0
+                    ctype = b"image/png" if data.startswith(b"\x89PNG") else b"image/jpeg"
                     header = (
                         b"--frame\r\n"
-                        b"Content-Type: image/jpeg\r\n"
+                        b"Content-Type: " + ctype + b"\r\n"
                         + f"Content-Length: {len(data)}\r\n\r\n".encode("ascii")
                     )
                     self.wfile.write(header)
@@ -1702,6 +1704,15 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if res.get("ok"):
                 STATE.log(f"相册增量同步完成：新增 {res.get('syncedCount', 0)} 张，跳过 {res.get('skippedCount', 0)} 张")
             self._send_json(200 if res.get("ok") else 502, res)
+            return
+
+        if path == "/api/geek/select":
+            body = self._read_json() or {}
+            device_id = str(body.get("deviceId", "")).strip()
+            res = GEEK.select_device(device_id)
+            if res.get("ok"):
+                STATE.log(f"极客反控设备已切换: {res.get('activeDeviceId')}")
+            self._send_json(200 if res.get("ok") else 400, res)
             return
 
         if path == "/api/geek/wireless":

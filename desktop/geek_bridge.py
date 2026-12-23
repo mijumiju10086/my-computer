@@ -13,11 +13,22 @@ import io
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
+
+from usb_bridge import find_adb, list_adb_devices
+
+_HARMONY_TO_ANDROID_KEY: Dict[int, int] = {
+    2: 4,      # Back
+    1: 3,      # Home
+    18: 26,    # Power
+    2054: 66,  # Enter
+    2055: 67,  # Backspace
+}
 
 try:
     from PIL import Image
@@ -50,6 +61,7 @@ def find_hdc() -> str:
 class GeekBridge:
     def __init__(self, synced_photos_dir: str) -> None:
         self.hdc_path: str = find_hdc()
+        self.adb_path: str = find_adb()
         self.synced_photos_dir = synced_photos_dir
         self.thumb_dir = os.path.join(synced_photos_dir, ".thumbs")
         try:
@@ -69,7 +81,12 @@ class GeekBridge:
         self._last_frame: Optional[bytes] = None
         self._last_frame_ts: float = 0.0
         self._cached_target: Optional[str] = None
+        self._cached_backend: str = ""
         self._cached_target_ts: float = 0.0
+        self._selected_device_id: str = ""
+        self._shell_lock = threading.Lock()
+        self._shell_proc: Optional[subprocess.Popen] = None
+        self._shell_key: Tuple[str, str] = ("", "")
 
     def _run(self, args: List[str], timeout: float = 15.0) -> Tuple[int, str, str]:
         if not self.hdc_path:
@@ -102,42 +119,123 @@ class GeekBridge:
             if line.strip() and line.strip() != "[Empty]"
         ]
 
+    def list_adb_targets(self) -> List[str]:
+        if not self.adb_path:
+            self.adb_path = find_adb()
+        if not self.adb_path:
+            return []
+        return list_adb_devices(self.adb_path)
+
+    def list_all_devices(self) -> List[Dict[str, str]]:
+        out: List[Dict[str, str]] = []
+        for t in self.list_targets():
+            mode = "无线" if ":" in t else "USB"
+            out.append({
+                "id": f"hdc:{t}",
+                "backend": "hdc",
+                "serial": t,
+                "label": f"鸿蒙设备 · {t} ({mode} HDC)",
+            })
+        for t in self.list_adb_targets():
+            mode = "无线" if ":" in t else "USB"
+            out.append({
+                "id": f"adb:{t}",
+                "backend": "adb",
+                "serial": t,
+                "label": f"安卓平板/手机 · {t} ({mode} ADB)",
+            })
+        return out
+
+    def _close_shell_locked(self) -> None:
+        proc = self._shell_proc
+        self._shell_proc = None
+        self._shell_key = ("", "")
+        if proc is not None:
+            try:
+                if proc.stdin:
+                    proc.stdin.close()
+            except Exception:
+                pass
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
     def invalidate_target_cache(self) -> None:
         self._cached_target = None
+        self._cached_backend = ""
         self._cached_target_ts = 0.0
+        with self._shell_lock:
+            self._close_shell_locked()
 
-    def active_target(self, force_refresh: bool = False) -> Optional[str]:
+    def select_device(self, device_id: str) -> Dict[str, Any]:
+        self._selected_device_id = str(device_id or "").strip()
+        self.invalidate_target_cache()
+        backend, serial = self.active_device(force_refresh=True)
+        return {
+            "ok": bool(serial),
+            "activeBackend": backend,
+            "activeTarget": serial,
+            "activeDeviceId": f"{backend}:{serial}" if serial else "",
+        }
+
+    def active_device(self, force_refresh: bool = False) -> Tuple[str, Optional[str]]:
         now = time.time()
         if not force_refresh and self._cached_target and (now - self._cached_target_ts) < 4.0:
-            return self._cached_target
-        targets = self.list_targets()
-        if not targets:
+            return self._cached_backend, self._cached_target
+        devices = self.list_all_devices()
+        if not devices:
             self._cached_target = None
+            self._cached_backend = ""
             self._cached_target_ts = now
-            return None
-        # Prefer USB target if present (lower latency), otherwise wireless target
-        chosen = targets[0]
-        for t in targets:
-            if ":" not in t:
-                chosen = t
-                break
-        self._cached_target = chosen
+            return "", None
+        chosen = None
+        if self._selected_device_id:
+            for d in devices:
+                if d["id"] == self._selected_device_id or d["serial"] == self._selected_device_id:
+                    chosen = d
+                    break
+        if chosen is None:
+            # Prefer USB over Wi-Fi, then HDC / ADB
+            usb_devs = [d for d in devices if ":" not in d["serial"]]
+            chosen = usb_devs[0] if usb_devs else devices[0]
+        self._cached_backend = chosen["backend"]
+        self._cached_target = chosen["serial"]
         self._cached_target_ts = now
-        return chosen
+        return self._cached_backend, self._cached_target
+
+    def active_target(self, force_refresh: bool = False) -> Optional[str]:
+        _, target = self.active_device(force_refresh=force_refresh)
+        return target
 
     def status(self) -> Dict[str, Any]:
-        targets = self.list_targets()
-        usb_targets = [t for t in targets if ":" not in t]
-        wifi_targets = [t for t in targets if ":" in t]
-        active = usb_targets[0] if usb_targets else (wifi_targets[0] if wifi_targets else None)
+        hdc_targets = self.list_targets()
+        adb_targets = self.list_adb_targets()
+        devices = []
+        for t in hdc_targets:
+            mode = "无线" if ":" in t else "USB"
+            devices.append({"id": f"hdc:{t}", "backend": "hdc", "serial": t, "label": f"鸿蒙设备 · {t} ({mode} HDC)"})
+        for t in adb_targets:
+            mode = "无线" if ":" in t else "USB"
+            devices.append({"id": f"adb:{t}", "backend": "adb", "serial": t, "label": f"安卓平板/手机 · {t} ({mode} ADB)"})
+        usb_targets = [t for t in hdc_targets if ":" not in t]
+        wifi_targets = [t for t in hdc_targets if ":" in t]
+        backend, active = self.active_device(force_refresh=False)
+        if not active and devices:
+            backend, active = self.active_device(force_refresh=True)
         return {
             "ok": True,
-            "available": bool(self.hdc_path),
+            "available": bool(self.hdc_path or self.adb_path),
             "hdcPath": self.hdc_path,
-            "targets": targets,
+            "adbAvailable": bool(self.adb_path),
+            "targets": hdc_targets,
+            "adbTargets": adb_targets,
+            "devices": devices,
             "usbTargets": usb_targets,
             "wifiTargets": wifi_targets,
+            "activeBackend": backend,
             "activeTarget": active,
+            "activeDeviceId": f"{backend}:{active}" if active else "",
             "connected": bool(active),
             "screenWidth": self.screen_width,
             "screenHeight": self.screen_height,
@@ -190,13 +288,101 @@ class GeekBridge:
         ok = rc == 0 and ("OK" in out or "already" in out.lower() or addr in self.list_targets())
         return {"ok": ok, "addr": addr, "output": out or err}
 
+    def _send_shell_fast(self, backend: str, target: str, cmd_line: str) -> bool:
+        """Send an input command over a persistent shell pipe to eliminate per-click subprocess latency."""
+        exe = self.adb_path if backend == "adb" else self.hdc_path
+        if not exe:
+            exe = find_adb() if backend == "adb" else find_hdc()
+            if backend == "adb":
+                self.adb_path = exe
+            else:
+                self.hdc_path = exe
+        if not exe:
+            return False
+        key = (backend, target)
+        with self._shell_lock:
+            for _attempt in range(2):
+                if (
+                    self._shell_proc is None
+                    or self._shell_proc.poll() is not None
+                    or self._shell_key != key
+                ):
+                    self._close_shell_locked()
+                    argv = [exe, "-s", target, "shell"] if backend == "adb" else [exe, "-t", target, "shell"]
+                    try:
+                        self._shell_proc = subprocess.Popen(
+                            argv,
+                            stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            creationflags=_CREATE_NO_WINDOW,
+                        )
+                        self._shell_key = key
+                    except Exception:
+                        self._shell_proc = None
+                        self._shell_key = ("", "")
+                        return False
+                try:
+                    assert self._shell_proc.stdin is not None
+                    self._shell_proc.stdin.write((cmd_line + "\n").encode("utf-8"))
+                    self._shell_proc.stdin.flush()
+                    return True
+                except Exception:
+                    self._close_shell_locked()
+        return False
+
     # --- Live Screen Preview & Remote Input ---
     def capture_screen(self, max_width: int = 400, quality: int = 70) -> Tuple[Optional[bytes], Optional[str]]:
-        target = self.active_target()
+        backend, target = self.active_device()
         if not target:
-            return None, "未检测到 HDC 设备（请插 USB 或连接无线调试）"
+            return None, "未检测到 HDC 或 ADB 设备（请插 USB 或连接无线调试）"
 
         with self._screen_lock:
+            if backend == "adb":
+                if not self.adb_path:
+                    self.adb_path = find_adb()
+                if not self.adb_path:
+                    return None, "未找到 adb 工具"
+                try:
+                    res = subprocess.run(
+                        [self.adb_path, "-s", target, "exec-out", "screencap", "-p"],
+                        capture_output=True,
+                        timeout=12.0,
+                        creationflags=_CREATE_NO_WINDOW,
+                    )
+                except subprocess.TimeoutExpired:
+                    return None, "ADB 截屏超时"
+                except Exception as e:
+                    return None, str(e)
+                raw_png = res.stdout or b""
+                if res.returncode != 0 or len(raw_png) < 64 or not raw_png.startswith(b"\x89PNG\r\n\x1a\n"):
+                    self.invalidate_target_cache()
+                    return None, (res.stderr.decode("utf-8", errors="replace").strip() or "ADB 截屏失败")
+                try:
+                    pw, ph = struct.unpack(">II", raw_png[16:24])
+                    if 100 <= pw <= 8192 and 100 <= ph <= 8192:
+                        self.screen_width = pw
+                        self.screen_height = ph
+                except Exception:
+                    pass
+                data = raw_png
+                if Image is not None:
+                    try:
+                        with Image.open(io.BytesIO(raw_png)) as img:
+                            w, h = img.size
+                            self.screen_width, self.screen_height = w, h
+                            if max_width > 0 and w > max_width:
+                                new_h = max(1, int(h * (max_width / float(w))))
+                                img = img.resize((max_width, new_h), Image.Resampling.BILINEAR)
+                            buf = io.BytesIO()
+                            img.convert("RGB").save(buf, format="JPEG", quality=quality)
+                            data = buf.getvalue()
+                    except Exception:
+                        pass
+                self._last_frame = data
+                self._last_frame_ts = time.time()
+                return data, None
+
             remote_path = "/data/local/tmp/pl_screen.jpeg"
             sw = max(240, int(max_width))
             ratio = (self.screen_height / float(self.screen_width)) if self.screen_width > 0 else (2832.0 / 1280.0)
@@ -253,54 +439,82 @@ class GeekBridge:
                 return None, str(e)
 
     def touch_click(self, x: int, y: int) -> Dict[str, Any]:
-        target = self.active_target()
+        backend, target = self.active_device()
         if not target:
-            return {"ok": False, "error": "未连接 HDC 设备"}
+            return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         cx = max(0, min(4096, int(x)))
         cy = max(0, min(4096, int(y)))
-        rc, out, err = self._run(["-t", target, "shell", f"uinput -T -c {cx} {cy}"], timeout=4.0)
-        if rc != 0:
-            self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err}
+        cmd = f"input tap {cx} {cy}" if backend == "adb" else f"uinput -T -c {cx} {cy}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "output": "fast"}
+        if backend == "hdc":
+            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
+            if rc != 0:
+                self.invalidate_target_cache()
+            return {"ok": rc == 0, "output": out or err}
+        self.invalidate_target_cache()
+        return {"ok": False, "error": "ADB 点击发送失败"}
 
     def touch_swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 240) -> Dict[str, Any]:
-        target = self.active_target()
+        backend, target = self.active_device()
         if not target:
-            return {"ok": False, "error": "未连接 HDC 设备"}
+            return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         cx1 = max(0, min(4096, int(x1)))
         cy1 = max(0, min(4096, int(y1)))
         cx2 = max(0, min(4096, int(x2)))
         cy2 = max(0, min(4096, int(y2)))
         dur = max(80, min(2000, int(duration_ms)))
-        rc, out, err = self._run(
-            ["-t", target, "shell", f"uinput -T -m {cx1} {cy1} {cx2} {cy2} {dur}"],
-            timeout=5.0,
-        )
-        if rc != 0:
-            self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err}
+        cmd = f"input swipe {cx1} {cy1} {cx2} {cy2} {dur}" if backend == "adb" else f"uinput -T -m {cx1} {cy1} {cx2} {cy2} {dur}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "output": "fast"}
+        if backend == "hdc":
+            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
+            if rc != 0:
+                self.invalidate_target_cache()
+            return {"ok": rc == 0, "output": out or err}
+        self.invalidate_target_cache()
+        return {"ok": False, "error": "ADB 滑动发送失败"}
 
     def send_key(self, keycode: int) -> Dict[str, Any]:
-        target = self.active_target()
+        backend, target = self.active_device()
         if not target:
-            return {"ok": False, "error": "未连接 HDC 设备"}
+            return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         k = max(0, min(65535, int(keycode)))
-        rc, out, err = self._run(["-t", target, "shell", f"uinput -K -d {k} -u {k}"], timeout=4.0)
-        if rc != 0:
-            self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err}
+        if backend == "adb":
+            ak = _HARMONY_TO_ANDROID_KEY.get(k, k)
+            cmd = f"input keyevent {ak}"
+        else:
+            cmd = f"uinput -K -d {k} -u {k}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "output": "fast"}
+        if backend == "hdc":
+            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
+            if rc != 0:
+                self.invalidate_target_cache()
+            return {"ok": rc == 0, "output": out or err}
+        self.invalidate_target_cache()
+        return {"ok": False, "error": "ADB 按键发送失败"}
 
     def input_text(self, text: str) -> Dict[str, Any]:
-        target = self.active_target()
+        backend, target = self.active_device()
         if not target:
-            return {"ok": False, "error": "未连接 HDC 设备"}
+            return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         clean = str(text or "").replace("\x00", "").replace("\r", " ").replace("\n", " ")[:512]
         if not clean:
             return {"ok": False, "error": "文本为空"}
-        rc, out, err = self._run(["-t", target, "shell", f"uinput -K -t {_shq(clean)}"], timeout=5.0)
-        if rc != 0:
-            self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err}
+        if backend == "adb":
+            cmd = f"input text {_shq(clean.replace(' ', '%s'))}"
+        else:
+            cmd = f"uinput -K -t {_shq(clean)}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "output": "fast"}
+        if backend == "hdc":
+            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
+            if rc != 0:
+                self.invalidate_target_cache()
+            return {"ok": rc == 0, "output": out or err}
+        self.invalidate_target_cache()
+        return {"ok": False, "error": "ADB 文本输入失败"}
 
     # --- Incremental Photo Sync via mediatool ---
     def _list_remote_photos(self, target: str) -> List[Dict[str, Any]]:
