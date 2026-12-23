@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothClass;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothSocket;
@@ -29,6 +30,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.HapticFeedbackConstants;
@@ -1339,9 +1341,24 @@ public class MainActivity extends Activity {
                     if (isDestroyed() || isFinishing()) {
                         return;
                     }
-                    sock = dev.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
-                    pendingBtSocket = sock;
-                    sock.connect();
+                    try {
+                        sock = dev.createInsecureRfcommSocketToServiceRecord(SPP_UUID);
+                        pendingBtSocket = sock;
+                        sock.connect();
+                    } catch (Exception secondaryErr) {
+                        if (sock != null) {
+                            try { sock.close(); } catch (Exception ignored) {}
+                        }
+                        if (isDestroyed() || isFinishing()) {
+                            return;
+                        }
+                        // Fallback directly to PC SPP RFCOMM channel 4 when SDP cache lags
+                        sock = (BluetoothSocket) dev.getClass()
+                                .getMethod("createRfcommSocket", int.class)
+                                .invoke(dev, 4);
+                        pendingBtSocket = sock;
+                        sock.connect();
+                    }
                 }
                 if (isDestroyed() || isFinishing()) {
                     try { sock.close(); } catch (Exception ignored) {}
@@ -1557,6 +1574,19 @@ public class MainActivity extends Activity {
                         JSONObject item = new JSONObject();
                         item.put("name", d.getName() != null ? d.getName() : d.getAddress());
                         item.put("address", d.getAddress());
+                        int major = -1;
+                        try {
+                            BluetoothClass bc = d.getBluetoothClass();
+                            if (bc != null) major = bc.getMajorDeviceClass();
+                        } catch (Exception ignored) {}
+                        boolean isComp = (major == BluetoothClass.Device.Major.COMPUTER);
+                        String devType = "其他";
+                        if (isComp) devType = "电脑";
+                        else if (major == BluetoothClass.Device.Major.PHONE) devType = "手机";
+                        else if (major == BluetoothClass.Device.Major.AUDIO_VIDEO) devType = "音频";
+                        else if (major == BluetoothClass.Device.Major.PERIPHERAL) devType = "外设";
+                        item.put("isComputer", isComp);
+                        item.put("deviceType", devType);
                         arr.put(item);
                     }
                 }
@@ -1583,6 +1613,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void disconnectBluetooth() {
             closeBluetoothSpp(true);
+        }
+
+        @JavascriptInterface
+        public void openBluetoothSettings() {
+            runOnUiThread(() -> {
+                try {
+                    Intent it = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                    it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(it);
+                } catch (Exception ignored) {}
+            });
         }
 
         @JavascriptInterface

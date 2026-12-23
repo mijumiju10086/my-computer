@@ -1875,6 +1875,8 @@ def main() -> None:
             on_log=STATE.log,
         )
         tablet_server.BT_STATUS_PROVIDER = BT_SERVER.status
+        # Auto-start Bluetooth SPP listener in background so PC is always ready for zero-Wi-Fi connections
+        threading.Thread(target=BT_SERVER.start, daemon=True, name="BtSppAutoStart").start()
         tls_note = f" | TLS: {t_info.get('httpsUrl')}" if t_info.get("tlsEnabled") else ""
         print(f"Unified Companion Server: {t_info.get('url')}{tls_note} (PIN: {t_info.get('pin')})", flush=True)
         _start_pc_discovery_beacon()

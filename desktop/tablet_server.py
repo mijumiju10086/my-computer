@@ -23,6 +23,7 @@ import re
 import secrets
 import socket
 import socketserver
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -597,6 +598,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             try:
                 self.connection.settimeout(10.0)
+                try:
+                    self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+                except OSError:
+                    pass
+                last_sent_ref: Any = None
+                last_send_ts = 0.0
                 while True:
                     if authed_by_ticket:
                         if not verify_screen_ticket(ticket):
@@ -605,22 +613,28 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                         if not self._authed():
                             break
                     t0 = time.monotonic()
-                    jpeg_bytes, _meta = capture_jpeg(
+                    jpeg_bytes, meta = capture_jpeg(
                         monitor_idx=mon_idx,
                         max_width=max_w,
                         quality=qual,
                         show_cursor=show_cursor,
                     )
                     if jpeg_bytes:
-                        hdr = (
-                            f"--{boundary}\r\n"
-                            f"Content-Type: image/jpeg\r\n"
-                            f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"
-                        ).encode("ascii")
-                        self.wfile.write(hdr)
-                        self.wfile.write(jpeg_bytes)
-                        self.wfile.write(b"\r\n")
-                        self.wfile.flush()
+                        reused_same = (
+                            bool(meta.get("reused"))
+                            and jpeg_bytes is last_sent_ref
+                            and (t0 - last_send_ts) < 0.45
+                        )
+                        if not reused_same:
+                            hdr = (
+                                f"--{boundary}\r\n"
+                                f"Content-Type: image/jpeg\r\n"
+                                f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"
+                            ).encode("ascii")
+                            self.wfile.write(hdr + jpeg_bytes + b"\r\n")
+                            self.wfile.flush()
+                            last_sent_ref = jpeg_bytes
+                            last_send_ts = time.monotonic()
                     elapsed = time.monotonic() - t0
                     wait = min_interval - elapsed
                     if wait > 0.002:
@@ -758,7 +772,21 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/monitors":
             mons = list_monitors()
             virt = get_virtual_desktop_rect()
-            self._send_json(200, {"ok": True, "monitors": mons, "virtual": virt})
+            vdd_info: Dict[str, Any] = {"hasVirtualDisplay": False, "virtualAdapters": [], "guide": ""}
+            try:
+                vdd_info = detect_virtual_displays()
+            except Exception:
+                pass
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "monitors": mons,
+                    "virtual": virt,
+                    "hasExtended": len(mons) > 1,
+                    "virtualDisplay": vdd_info,
+                },
+            )
             return
 
         if path == "/api/screen/frame":
@@ -1019,6 +1047,28 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/ticket":
             peer_id = self._authed_peer_id()
             self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(peer_id=peer_id), "ttl": 600})
+            return
+
+        if path == "/api/screen/display_mode":
+            body = self._read_json()
+            mode = str(body.get("mode", "")).strip().lower()
+            if os.name != "nt":
+                self._send_json(400, {"ok": False, "error": "仅支持 Windows 系统"})
+                return
+            try:
+                if mode == "extend":
+                    subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=0x08000000)
+                    self._send_json(200, {"ok": True, "mode": "extend", "message": "已切换为 Windows 扩展显示模式"})
+                elif mode == "clone":
+                    subprocess.Popen(["DisplaySwitch.exe", "/clone"], creationflags=0x08000000)
+                    self._send_json(200, {"ok": True, "mode": "clone", "message": "已切换为 Windows 复制/镜像显示模式"})
+                elif mode == "open_settings":
+                    os.startfile("ms-settings:display")
+                    self._send_json(200, {"ok": True, "mode": "open_settings", "message": "已在电脑端打开 Windows 显示设置"})
+                else:
+                    self._send_json(400, {"ok": False, "error": "unsupported display mode"})
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
             return
 
         if path == "/api/usb/enable":

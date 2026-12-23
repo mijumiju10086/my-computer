@@ -24,7 +24,7 @@ _last_frame_key: Tuple[int, int, int, bool] = (-99, 0, 0, False)
 _last_frame_ts: float = 0.0
 _last_frame_bytes: bytes = b""
 _last_frame_meta: Dict[str, Any] = {}
-_CACHE_TTL_SEC = 0.012  # 12ms coalescing (~80 FPS cap)
+_CACHE_TTL_SEC = 0.008  # 8ms coalescing (~120 FPS cap)
 
 _mon_cache_ts: float = 0.0
 _mon_cache_list: List[Dict[str, Any]] = []
@@ -441,7 +441,7 @@ def capture_jpeg(
                     monitor_idx=mon_idx,
                     max_width=max_w,
                     quality=qual,
-                    timeout_ms=16,
+                    timeout_ms=8,
                     target_rect=t_rect,
                     show_cursor=show_cursor,
                     cursor_drawer=_draw_cursor_on_dc,

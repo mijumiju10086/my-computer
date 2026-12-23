@@ -397,6 +397,21 @@
     object-fit: contain; display: block; pointer-events: none;
     user-select: none; -webkit-user-drag: none;
   }
+  #screenImg.fit-cover {
+    width: 100%; height: 100%; object-fit: cover;
+  }
+  .disp-shortcut-bar {
+    height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+    padding: 0 10px; background: rgba(14,17,22,0.94);
+    border-bottom: 1px solid rgba(255,255,255,0.09); overflow-x: auto;
+  }
+  .disp-shortcut-bar.hidden { display: none; }
+  #dispKbInput {
+    height: 28px; width: 136px; flex-shrink: 0; padding: 0 8px; border-radius: 7px;
+    border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.08);
+    color: #F1F4F8; font-size: 12px; outline: none;
+  }
+  #dispKbInput::placeholder { color: #94A3B8; }
   .disp-hud {
     position: absolute; right: 10px; bottom: 10px;
     padding: 4px 10px; border-radius: 999px;
@@ -404,12 +419,21 @@
     color: #CBD5E1; font-size: 11px; font-family: monospace; pointer-events: none;
   }
   .disp-restore {
-    position: absolute; top: 8px; right: 10px; z-index: 6; display: none;
-    height: 30px; padding: 0 12px; border-radius: 999px;
-    background: rgba(18,21,26,0.78); border: 1px solid rgba(255,255,255,0.22);
+    position: absolute; top: 10px; right: 12px; z-index: 6; display: none;
+    height: 34px; padding: 0 14px; border-radius: 999px;
+    background: rgba(18,21,26,0.72); backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.24); box-shadow: 0 4px 14px rgba(0,0,0,0.45);
     color: #F1F4F8; font-size: 12px; font-weight: 600; cursor: pointer;
   }
-  .disp-restore.show { display: inline-flex; align-items: center; }
+  .disp-restore.show { display: inline-flex; align-items: center; gap: 5px; }
+  .disp-mouse-bar {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+    z-index: 5; display: none; align-items: center; gap: 6px;
+    padding: 4px 6px; border-radius: 999px;
+    background: rgba(18,21,26,0.78); backdrop-filter: blur(8px);
+    border: 1px solid rgba(255,255,255,0.18);
+  }
+  .disp-mouse-bar.show { display: flex; }
   .disp-empty {
     position: absolute; inset: 0; display: flex; flex-direction: column;
     align-items: center; justify-content: center; gap: 8px;
@@ -555,29 +579,52 @@
 <div class="screen" id="screen-display">
   <div class="disp-bar" id="dispBar">
     <button class="disp-pill" id="btnDispBack">← 返回</button>
+    <button class="disp-pill active" id="btnDispMirror" title="镜像电脑主屏">镜像屏</button>
+    <button class="disp-pill" id="btnDispExtend" title="使用第二屏 / 扩展屏">拓展屏</button>
     <select class="disp-sel" id="dispMonitorSel" title="选择屏幕"><option value="0">主屏</option></select>
     <select class="disp-sel" id="dispQualitySel" title="清晰度">
-      <option value="800,50">极速 800p</option>
-      <option value="1024,58">流畅 1024p</option>
-      <option value="1280,65" selected>清晰 1280p</option>
-      <option value="1600,75">高清 1600p</option>
+      <option value="960,48">极速 960p</option>
+      <option value="1280,58" selected>低延迟 1280p</option>
+      <option value="1600,72">高清 1600p</option>
+      <option value="1920,82">原画 1920p</option>
     </select>
     <select class="disp-sel" id="dispFpsSel" title="帧率上限">
       <option value="15">15 FPS</option>
-      <option value="25">25 FPS</option>
-      <option value="30" selected>30 FPS</option>
-      <option value="45">45 FPS</option>
+      <option value="30">30 FPS</option>
+      <option value="45" selected>45 FPS</option>
+      <option value="60">60 FPS</option>
     </select>
     <button class="disp-pill active" id="btnDispProto" title="切换传输模式">极速流</button>
     <button class="disp-pill active" id="btnDispMode">触屏直点</button>
+    <button class="disp-pill" id="btnDispFit" title="切换自适应或铺满画面">自适应</button>
+    <button class="disp-pill" id="btnDispShortcuts" title="展开常用组合键与文字输入">快捷键</button>
     <button class="disp-pill" id="btnDispRightClick">右键</button>
     <button class="disp-pill" id="btnDispPause">暂停</button>
     <button class="disp-pill" id="btnDispHideBar">隐藏栏</button>
   </div>
+  <div class="disp-shortcut-bar hidden" id="dispShortcutBar">
+    <button class="disp-pill" data-disp-vk="91">Win</button>
+    <button class="disp-pill" data-disp-vk="27">Esc</button>
+    <button class="disp-pill" data-disp-vk="9" data-disp-mods="alt">Alt+Tab</button>
+    <button class="disp-pill" data-disp-vk="68" data-disp-mods="win">Win+D</button>
+    <button class="disp-pill" data-disp-vk="67" data-disp-mods="ctrl">Ctrl+C</button>
+    <button class="disp-pill" data-disp-vk="86" data-disp-mods="ctrl">Ctrl+V</button>
+    <button class="disp-pill" data-disp-vk="90" data-disp-mods="ctrl">Ctrl+Z</button>
+    <button class="disp-pill" data-disp-vk="65" data-disp-mods="ctrl">Ctrl+A</button>
+    <button class="disp-pill" data-disp-vk="46">Del</button>
+    <button class="disp-pill" data-disp-vk="13">Enter</button>
+    <input id="dispKbInput" type="text" placeholder="键入文字到电脑..." autocomplete="off">
+    <button class="disp-pill active" id="btnDispKbSend">发送</button>
+  </div>
   <div class="disp-stage" id="dispStage">
     <img id="screenImg" alt="电脑画面回传">
     <div class="disp-empty" id="dispEmpty">正在连接电脑画面...</div>
-    <button class="disp-restore" id="btnDispShowBar">显示控制栏</button>
+    <button class="disp-restore" id="btnDispShowBar">☰ 控制栏</button>
+    <div class="disp-mouse-bar" id="dispMouseBar">
+      <button class="disp-pill" id="btnDispML">左键</button>
+      <button class="disp-pill" id="btnDispMDrag">拖拽锁</button>
+      <button class="disp-pill" id="btnDispMR">右键</button>
+    </div>
     <div class="disp-hud" id="dispHud">等待画面...</div>
   </div>
 </div>
@@ -612,19 +659,35 @@
       </div>
     </div>
     <div id="btSppSection" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);">
-      <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+      <div class="row" style="justify-content:space-between;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
         <span style="font-size:13px;font-weight:700;">蓝牙无网直连（SPP 免 Wi-Fi）</span>
         <div class="row" style="gap:6px;">
+          <button class="btn" id="btnBtSysSettings" style="height:26px;padding:0 10px;font-size:11.5px;">系统蓝牙</button>
           <button class="btn" id="btnBtRefresh" style="height:26px;padding:0 10px;font-size:11.5px;">刷新设备</button>
           <button class="btn" id="btnBtDisconnect" style="display:none;height:26px;padding:0 10px;font-size:11.5px;color:var(--signal);">断开蓝牙</button>
         </div>
       </div>
-      <div id="btSppHint" style="font-size:12px;color:var(--sub);margin-bottom:8px;line-height:1.45;">需先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。断网或校园网隔离时可直连键鼠与剪贴板。</div>
+      <div id="btSppHint" style="font-size:12px;color:var(--sub);margin-bottom:8px;line-height:1.45;">电脑启动后已自动开启蓝牙通道；先在系统蓝牙中配对电脑，再点下方电脑名即可无网直连键鼠与剪贴板。</div>
+      <div id="btLastPcRow" style="display:none;margin-bottom:8px;"></div>
       <div id="btDevicesList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
     </div>
     <div class="row" style="justify-content:space-between;margin-top:8px;">
       <div id="pairErr" style="font-size:12.5px;color:var(--signal);"></div>
       <button class="btn" id="btnRetryConn" style="height:32px;padding:0 12px;font-size:12.5px;">重新探测</button>
+    </div>
+  </div>
+</div>
+<div class="modal-bg" id="extendGuideModal">
+  <div class="modal" style="width:min(440px,100%);">
+    <div class="row" style="justify-content:space-between;margin-bottom:10px;">
+      <span style="font-size:17px;font-weight:700;">拓展屏设置引导</span>
+      <button class="btn" id="btnCloseExtendGuide" style="height:30px;padding:0 12px;font-size:12px;">关闭</button>
+    </div>
+    <div id="extendGuideStatus" style="font-size:13px;color:var(--sub);line-height:1.6;margin-bottom:12px;">正在检测电脑显示器状态...</div>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <button class="btn primary" id="btnExtendSwitch" style="width:100%;height:38px;">一键切换 Windows 扩展模式 (Win+P)</button>
+      <button class="btn" id="btnExtendSettings" style="width:100%;height:36px;">打开电脑显示设置（调整屏幕布局方向）</button>
+      <button class="btn" id="btnExtendRefresh" style="width:100%;height:34px;font-size:12.5px;">重新检测屏幕列表</button>
     </div>
   </div>
 </div>
@@ -1824,14 +1887,25 @@
     }
   });
 
-  // v2.0.0: Zero-Wi-Fi Bluetooth SPP Client Bridge (Android native RFCOMM)
+  // v2.2.0: Zero-Wi-Fi Bluetooth SPP Client Bridge (Android native RFCOMM + PC-first sorting + last-PC memory)
   let btSppConnected = false;
   let btSppName = '';
+  let btShowOtherDevices = false;
+  const connectBtDevice = (address, name) => {
+    if (!token) {
+      showToast('请先通过 Wi-Fi 配对电脑一次以生成安全凭证');
+      return;
+    }
+    vib(12);
+    showToast('正在通过蓝牙 SPP 连接 ' + (name || address) + '...');
+    window.AndroidBridge.connectBluetoothAsync(address, token);
+  };
   const refreshBluetoothSection = () => {
     const sec = $('btSppSection');
     if (!sec || !window.AndroidBridge || typeof window.AndroidBridge.listBluetoothDevices !== 'function') return;
     sec.style.display = 'block';
     const listEl = $('btDevicesList');
+    const lastRow = $('btLastPcRow');
     const disBtn = $('btnBtDisconnect');
     try {
       const res = JSON.parse(window.AndroidBridge.listBluetoothDevices() || '{}');
@@ -1844,6 +1918,23 @@
         homeBtBtn.style.borderColor = btSppConnected ? 'var(--ok)' : '';
         homeBtBtn.style.color = btSppConnected ? 'var(--ok)' : '';
       }
+      if (lastRow) {
+        const lastAddr = localStorage.getItem('mc_last_bt_addr') || '';
+        const lastName = localStorage.getItem('mc_last_bt_name') || '';
+        if (!btSppConnected && lastAddr) {
+          lastRow.style.display = 'block';
+          lastRow.innerHTML = '';
+          const rb = document.createElement('button');
+          rb.className = 'btn primary';
+          rb.style.cssText = 'width:100%;height:34px;font-size:12.5px;';
+          rb.textContent = `⚡ 一键回连上次蓝牙电脑：${lastName || lastAddr}`;
+          rb.addEventListener('click', () => connectBtDevice(lastAddr, lastName || lastAddr));
+          lastRow.appendChild(rb);
+        } else {
+          lastRow.style.display = 'none';
+          lastRow.innerHTML = '';
+        }
+      }
       if (res.needPerm) {
         listEl.innerHTML = '<div style="font-size:12px;color:var(--sub);">请在系统弹窗中授予「附近设备 / 蓝牙」权限后点刷新。</div>';
         return;
@@ -1854,26 +1945,39 @@
       }
       const devs = Array.isArray(res.devices) ? res.devices : [];
       if (devs.length === 0) {
-        listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无已配对蓝牙设备，请先在系统设置中配对电脑蓝牙。</div>';
+        listEl.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无已配对蓝牙设备，点击右上角「系统蓝牙」配对电脑后点刷新。</div>';
         return;
       }
+      const computers = devs.filter((d) => d.isComputer);
+      const others = devs.filter((d) => !d.isComputer);
       listEl.innerHTML = '';
-      for (const d of devs) {
+      const appendDevBtn = (d) => {
         const isCur = btSppConnected && res.connectedAddress === d.address;
         const b = document.createElement('button');
         b.className = 'btn' + (isCur ? ' primary' : '');
         b.style.cssText = 'height:30px;padding:0 10px;font-size:12px;';
-        b.textContent = (isCur ? '✓ ' : '') + (d.name || d.address);
-        b.addEventListener('click', () => {
-          if (!token) {
-            showToast('请先通过 Wi-Fi 配对电脑一次以生成安全凭证');
-            return;
-          }
-          vib(12);
-          showToast('正在通过蓝牙 SPP 连接 ' + (d.name || d.address) + '...');
-          window.AndroidBridge.connectBluetoothAsync(d.address, token);
-        });
+        const prefix = isCur ? '✓ ' : (d.isComputer ? '💻 ' : '');
+        const tag = (!d.isComputer && d.deviceType) ? ` (${d.deviceType})` : '';
+        b.textContent = prefix + (d.name || d.address) + tag;
+        b.addEventListener('click', () => connectBtDevice(d.address, d.name || d.address));
         listEl.appendChild(b);
+      };
+      if (computers.length > 0) {
+        computers.forEach(appendDevBtn);
+        if (others.length > 0) {
+          const toggle = document.createElement('button');
+          toggle.className = 'btn';
+          toggle.style.cssText = 'height:30px;padding:0 10px;font-size:11.5px;color:var(--muted);';
+          toggle.textContent = btShowOtherDevices ? '收起其他设备 ▴' : `显示其他设备 (${others.length}) ▾`;
+          toggle.addEventListener('click', () => {
+            btShowOtherDevices = !btShowOtherDevices;
+            refreshBluetoothSection();
+          });
+          listEl.appendChild(toggle);
+          if (btShowOtherDevices) others.forEach(appendDevBtn);
+        }
+      } else {
+        others.forEach(appendDevBtn);
       }
     } catch (_) {}
   };
@@ -1885,6 +1989,10 @@
       btSppName = st.name || '';
       if (btSppConnected) {
         authed = true;
+        if (st.address) {
+          localStorage.setItem('mc_last_bt_addr', String(st.address));
+          localStorage.setItem('mc_last_bt_name', String(btSppName || st.address));
+        }
         setStatus('ok', `已连接 ${btSppName} · 蓝牙无网直连`);
         showToast(`蓝牙无网通道已连接：${btSppName}`);
       } else if (st.error) {
@@ -1912,6 +2020,14 @@
       const sec = $('btSppSection');
       if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }, 80);
+  });
+  if ($('btnBtSysSettings')) $('btnBtSysSettings').addEventListener('click', () => {
+    vib(10);
+    if (window.AndroidBridge && typeof window.AndroidBridge.openBluetoothSettings === 'function') {
+      window.AndroidBridge.openBluetoothSettings();
+    } else {
+      showToast('请在平板系统设置中打开蓝牙并配对电脑');
+    }
   });
   if ($('btnBtRefresh')) $('btnBtRefresh').addEventListener('click', () => { vib(10); refreshBluetoothSection(); });
   if ($('btnBtDisconnect')) $('btnBtDisconnect').addEventListener('click', () => {
@@ -2530,18 +2646,45 @@
     }
   }, 1000);
 
-  // v2.1.0: Wireless Secondary Display / Live Screen Mirror (MJPEG zero-Base64 low-latency push + auto fallback)
+  // v2.2.0: Wireless Secondary Display / Live Screen Mirror (Low-latency MJPEG + Extended Display + UU-style UX)
   let dispRunning = false;
   let dispPaused = false;
   let dispTimer = null;
   let dispMonitors = [{ id: 0, name: '主屏', left: 0, top: 0, width: 1920, height: 1080, primary: true }];
   let dispVirtual = { left: 0, top: 0, width: 1920, height: 1080 };
+  let dispHasExtended = false;
+  let dispVddInfo = { hasVirtualDisplay: false, virtualAdapters: [], guide: '' };
   let dispTouchMode = 'touch'; // 'touch' | 'trackpad' | 'view'
   let dispUseMjpeg = true;
+  let dispFitCover = false;
+  let dispDragLocked = false;
   let dispTicket = '';
   let dispFrameTimes = [];
   let dispInFlight = false;
   let dispMjpegStallTimer = null;
+
+  const syncDispModeButtons = () => {
+    const selVal = Number($('dispMonitorSel').value || 0);
+    const isExt = dispMonitors.length > 1 && selVal > 0;
+    if ($('btnDispMirror')) $('btnDispMirror').classList.toggle('active', !isExt);
+    if ($('btnDispExtend')) $('btnDispExtend').classList.toggle('active', isExt);
+    if ($('dispMouseBar')) $('dispMouseBar').classList.toggle('show', dispTouchMode === 'trackpad');
+  };
+
+  const renderExtendGuideStatus = () => {
+    const el = $('extendGuideStatus');
+    if (!el) return;
+    const count = dispMonitors.length;
+    const hasVdd = !!(dispVddInfo && dispVddInfo.hasVirtualDisplay);
+    const guide = (dispVddInfo && dispVddInfo.guide) || '';
+    if (count > 1) {
+      el.innerHTML = `<b style="color:var(--ok);">已检测到 ${count} 块显示器！</b><br>你可以直接关闭弹窗并在顶部切换屏幕，或点击下方按钮调整扩展屏左右位置布局。`;
+    } else if (hasVdd) {
+      el.innerHTML = `当前电脑仅启用了 <b>1 块屏幕</b>，但已检测到虚拟扩展屏驱动。<br>点击下方「一键切换 Windows 扩展模式」即可把平板变为独立第二屏。`;
+    } else {
+      el.innerHTML = `当前电脑仅检测到 <b>1 块物理屏幕</b>（未检测到外接显示器或虚拟显卡驱动）。<br>${escHtml(guide || '如电脑接有第二台显示器或已装虚拟屏驱动，可点下方一键切换扩展模式；若无第二屏硬件，安装开源 Virtual Display Driver 后即可开启独立拓展屏。')}`;
+    }
+  };
 
   const getActiveMonitorRect = () => {
     const selVal = Number($('dispMonitorSel').value || 0);
@@ -2589,11 +2732,15 @@
       if (j && j.ok && Array.isArray(j.monitors) && j.monitors.length > 0) {
         dispMonitors = j.monitors;
         if (j.virtual) dispVirtual = j.virtual;
+        dispHasExtended = !!j.hasExtended || dispMonitors.length > 1;
+        if (j.virtualDisplay) dispVddInfo = j.virtualDisplay;
         const sel = $('dispMonitorSel');
         const prev = sel.value;
         sel.innerHTML = dispMonitors.map((m) => `<option value="${Number(m.id)}">${escHtml(m.name || ('屏幕 ' + (Number(m.id) + 1)))}</option>`).join('')
           + (dispMonitors.length > 1 ? '<option value="-1">全部屏幕</option>' : '');
         if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+        syncDispModeButtons();
+        renderExtendGuideStatus();
       }
     } catch (_) {}
   };
@@ -2627,10 +2774,10 @@
       return;
     }
     const mon = Number($('dispMonitorSel').value || 0);
-    const qParts = String($('dispQualitySel').value || '1280,65').split(',');
+    const qParts = String($('dispQualitySel').value || '1280,58').split(',');
     const w = Number(qParts[0]) || 1280;
-    const q = Number(qParts[1]) || 65;
-    const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 30)));
+    const q = Number(qParts[1]) || 58;
+    const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 45)));
     const streamUrl = `${base}/api/screen/stream?ticket=${encodeURIComponent(ticket)}&monitor=${mon}&width=${w}&quality=${q}&fps=${fpsCap}&cursor=1&_t=${Date.now()}`;
     const img = $('screenImg');
     let loadedOnce = false;
@@ -2639,7 +2786,8 @@
       if (dispMjpegStallTimer) { clearTimeout(dispMjpegStallTimer); dispMjpegStallTimer = null; }
       $('dispEmpty').style.display = 'none';
       const rect = getActiveMonitorRect();
-      $('dispHud').textContent = `MJPEG 极速流 · ${fpsCap} FPS 上限 · ${rect.width}×${rect.height}`;
+      const modeTag = (dispMonitors.length > 1 && mon > 0) ? '拓展屏' : '镜像屏';
+      $('dispHud').textContent = `${modeTag} · MJPEG 极速流 · ${fpsCap} FPS · ${rect.width}×${rect.height}`;
     };
     img.onerror = () => {
       if (!dispRunning || !dispUseMjpeg) return;
@@ -2674,10 +2822,10 @@
     const t0 = performance.now();
     try {
       const mon = Number($('dispMonitorSel').value || 0);
-      const qParts = String($('dispQualitySel').value || '1280,65').split(',');
+      const qParts = String($('dispQualitySel').value || '1280,58').split(',');
       const w = Number(qParts[0]) || 1280;
-      const q = Number(qParts[1]) || 65;
-      const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 30)));
+      const q = Number(qParts[1]) || 58;
+      const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 45)));
       const url = apiUrl(`/api/screen/frame?monitor=${mon}&width=${w}&quality=${q}&cursor=1`);
       const res = await fetchBinaryLan(url, 'GET', { 'X-Tablet-Token': token }, '', 6000);
       const rtt = Math.round(performance.now() - t0);
@@ -2714,6 +2862,7 @@
     if (!dispRunning || dispPaused) return;
     if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
     stopMjpegStream();
+    syncDispModeButtons();
     if (dispUseMjpeg) startMjpegStream();
     else pullDisplayFrame();
   };
@@ -2729,6 +2878,7 @@
     $('btnDispProto').classList.add('active');
     $('dispEmpty').style.display = 'flex';
     $('dispEmpty').textContent = '正在建立低延迟画面直连...';
+    syncDispModeButtons();
     Promise.all([loadDisplayMonitors(), fetchScreenTicket()]).then(() => {
       if (dispRunning) restartActiveDisplay();
     });
@@ -2736,9 +2886,126 @@
 
   function stopDisplayStream() {
     dispRunning = false;
+    if (dispDragLocked) {
+      dispDragLocked = false;
+      if ($('btnDispMDrag')) $('btnDispMDrag').classList.remove('active');
+      sendCmd({ type: 'mouse_btn', button: 'left', state: 'up' });
+    }
     if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
     stopMjpegStream();
   }
+
+  $('btnDispMirror').addEventListener('click', () => {
+    vib(8);
+    $('dispMonitorSel').value = '0';
+    syncDispModeButtons();
+    if (dispRunning && !dispPaused) restartActiveDisplay();
+    showToast('已切换为电脑主屏镜像');
+  });
+  $('btnDispExtend').addEventListener('click', async () => {
+    vib(10);
+    await loadDisplayMonitors();
+    if (dispMonitors.length > 1) {
+      const ext = dispMonitors.find((m) => !m.primary) || dispMonitors[1];
+      $('dispMonitorSel').value = String(Number(ext.id));
+      syncDispModeButtons();
+      if (dispRunning && !dispPaused) restartActiveDisplay();
+      showToast(`已切换为拓展屏：${ext.name || ('屏幕 ' + (Number(ext.id) + 1))}`);
+    } else {
+      renderExtendGuideStatus();
+      $('extendGuideModal').classList.add('show');
+    }
+  });
+  $('btnCloseExtendGuide').addEventListener('click', () => $('extendGuideModal').classList.remove('show'));
+  const callDisplayMode = async (mode) => {
+    if (!authed || !token) { showToast('请先连接电脑'); return; }
+    try {
+      const r = await fetchWithTimeout(apiUrl('/api/screen/display_mode'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
+        body: JSON.stringify({ mode }),
+      }, 4000);
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j.ok) {
+        showToast(j.message || '已发送显示模式切换指令');
+        setTimeout(async () => {
+          await loadDisplayMonitors();
+          if (dispMonitors.length > 1) {
+            const ext = dispMonitors.find((m) => !m.primary) || dispMonitors[1];
+            $('dispMonitorSel').value = String(Number(ext.id));
+            $('extendGuideModal').classList.remove('show');
+            restartActiveDisplay();
+            showToast('已检测到拓展屏并自动切换！');
+          }
+        }, 1200);
+      } else {
+        showToast(j.error || '切换失败，请在电脑端按 Win+P 选择扩展');
+      }
+    } catch (_) {
+      showToast('请求失败，请检查电脑连接');
+    }
+  };
+  $('btnExtendSwitch').addEventListener('click', () => { vib(10); callDisplayMode('extend'); });
+  $('btnExtendSettings').addEventListener('click', () => { vib(10); callDisplayMode('open_settings'); });
+  $('btnExtendRefresh').addEventListener('click', async () => {
+    vib(8);
+    await loadDisplayMonitors();
+    if (dispMonitors.length > 1) {
+      const ext = dispMonitors.find((m) => !m.primary) || dispMonitors[1];
+      $('dispMonitorSel').value = String(Number(ext.id));
+      $('extendGuideModal').classList.remove('show');
+      restartActiveDisplay();
+      showToast('已检测到拓展屏并切换！');
+    } else {
+      showToast('仍仅检测到 1 块屏幕');
+    }
+  });
+
+  $('btnDispFit').addEventListener('click', () => {
+    vib(8);
+    dispFitCover = !dispFitCover;
+    $('screenImg').classList.toggle('fit-cover', dispFitCover);
+    $('btnDispFit').textContent = dispFitCover ? '铺满' : '自适应';
+    $('btnDispFit').classList.toggle('active', dispFitCover);
+  });
+  $('btnDispShortcuts').addEventListener('click', () => {
+    vib(8);
+    const bar = $('dispShortcutBar');
+    const isHidden = bar.classList.toggle('hidden');
+    $('btnDispShortcuts').classList.toggle('active', !isHidden);
+  });
+  document.querySelectorAll('[data-disp-vk]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!authed) return;
+      vib(10);
+      const vk = Number(btn.getAttribute('data-disp-vk') || 0);
+      const modsRaw = btn.getAttribute('data-disp-mods') || '';
+      const mods = modsRaw ? modsRaw.split(',').filter(Boolean) : [];
+      if (vk > 0) sendCmd({ type: 'key', vk, mods });
+    });
+  });
+  const sendDispKbText = () => {
+    const inp = $('dispKbInput');
+    const txt = inp ? inp.value : '';
+    if (!txt) return;
+    vib(8);
+    sendCmd({ type: 'text', text: txt });
+    inp.value = '';
+    showToast('已发送到电脑');
+  };
+  $('btnDispKbSend').addEventListener('click', sendDispKbText);
+  $('dispKbInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sendDispKbText(); }
+  });
+  $('btnDispML').addEventListener('click', () => { vib(8); sendCmd({ type: 'click', button: 'left' }); });
+  $('btnDispMR').addEventListener('click', () => { vib(10); sendCmd({ type: 'click', button: 'right' }); });
+  $('btnDispMDrag').addEventListener('click', () => {
+    vib(10);
+    dispDragLocked = !dispDragLocked;
+    $('btnDispMDrag').classList.toggle('active', dispDragLocked);
+    sendCmd({ type: 'mouse_btn', button: 'left', state: dispDragLocked ? 'down' : 'up' });
+    showToast(dispDragLocked ? '已锁定左键拖拽' : '已松开左键');
+  });
 
   $('btnDispProto').addEventListener('click', () => {
     vib(8);
@@ -2749,6 +3016,7 @@
   });
   ['dispMonitorSel', 'dispQualitySel', 'dispFpsSel'].forEach((id) => {
     $(id).addEventListener('change', () => {
+      syncDispModeButtons();
       if (dispRunning && !dispPaused) restartActiveDisplay();
     });
   });
@@ -2767,6 +3035,8 @@
   });
   $('btnDispHideBar').addEventListener('click', () => {
     $('dispBar').classList.add('hidden');
+    $('dispShortcutBar').classList.add('hidden');
+    $('btnDispShortcuts').classList.remove('active');
     $('btnDispShowBar').classList.add('show');
   });
   $('btnDispShowBar').addEventListener('click', () => {
@@ -2792,6 +3062,7 @@
       $('btnDispMode').textContent = '触屏直点';
       $('btnDispMode').classList.add('active');
     }
+    syncDispModeButtons();
   });
 
   // Touch-to-mouse interaction on wireless display
