@@ -1496,9 +1496,10 @@ async function selectGeekDevice(deviceId) {
       await refreshGeekStatus();
       if (mirrorRunning) {
         stopMirrorLoop(false);
+        await refreshMirrorOnce();
         toggleMirrorLoop();
       } else {
-        refreshMirrorOnce();
+        await refreshMirrorOnce();
       }
     } else {
       toast(d.error || '切换设备失败', true);

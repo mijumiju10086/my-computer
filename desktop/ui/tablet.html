@@ -1197,77 +1197,84 @@
   let filesLoadedOnce = false;
   let promptedAddPcOnce = false;
   let _connMissCount = 0;
+  let _detectInFlight = false;
   const detectAndAuth = async (quiet = false) => {
-    if (quiet && typeof btSppConnected !== 'undefined' && btSppConnected) {
-      authed = true;
-      return true;
-    }
-    const isFileProto = location.protocol === 'file:';
-    const candidates = [];
-    const inputVal = cleanBase($('serverUrlIn').value);
-    if (inputVal) candidates.push(inputVal);
-    if (serverBase && !candidates.includes(cleanBase(serverBase))) candidates.push(cleanBase(serverBase));
-    if (isFileProto && candidates.length === 0 && loadSavedPcs().length === 0) {
-      authed = false;
-      setStatus('off', '请先添加电脑地址与 6 位配对码');
-      if (!quiet && !promptedAddPcOnce) {
-        promptedAddPcOnce = true;
-        openAddPcModal();
-      }
-      return false;
-    }
-    if (!quiet) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
-
-    let firstReachable = null;
-    for (const c of candidates) {
-      const res = await probeOne(c);
-      if (res.reachable) {
-        if (res.authed) {
-          _connMissCount = 0;
-          serverBase = res.base;
-          const upgraded = await tryUpgradeToHttps(serverBase, res.tlsEnabled, res.httpsPort, res.tlsFingerprint);
-          if (upgraded) serverBase = upgraded;
-          localStorage.setItem(KEY_URL, serverBase);
-          $('serverUrlIn').value = serverBase;
-          authed = true;
-          pcName = res.pcName || pcName || '我的电脑';
-          localStorage.setItem(KEY_PCNAME, pcName);
-          if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function') {
-            try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
-          }
-          savePcRecord(pcName, serverBase, token);
-          setStatus('ok', '已连接 ' + pcName);
-          $('pairErr').textContent = '';
-          if (!filesLoadedOnce) { filesLoadedOnce = true; loadFiles(); }
-          return true;
-        }
-        if (!firstReachable) firstReachable = res;
-      }
-    }
-    if (firstReachable) {
-      _connMissCount = 0;
-      serverBase = firstReachable.base;
-      localStorage.setItem(KEY_URL, serverBase);
-      $('serverUrlIn').value = serverBase;
-      authed = false;
-      setStatus('warn', '点击右上角「+ 添加电脑」输入 6 位配对码');
-      return false;
-    }
-    if (quiet && authed) {
-      _connMissCount += 1;
-      if (_connMissCount < 2) {
+    if (_detectInFlight) return authed;
+    _detectInFlight = true;
+    try {
+      if (quiet && typeof btSppConnected !== 'undefined' && btSppConnected) {
+        authed = true;
         return true;
       }
+      const isFileProto = location.protocol === 'file:';
+      const candidates = [];
+      const inputVal = cleanBase($('serverUrlIn').value);
+      if (inputVal) candidates.push(inputVal);
+      if (serverBase && !candidates.includes(cleanBase(serverBase))) candidates.push(cleanBase(serverBase));
+      if (isFileProto && candidates.length === 0 && loadSavedPcs().length === 0) {
+        authed = false;
+        setStatus('off', '请先添加电脑地址与 6 位配对码');
+        if (!quiet && !promptedAddPcOnce) {
+          promptedAddPcOnce = true;
+          openAddPcModal();
+        }
+        return false;
+      }
+      if (!quiet) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
+
+      let firstReachable = null;
+      for (const c of candidates) {
+        const res = await probeOne(c);
+        if (res.reachable) {
+          if (res.authed) {
+            _connMissCount = 0;
+            serverBase = res.base;
+            const upgraded = await tryUpgradeToHttps(serverBase, res.tlsEnabled, res.httpsPort, res.tlsFingerprint);
+            if (upgraded) serverBase = upgraded;
+            localStorage.setItem(KEY_URL, serverBase);
+            $('serverUrlIn').value = serverBase;
+            authed = true;
+            pcName = res.pcName || pcName || '我的电脑';
+            localStorage.setItem(KEY_PCNAME, pcName);
+            if (window.AndroidBridge && typeof window.AndroidBridge.setPairedPc === 'function') {
+              try { window.AndroidBridge.setPairedPc(serverBase, token); } catch (_) {}
+            }
+            savePcRecord(pcName, serverBase, token);
+            setStatus('ok', '已连接 ' + pcName);
+            $('pairErr').textContent = '';
+            if (!filesLoadedOnce) { filesLoadedOnce = true; loadFiles(); }
+            return true;
+          }
+          if (!firstReachable) firstReachable = res;
+        }
+      }
+      if (firstReachable) {
+        _connMissCount = 0;
+        serverBase = firstReachable.base;
+        localStorage.setItem(KEY_URL, serverBase);
+        $('serverUrlIn').value = serverBase;
+        authed = false;
+        setStatus('warn', '点击右上角「+ 添加电脑」输入 6 位配对码');
+        return false;
+      }
+      if (quiet && authed) {
+        _connMissCount += 1;
+        if (_connMissCount < 2) {
+          return true;
+        }
+      }
+      _connMissCount = 0;
+      if (typeof btSppConnected !== 'undefined' && btSppConnected) {
+        authed = true;
+        setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+        return true;
+      }
+      authed = false;
+      setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
+      return false;
+    } finally {
+      _detectInFlight = false;
     }
-    _connMissCount = 0;
-    if (typeof btSppConnected !== 'undefined' && btSppConnected) {
-      authed = true;
-      setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
-      return true;
-    }
-    authed = false;
-    setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
-    return false;
   };
 
   const getDefaultDeviceName = () => {

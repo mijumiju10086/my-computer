@@ -8,6 +8,7 @@ Provides power-user capabilities when USB or Wireless HDC is available:
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import io
 import os
@@ -78,6 +79,7 @@ class GeekBridge:
         self._screen_lock = threading.Lock()
         self.screen_width: int = 1280
         self.screen_height: int = 2832
+        self._device_sizes: Dict[str, Tuple[int, int]] = {}
         self._last_frame: Optional[bytes] = None
         self._last_frame_ts: float = 0.0
         self._cached_target: Optional[str] = None
@@ -87,6 +89,7 @@ class GeekBridge:
         self._shell_lock = threading.Lock()
         self._shell_proc: Optional[subprocess.Popen] = None
         self._shell_key: Tuple[str, str] = ("", "")
+        atexit.register(self.close)
 
     def _run(self, args: List[str], timeout: float = 15.0) -> Tuple[int, str, str]:
         if not self.hdc_path:
@@ -158,8 +161,31 @@ class GeekBridge:
                 pass
             try:
                 proc.terminate()
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
             except Exception:
                 pass
+
+    def close(self) -> None:
+        with self._shell_lock:
+            self._close_shell_locked()
+
+    def _restore_device_size(self, backend: str, serial: Optional[str]) -> None:
+        if not serial:
+            return
+        dev_id = f"{backend}:{serial}"
+        cached = self._device_sizes.get(dev_id)
+        if cached:
+            self.screen_width, self.screen_height = cached
+        elif backend == "adb":
+            self.screen_width, self.screen_height = 2560, 1600
+        else:
+            self.screen_width, self.screen_height = 1280, 2832
 
     def invalidate_target_cache(self) -> None:
         self._cached_target = None
@@ -202,6 +228,7 @@ class GeekBridge:
         self._cached_backend = chosen["backend"]
         self._cached_target = chosen["serial"]
         self._cached_target_ts = now
+        self._restore_device_size(self._cached_backend, self._cached_target)
         return self._cached_backend, self._cached_target
 
     def active_target(self, force_refresh: bool = False) -> Optional[str]:
@@ -363,6 +390,7 @@ class GeekBridge:
                     if 100 <= pw <= 8192 and 100 <= ph <= 8192:
                         self.screen_width = pw
                         self.screen_height = ph
+                        self._device_sizes[f"adb:{target}"] = (pw, ph)
                 except Exception:
                     pass
                 data = raw_png
@@ -413,6 +441,7 @@ class GeekBridge:
             if m:
                 self.screen_width = int(m.group(1))
                 self.screen_height = int(m.group(2))
+                self._device_sizes[f"hdc:{target}"] = (self.screen_width, self.screen_height)
 
             tmp_path = os.path.join(tempfile.gettempdir(), "pivotlink_screen_latest.jpeg")
             rc2, out2, err2 = self._run(["-t", target, "file", "recv", remote_path, tmp_path], timeout=8.0)
@@ -565,9 +594,12 @@ class GeekBridge:
         return items
 
     def sync_recent_photos(self, limit: int = 12) -> Dict[str, Any]:
-        target = self.active_target()
+        backend, target = self.active_device()
+        if backend != "hdc" or not target:
+            hdc_targets = self.list_targets()
+            target = hdc_targets[0] if hdc_targets else None
         if not target:
-            return {"ok": False, "error": "未检测到 HDC 设备（请先连接 USB 或无线调试）"}
+            return {"ok": False, "error": "相册同步仅支持鸿蒙 HDC 设备（请先连接鸿蒙手机）"}
 
         remote_photos = self._list_remote_photos(target)
         candidates = remote_photos[: max(1, min(200, limit))]
