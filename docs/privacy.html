@@ -78,45 +78,59 @@
   <main>
     <h1>My Computer 隐私政策</h1>
     <div class="meta">
-      <div><strong>生效日期</strong>：2026 年 12 月 22 日 &nbsp;|&nbsp; <strong>版本</strong>：1.0（对应应用版本 2.0.0 / 1.9.1）</div>
-      <div><strong>应用名称</strong>：My Computer &nbsp;|&nbsp; <strong>应用包名</strong>：<code>com.mycomputer.app</code></div>
-      <div><strong>开发者</strong>：[填写你的开发者或团队名称] &nbsp;|&nbsp; <strong>联系邮箱</strong>：[填写你的联系邮箱]</div>
+      <div><strong>生效日期</strong>：2026 年 12 月 24 日 &nbsp;|&nbsp; <strong>版本</strong>：2.0（对应应用版本 2.2.0）</div>
+      <div><strong>覆盖包名</strong>：HarmonyOS <code>com.mycomputer.app</code> &nbsp;|&nbsp; Android <code>com.pivotlink.tablet</code> &nbsp;|&nbsp; Windows <code>My Computer</code></div>
+      <div><strong>发行主体</strong>：独立本地互联项目（公开发布前由发行方补充正式主体名称）</div>
+      <div><strong>联系邮箱</strong>：待公开发布前由发行方补充官方联系邮箱</div>
     </div>
 
-    <p>My Computer 是一款零账号、零云端、纯局域网/蓝牙直连的跨设备互联工具。我们尊重并保护你的个人信息。本政策说明你在 HarmonyOS 设备上使用 My Computer 时，我们如何处理相关信息。</p>
+    <p>My Computer 是一款零账号、零云端、纯局域网/USB/蓝牙直连的跨设备互联工具。我们尊重并保护你的个人信息。本政策说明你在 HarmonyOS 手机、Android 平板与 Windows 电脑上使用 My Computer 时，应用如何处理相关信息。</p>
 
     <h2>1. 适用范围</h2>
-    <p>本政策适用于 My Computer HarmonyOS 应用（包名：<code>com.mycomputer.app</code>）。与你自行配对的个人电脑端程序（Windows 本地运行）均在你本机局域网、USB 或蓝牙直连通道内完成通信，不涉及开发者运营的云端服务器。</p>
+    <p>本政策适用于 My Computer 全端应用（HarmonyOS <code>com.mycomputer.app</code>、Android <code>com.pivotlink.tablet</code> 及 Windows 桌面端）。所有通信均在你自行配对的设备之间通过本地局域网（Wi-Fi / 热点）、USB 数据线隧道或近距离蓝牙 SPP 完成，不涉及任何开发者运营的云端服务器。</p>
 
     <h2>2. 我们处理的信息</h2>
-    <p>My Computer 是纯本地工具，<strong>不向开发者服务器上传任何数据</strong>。为实现跨设备互联功能，应用可能在本机与直连通道内处理以下信息：</p>
+    <p>My Computer 是纯本地工具，<strong>不向开发者或第三方服务器上传任何数据</strong>。为实现跨设备互联功能，应用可能在本机与局域网/直连通道内处理以下信息：</p>
     <ul>
-      <li><strong>设备与连接信息</strong>：设备型号、当前 Wi-Fi/热点局域网 IP、监听端口（<code>19810</code>/<code>19811</code>/<code>19813</code>）、已配对蓝牙设备名称与电量展示。</li>
-      <li><strong>文件与相册信息</strong>：仅在你主动选择相册/文件，或通过「用其他应用打开」分享时读取并发送到你亲自配对的电脑。</li>
-      <li><strong>剪贴板信息</strong>：仅在你主动点击系统安全控件「粘贴」或从已配对电脑推送文本/图片时在本地直连通道内传输。</li>
-      <li><strong>相机扫码信息</strong>：仅在你主动点击「扫码配对电脑」时调用 HarmonyOS 系统 ScanKit 解析二维码，强制校验目标地址为内网地址（RFC1918），不保存或上传任何画面。</li>
-      <li><strong>本地配置与配对凭证</strong>：已配对电脑信息、令牌与主题偏好仅存于应用私有沙箱目录。</li>
+      <li><strong>设备与连接信息</strong>：设备型号、用户自定义别名、当前 Wi-Fi/热点局域网 IP、监听端口（电脑端 <code>19801</code>/<code>19802</code>/<code>19812</code>/<code>19814</code>，HarmonyOS 端 <code>19810</code>/<code>19811</code>/<code>19813</code>）与电量展示。</li>
+      <li><strong>文件与相册信息</strong>：仅在你主动选择相册/文件，或通过系统分享（Android <code>ACTION_SEND</code> / <code>ACTION_SEND_MULTIPLE</code> 经原生弹窗二次确认）时读取并直接发送给你亲自配对的电脑。</li>
+      <li><strong>剪贴板信息</strong>：仅在你主动触发同步或开启局域网剪贴板同步时在已配对设备间传输；电脑端支持一键暂停 5 分钟。</li>
+      <li><strong>相机扫码信息</strong>：仅在你主动点击「扫码配对电脑」时解析二维码中的内网地址、端口与一次性 6 位配对码，强制校验 RFC1918/回环地址，不保存或上传任何画面。</li>
+      <li><strong>蓝牙与 USB 直连</strong>：蓝牙 SPP 仅在局域网不可用且你主动连接时访问已配对电脑；USB 隧道通过本地 ADB 转发 <code>127.0.0.1:19801/19802</code>。</li>
+      <li><strong>配置与配对凭证</strong>：设备别名、TLS 证书 SHA-256 指纹与随机令牌哈希仅存于本地私有存储；6 位配对码仅驻留电脑内存并立即轮换，不写入明文磁盘文件。</li>
       <li><strong>我们不收集的信息</strong>：不收集账号密码、通讯录、短信、通话记录、精确地理位置、麦克风录音、支付信息或使用行为画像。</li>
     </ul>
 
     <h2>3. 系统权限说明</h2>
+    <h3>3.1 HarmonyOS 端（<code>com.mycomputer.app</code>）</h3>
     <ul>
-      <li><code>ohos.permission.INTERNET</code>：局域网/HTTPS 通信、配对鉴权与文件收发。</li>
+      <li><code>ohos.permission.INTERNET</code>：局域网通信、配对鉴权与文件收发。</li>
       <li><code>ohos.permission.GET_WIFI_INFO</code>：获取当前局域网 IP 地址并在界面展示。</li>
       <li><code>ohos.permission.KEEP_BACKGROUND_RUNNING</code>（<code>dataTransfer</code>）：切后台时维持文件传输与连接保活。</li>
       <li><code>ohos.permission.VIBRATE</code>：静音震动寻机（绝不发声）与触控板触觉反馈。</li>
-      <li><code>ohos.permission.ACCESS_BLUETOOTH</code>（v2.0.0 新增）：仅在你主动使用无网蓝牙直连功能时连接已配对电脑的蓝牙 SPP 服务。</li>
+      <li><code>ohos.permission.ACCESS_BLUETOOTH</code>：仅在你主动使用无网蓝牙直连功能时连接已配对电脑的蓝牙 SPP 服务。</li>
+    </ul>
+    <h3>3.2 Android 平板伴侣端（<code>com.pivotlink.tablet</code>）</h3>
+    <p>按实际清单（<code>AndroidManifest.xml</code>）仅声明以下 8 项权限，不申请通讯录、定位、通话、录音或后台常驻服务权限：</p>
+    <ul>
+      <li><code>android.permission.INTERNET</code>：局域网/USB 回环通信、配对鉴权、投屏与文件收发。</li>
+      <li><code>android.permission.ACCESS_NETWORK_STATE</code>：检测当前网络连接状态。</li>
+      <li><code>android.permission.VIBRATE</code>：触控板按键与操作触感反馈（静音模式）。</li>
+      <li><code>android.permission.CAMERA</code>：仅在点击「扫码配对」时识别电脑端二维码（<code>required="false"</code>）。</li>
+      <li><code>android.permission.BLUETOOTH</code> / <code>android.permission.BLUETOOTH_ADMIN</code>（<code>maxSdkVersion="30"</code>）与 <code>android.permission.BLUETOOTH_CONNECT</code>：仅在局域网不可用时通过近距离蓝牙 SPP 连接已配对电脑（<code>required="false"</code>）。</li>
+      <li><code>android.permission.WRITE_EXTERNAL_STORAGE</code>（<code>maxSdkVersion="28"</code>）：仅兼容 Android 9 及以下设备保存文件到下载目录；Android 10+ 走 MediaStore / SAF。</li>
     </ul>
 
-    <h2>4. 本地处理、安全与你的权利</h2>
+    <h2>4. 本地传输机制、安全边界与你的权利</h2>
     <ul>
       <li>无需注册账号，不集成任何广告、统计或社交登录 SDK，自动绕过系统代理。</li>
-      <li>支持 6 位一次性配对码、随机令牌鉴权与 TLS 1.2+（<code>19802</code>）加密通信。</li>
-      <li>你可以随时在应用内移除已信任设备、关闭后台保活，或卸载应用彻底删除所有本地配置与凭证。</li>
+      <li><strong>局域网传输说明</strong>：由于 Android <code>network_security_config.xml</code> 不支持内网 IP 网段通配，Android 端在系统层允许局域网明文 HTTP（仅用于内网发现、首次 6 位配对码握手及携带一次性短期 ticket 的 WebView MJPEG 画面流 <code>19801</code>），应用层严格拦截一切非 RFC1918/回环地址；配对完成后，所有令牌鉴权 API、剪贴板与文件传输均升级至 TLS 1.2+ 端口 <code>19802</code> 并按主机 IP 固定校验 SHA-256 证书指纹，Android 端文件上传走原生通道（<code>openDirectConnection</code>），不降级明文。</li>
+      <li>伴侣端遵循最小权限原则，仅可移除自身信任（跨设备操作返回 HTTP 403）；电脑端支持随时移除任意平板信任。</li>
+      <li>卸载 Windows 程序时会尝试提权清理 5 条 My Computer 防火墙规则，并可选清理内置浏览器缓存目录；卸载移动应用会立即清除所有本地配置与凭证。</li>
     </ul>
 
     <footer>
-      开发者：[填写你的开发者或团队名称] · 联系邮箱：[填写你的联系邮箱] · 如有隐私咨询或删除请求，请发邮件联系我们。
+      发行主体：独立本地互联项目（公开发布前由发行方补充正式主体名称） · 联系邮箱：待公开发布前由发行方补充官方联系邮箱 · 隐私政策随发行包本地分发。
     </footer>
   </main>
 </body>

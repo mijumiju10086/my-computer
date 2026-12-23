@@ -103,6 +103,9 @@ public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int REQ_CAMERA_PERM = 1002;
     private static final int REQ_BT_PERM = 1003;
+    private static final int NATIVE_UPLOAD_REQ = 1004;
+    private volatile String pendingNativeUploadUrl = "";
+    private volatile String pendingNativeUploadToken = "";
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private volatile String pinnedTlsFp = "";
     private final java.util.concurrent.ConcurrentHashMap<String, String> pinnedTlsFpMap = new java.util.concurrent.ConcurrentHashMap<>();
@@ -659,7 +662,7 @@ public class MainActivity extends Activity {
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
         wv.addJavascriptInterface(new NativeBridge(), "AndroidBridge");
         wv.setWebViewClient(new WebViewClient() {
@@ -839,6 +842,38 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == NATIVE_UPLOAD_REQ) {
+            if (resultCode == RESULT_OK && data != null) {
+                List<Uri> uris = new ArrayList<>();
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri u = clip.getItemAt(i).getUri();
+                        if (u != null) uris.add(u);
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+                if (!uris.isEmpty()) {
+                    String upUrl = pendingNativeUploadUrl;
+                    String upTok = pendingNativeUploadToken;
+                    if (upUrl == null || upUrl.isEmpty() || upTok == null || upTok.isEmpty()) {
+                        SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                        if (upUrl == null || upUrl.isEmpty()) upUrl = sp.getString(PREF_SERVER_URL, "");
+                        if (upTok == null || upTok.isEmpty()) upTok = sp.getString(PREF_TOKEN, "");
+                    }
+                    if (upUrl != null && !upUrl.isEmpty() && upTok != null && !upTok.isEmpty()
+                            && isAllowedLanHttpUrl(upUrl)) {
+                        startSharedUploadBatch(upUrl, upTok, uris);
+                    } else {
+                        Toast.makeText(this, "请先配对局域网电脑后再上传文件", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            }
+            pendingNativeUploadUrl = "";
+            pendingNativeUploadToken = "";
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQ && fileCallback != null) {
             Uri[] results = null;
             if (resultCode == RESULT_OK && data != null) {
@@ -1532,6 +1567,29 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void downloadFile(final String fileUrl, final String token, final String filename) {
             startNativeDownload(fileUrl, token, filename);
+        }
+
+        @JavascriptInterface
+        public void uploadFilesNative(final String serverUrl, final String token, final boolean imagesOnly) {
+            if (!isAllowedLanHttpUrl(serverUrl) || token == null || token.trim().isEmpty()) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "请先配对局域网电脑后再上传文件", Toast.LENGTH_SHORT).show());
+                return;
+            }
+            pendingNativeUploadUrl = serverUrl.trim();
+            pendingNativeUploadToken = token.trim();
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType(imagesOnly ? "image/*" : "*/*");
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(Intent.createChooser(intent, imagesOnly ? "选择图片发送到电脑" : "选择文件发送到电脑"), NATIVE_UPLOAD_REQ);
+                } catch (Exception e) {
+                    pendingNativeUploadUrl = "";
+                    pendingNativeUploadToken = "";
+                    Toast.makeText(MainActivity.this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+                }
+            });
         }
 
         @JavascriptInterface

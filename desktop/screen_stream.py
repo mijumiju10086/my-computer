@@ -26,6 +26,7 @@ _last_frame_bytes: bytes = b""
 _last_frame_meta: Dict[str, Any] = {}
 _CACHE_TTL_SEC = 0.008  # 8ms coalescing (~120 FPS cap)
 
+_mon_cache_lock = threading.Lock()
 _mon_cache_ts: float = 0.0
 _mon_cache_list: List[Dict[str, Any]] = []
 _MON_CACHE_TTL_SEC = 3.0
@@ -325,8 +326,9 @@ def list_monitors(force_refresh: bool = False) -> List[Dict[str, Any]]:
     if not IS_WINDOWS:
         return [{"id": 0, "name": "主显示器", "left": 0, "top": 0, "width": 1920, "height": 1080, "primary": True}]
     now = time.monotonic()
-    if not force_refresh and _mon_cache_list and (now - _mon_cache_ts) < _MON_CACHE_TTL_SEC:
-        return [dict(m) for m in _mon_cache_list]
+    with _mon_cache_lock:
+        if not force_refresh and _mon_cache_list and (now - _mon_cache_ts) < _MON_CACHE_TTL_SEC:
+            return [dict(m) for m in _mon_cache_list]
     raw_monitors: List[Dict[str, Any]] = []
 
     def _cb(hmon: int, hdc: int, lprc: Any, lparam: int) -> bool:
@@ -373,8 +375,9 @@ def list_monitors(force_refresh: bool = False) -> List[Dict[str, Any]]:
             "height": m["height"],
             "primary": m["primary"],
         })
-    _mon_cache_list = out
-    _mon_cache_ts = time.monotonic()
+    with _mon_cache_lock:
+        _mon_cache_list = out
+        _mon_cache_ts = time.monotonic()
     return [dict(m) for m in out]
 
 

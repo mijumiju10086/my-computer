@@ -1,11 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Deny arbitrary public cleartext traffic; only allow loopback (USB tunnel) cleartext.
-         LAN communication uses HTTPS (19802) with SHA-256 certificate fingerprint pinning,
-         and MainActivity.isAllowedLanHttpUrl enforces RFC1918/loopback at the app layer. -->
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
+    <!-- Android network-security-config XML does not support RFC1918 CIDR wildcards (192.168.*, 10.*, 172.16-31.*).
+         Cleartext is permitted at the OS layer ONLY so Android 9+ can perform local LAN discovery/initial PIN pairing
+         and WebView <img> MJPEG streaming (http://<LAN_IP>:19801).
+         App-layer enforcement strictly rejects all non-RFC1918/loopback hosts (MainActivity.isAllowedLanHttpUrl and
+         tablet.html isAllowedLanUrl), upgrades post-pairing API/token/clipboard traffic to TLS 19802 with per-host
+         SHA-256 certificate fingerprint pinning, and routes Android file uploads through native openDirectConnection. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

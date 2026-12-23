@@ -322,7 +322,7 @@ namespace MyComputerInstallerApp
             }
         }
 
-        private static void CleanupFirewallRules()
+        private static string CleanupFirewallRules(bool silent)
         {
             string[] rules = new[]
             {
@@ -332,22 +332,61 @@ namespace MyComputerInstallerApp
                 "My Computer Companion UDP 19814",
                 "My Computer Discovery UDP 19812",
             };
+            System.Collections.Generic.List<string> existing = new System.Collections.Generic.List<string>();
             foreach (string rule in rules)
             {
                 try
                 {
-                    using (Process p = Process.Start(new ProcessStartInfo
+                    using (Process chk = Process.Start(new ProcessStartInfo
                     {
                         FileName = "netsh.exe",
-                        Arguments = string.Format("advfirewall firewall delete rule name=\"{0}\"", rule),
+                        Arguments = string.Format("advfirewall firewall show rule name=\"{0}\"", rule),
                         CreateNoWindow = true,
                         UseShellExecute = false
                     }))
                     {
-                        if (p != null) p.WaitForExit(3000);
+                        if (chk != null && chk.WaitForExit(3000) && chk.ExitCode == 0)
+                        {
+                            existing.Add(rule);
+                        }
                     }
                 }
                 catch { }
+            }
+            if (existing.Count == 0) return "";
+
+            System.Text.StringBuilder batch = new System.Text.StringBuilder();
+            for (int i = 0; i < existing.Count; i++)
+            {
+                if (i > 0) batch.Append(" & ");
+                batch.AppendFormat("netsh advfirewall firewall delete rule name=\"{0}\" >nul 2>&1", existing[i]);
+            }
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo
+                {
+                    FileName = "cmd.exe",
+                    Arguments = "/c " + batch.ToString(),
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    UseShellExecute = true
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit(15000);
+                }
+                return "";
+            }
+            catch (Exception ex)
+            {
+                string warn = "未能自动清理以下防火墙规则（需管理员权限或已取消 UAC 授权）：\n- "
+                    + string.Join("\n- ", existing.ToArray())
+                    + "\n\n原因：" + ex.Message;
+                if (!silent)
+                {
+                    MessageBox.Show(warn, "防火墙规则清理提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                return warn;
             }
         }
 
@@ -402,7 +441,7 @@ namespace MyComputerInstallerApp
             }
 
             StopRunningInstances(installDir);
-            CleanupFirewallRules();
+            CleanupFirewallRules(silent);
 
             if (purgeData)
             {

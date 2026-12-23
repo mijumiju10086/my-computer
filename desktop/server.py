@@ -1886,6 +1886,9 @@ def main() -> None:
             STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
         tablet_server.ON_TABLET_CLIPBOARD = STATE.watcher.note_remote_text
+        tablet_server.ON_AUDIT_EVENT = lambda action, peer_id, cip, detail="": STATE.log(
+            f"[审计] {action} peer={peer_id or '-'} ip={cip or '-'} {detail}".strip()
+        )
         t_info = tablet_server.start_tablet_server()
         global BT_SERVER
         BT_SERVER = BluetoothSppServer(

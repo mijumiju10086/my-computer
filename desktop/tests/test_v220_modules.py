@@ -331,12 +331,19 @@ class TestV220Modules(unittest.TestCase):
             repo_root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java"
         ).read_text(encoding="utf-8")
         self.assertIn("setPinnedFingerprintForHost", main_java_src)
-        self.assertIn("MIXED_CONTENT_NEVER_ALLOW", main_java_src)
+        self.assertIn("MIXED_CONTENT_COMPATIBILITY_MODE", main_java_src)
+        self.assertIn("uploadFilesNative", main_java_src)
         self.assertIn("AlertDialog.Builder", main_java_src)
         self.assertNotIn("MIXED_CONTENT_ALWAYS_ALLOW", main_java_src)
+        nsc_src = (
+            repo_root / "android_tablet" / "res" / "xml" / "network_security_config.xml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('cleartextTrafficPermitted="true"', nsc_src)
 
         tablet_html_src = (DESKTOP_DIR / "ui" / "tablet.html").read_text(encoding="utf-8")
         self.assertIn("setPinnedFingerprintForHost(u.hostname, tlsFp)", tablet_html_src)
+        self.assertIn("setPinnedFingerprintForHost(location.hostname, __qrFp)", tablet_html_src)
+        self.assertIn("uploadFilesNative", tablet_html_src)
         self.assertNotIn("fall back to LAN HTTP 19801", tablet_html_src)
         self.assertIn("confirm(`确认移除「${pname}」", tablet_html_src)
 
@@ -345,14 +352,23 @@ class TestV220Modules(unittest.TestCase):
         self.assertIn("确认删除手机共享目录中的文件", index_html_src)
 
         installer_src = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
-        self.assertIn("CleanupFirewallRules()", installer_src)
+        self.assertIn("CleanupFirewallRules(silent)", installer_src)
+        self.assertIn('Verb = "runas"', installer_src)
         self.assertIn("My Computer Companion TCP 19802", installer_src)
         self.assertIn("edge_profile", installer_src)
+
+        self.assertIn("ON_AUDIT_EVENT =", server_src)
+        ss_src = (DESKTOP_DIR / "screen_stream.py").read_text(encoding="utf-8")
+        self.assertIn("_mon_cache_lock", ss_src)
 
         privacy_src = (repo_root / "docs" / "隐私政策.md").read_text(encoding="utf-8")
         self.assertIn("com.pivotlink.tablet", privacy_src)
         self.assertIn("2.2.0", privacy_src)
         self.assertNotIn("[填写", privacy_src)
+        privacy_html_src = (repo_root / "docs" / "privacy.html").read_text(encoding="utf-8")
+        self.assertIn("com.pivotlink.tablet", privacy_html_src)
+        self.assertIn("2.2.0", privacy_html_src)
+        self.assertNotIn("[填写", privacy_html_src)
 
     def test_http_least_privilege_and_cors_live(self):
         import http.client

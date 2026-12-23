@@ -2266,8 +2266,24 @@
     showToast(`已发送 ${okCnt} 个文件到电脑`);
     loadFiles();
   };
-  $('btnPickPhoto').addEventListener('click', () => $('photoPicker').click());
-  $('btnPickFile').addEventListener('click', () => $('filePicker').click());
+  $('btnPickPhoto').addEventListener('click', () => {
+    if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
+    if (window.AndroidBridge && typeof window.AndroidBridge.uploadFilesNative === 'function') {
+      $('uploadLog').textContent = '请在系统选择器中选择要发送的图片...';
+      window.AndroidBridge.uploadFilesNative(cleanBase(serverBase), token, true);
+      return;
+    }
+    $('photoPicker').click();
+  });
+  $('btnPickFile').addEventListener('click', () => {
+    if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
+    if (window.AndroidBridge && typeof window.AndroidBridge.uploadFilesNative === 'function') {
+      $('uploadLog').textContent = '请在系统选择器中选择要发送的文件...';
+      window.AndroidBridge.uploadFilesNative(cleanBase(serverBase), token, false);
+      return;
+    }
+    $('filePicker').click();
+  });
   $('photoPicker').addEventListener('change', (e) => { const list = Array.from(e.target.files || []); e.target.value = ''; uploadFiles(list); });
   $('filePicker').addEventListener('change', (e) => { const list = Array.from(e.target.files || []); e.target.value = ''; uploadFiles(list); });
 
@@ -3509,8 +3525,17 @@
   const __qrHttpsPort = __qrParams ? Number(__qrParams.get('https') || 0) : 0;
   if (__qrPinMatch && /^\d{6}$/.test(__qrPinMatch.trim())) {
     try { history.replaceState(null, '', location.pathname); } catch (_) {}
-    if (__qrFp.length === 64 && window.AndroidBridge && typeof window.AndroidBridge.setPinnedFingerprint === 'function') {
-      try { window.AndroidBridge.setPinnedFingerprint(__qrFp); } catch (_) {}
+    if (__qrFp.length === 64 && window.AndroidBridge && (
+      typeof window.AndroidBridge.setPinnedFingerprintForHost === 'function' ||
+      typeof window.AndroidBridge.setPinnedFingerprint === 'function'
+    )) {
+      try {
+        if (typeof window.AndroidBridge.setPinnedFingerprintForHost === 'function' && location.hostname) {
+          window.AndroidBridge.setPinnedFingerprintForHost(location.hostname, __qrFp);
+        } else {
+          window.AndroidBridge.setPinnedFingerprint(__qrFp);
+        }
+      } catch (_) {}
       if (__qrHttpsPort > 0 && location.hostname) {
         serverBase = cleanBase('https://' + location.hostname + ':' + __qrHttpsPort);
       } else {

@@ -664,18 +664,22 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             )
             stream_id = secrets.token_hex(8)
             stop_ev = threading.Event()
+            too_many = False
             with _ACTIVE_STREAMS_LOCK:
                 for sid, (okey, old_ev) in list(_ACTIVE_STREAMS.items()):
                     if okey == owner_key:
                         old_ev.set()
                         _ACTIVE_STREAMS.pop(sid, None)
                 if len(_ACTIVE_STREAMS) >= MAX_STREAM_CLIENTS:
-                    self._send_json(
-                        429,
-                        {"ok": False, "error": "too many active screen streams", "maxStreams": MAX_STREAM_CLIENTS},
-                    )
-                    return
-                _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev)
+                    too_many = True
+                else:
+                    _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev)
+            if too_many:
+                self._send_json(
+                    429,
+                    {"ok": False, "error": "too many active screen streams", "maxStreams": MAX_STREAM_CLIENTS},
+                )
+                return
             try:
                 try:
                     mon_idx = int((qs.get("monitor") or ["0"])[0])
