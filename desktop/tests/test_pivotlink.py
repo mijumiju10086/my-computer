@@ -428,12 +428,12 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version 2.0.0 alignment across all 3 platforms + offline QR SVG generator check
-        self.assertEqual(server.APP_VERSION, "2.0.0")
+        # Version alignment (PC & Android v2.1.0; HarmonyOS v2.0.0 in AGC internal test) + offline QR SVG generator check
+        self.assertEqual(server.APP_VERSION, "2.1.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="2.0.0"', am)
-        self.assertIn('versionCode="200"', am)
+        self.assertIn('versionName="2.1.0"', am)
+        self.assertIn('versionCode="210"', am)
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
         self.assertIn('"versionName": "2.0.0"', ha)
@@ -880,6 +880,79 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         with open(os.path.join(repo_root, "docs", "privacy.html"), "r", encoding="utf-8") as f:
             priv_html = f.read()
         self.assertIn("TLS 1.2+", priv_html)
+
+    def test_v210_wireless_screen_and_installer(self) -> None:
+        import urllib.request
+        import urllib.error
+        import screen_stream
+        import tablet_server
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # 1. Pure-ctypes screen capture & multi-monitor listing (strictly silent)
+        mons = screen_stream.list_monitors()
+        self.assertTrue(len(mons) >= 1)
+        self.assertGreater(mons[0]["width"], 0)
+        self.assertGreater(mons[0]["height"], 0)
+        jpeg_bytes, meta = screen_stream.capture_jpeg(monitor_idx=0, max_width=640, quality=55, show_cursor=True)
+        self.assertIsNotNone(jpeg_bytes)
+        self.assertTrue(jpeg_bytes.startswith(b"\xff\xd8") and jpeg_bytes.endswith(b"\xff\xd9"))
+        self.assertLessEqual(meta["outWidth"], 640)
+
+        # 2. LAN HTTP endpoints require authentication and return valid JSON / JPEG
+        srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            base = f"http://127.0.0.1:{port}"
+            # Unauthenticated request must be rejected with 401
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(f"{base}/api/screen/monitors", timeout=3)
+            self.assertEqual(ctx.exception.code, 401)
+            with self.assertRaises(urllib.error.HTTPError) as ctx2:
+                urllib.request.urlopen(f"{base}/api/screen/frame", timeout=3)
+            self.assertEqual(ctx2.exception.code, 401)
+
+            # Pair a temporary peer token
+            pin = tablet_server.TABLET_PEERS.rotate_pin()
+            tok = tablet_server.TABLET_PEERS.pair(pin, "ScreenTestTablet", client_ip="127.0.0.1")
+            self.assertIsNotNone(tok)
+
+            req_m = urllib.request.Request(f"{base}/api/screen/monitors", headers={"X-MyComputer-Token": tok})
+            with urllib.request.urlopen(req_m, timeout=3) as resp_m:
+                jm = json.loads(resp_m.read().decode("utf-8"))
+            self.assertTrue(jm["ok"])
+            self.assertTrue(len(jm["monitors"]) >= 1)
+
+            req_f = urllib.request.Request(
+                f"{base}/api/screen/frame?monitor=0&width=640&quality=55",
+                headers={"X-MyComputer-Token": tok},
+            )
+            with urllib.request.urlopen(req_f, timeout=5) as resp_f:
+                ctype = resp_f.headers.get("Content-Type", "")
+                raw_jpg = resp_f.read()
+            self.assertIn("image/jpeg", ctype)
+            self.assertTrue(raw_jpg.startswith(b"\xff\xd8") and raw_jpg.endswith(b"\xff\xd9"))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 3. Tablet UI & Installer source static gates
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "r", encoding="utf-8") as f:
+            tab_html = f.read()
+        self.assertIn("id=\"screen-display\"", tab_html)
+        self.assertIn("/api/screen/monitors", tab_html)
+        self.assertIn("/api/screen/frame", tab_html)
+        self.assertIn("type: 'mouse_abs'", tab_html)
+
+        inst_cs = os.path.join(repo_root, "desktop", "MyComputerInstaller.cs")
+        self.assertTrue(os.path.isfile(inst_cs))
+        with open(inst_cs, "r", encoding="utf-8") as f:
+            ics = f.read()
+        self.assertIn("MyComputerPayload.zip", ics)
+        self.assertIn("Uninstall\\MyComputer", ics)
+        self.assertIn("--silent-start", ics)
 
 
 if __name__ == "__main__":

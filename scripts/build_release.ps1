@@ -44,13 +44,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "  Built: $OutExe ($((Get-Item $OutExe).Length) bytes)"
 
-Write-Host "[3/4] Running full unit tests and AST static gates..."
-python (Join-Path $Root "desktop\tests\test_pivotlink.py")
+Write-Host "[3/5] Running full unit tests and AST static gates..."
+$PyExe = "D:\Python310\python.exe"
+if (-not (Test-Path $PyExe)) { $PyExe = "python" }
+& $PyExe -m unittest discover -s (Join-Path $Root "desktop\tests") -p "test_*.py" -v
 if ($LASTEXITCODE -ne 0) {
     throw "Unit tests failed with exit code $LASTEXITCODE"
 }
 
-Write-Host "[4/4] Packaging clean green release zip..."
+Write-Host "[4/5] Packaging clean portable release zip..."
 $VerMatch = Select-String -Path (Join-Path $Root "desktop\server.py") -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
 $Version = if ($VerMatch) { $VerMatch.Matches[0].Groups[1].Value } else { "dev" }
 $DistDir = Join-Path $Root "dist"
@@ -90,4 +92,28 @@ if (Test-Path (Join-Path $EmbedRuntime "pythonw.exe")) {
 
 Compress-Archive -Path "$StageDir\*" -DestinationPath $ZipPath -Force
 Remove-Item -Recurse -Force $StageDir
-Write-Host "  Release zip ready: $ZipPath ($((Get-Item $ZipPath).Length) bytes)"
+Write-Host "  Portable zip ready: $ZipPath ($((Get-Item $ZipPath).Length) bytes)"
+
+Write-Host "[5/5] Building standalone Windows Setup Installer (.exe)..."
+$InstallerCs = Join-Path $Root "desktop\MyComputerInstaller.cs"
+$SetupExe = Join-Path $DistDir "MyComputer-Setup-v$Version-win64.exe"
+if (Test-Path $SetupExe) { Remove-Item -Force $SetupExe }
+$instArgs = @(
+    "/nologo",
+    "/target:winexe",
+    "/optimize+",
+    "/out:$SetupExe",
+    "/win32icon:$IconPath",
+    "/r:System.dll",
+    "/r:System.Drawing.dll",
+    "/r:System.Windows.Forms.dll",
+    "/r:System.IO.Compression.dll",
+    "/r:System.IO.Compression.FileSystem.dll",
+    "/resource:$ZipPath,MyComputerPayload.zip",
+    $InstallerCs
+)
+& $Csc @instArgs
+if ($LASTEXITCODE -ne 0) {
+    throw "Installer csc.exe build failed with exit code $LASTEXITCODE"
+}
+Write-Host "  Setup installer ready: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"

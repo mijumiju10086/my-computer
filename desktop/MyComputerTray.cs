@@ -278,6 +278,27 @@ namespace MyComputerApp
                 _autoStartItem.Click += (s, e) => SetAutoStart(_autoStartItem.Checked);
                 menu.Items.Add(_autoStartItem);
 
+                ToolStripMenuItem restartItem = new ToolStripMenuItem("重启后台服务");
+                restartItem.Click += (s, e) =>
+                {
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        try
+                        {
+                            if (_serverProc != null && !_serverProc.HasExited)
+                            {
+                                _serverProc.Kill();
+                                _serverProc.WaitForExit(1500);
+                            }
+                        }
+                        catch { }
+                        _serverProc = null;
+                        EnsureServerRunning();
+                        RefreshTrayStatus();
+                    });
+                };
+                menu.Items.Add(restartItem);
+
                 ToolStripMenuItem exitItem = new ToolStripMenuItem("退出 My Computer");
                 exitItem.Click += (s, e) => ExitCleanly();
                 menu.Items.Add(exitItem);
@@ -286,7 +307,7 @@ namespace MyComputerApp
                 _tray = new NotifyIcon
                 {
                     Icon = appIcon,
-                    Text = "My Computer · 鸿蒙跨端互联",
+                    Text = "My Computer · 跨端协同与无线副屏",
                     ContextMenuStrip = menu,
                     Visible = true
                 };

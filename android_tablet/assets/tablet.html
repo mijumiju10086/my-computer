@@ -233,15 +233,17 @@
   body.form-compact .dpad { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); }
   body.form-compact .gp-trig { width: 68px; height: 34px; font-size: 11.5px; }
 
-  /* Auto-rotate Deck / Gamepad to horizontal on portrait phones (mobile browser & orientation-locked devices) */
+  /* Auto-rotate Deck / Gamepad / Wireless Display to horizontal on portrait phones (mobile browser & orientation-locked devices) */
   body.force-landscape #screen-deck.active,
-  body.force-landscape #screen-gamepad.active {
+  body.force-landscape #screen-gamepad.active,
+  body.force-landscape #screen-display.active {
     position: fixed; top: 50%; left: 50%;
     width: 100dvh; height: 100dvw;
     transform: translate(-50%, -50%) rotate(90deg);
     transform-origin: center center;
     z-index: 30; padding: 4px 6px 6px; gap: 4px; overflow: hidden;
   }
+  body.force-landscape #screen-display.active { padding: 0; gap: 0; }
   body.force-landscape .kb-wrap { flex: 58; padding: 4px 3px; gap: 3px; overflow: hidden; }
   body.force-landscape .kb-row { gap: 3px; }
   body.force-landscape .kb-row.fn-row { display: none; }
@@ -361,6 +363,58 @@
     z-index: 99; opacity: 0; pointer-events: none; transition: opacity 0.2s;
   }
   .toast.show { opacity: 1; }
+
+  /* WIRELESS DISPLAY / SCREEN MIRROR */
+  #screen-display {
+    background: #0B0D10; color: #F1F4F8; overflow: hidden;
+    flex-direction: column; touch-action: none;
+  }
+  .disp-bar {
+    height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+    padding: 0 10px; background: rgba(18,21,26,0.92);
+    border-bottom: 1px solid rgba(255,255,255,0.1); overflow-x: auto;
+  }
+  .disp-bar.hidden { display: none; }
+  .disp-pill {
+    height: 30px; padding: 0 10px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+    color: #F1F4F8; font-size: 12px; font-weight: 600; white-space: nowrap;
+    cursor: pointer; display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  }
+  .disp-pill:active, .disp-pill.active { background: #3B82F6; border-color: #3B82F6; color: #FFF; }
+  .disp-sel {
+    height: 30px; padding: 0 8px; border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.16); background: #1A1E26;
+    color: #F1F4F8; font-size: 12px; font-weight: 600; flex-shrink: 0;
+  }
+  .disp-stage {
+    flex: 1; min-height: 0; position: relative; display: flex;
+    align-items: center; justify-content: center; overflow: hidden;
+    background: #050608; touch-action: none;
+  }
+  #screenImg {
+    max-width: 100%; max-height: 100%; width: auto; height: auto;
+    object-fit: contain; display: block; pointer-events: none;
+    user-select: none; -webkit-user-drag: none;
+  }
+  .disp-hud {
+    position: absolute; right: 10px; bottom: 10px;
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(12,14,18,0.72); border: 1px solid rgba(255,255,255,0.14);
+    color: #CBD5E1; font-size: 11px; font-family: monospace; pointer-events: none;
+  }
+  .disp-restore {
+    position: absolute; top: 8px; right: 10px; z-index: 6; display: none;
+    height: 30px; padding: 0 12px; border-radius: 999px;
+    background: rgba(18,21,26,0.78); border: 1px solid rgba(255,255,255,0.22);
+    color: #F1F4F8; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .disp-restore.show { display: inline-flex; align-items: center; }
+  .disp-empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 8px;
+    color: #94A3B8; font-size: 13px; text-align: center; padding: 20px; pointer-events: none;
+  }
 </style>
 </head>
 <body>
@@ -394,10 +448,14 @@
         <button class="btn primary" id="btnBannerSwitch" style="height:34px;padding:0 12px;font-size:12.5px;">切换电脑</button>
       </div>
     </div>
-    <div class="cta-row">
+    <div class="cta-row" style="flex-wrap:wrap;">
       <button class="cta-primary" id="btnOpenDeck">
         <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
         <span>全屏键盘与触控板</span>
+      </button>
+      <button class="cta-secondary" id="btnOpenScreen">
+        <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+        <span>无线副屏</span>
       </button>
       <button class="cta-secondary" id="btnOpenGamepad">
         <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
@@ -489,6 +547,33 @@
       <div class="gp-row-right" style="padding-right:16px;"><div class="abxy"><div></div><div class="face-btn y" data-btn="Y">Y</div><div></div><div class="face-btn x" data-btn="X">X</div><div></div><div class="face-btn b" data-btn="B">B</div><div></div><div class="face-btn a" data-btn="A">A</div><div></div></div></div>
       <div class="gp-row-left" style="padding-left:28px;"><div class="stick-base" id="stickR" style="width:146px;height:146px;"><div class="stick-knob" id="knobR" style="width:56px;height:56px;">R</div></div><div class="dpad-btn" data-btn="RS" style="width:46px;height:38px;border-radius:19px;font-size:11px;color:var(--sub);">RS</div></div>
     </div>
+  </div>
+</div>
+
+<div class="screen" id="screen-display">
+  <div class="disp-bar" id="dispBar">
+    <button class="disp-pill" id="btnDispBack">← 返回</button>
+    <select class="disp-sel" id="dispMonitorSel" title="选择屏幕"><option value="0">主屏</option></select>
+    <select class="disp-sel" id="dispQualitySel" title="清晰度">
+      <option value="960,55">流畅 960p</option>
+      <option value="1280,65" selected>清晰 1280p</option>
+      <option value="1600,75">高清 1600p</option>
+    </select>
+    <select class="disp-sel" id="dispFpsSel" title="帧率上限">
+      <option value="10">10 FPS</option>
+      <option value="15" selected>15 FPS</option>
+      <option value="25">25 FPS</option>
+    </select>
+    <button class="disp-pill active" id="btnDispMode">触屏直点</button>
+    <button class="disp-pill" id="btnDispRightClick">右键</button>
+    <button class="disp-pill" id="btnDispPause">暂停</button>
+    <button class="disp-pill" id="btnDispHideBar">隐藏栏</button>
+  </div>
+  <div class="disp-stage" id="dispStage">
+    <img id="screenImg" alt="电脑画面回传">
+    <div class="disp-empty" id="dispEmpty">正在连接电脑画面...</div>
+    <button class="disp-restore" id="btnDispShowBar">显示控制栏</button>
+    <div class="disp-hud" id="dispHud">等待画面...</div>
   </div>
 </div>
 
@@ -681,17 +766,24 @@
       }
       sendCmd({ type: 'release_all' });
     }
+    if (currentScreen === 'display' && name !== 'display' && typeof stopDisplayStream === 'function') {
+      stopDisplayStream();
+    }
     currentScreen = name;
-    ['home', 'deck', 'gamepad'].forEach((s) => {
-      $('screen-' + s).classList.toggle('active', s === name);
+    ['home', 'deck', 'gamepad', 'display'].forEach((s) => {
+      const el = $('screen-' + s);
+      if (el) el.classList.toggle('active', s === name);
     });
-    const wantLandscape = (name === 'deck' || name === 'gamepad');
+    const wantLandscape = (name === 'deck' || name === 'gamepad' || name === 'display');
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.setOrientation === 'function') {
         window.AndroidBridge.setOrientation(wantLandscape ? 'landscape' : 'auto');
       }
     } catch (_) {}
     if (typeof syncForceLandscape === 'function') syncForceLandscape();
+    if (name === 'display' && typeof startDisplayStream === 'function') {
+      startDisplayStream();
+    }
   };
 
   window.__onNativeBack = () => {
@@ -715,8 +807,14 @@
   };
 
   $('btnOpenDeck').addEventListener('click', () => { vib(14); showScreen('deck'); });
+  $('btnOpenScreen').addEventListener('click', () => {
+    if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
+    vib(14);
+    showScreen('display');
+  });
   $('btnOpenGamepad').addEventListener('click', () => { vib(14); showScreen('gamepad'); });
   $('btnDeckBack').addEventListener('click', () => { vib(10); showScreen('home'); });
+  $('btnDispBack').addEventListener('click', () => { vib(10); showScreen('home'); });
   $('btnGpBack').addEventListener('click', () => { vib(10); showScreen('home'); });
 
   const cleanBase = (u) => String(u || '').trim().replace(/\/+$/, '');
@@ -2341,11 +2439,280 @@
     }
   }, 1000);
 
+  // v2.1.0: Wireless Secondary Display / Live Screen Mirror (Strictly silent, LAN-only)
+  let dispRunning = false;
+  let dispPaused = false;
+  let dispTimer = null;
+  let dispMonitors = [{ id: 0, name: '主屏', left: 0, top: 0, width: 1920, height: 1080, primary: true }];
+  let dispVirtual = { left: 0, top: 0, width: 1920, height: 1080 };
+  let dispTouchMode = 'touch'; // 'touch' | 'trackpad' | 'view'
+  let dispFrameTimes = [];
+  let dispInFlight = false;
+
+  const getActiveMonitorRect = () => {
+    const selVal = Number($('dispMonitorSel').value || 0);
+    if (selVal < 0) return dispVirtual;
+    return dispMonitors.find((m) => Number(m.id) === selVal) || dispMonitors[0] || dispVirtual;
+  };
+
+  const loadDisplayMonitors = async () => {
+    if (!authed || !token) return;
+    try {
+      const r = await fetchWithTimeout(apiUrl('/api/screen/monitors'), { headers: { 'X-Tablet-Token': token } }, 3000);
+      if (!r.ok) return;
+      const j = await r.json();
+      if (j && j.ok && Array.isArray(j.monitors) && j.monitors.length > 0) {
+        dispMonitors = j.monitors;
+        if (j.virtual) dispVirtual = j.virtual;
+        const sel = $('dispMonitorSel');
+        const prev = sel.value;
+        sel.innerHTML = dispMonitors.map((m) => `<option value="${Number(m.id)}">${escHtml(m.name || ('屏幕 ' + (Number(m.id) + 1)))}</option>`).join('')
+          + (dispMonitors.length > 1 ? '<option value="-1">全部屏幕</option>' : '');
+        if (Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+      }
+    } catch (_) {}
+  };
+
+  const scheduleNextFrame = (delayMs) => {
+    if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+    if (!dispRunning || dispPaused || document.hidden) return;
+    dispTimer = setTimeout(pullDisplayFrame, Math.max(8, delayMs));
+  };
+
+  const pullDisplayFrame = async () => {
+    if (!dispRunning || dispPaused || document.hidden || dispInFlight) return;
+    if (!authed || !token) {
+      $('dispEmpty').style.display = 'flex';
+      $('dispEmpty').textContent = '未连接电脑，请返回配对';
+      return;
+    }
+    dispInFlight = true;
+    const t0 = performance.now();
+    try {
+      const mon = Number($('dispMonitorSel').value || 0);
+      const qParts = String($('dispQualitySel').value || '1280,65').split(',');
+      const w = Number(qParts[0]) || 1280;
+      const q = Number(qParts[1]) || 65;
+      const fpsCap = Math.max(5, Math.min(30, Number($('dispFpsSel').value || 15)));
+      const url = apiUrl(`/api/screen/frame?monitor=${mon}&width=${w}&quality=${q}&cursor=1`);
+      const res = await fetchBinaryLan(url, 'GET', { 'X-Tablet-Token': token }, '', 6000);
+      const rtt = Math.round(performance.now() - t0);
+      if (res.ok && res.base64) {
+        $('screenImg').src = 'data:image/jpeg;base64,' + res.base64;
+        $('dispEmpty').style.display = 'none';
+        const now = performance.now();
+        dispFrameTimes.push(now);
+        while (dispFrameTimes.length > 0 && now - dispFrameTimes[0] > 1500) dispFrameTimes.shift();
+        const fps = dispFrameTimes.length > 1
+          ? Math.round(((dispFrameTimes.length - 1) * 1000) / Math.max(1, now - dispFrameTimes[0]))
+          : 1;
+        const rect = getActiveMonitorRect();
+        $('dispHud').textContent = `${fps} FPS · ${rtt}ms · ${rect.width}×${rect.height}`;
+        const minInterval = Math.floor(1000 / fpsCap);
+        scheduleNextFrame(Math.max(8, minInterval - rtt));
+      } else if (res.status === 401 || res.status === 403) {
+        $('dispEmpty').style.display = 'flex';
+        $('dispEmpty').textContent = '连接鉴权已失效，请返回重新配对';
+        dispRunning = false;
+      } else {
+        $('dispHud').textContent = '画面重连中...';
+        scheduleNextFrame(400);
+      }
+    } catch (_) {
+      $('dispHud').textContent = '网络波动，重连中...';
+      scheduleNextFrame(500);
+    } finally {
+      dispInFlight = false;
+    }
+  };
+
+  function startDisplayStream() {
+    dispRunning = true;
+    dispPaused = false;
+    dispFrameTimes = [];
+    $('btnDispPause').textContent = '暂停';
+    $('btnDispPause').classList.remove('active');
+    $('dispEmpty').style.display = 'flex';
+    $('dispEmpty').textContent = '正在拉取电脑画面...';
+    loadDisplayMonitors().then(() => {
+      if (dispRunning) pullDisplayFrame();
+    });
+  }
+
+  function stopDisplayStream() {
+    dispRunning = false;
+    if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+  }
+
+  $('btnDispPause').addEventListener('click', () => {
+    vib(8);
+    dispPaused = !dispPaused;
+    $('btnDispPause').textContent = dispPaused ? '继续' : '暂停';
+    $('btnDispPause').classList.toggle('active', dispPaused);
+    if (!dispPaused && dispRunning) pullDisplayFrame();
+  });
+  $('btnDispHideBar').addEventListener('click', () => {
+    $('dispBar').classList.add('hidden');
+    $('btnDispShowBar').classList.add('show');
+  });
+  $('btnDispShowBar').addEventListener('click', () => {
+    $('dispBar').classList.remove('hidden');
+    $('btnDispShowBar').classList.remove('show');
+  });
+  $('btnDispRightClick').addEventListener('click', () => {
+    vib(10);
+    sendCmd({ type: 'click', button: 'right' });
+  });
+  $('btnDispMode').addEventListener('click', () => {
+    vib(8);
+    if (dispTouchMode === 'touch') {
+      dispTouchMode = 'trackpad';
+      $('btnDispMode').textContent = '触控板模式';
+      $('btnDispMode').classList.add('active');
+    } else if (dispTouchMode === 'trackpad') {
+      dispTouchMode = 'view';
+      $('btnDispMode').textContent = '仅观看';
+      $('btnDispMode').classList.remove('active');
+    } else {
+      dispTouchMode = 'touch';
+      $('btnDispMode').textContent = '触屏直点';
+      $('btnDispMode').classList.add('active');
+    }
+  });
+
+  // Touch-to-mouse interaction on wireless display
+  (() => {
+    const stage = $('dispStage');
+    const img = $('screenImg');
+    const pts = new Map();
+    let downX = 0, downY = 0, lastX = 0, lastY = 0, moved = false, longTimer = null, longFired = false;
+    let twoFingerY = 0;
+
+    const mapClientToNorm = (clientX, clientY) => {
+      const r = img.getBoundingClientRect();
+      if (!r || r.width < 2 || r.height < 2) return null;
+      const rotated = document.body.classList.contains('force-landscape');
+      let nx, ny;
+      if (rotated) {
+        nx = (clientY - r.top) / r.height;
+        ny = 1.0 - (clientX - r.left) / r.width;
+      } else {
+        nx = (clientX - r.left) / r.width;
+        ny = (clientY - r.top) / r.height;
+      }
+      if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+      return { nx: Math.max(0, Math.min(1, nx)), ny: Math.max(0, Math.min(1, ny)) };
+    };
+
+    const sendAbsAt = (clientX, clientY) => {
+      const n = mapClientToNorm(clientX, clientY);
+      if (!n) return false;
+      const mon = getActiveMonitorRect();
+      sendCmd({
+        type: 'mouse_abs',
+        nx: n.nx,
+        ny: n.ny,
+        monLeft: mon.left,
+        monTop: mon.top,
+        monWidth: mon.width,
+        monHeight: mon.height,
+      });
+      return true;
+    };
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.target && e.target.closest('button')) return;
+      if (dispTouchMode === 'view') return;
+      e.preventDefault();
+      try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 1) {
+        downX = lastX = e.clientX;
+        downY = lastY = e.clientY;
+        moved = false;
+        longFired = false;
+        if (longTimer) clearTimeout(longTimer);
+        if (dispTouchMode === 'touch') {
+          sendAbsAt(e.clientX, e.clientY);
+          longTimer = setTimeout(() => {
+            if (!moved && pts.size === 1) {
+              longFired = true;
+              vib(16);
+              sendCmd({ type: 'click', button: 'right' });
+            }
+          }, 450);
+        }
+      } else if (pts.size === 2) {
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+        const arr = Array.from(pts.values());
+        twoFingerY = (arr[0].y + arr[1].y) / 2;
+      }
+    });
+
+    stage.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId) || dispTouchMode === 'view') return;
+      e.preventDefault();
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
+        const arr = Array.from(pts.values());
+        const midY = (arr[0].y + arr[1].y) / 2;
+        const dy = midY - twoFingerY;
+        if (Math.abs(dy) >= 6) {
+          sendCmd({ type: 'scroll', delta: Math.round(dy * 3) });
+          twoFingerY = midY;
+        }
+        moved = true;
+        return;
+      }
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 7) {
+        moved = true;
+        if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      }
+      if (dispTouchMode === 'touch') {
+        sendAbsAt(e.clientX, e.clientY);
+      } else if (dispTouchMode === 'trackpad') {
+        const rotated = document.body.classList.contains('force-landscape');
+        const mdx = rotated ? dy : dx;
+        const mdy = rotated ? -dx : dy;
+        if (Math.abs(mdx) >= 1 || Math.abs(mdy) >= 1) {
+          sendCmd({ type: 'move', dx: Math.round(mdx * 1.6), dy: Math.round(mdy * 1.6) });
+        }
+      }
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+
+    const endPtr = (e) => {
+      if (!pts.has(e.pointerId)) return;
+      pts.delete(e.pointerId);
+      if (longTimer) { clearTimeout(longTimer); longTimer = null; }
+      if (pts.size === 0 && !moved && !longFired && dispTouchMode !== 'view') {
+        if (dispTouchMode === 'touch') {
+          if (sendAbsAt(e.clientX, e.clientY)) sendCmd({ type: 'click', button: 'left' });
+        } else {
+          sendCmd({ type: 'click', button: 'left' });
+        }
+      }
+    };
+    stage.addEventListener('pointerup', endPtr);
+    stage.addEventListener('pointercancel', endPtr);
+  })();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+    } else if (currentScreen === 'display' && dispRunning && !dispPaused) {
+      pullDisplayFrame();
+    }
+  });
+
   // Adaptive form-factor detector (phone / folded cover / unfolded foldable / tablet)
   const syncForceLandscape = () => {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
     const h = window.innerHeight || document.documentElement.clientHeight || 800;
-    const isDeckOrGp = (currentScreen === 'deck' || currentScreen === 'gamepad');
+    const isDeckOrGp = (currentScreen === 'deck' || currentScreen === 'gamepad' || currentScreen === 'display');
     document.body.classList.toggle('force-landscape', isDeckOrGp && h > w && w < 700);
   };
   const applyFormFactor = () => {

@@ -29,6 +29,8 @@ if IS_WINDOWS:
     MOUSEEVENTF_MIDDLEUP = 0x0040
     MOUSEEVENTF_WHEEL = 0x0800
     MOUSEEVENTF_HWHEEL = 0x01000
+    MOUSEEVENTF_VIRTUALDESK = 0x4000
+    MOUSEEVENTF_ABSOLUTE = 0x8000
 
     KEYEVENTF_EXTENDEDKEY = 0x0001
     KEYEVENTF_KEYUP = 0x0002
@@ -169,6 +171,46 @@ def move_mouse(dx: int, dy: int) -> bool:
         return True
     inp = INPUT(type=INPUT_MOUSE)
     inp.mi = MOUSEINPUT(dx=cdx, dy=cdy, mouseData=0, dwFlags=MOUSEEVENTF_MOVE, time=0, dwExtraInfo=0)
+    return _send_inputs([inp])
+
+
+def move_mouse_abs(
+    nx: float,
+    ny: float,
+    mon_left: Any = None,
+    mon_top: Any = None,
+    mon_w: Any = None,
+    mon_h: Any = None,
+) -> bool:
+    """Move cursor to normalized [0.0, 1.0] position inside a monitor (or virtual desktop)."""
+    if not IS_WINDOWS:
+        return False
+    vx = int(user32.GetSystemMetrics(76))  # SM_XVIRTUALSCREEN
+    vy = int(user32.GetSystemMetrics(77))  # SM_YVIRTUALSCREEN
+    vw = max(1, int(user32.GetSystemMetrics(78)))  # SM_CXVIRTUALSCREEN
+    vh = max(1, int(user32.GetSystemMetrics(79)))  # SM_CYVIRTUALSCREEN
+    try:
+        ml = int(mon_left) if mon_left is not None else vx
+        mt = int(mon_top) if mon_top is not None else vy
+        mw = max(1, int(mon_w)) if mon_w is not None else vw
+        mh = max(1, int(mon_h)) if mon_h is not None else vh
+    except (ValueError, TypeError):
+        ml, mt, mw, mh = vx, vy, vw, vh
+    px = ml + _safe_float(nx, 0.0, 1.0, 0.5) * (mw - 1)
+    py = mt + _safe_float(ny, 0.0, 1.0, 0.5) * (mh - 1)
+    ax = int(round(((px - vx) * 65535.0) / float(max(1, vw - 1))))
+    ay = int(round(((py - vy) * 65535.0) / float(max(1, vh - 1))))
+    ax = max(0, min(65535, ax))
+    ay = max(0, min(65535, ay))
+    inp = INPUT(type=INPUT_MOUSE)
+    inp.mi = MOUSEINPUT(
+        dx=ax,
+        dy=ay,
+        mouseData=0,
+        dwFlags=MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
+        time=0,
+        dwExtraInfo=0,
+    )
     return _send_inputs([inp])
 
 
@@ -490,7 +532,7 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
     _ensure_watchdog()
     kind = str(cmd.get("type", ""))
     if kind not in (
-        "heartbeat", "move", "mouse_btn", "click", "scroll", "hscroll",
+        "heartbeat", "move", "mouse_abs", "mouse_btn", "click", "scroll", "hscroll",
         "zoom", "gamepad", "release_all", "key_down", "key_up", "key", "text", "action",
     ):
         return False
@@ -500,6 +542,15 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
     try:
         if kind == "move":
             return move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
+        if kind == "mouse_abs":
+            return move_mouse_abs(
+                _safe_float(cmd.get("nx", 0.5), 0.0, 1.0, 0.5),
+                _safe_float(cmd.get("ny", 0.5), 0.0, 1.0, 0.5),
+                cmd.get("monLeft"),
+                cmd.get("monTop"),
+                cmd.get("monWidth"),
+                cmd.get("monHeight"),
+            )
         if kind == "mouse_btn":
             return mouse_button(str(cmd.get("button", "left")), str(cmd.get("state", "down")))
         if kind == "click":

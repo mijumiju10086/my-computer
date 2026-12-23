@@ -35,6 +35,7 @@ from clipboard_bridge import (
     set_clipboard_text,
 )
 from pc_control import execute_pc_command, get_last_uipi_blocked
+from screen_stream import capture_jpeg, get_virtual_desktop_rect, list_monitors
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -341,6 +342,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token, X-MyComputer-Token")
+        self.send_header("Access-Control-Expose-Headers", "X-Screen-Meta")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Access-Control-Max-Age", "86400")
 
@@ -572,6 +574,46 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     if not chunk:
                         break
                     self.wfile.write(chunk)
+            return
+
+        if path == "/api/screen/monitors":
+            mons = list_monitors()
+            virt = get_virtual_desktop_rect()
+            self._send_json(200, {"ok": True, "monitors": mons, "virtual": virt})
+            return
+
+        if path == "/api/screen/frame":
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                mon_idx = int((qs.get("monitor") or ["0"])[0])
+            except (ValueError, TypeError):
+                mon_idx = 0
+            try:
+                max_w = int((qs.get("width") or ["1280"])[0])
+            except (ValueError, TypeError):
+                max_w = 1280
+            try:
+                qual = int((qs.get("quality") or ["65"])[0])
+            except (ValueError, TypeError):
+                qual = 65
+            show_cursor = str((qs.get("cursor") or ["1"])[0]).strip().lower() not in ("0", "false", "no")
+            jpeg_bytes, meta = capture_jpeg(
+                monitor_idx=mon_idx,
+                max_width=max_w,
+                quality=qual,
+                show_cursor=show_cursor,
+            )
+            if not jpeg_bytes:
+                self._send_json(500, {"ok": False, "error": str(meta.get("error") or "capture_failed")})
+                return
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(jpeg_bytes)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Screen-Meta", json.dumps(meta, separators=(",", ":")))
+            self.end_headers()
+            self.wfile.write(jpeg_bytes)
             return
 
         self._send_json(404, {"ok": False, "error": "not found"})
