@@ -124,6 +124,14 @@ struct Index {
   @State transferBannerDetail: string = '';
   @State transferBannerTime: string = '';
   @State darkMode: boolean = false;
+  @State bgPreset: string = 'aurora';
+  @State bgColor1: string = '#1e3a8a';
+  @State bgColor2: string = '#6d28d9';
+  @State bgColor3: string = '#0f172a';
+  @State bgAngle: number = 135;
+  @State bgUpdatedAt: number = 0;
+  @State bgSaveBusy: boolean = false;
+  private bgSyncTimer: number = -1;
   @State showSettings: boolean = false;
   @State pairedPeers: PairedPeer[] = [];
   @State selectedPeerId: string = '';
@@ -420,9 +428,166 @@ struct Index {
         if (savedName.length > 0) {
           this.connectedPcName = savedName;
         }
+        const savedPreset: string = String(this.themePrefs.getSync('bgPreset', 'aurora') ?? 'aurora');
+        const savedC1: string = String(this.themePrefs.getSync('bgColor1', '#1e3a8a') ?? '#1e3a8a');
+        const savedC2: string = String(this.themePrefs.getSync('bgColor2', '#6d28d9') ?? '#6d28d9');
+        const savedC3: string = String(this.themePrefs.getSync('bgColor3', '#0f172a') ?? '#0f172a');
+        const savedAng: number = Number(this.themePrefs.getSync('bgAngle', 135) ?? 135);
+        const savedTs: number = Number(this.themePrefs.getSync('bgUpdatedAt', 0) ?? 0);
+        if (this.isValidHex(savedC1) && this.isValidHex(savedC2) && this.isValidHex(savedC3)) {
+          this.bgPreset = savedPreset;
+          this.bgColor1 = savedC1;
+          this.bgColor2 = savedC2;
+          this.bgColor3 = savedC3;
+          this.bgAngle = isNaN(savedAng) ? 135 : savedAng;
+          this.bgUpdatedAt = isNaN(savedTs) ? 0 : savedTs;
+        }
         this.applyWindowTheme();
+        this.pullBgThemeFromPc();
+        if (this.bgSyncTimer < 0) {
+          this.bgSyncTimer = setInterval(() => {
+            this.pullBgThemeFromPc();
+          }, 6000);
+        }
       }
     } catch (_e) {
+    }
+  }
+
+  private isValidHex(v: string): boolean {
+    return /^#[0-9a-fA-F]{6}$/.test(v.trim());
+  }
+
+  private persistBgThemeLocal(): void {
+    try {
+      if (this.themePrefs) {
+        this.themePrefs.putSync('bgPreset', this.bgPreset);
+        this.themePrefs.putSync('bgColor1', this.bgColor1);
+        this.themePrefs.putSync('bgColor2', this.bgColor2);
+        this.themePrefs.putSync('bgColor3', this.bgColor3);
+        this.themePrefs.putSync('bgAngle', this.bgAngle);
+        this.themePrefs.putSync('bgUpdatedAt', this.bgUpdatedAt);
+        this.themePrefs.flush();
+      }
+    } catch (_e) {
+    }
+  }
+
+  private applyBgPreset(id: string, c1: string, c2: string, c3: string, angle: number): void {
+    this.bgPreset = id;
+    this.bgColor1 = c1;
+    this.bgColor2 = c2;
+    this.bgColor3 = c3;
+    this.bgAngle = angle;
+    this.persistBgThemeLocal();
+  }
+
+  private resolvePcThemeHost(): string {
+    const h: string = this.pcHostInput.trim().replace(/^https?:\/\//, '').replace(/:\d+.*$/, '');
+    if (h.length > 0 && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(h)) {
+      return h;
+    }
+    if (this.discoveredPcs.length > 0 && this.discoveredPcs[0].host.length > 0) {
+      return this.discoveredPcs[0].host;
+    }
+    return '';
+  }
+
+  private async pullBgThemeFromPc(): Promise<void> {
+    const host: string = this.resolvePcThemeHost();
+    if (host.length === 0) {
+      return;
+    }
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/bg-theme`, {
+        method: http.RequestMethod.GET,
+        usingProxy: false,
+        connectTimeout: 1800,
+        readTimeout: 2500
+      });
+      if (resp.responseCode === 200 && typeof resp.result === 'string') {
+        const parsed: Record<string, Object> = JSON.parse(resp.result) as Record<string, Object>;
+        const tObj: Record<string, Object> | undefined = parsed['theme'] as Record<string, Object> | undefined;
+        if (tObj) {
+          const ts: number = Number(tObj['updatedAt'] ?? 0);
+          const c1: string = String(tObj['color1'] ?? '');
+          const c2: string = String(tObj['color2'] ?? '');
+          const c3: string = String(tObj['color3'] ?? '');
+          const ang: number = Number(tObj['angle'] ?? 135);
+          const preset: string = String(tObj['preset'] ?? 'custom');
+          if (this.isValidHex(c1) && this.isValidHex(c2) && this.isValidHex(c3)) {
+            if (ts !== this.bgUpdatedAt || c1 !== this.bgColor1 || c2 !== this.bgColor2 || c3 !== this.bgColor3) {
+              this.bgPreset = preset;
+              this.bgColor1 = c1;
+              this.bgColor2 = c2;
+              this.bgColor3 = c3;
+              this.bgAngle = isNaN(ang) ? 135 : ang;
+              this.bgUpdatedAt = isNaN(ts) ? 0 : ts;
+              this.persistBgThemeLocal();
+            }
+          }
+        }
+      }
+    } catch (_e) {
+    } finally {
+      req.destroy();
+    }
+  }
+
+  private showBgToast(msg: string): void {
+    try {
+      this.getUIContext().getPromptAction().showToast({ message: msg, duration: 2200 });
+    } catch (_e) {
+    }
+  }
+
+  private async saveBgThemeToPc(): Promise<void> {
+    if (!this.isValidHex(this.bgColor1) || !this.isValidHex(this.bgColor2) || !this.isValidHex(this.bgColor3)) {
+      this.showBgToast('请输入 6 位十六进制颜色，例如 #1e3a8a');
+      return;
+    }
+    this.persistBgThemeLocal();
+    const host: string = this.resolvePcThemeHost();
+    if (host.length === 0) {
+      this.showBgToast('已保存在本机，连上电脑后自动同步三端');
+      return;
+    }
+    this.bgSaveBusy = true;
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const payload: string = JSON.stringify({
+        preset: this.bgPreset,
+        color1: this.bgColor1.trim().toLowerCase(),
+        color2: this.bgColor2.trim().toLowerCase(),
+        color3: this.bgColor3.trim().toLowerCase(),
+        angle: this.bgAngle,
+        customOverride: this.bgPreset === 'custom'
+      });
+      const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/bg-theme`, {
+        method: http.RequestMethod.POST,
+        header: { 'Content-Type': 'application/json' },
+        extraData: payload,
+        usingProxy: false,
+        connectTimeout: 2000,
+        readTimeout: 3000
+      });
+      if (resp.responseCode === 200 && typeof resp.result === 'string') {
+        const parsed: Record<string, Object> = JSON.parse(resp.result) as Record<string, Object>;
+        const tObj: Record<string, Object> | undefined = parsed['theme'] as Record<string, Object> | undefined;
+        if (tObj) {
+          this.bgUpdatedAt = Number(tObj['updatedAt'] ?? Date.now());
+          this.persistBgThemeLocal();
+        }
+        this.showBgToast('渐变背景已保存，三端自动同步生效');
+      } else {
+        this.showBgToast('已本地生效，同步电脑失败');
+      }
+    } catch (_e) {
+      this.showBgToast('已本地生效，同步电脑失败');
+    } finally {
+      this.bgSaveBusy = false;
+      req.destroy();
     }
   }
 
@@ -457,18 +622,18 @@ struct Index {
     }
   }
 
-  private bgSurface(): string { return this.darkMode ? '#101216' : '#FCFCFD'; }
-  private bgInset(): string { return this.darkMode ? '#1B1E24' : '#F1F2F4'; }
-  private bgInput(): string { return this.darkMode ? '#15181D' : '#ECEEF1'; }
-  private bgBtn(): string { return this.darkMode ? '#22262E' : '#FFFFFF'; }
-  private bgBtnActive(): string { return this.darkMode ? '#EFF1F4' : '#16191E'; }
+  private bgSurface(): string { return this.bgColor3; }
+  private bgInset(): string { return this.darkMode ? '#28FFFFFF' : '#94FFFFFF'; }
+  private bgInput(): string { return this.darkMode ? '#22FFFFFF' : '#B5FFFFFF'; }
+  private bgBtn(): string { return this.darkMode ? '#2EFFFFFF' : '#BDFFFFFF'; }
+  private bgBtnActive(): string { return this.darkMode ? '#F5FFFFFF' : '#16191E'; }
   private fgBtnActive(): string { return this.darkMode ? '#101216' : '#FCFCFD'; }
-  private fgInk(): string { return this.darkMode ? '#EFF1F4' : '#16191E'; }
-  private fgSub(): string { return this.darkMode ? '#B0B7C3' : '#454C55'; }
-  private fgMuted(): string { return this.darkMode ? '#7F8896' : '#5F6771'; }
-  private lineColor(): string { return this.darkMode ? '#262B34' : '#E1E4E9'; }
-  private lineSubtle(): string { return this.darkMode ? '#1F242C' : '#ECEEF1'; }
-  private lineStrong(): string { return this.darkMode ? '#353C49' : '#D3D7DD'; }
+  private fgInk(): string { return this.darkMode ? '#F6F8FC' : '#141820'; }
+  private fgSub(): string { return this.darkMode ? '#DCE4F2' : '#333D4D'; }
+  private fgMuted(): string { return this.darkMode ? '#B4C2D8' : '#535F73'; }
+  private lineColor(): string { return this.darkMode ? '#4AFFFFFF' : '#CCFFFFFF'; }
+  private lineSubtle(): string { return this.darkMode ? '#33FFFFFF' : '#A6FFFFFF'; }
+  private lineStrong(): string { return this.darkMode ? '#66FFFFFF' : '#E0FFFFFF'; }
   private signalColor(): string { return this.darkMode ? '#E8263F' : '#CF0A2C'; }
   private signalSoft(): string { return this.darkMode ? '#2E1A1E' : '#FDF2F4'; }
   private signalBorder(): string { return this.darkMode ? '#592931' : '#F3C7CF'; }
@@ -2810,6 +2975,144 @@ struct Index {
 
       Scroll() {
         Column({ space: 20 }) {
+          // Section 0: Gradient Background & Liquid Glass (Synced across PC/Tablet/Phone)
+          Column({ space: 10 }) {
+            Text('渐变背景与玻璃质感（三端同步）')
+              .fontSize(15)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgInk())
+              .width('100%')
+            Text('选择预设渐变或自定义颜色，保存后电脑、平板、手机同步生效。')
+              .fontSize(12)
+              .fontColor(this.fgMuted())
+              .width('100%')
+
+            // Row 1 presets
+            Row({ space: 8 }) {
+              Button('极光蓝紫')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .linearGradient({ angle: 135, colors: [['#1e3a8a', 0], ['#6d28d9', 0.55], ['#0f172a', 1]] })
+                .borderRadius(10)
+                .border({ width: this.bgPreset === 'aurora' ? 2 : 0.8, color: this.bgPreset === 'aurora' ? '#FFFFFF' : '#66FFFFFF' })
+                .onClick(() => { this.applyBgPreset('aurora', '#1e3a8a', '#6d28d9', '#0f172a', 135); })
+              Button('深海极青')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .linearGradient({ angle: 135, colors: [['#0c4a6e', 0], ['#0d9488', 0.55], ['#082f49', 1]] })
+                .borderRadius(10)
+                .border({ width: this.bgPreset === 'ocean' ? 2 : 0.8, color: this.bgPreset === 'ocean' ? '#FFFFFF' : '#66FFFFFF' })
+                .onClick(() => { this.applyBgPreset('ocean', '#0c4a6e', '#0d9488', '#082f49', 135); })
+              Button('落日绯红')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .linearGradient({ angle: 135, colors: [['#9d174d', 0], ['#ea580c', 0.55], ['#1e1b4b', 1]] })
+                .borderRadius(10)
+                .border({ width: this.bgPreset === 'sunset' ? 2 : 0.8, color: this.bgPreset === 'sunset' ? '#FFFFFF' : '#66FFFFFF' })
+                .onClick(() => { this.applyBgPreset('sunset', '#9d174d', '#ea580c', '#1e1b4b', 135); })
+            }.width('100%')
+
+            // Row 2 presets
+            Row({ space: 8 }) {
+              Button('翡翠极光')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .linearGradient({ angle: 135, colors: [['#065f46', 0], ['#0284c7', 0.55], ['#042f2e', 1]] })
+                .borderRadius(10)
+                .border({ width: this.bgPreset === 'emerald' ? 2 : 0.8, color: this.bgPreset === 'emerald' ? '#FFFFFF' : '#66FFFFFF' })
+                .onClick(() => { this.applyBgPreset('emerald', '#065f46', '#0284c7', '#042f2e', 135); })
+              Button('星云紫韵')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .linearGradient({ angle: 135, colors: [['#581c87', 0], ['#db2777', 0.55], ['#172554', 1]] })
+                .borderRadius(10)
+                .border({ width: this.bgPreset === 'violet' ? 2 : 0.8, color: this.bgPreset === 'violet' ? '#FFFFFF' : '#66FFFFFF' })
+                .onClick(() => { this.applyBgPreset('violet', '#581c87', '#db2777', '#172554', 135); })
+              Button('曜石流光')
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .linearGradient({ angle: 135, colors: [['#1e293b', 0], ['#2563eb', 0.55], ['#090d16', 1]] })
+                .borderRadius(10)
+                .border({ width: this.bgPreset === 'midnight' ? 2 : 0.8, color: this.bgPreset === 'midnight' ? '#FFFFFF' : '#66FFFFFF' })
+                .onClick(() => { this.applyBgPreset('midnight', '#1e293b', '#2563eb', '#090d16', 135); })
+            }.width('100%')
+
+            // Custom Hex Inputs
+            Row({ space: 6 }) {
+              TextInput({ text: this.bgColor1, placeholder: '#1e3a8a' })
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor(this.fgInk())
+                .backgroundColor(this.bgInput())
+                .borderRadius(8)
+                .onChange((val: string) => {
+                  this.bgColor1 = val.trim();
+                  if (this.isValidHex(this.bgColor1)) {
+                    this.bgPreset = 'custom';
+                  }
+                })
+              TextInput({ text: this.bgColor2, placeholder: '#6d28d9' })
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor(this.fgInk())
+                .backgroundColor(this.bgInput())
+                .borderRadius(8)
+                .onChange((val: string) => {
+                  this.bgColor2 = val.trim();
+                  if (this.isValidHex(this.bgColor2)) {
+                    this.bgPreset = 'custom';
+                  }
+                })
+              TextInput({ text: this.bgColor3, placeholder: '#0f172a' })
+                .layoutWeight(1)
+                .height(36)
+                .fontSize(12)
+                .fontColor(this.fgInk())
+                .backgroundColor(this.bgInput())
+                .borderRadius(8)
+                .onChange((val: string) => {
+                  this.bgColor3 = val.trim();
+                  if (this.isValidHex(this.bgColor3)) {
+                    this.bgPreset = 'custom';
+                  }
+                })
+            }.width('100%')
+
+            Button(this.bgSaveBusy ? '同步中...' : '保存并同步三端')
+              .width('100%')
+              .height(38)
+              .fontSize(13)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.fgBtnActive())
+              .backgroundColor(this.bgBtnActive())
+              .borderRadius(10)
+              .enabled(!this.bgSaveBusy)
+              .onClick(() => {
+                this.saveBgThemeToPc();
+              })
+          }
+          .width('100%')
+          .padding(14)
+          .backgroundColor(this.bgInset())
+          .backgroundBlurStyle(BlurStyle.Thin)
+          .borderRadius(14)
+          .border({ width: 0.8, color: this.lineColor() })
+          .clip(true)
+
           // Section 1: Trusted Devices (One-time auth per device)
           Column({ space: 10 }) {
             Row({ space: 8 }) {
@@ -3784,9 +4087,12 @@ struct Index {
           }
           .width('100%')
           .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-          .backgroundColor(this.pcConnected ? this.okSoft() : this.bgInset())
-          .borderRadius(12)
+          .backgroundColor(this.pcConnected ? (this.darkMode ? '#7A163326' : '#CCEAF7EF') : this.bgInset())
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .borderRadius(14)
           .border({ width: 1, color: this.pcConnected ? this.okBorder() : this.lineColor() })
+          .shadow({ radius: 20, color: this.darkMode ? '#55000000' : '#180F172A', offsetX: 0, offsetY: 8 })
+          .clip(true)
           .margin({ bottom: 14 })
 
           // Hairline Section 1: Clipboard Sync
@@ -4044,9 +4350,12 @@ struct Index {
               }
               .width('100%')
               .padding(12)
-              .backgroundColor(this.darkMode ? '#112221' : '#F0FDFA')
-              .borderRadius(10)
-              .border({ width: 0.5, color: this.darkMode ? '#1E4A47' : '#99F6E4' })
+              .backgroundColor(this.darkMode ? '#70112A2A' : '#CCEEFDFB')
+              .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+              .borderRadius(12)
+              .border({ width: 1, color: this.darkMode ? '#4234D399' : '#995EEAD4' })
+              .shadow({ radius: 18, color: this.darkMode ? '#55000000' : '#1A0F172A', offsetX: 0, offsetY: 8 })
+              .clip(true)
             }
           }
           .width('100%')
@@ -4063,7 +4372,14 @@ struct Index {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.bgSurface())
+    .linearGradient({
+      angle: this.bgAngle,
+      colors: [
+        [this.isValidHex(this.bgColor1) ? this.bgColor1 : '#1e3a8a', 0.0],
+        [this.isValidHex(this.bgColor2) ? this.bgColor2 : '#6d28d9', 0.52],
+        [this.isValidHex(this.bgColor3) ? this.bgColor3 : '#0f172a', 1.0]
+      ]
+    })
     }
   }
 }

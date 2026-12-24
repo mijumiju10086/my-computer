@@ -29,6 +29,7 @@ import time
 import urllib.parse
 from typing import Any, Dict, List, Optional, Tuple
 
+from bg_theme import BG_PRESETS, load_bg_theme, save_bg_theme
 from bt_bridge import BluetoothSppServer
 from clipboard_bridge import ClipboardWatcher, set_clipboard_files, set_clipboard_text
 from geek_bridge import GeekBridge
@@ -1341,9 +1342,14 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "btStatus": BT_SERVER.status() if BT_SERVER else {"ok": True, "supported": False, "running": False},
                     "tabletPeerCount": len(tablet_peers),
                     "connectedTablets": tablet_peers,
+                    "bgTheme": load_bg_theme(),
                     "logs": list(STATE.logs[:25]),
                 }
             self._send_json(200, state_payload)
+            return
+
+        if path == "/api/bg-theme":
+            self._send_json(200, {"ok": True, "theme": load_bg_theme(), "presets": BG_PRESETS})
             return
 
         if path == "/api/usb/status":
@@ -1617,6 +1623,13 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"ok": False, "error": str(e)})
             return
 
+        if path == "/api/bg-theme":
+            body = self._read_json() or {}
+            theme = save_bg_theme(body)
+            STATE.log(f"已更新渐变背景主题 ({theme.get('preset', 'custom')})，三端同步生效")
+            self._send_json(200, {"ok": True, "theme": theme, "presets": BG_PRESETS})
+            return
+
         if path == "/api/settings":
             body = self._read_json() or {}
             with STATE.lock:
@@ -1881,6 +1894,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/geek/input":
             body = self._read_json() or {}
+            dev_id = str(body.get("device_id") or body.get("deviceId") or "").strip()
+            if dev_id:
+                GEEK.select_device(dev_id)
             kind = str(body.get("type", ""))
             if kind == "click":
                 res = GEEK.touch_click(_parse_int(body.get("x", 0)), _parse_int(body.get("y", 0)))

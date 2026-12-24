@@ -35,14 +35,107 @@
     --ok: #42B874; --ok-soft: rgba(66, 184, 116, 0.15); --accent: #F1F4F8;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
+  :root {
+    --bg-c1: #1e3a8a;
+    --bg-c2: #6d28d9;
+    --bg-c3: #0f172a;
+    --bg-angle: 135deg;
+    --bg-orb1: rgba(59, 130, 246, 0.44);
+    --bg-orb2: rgba(168, 85, 247, 0.38);
+  }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden;
-    background: var(--bg); color: var(--ink);
+    background:
+      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
+      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
+      radial-gradient(48% 46% at 54% 92%, rgba(255, 255, 255, 0.22), transparent 68%),
+      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+    background-attachment: fixed;
+    color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans", "PingFang SC", sans-serif;
     touch-action: none;
   }
-  .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: var(--bg); }
+  [data-theme="dark"] body,
+  html[data-theme="dark"],
+  html[data-theme="dark"] body {
+    background:
+      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
+      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
+      radial-gradient(48% 44% at 52% 94%, rgba(56, 189, 248, 0.18), transparent 66%),
+      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+    background-attachment: fixed;
+  }
+  .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: transparent; }
   .screen.active { display: flex; }
+  /* True Liquid Glassmorphism Surfaces (MIT glassmorphism / layered acrylic principles) & Overflow Containment */
+  .conn-hero, .card, details.fold-panel, .cta-secondary, .modal, .modal-card {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.42) 60%, rgba(255, 255, 255, 0.56) 100%) !important;
+    backdrop-filter: blur(24px) saturate(185%);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.72) !important;
+    box-shadow:
+      0 14px 36px -8px rgba(15, 23, 42, 0.22),
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+      inset 0 8px 22px rgba(255, 255, 255, 0.22) !important;
+  }
+  [data-theme="dark"] .conn-hero,
+  [data-theme="dark"] .card,
+  [data-theme="dark"] details.fold-panel,
+  [data-theme="dark"] .cta-secondary,
+  [data-theme="dark"] .modal,
+  [data-theme="dark"] .modal-card {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 55%, rgba(255, 255, 255, 0.11) 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.28) !important;
+    box-shadow:
+      0 14px 38px -8px rgba(0, 0, 0, 0.44),
+      inset 0 1px 0 rgba(255, 255, 255, 0.44),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+      inset 0 8px 24px rgba(255, 255, 255, 0.08) !important;
+  }
+  .modal { max-height: 90dvh; overflow-y: auto; overflow-x: hidden; }
+  .status-pill, .icon-btn, .disp-bar, .btn:not(.primary):not(.ghost):not(.danger) {
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+  }
+  .bg-preset-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+  .bg-preset-chip {
+    display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.08);
+    color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer;
+  }
+  .bg-preset-chip.active { border-color: #60a5fa; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.42); }
+  .bg-swatch-dot { width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid rgba(255, 255, 255, 0.6); }
+  .bg-custom-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
+  .bg-color-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--sub); }
+  .bg-color-item input[type="color"] { width: 32px; height: 26px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 6px; background: transparent; padding: 1px; }
+  .clip-img-wrap {
+    display: none; width: 100%; max-width: 100%; max-height: 172px; overflow: hidden;
+    border-radius: 10px; border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(15, 23, 42, 0.34); padding: 6px; margin-top: 4px;
+    align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .clip-img-wrap.show { display: flex; }
+  #clipImgPreview {
+    display: block; max-width: 100%; max-height: 158px; width: auto; height: auto;
+    object-fit: contain; border-radius: 6px; cursor: zoom-in;
+  }
+  .img-lightbox {
+    position: fixed; inset: 0; z-index: 9999; display: none;
+    align-items: center; justify-content: center; flex-direction: column; gap: 14px;
+    background: rgba(6, 10, 18, 0.78);
+    backdrop-filter: blur(20px) saturate(150%);
+    -webkit-backdrop-filter: blur(20px) saturate(150%);
+    padding: 20px;
+  }
+  .img-lightbox.open { display: flex; }
+  .img-lightbox img {
+    max-width: min(92vw, 1100px); max-height: 78vh; width: auto; height: auto;
+    object-fit: contain; border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    background: rgba(15, 23, 42, 0.5);
+  }
 
   /* HOME SCREEN */
   .home-header { padding: 18px 32px 12px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
@@ -66,8 +159,8 @@
   }
   .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .title-block { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .app-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
-  .app-sub { font-size: 12.5px; color: var(--muted); }
+  .app-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: #FFFFFF; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.28); }
+  .app-sub { font-size: 12.5px; color: rgba(255, 255, 255, 0.84); }
   .home-scroll {
     flex: 1; min-height: 0; overflow-y: auto; padding: 6px 32px 24px; touch-action: pan-y;
     display: flex; flex-direction: column; gap: 15px;
@@ -129,13 +222,13 @@
   .cards-grid {
     flex: 1; min-height: 260px;
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: 1fr auto; gap: 14px; align-items: stretch;
+    grid-template-rows: minmax(260px, auto) auto; gap: 14px; align-items: stretch;
   }
   .card {
     background: var(--surface); border: 1px solid var(--line);
     box-shadow: var(--shadow-sm), var(--specular);
     border-radius: 14px; padding: 18px 20px; display: flex; flex-direction: column; gap: 11px;
-    min-height: 0;
+    min-height: 0; min-width: 0; overflow: hidden;
   }
   details.fold-panel {
     grid-column: 1 / -1; background: var(--surface); border: 1px solid var(--line);
@@ -582,7 +675,9 @@
           <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
         </div>
         <div id="clipHistoryList" style="display:none;flex-direction:column;gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;"></div>
-        <img id="clipImgPreview" alt="剪贴板图片预览" style="display:none;max-width:100%;max-height:140px;object-fit:contain;border-radius:8px;margin-top:6px;border:1px solid var(--line);background:var(--inset);">
+        <div id="clipImgWrap" class="clip-img-wrap" title="点击查看大图">
+          <img id="clipImgPreview" alt="剪贴板图片预览">
+        </div>
       </div>
       <div class="card">
         <div class="card-title">
@@ -834,6 +929,15 @@
     <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">设置</span><button class="btn" id="btnCloseSettings" style="height:32px;padding:0 12px;">关闭</button></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">设备名称</div>
     <div class="row" style="margin-bottom:16px;"><input class="text-in" id="deviceNameIn" placeholder="设备名称" value="Android 平板"></div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">渐变背景与玻璃质感（三端同步）</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">选择预设或自定义渐变色，保存后电脑、平板、手机同步生效。</div>
+    <div id="tabBgPresetGrid" class="bg-preset-grid"></div>
+    <div class="bg-custom-row">
+      <label class="bg-color-item">主色1 <input type="color" id="tabBgColor1" value="#1e3a8a"></label>
+      <label class="bg-color-item">主色2 <input type="color" id="tabBgColor2" value="#6d28d9"></label>
+      <label class="bg-color-item">底色3 <input type="color" id="tabBgColor3" value="#0f172a"></label>
+      <button class="btn primary" id="btnSaveBgTheme" style="height:34px;padding:0 12px;font-size:12px;">保存并同步三端</button>
+    </div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">每台设备只需配对一次即可自动免密重连。</div>
     <div id="peersList" style="margin-bottom:18px;"></div>
@@ -850,6 +954,10 @@
       <div><strong>3. 零数据采集：</strong>不收集设备标识、位置或使用行为。</div>
     </div>
   </div>
+</div>
+<div id="imgLightboxModal" class="img-lightbox" onclick="if(event.target===this)this.classList.remove('open')">
+  <img id="imgLightboxSrc" alt="剪贴板大图预览">
+  <button class="btn primary sm" onclick="document.getElementById('imgLightboxModal').classList.remove('open')">关闭预览</button>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -1385,6 +1493,9 @@
       }, 2200);
       if (r.status === 200) {
         const j = await r.json();
+        if (j && j.bgTheme && typeof syncTabletBgTheme === 'function') {
+          syncTabletBgTheme(j.bgTheme);
+        }
         return {
           ok: true,
           reachable: true,
@@ -1907,9 +2018,21 @@
       }
       if (!res.ok) { showToast('拉取图片失败'); return; }
       const imgEl = $('clipImgPreview');
+      const wrapEl = $('clipImgWrap');
       imgEl.src = 'data:image/png;base64,' + res.base64;
+      if (wrapEl) {
+        wrapEl.classList.add('show');
+        wrapEl.onclick = () => {
+          const lb = $('imgLightboxModal');
+          const lbImg = $('imgLightboxSrc');
+          if (lb && lbImg && imgEl.src) {
+            lbImg.src = imgEl.src;
+            lb.classList.add('open');
+          }
+        };
+      }
       imgEl.style.display = 'block';
-      showToast('已拉取电脑剪贴板图片');
+      showToast('已拉取电脑剪贴板图片（点击可放大查看）');
     } catch (_) { showToast('拉取图片失败'); }
   });
 
@@ -1961,7 +2084,9 @@
       );
       if (res.ok) {
         const imgEl = $('clipImgPreview');
+        const wrapEl = $('clipImgWrap');
         imgEl.src = 'data:image/png;base64,' + pngB64;
+        if (wrapEl) wrapEl.classList.add('show');
         imgEl.style.display = 'block';
         showToast('已推送图片到电脑剪贴板（可直接 Ctrl+V）');
       } else {
@@ -3623,6 +3748,143 @@
     if (!document.hidden) detectAndAuth(true);
   });
   window.addEventListener('online', () => detectAndAuth(true));
+  const KEY_BG_THEME = 'mc_tablet_bg_theme';
+  const BG_PRESETS = [
+    { id: 'aurora', name: '极光蓝紫', color1: '#1e3a8a', color2: '#6d28d9', color3: '#0f172a', angle: 135 },
+    { id: 'ocean', name: '深海极青', color1: '#0c4a6e', color2: '#0d9488', color3: '#082f49', angle: 135 },
+    { id: 'sunset', name: '落日绯红', color1: '#9d174d', color2: '#ea580c', color3: '#1e1b4b', angle: 135 },
+    { id: 'emerald', name: '翡翠极光', color1: '#065f46', color2: '#0284c7', color3: '#042f2e', angle: 135 },
+    { id: 'violet', name: '星云紫韵', color1: '#581c87', color2: '#db2777', color3: '#172554', angle: 135 },
+    { id: 'midnight', name: '曜石流光', color1: '#1e293b', color2: '#2563eb', color3: '#090d16', angle: 135 },
+  ];
+  let tabletBgTheme = (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY_BG_THEME) || 'null');
+      if (saved && saved.color1) return saved;
+    } catch (_) {}
+    return { ...BG_PRESETS[0], preset: 'aurora', updatedAt: 0 };
+  })();
+  let tabletBgDirty = false;
+
+  const hexToRgba = (hex, alpha) => {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return `rgba(59, 130, 246, ${alpha})`;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+  };
+
+  const applyTabletBgTheme = (t) => {
+    if (!t || !t.color1) return;
+    const r = document.documentElement.style;
+    r.setProperty('--bg-c1', t.color1);
+    r.setProperty('--bg-c2', t.color2 || '#6d28d9');
+    r.setProperty('--bg-c3', t.color3 || '#0f172a');
+    r.setProperty('--bg-angle', `${Number(t.angle ?? 135)}deg`);
+    r.setProperty('--bg-orb1', hexToRgba(t.color1, 0.44));
+    r.setProperty('--bg-orb2', hexToRgba(t.color2 || '#6d28d9', 0.38));
+    try { localStorage.setItem(KEY_BG_THEME, JSON.stringify(t)); } catch (_) {}
+  };
+
+  const renderTabletBgPresets = () => {
+    const g = $('tabBgPresetGrid');
+    if (!g) return;
+    g.innerHTML = BG_PRESETS.map(p => {
+      const active = tabletBgTheme.preset === p.id ? ' active' : '';
+      const bg = `linear-gradient(${p.angle}deg, ${p.color1}, ${p.color2}, ${p.color3})`;
+      return `<button type="button" class="bg-preset-chip${active}" data-bg-preset="${p.id}"><span class="bg-swatch-dot" style="background:${bg}"></span><span>${p.name}</span></button>`;
+    }).join('');
+    g.querySelectorAll('[data-bg-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const p = BG_PRESETS.find(x => x.id === btn.dataset.bgPreset);
+        if (!p) return;
+        tabletBgDirty = true;
+        tabletBgTheme = { preset: p.id, color1: p.color1, color2: p.color2, color3: p.color3, angle: p.angle, updatedAt: tabletBgTheme.updatedAt };
+        applyTabletBgTheme(tabletBgTheme);
+        renderTabletBgPresets();
+      });
+    });
+    if ($('tabBgColor1')) $('tabBgColor1').value = tabletBgTheme.color1 || '#1e3a8a';
+    if ($('tabBgColor2')) $('tabBgColor2').value = tabletBgTheme.color2 || '#6d28d9';
+    if ($('tabBgColor3')) $('tabBgColor3').value = tabletBgTheme.color3 || '#0f172a';
+  };
+
+  function syncTabletBgTheme(t) {
+    if (!t || !t.color1) return;
+    const ts = Number(t.updatedAt || 0);
+    if (tabletBgDirty && ts <= Number(tabletBgTheme.updatedAt || 0)) return;
+    if (ts !== Number(tabletBgTheme.updatedAt || 0) || t.color1 !== tabletBgTheme.color1 || t.color2 !== tabletBgTheme.color2 || t.color3 !== tabletBgTheme.color3) {
+      tabletBgDirty = false;
+      tabletBgTheme = { ...t };
+      applyTabletBgTheme(tabletBgTheme);
+      renderTabletBgPresets();
+    }
+  }
+
+  ['tabBgColor1', 'tabBgColor2', 'tabBgColor3'].forEach(id => {
+    const el = $(id);
+    if (el) el.addEventListener('input', () => {
+      tabletBgDirty = true;
+      tabletBgTheme = {
+        preset: 'custom',
+        color1: $('tabBgColor1').value,
+        color2: $('tabBgColor2').value,
+        color3: $('tabBgColor3').value,
+        angle: tabletBgTheme.angle ?? 135,
+        updatedAt: tabletBgTheme.updatedAt,
+      };
+      applyTabletBgTheme(tabletBgTheme);
+      renderTabletBgPresets();
+    });
+  });
+
+  if ($('btnSaveBgTheme')) {
+    $('btnSaveBgTheme').addEventListener('click', async () => {
+      applyTabletBgTheme(tabletBgTheme);
+      if (!authed || !serverBase) {
+        showToast('已保存在本机，连接电脑后自动同步三端');
+        return;
+      }
+      try {
+        const r = await api('/api/bg-theme', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            preset: tabletBgTheme.preset,
+            color1: tabletBgTheme.color1,
+            color2: tabletBgTheme.color2,
+            color3: tabletBgTheme.color3,
+            angle: tabletBgTheme.angle ?? 135,
+            customOverride: tabletBgTheme.preset === 'custom',
+          }),
+        });
+        const d = await r.json();
+        if (d && d.ok && d.theme) {
+          tabletBgDirty = false;
+          tabletBgTheme = d.theme;
+          applyTabletBgTheme(tabletBgTheme);
+          renderTabletBgPresets();
+          showToast('渐变背景已保存，三端同步生效');
+        } else {
+          showToast('保存失败');
+        }
+      } catch (_) {
+        showToast('已本地应用，同步电脑失败');
+      }
+    });
+  }
+
+  applyTabletBgTheme(tabletBgTheme);
+  renderTabletBgPresets();
+  const pullTabletBgThemeDirect = () => {
+    const base = cleanBase(serverBase || (location.protocol.startsWith('http') ? location.origin : ''));
+    if (!base) return;
+    fetch(base + '/api/bg-theme').then(r => r.json()).then(d => {
+      if (d && d.ok && d.theme) syncTabletBgTheme(d.theme);
+    }).catch(() => {});
+  };
+  pullTabletBgThemeDirect();
+  setInterval(() => { if (!document.hidden) pullTabletBgThemeDirect(); }, 8000);
+
   window.addEventListener('offline', () => {
     if (!(typeof btSppConnected !== 'undefined' && btSppConnected)) {
       _connMissCount = 2;

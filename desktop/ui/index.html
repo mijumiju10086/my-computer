@@ -88,29 +88,120 @@
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
+  :root {
+    --bg-c1: #1e3a8a;
+    --bg-c2: #6d28d9;
+    --bg-c3: #0f172a;
+    --bg-angle: 135deg;
+    --bg-orb1: rgba(59, 130, 246, 0.42);
+    --bg-orb2: rgba(168, 85, 247, 0.36);
+  }
+  /* True Liquid Glassmorphism (MIT glassmorphism / layered acrylic principles) */
   body {
     font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-    background: var(--bg);
+    background:
+      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
+      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
+      radial-gradient(48% 46% at 54% 92%, rgba(255, 255, 255, 0.22), transparent 68%),
+      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+    background-attachment: fixed;
     color: var(--text);
     display: flex;
     -webkit-font-smoothing: antialiased;
     font-variant-numeric: tabular-nums;
-    transition: background 0.18s ease, color 0.18s ease;
+    transition: background 0.25s ease, color 0.18s ease;
+  }
+  .main { background: transparent !important; }
+  html[data-theme="dark"] body {
+    background:
+      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
+      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
+      radial-gradient(48% 44% at 52% 94%, rgba(56, 189, 248, 0.18), transparent 66%),
+      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+    background-attachment: fixed;
   }
 
-  /* Sidebar */
+  /* Sidebar - Frosted Liquid Glass */
   .sidebar {
     width: 264px;
     flex-shrink: 0;
-    background: var(--sidebar);
-    border-right: 1px solid var(--border);
-    box-shadow: 1px 0 0 var(--border);
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.44) 100%);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    border-right: 1px solid rgba(255, 255, 255, 0.65);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), inset -1px 0 0 rgba(255, 255, 255, 0.35), 8px 0 32px rgba(15, 23, 42, 0.14);
     display: flex;
     flex-direction: column;
     padding: 20px 16px 24px;
     gap: 14px;
     overflow-y: auto;
   }
+  html[data-theme="dark"] .sidebar {
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(15, 23, 42, 0.34) 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset -1px 0 0 rgba(255, 255, 255, 0.14), 10px 0 36px rgba(0, 0, 0, 0.38);
+  }
+  .card, .stat-card, .modal-box, .modal-card, details.fold-panel {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.42) 60%, rgba(255, 255, 255, 0.56) 100%) !important;
+    backdrop-filter: blur(24px) saturate(185%);
+    -webkit-backdrop-filter: blur(24px) saturate(185%);
+    border: 1px solid rgba(255, 255, 255, 0.72) !important;
+    box-shadow:
+      0 14px 36px -8px rgba(15, 23, 42, 0.20),
+      inset 0 1px 0 rgba(255, 255, 255, 0.94),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.35),
+      inset 0 8px 22px rgba(255, 255, 255, 0.22) !important;
+    min-width: 0;
+    overflow: hidden;
+  }
+  html[data-theme="dark"] .card,
+  html[data-theme="dark"] .stat-card,
+  html[data-theme="dark"] .modal-box,
+  html[data-theme="dark"] .modal-card,
+  html[data-theme="dark"] details.fold-panel {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 55%, rgba(255, 255, 255, 0.11) 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.28) !important;
+    box-shadow:
+      0 14px 38px -8px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.44),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+      inset 0 8px 24px rgba(255, 255, 255, 0.08) !important;
+  }
+  .phone-shell {
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    background: linear-gradient(155deg, rgba(255, 255, 255, 0.18), rgba(15, 23, 42, 0.62)) !important;
+    border: 1px solid rgba(255, 255, 255, 0.30) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 22px 48px -12px rgba(0, 0, 0, 0.52) !important;
+    max-width: 100%;
+  }
+  .btn:not(.primary):not(.ghost):not(.danger) {
+    background: rgba(255, 255, 255, 0.14);
+    backdrop-filter: blur(16px) saturate(165%);
+    -webkit-backdrop-filter: blur(16px) saturate(165%);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 6px 16px -6px rgba(0, 0, 0, 0.24);
+  }
+  .bg-preset-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 10px; margin-top: 10px;
+  }
+  .bg-preset-chip {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.26); background: rgba(255, 255, 255, 0.08);
+    color: var(--text); font-size: 12.5px; font-weight: 500; cursor: pointer;
+    transition: transform 0.12s, border-color 0.15s, box-shadow 0.15s;
+  }
+  .bg-preset-chip:hover { transform: translateY(-1px); border-color: rgba(255, 255, 255, 0.55); }
+  .bg-preset-chip.active { border-color: #60a5fa; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.42); }
+  .bg-swatch-dot { width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid rgba(255, 255, 255, 0.55); }
+  .bg-custom-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+  .bg-color-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); }
+  .bg-color-item input[type="color"] {
+    width: 34px; height: 28px; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 6px;
+    background: transparent; cursor: pointer; padding: 1px;
+  }
+  .mirror-side-col { min-width: 0; }
+  #lightboxImg { max-width: 92vw !important; max-height: 82vh !important; object-fit: contain !important; }
   .brand {
     display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px;
   }
@@ -1088,6 +1179,21 @@
     </div>
     <div class="card">
       <div class="card-head">
+        <h3>渐变背景与玻璃质感</h3>
+        <span class="badge">预设 + 自定义 · 保存后三端同步生效</span>
+      </div>
+      <div style="font-size:12.5px;color:var(--muted);">选择内置渐变预设或自定义三种渐变色，保存后电脑、平板、手机会自动同步切换。</div>
+      <div id="bgPresetGrid" class="bg-preset-grid"></div>
+      <div class="bg-custom-row">
+        <label class="bg-color-item">主色 1 <input type="color" id="bgColor1" value="#1e3a8a" oninput="previewCustomBgTheme()"></label>
+        <label class="bg-color-item">主色 2 <input type="color" id="bgColor2" value="#6d28d9" oninput="previewCustomBgTheme()"></label>
+        <label class="bg-color-item">底色 3 <input type="color" id="bgColor3" value="#0f172a" oninput="previewCustomBgTheme()"></label>
+        <label class="bg-color-item">角度 <input type="range" id="bgAngle" min="0" max="360" value="135" style="width:90px;" oninput="previewCustomBgTheme()"> <span id="bgAngleVal">135°</span></label>
+        <button class="btn sm primary" onclick="saveBgThemeToServer()">保存并同步三端</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
         <h3>设备查找与危险操作</h3>
         <span class="badge">安全隔离</span>
       </div>
@@ -1175,7 +1281,7 @@ function switchTab(name, btn) {
   if (btn) btn.classList.add('active');
   if (name === 'files') refreshFiles();
   if (name === 'photos') { refreshGeekStatus(); loadLocalPhotos(); }
-  if (name === 'mirror') { refreshGeekStatus(); }
+  if (name === 'mirror') { refreshGeekStatus().then(() => { if (!mirrorRunning) refreshMirrorOnce(); }); }
   else { stopMirrorLoop(false); }
 }
 
@@ -1348,6 +1454,7 @@ async function refreshState() {
     const bat = document.getElementById('sideBattery');
 
     const sideTabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
+    if (d.bgTheme) syncBgThemeFromServer(d.bgTheme);
     const onlineTabs = sideTabs.filter(t => !!t.online);
     const sideTabListEl = document.getElementById('sideTabletList');
 
@@ -1931,14 +2038,27 @@ async function enableWirelessGeek() {
   }
 }
 
+function activeMirrorDeviceQuery() {
+  const pop = document.getElementById('popoutDeviceSelect');
+  const sel = document.getElementById('geekDeviceSelect');
+  const dev = (document.body.classList.contains('popout-mirror') ? (pop && pop.value) : (sel && sel.value))
+    || (sel && sel.value) || (pop && pop.value) || '';
+  return dev ? ('&device_id=' + encodeURIComponent(dev)) : '';
+}
+
 async function refreshMirrorOnce() {
+  const empty = document.getElementById('screenEmpty');
+  const img = document.getElementById('phoneScreen');
+  if (img && img.style.display === 'none' && empty) {
+    empty.textContent = '正在获取设备画面...';
+    empty.style.display = 'block';
+  }
   try {
-    const r = await fetch('/api/geek/screen?t=' + Date.now());
+    const r = await fetch('/api/geek/screen?t=' + Date.now() + activeMirrorDeviceQuery());
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
-      document.getElementById('screenEmpty').textContent = err.error || '无法获取画面';
-      document.getElementById('screenEmpty').style.display = 'block';
-      document.getElementById('phoneScreen').style.display = 'none';
+      if (empty) { empty.textContent = err.error || '无法获取画面'; empty.style.display = 'block'; }
+      if (img) img.style.display = 'none';
       return false;
     }
     const w = parseInt(r.headers.get('X-Screen-Width') || '1280', 10);
@@ -1949,14 +2069,14 @@ async function refreshMirrorOnce() {
       if (typeof syncShellOrientation === 'function') syncShellOrientation();
     }
     const blob = await r.blob();
-    const img = document.getElementById('phoneScreen');
     const oldUrl = img.dataset.objUrl;
     const url = URL.createObjectURL(blob);
+    img.onerror = null;
     img.src = url;
     img.dataset.objUrl = url;
     if (oldUrl) URL.revokeObjectURL(oldUrl);
     img.style.display = 'block';
-    document.getElementById('screenEmpty').style.display = 'none';
+    if (empty) empty.style.display = 'none';
     return true;
   } catch (e) {
     return false;
@@ -1967,9 +2087,13 @@ function stopMirrorLoop(keepSnapshot = true) {
   mirrorRunning = false;
   if (mirrorTimer) { clearTimeout(mirrorTimer); mirrorTimer = null; }
   const img = document.getElementById('phoneScreen');
-  if (img && img.src && img.src.includes('/api/geek/stream')) {
-    img.src = '';
-    if (keepSnapshot) refreshMirrorOnce();
+  if (img) {
+    img.onerror = null;
+    img.onload = null;
+    if (img.src && img.src.includes('/api/geek/stream')) {
+      img.removeAttribute('src');
+      if (keepSnapshot) refreshMirrorOnce();
+    }
   }
   const btn = document.getElementById('btnMirrorToggle');
   if (btn) btn.textContent = '开启实时刷新';
@@ -1987,16 +2111,23 @@ function toggleMirrorLoop() {
     const empty = document.getElementById('screenEmpty');
     const oldUrl = img.dataset.objUrl;
     if (oldUrl) { URL.revokeObjectURL(oldUrl); delete img.dataset.objUrl; }
+    const streamUrl = authUrl('/api/geek/stream?t=' + Date.now() + activeMirrorDeviceQuery());
+    img.onload = () => {
+      if (empty) empty.style.display = 'none';
+      img.style.display = 'block';
+    };
     img.onerror = () => {
       if (!mirrorRunning) return;
-      stopMirrorLoop();
-      empty.textContent = '实时画面连接中断，请确认 USB 或无线调试已连接';
-      empty.style.display = 'block';
+      stopMirrorLoop(false);
+      if (empty) {
+        empty.textContent = '实时画面连接中断，请确认 USB 或无线调试已连接';
+        empty.style.display = 'block';
+      }
       img.style.display = 'none';
     };
-    img.src = authUrl('/api/geek/stream?t=' + Date.now());
+    img.src = streamUrl;
     img.style.display = 'block';
-    empty.style.display = 'none';
+    if (empty) empty.style.display = 'none';
   }
 }
 
@@ -2261,6 +2392,122 @@ try {
 } catch (e) {}
 
 refreshState();
+const BG_THEME_PRESETS = [
+  { id: 'aurora', name: '极光蓝紫', color1: '#1e3a8a', color2: '#6d28d9', color3: '#0f172a', angle: 135 },
+  { id: 'ocean', name: '深海极青', color1: '#0c4a6e', color2: '#0d9488', color3: '#082f49', angle: 135 },
+  { id: 'sunset', name: '落日绯红', color1: '#9d174d', color2: '#ea580c', color3: '#1e1b4b', angle: 135 },
+  { id: 'emerald', name: '翡翠极光', color1: '#065f46', color2: '#0284c7', color3: '#042f2e', angle: 135 },
+  { id: 'violet', name: '星云紫韵', color1: '#581c87', color2: '#db2777', color3: '#172554', angle: 135 },
+  { id: 'midnight', name: '曜石流光', color1: '#1e293b', color2: '#2563eb', color3: '#090d16', angle: 135 },
+];
+let currentBgTheme = { ...BG_THEME_PRESETS[0], preset: 'aurora', updatedAt: 0 };
+let bgEditingDirty = false;
+
+function hexToRgba(hex, alpha) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+  if (!m) return `rgba(59, 130, 246, ${alpha})`;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
+}
+
+function applyBgThemeVars(t) {
+  if (!t) return;
+  const r = document.documentElement.style;
+  r.setProperty('--bg-c1', t.color1 || '#1e3a8a');
+  r.setProperty('--bg-c2', t.color2 || '#6d28d9');
+  r.setProperty('--bg-c3', t.color3 || '#0f172a');
+  r.setProperty('--bg-angle', `${Number(t.angle ?? 135)}deg`);
+  r.setProperty('--bg-orb1', hexToRgba(t.color1 || '#1e3a8a', 0.44));
+  r.setProperty('--bg-orb2', hexToRgba(t.color2 || '#6d28d9', 0.38));
+}
+
+function renderBgPresetUI() {
+  const grid = document.getElementById('bgPresetGrid');
+  if (!grid) return;
+  grid.innerHTML = BG_THEME_PRESETS.map(p => {
+    const active = currentBgTheme.preset === p.id ? ' active' : '';
+    const bg = `linear-gradient(${p.angle}deg, ${p.color1}, ${p.color2}, ${p.color3})`;
+    return `<button type="button" class="bg-preset-chip${active}" onclick="selectBgPreset('${p.id}')"><span class="bg-swatch-dot" style="background:${bg}"></span><span>${p.name}</span></button>`;
+  }).join('');
+  const c1 = document.getElementById('bgColor1');
+  const c2 = document.getElementById('bgColor2');
+  const c3 = document.getElementById('bgColor3');
+  const ang = document.getElementById('bgAngle');
+  const angVal = document.getElementById('bgAngleVal');
+  if (c1) c1.value = currentBgTheme.color1 || '#1e3a8a';
+  if (c2) c2.value = currentBgTheme.color2 || '#6d28d9';
+  if (c3) c3.value = currentBgTheme.color3 || '#0f172a';
+  if (ang) ang.value = String(currentBgTheme.angle ?? 135);
+  if (angVal) angVal.textContent = `${currentBgTheme.angle ?? 135}°`;
+}
+
+function selectBgPreset(id) {
+  const p = BG_THEME_PRESETS.find(x => x.id === id);
+  if (!p) return;
+  bgEditingDirty = true;
+  currentBgTheme = { preset: p.id, color1: p.color1, color2: p.color2, color3: p.color3, angle: p.angle, updatedAt: currentBgTheme.updatedAt };
+  applyBgThemeVars(currentBgTheme);
+  renderBgPresetUI();
+}
+
+function previewCustomBgTheme() {
+  bgEditingDirty = true;
+  const c1 = document.getElementById('bgColor1')?.value || '#1e3a8a';
+  const c2 = document.getElementById('bgColor2')?.value || '#6d28d9';
+  const c3 = document.getElementById('bgColor3')?.value || '#0f172a';
+  const angle = parseInt(document.getElementById('bgAngle')?.value || '135', 10) || 135;
+  const angVal = document.getElementById('bgAngleVal');
+  if (angVal) angVal.textContent = `${angle}°`;
+  currentBgTheme = { preset: 'custom', color1: c1, color2: c2, color3: c3, angle, updatedAt: currentBgTheme.updatedAt };
+  applyBgThemeVars(currentBgTheme);
+  renderBgPresetUI();
+}
+
+async function saveBgThemeToServer() {
+  try {
+    const r = await fetch('/api/bg-theme', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        preset: currentBgTheme.preset,
+        color1: currentBgTheme.color1,
+        color2: currentBgTheme.color2,
+        color3: currentBgTheme.color3,
+        angle: currentBgTheme.angle,
+        customOverride: currentBgTheme.preset === 'custom',
+      }),
+    });
+    const d = await r.json();
+    if (d.ok && d.theme) {
+      bgEditingDirty = false;
+      currentBgTheme = d.theme;
+      applyBgThemeVars(currentBgTheme);
+      renderBgPresetUI();
+      toast('渐变背景已保存，三端自动同步生效', 'ok');
+    } else {
+      toast('保存失败: ' + (d.error || '未知错误'), 'err');
+    }
+  } catch (e) {
+    toast('保存失败: ' + e.message, 'err');
+  }
+}
+
+function syncBgThemeFromServer(t) {
+  if (!t || !t.color1) return;
+  const ts = Number(t.updatedAt || 0);
+  if (bgEditingDirty && ts <= Number(currentBgTheme.updatedAt || 0)) return;
+  if (ts !== Number(currentBgTheme.updatedAt || 0) || t.color1 !== currentBgTheme.color1 || t.color2 !== currentBgTheme.color2 || t.color3 !== currentBgTheme.color3) {
+    bgEditingDirty = false;
+    currentBgTheme = { ...t };
+    applyBgThemeVars(currentBgTheme);
+    renderBgPresetUI();
+  }
+}
+
+applyBgThemeVars(currentBgTheme);
+renderBgPresetUI();
+fetch('/api/bg-theme').then(r => r.json()).then(d => { if (d && d.ok && d.theme) syncBgThemeFromServer(d.theme); }).catch(() => {});
+
 setInterval(refreshState, 2000);
 </script>
 </body>

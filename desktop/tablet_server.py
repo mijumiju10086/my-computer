@@ -35,6 +35,7 @@ from clipboard_bridge import (
     set_clipboard_image_png,
     set_clipboard_text,
 )
+from bg_theme import BG_PRESETS, load_bg_theme, save_bg_theme
 from clipboard_history import ClipboardHistoryStore, set_windows_clipboard_image_bytes
 from device_manager import DeviceManager
 from diagnostics import run_diagnostics
@@ -759,6 +760,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     _ACTIVE_STREAMS.pop(stream_id, None)
             return
 
+        if path == "/api/bg-theme":
+            self._send_json(200, {"ok": True, "theme": load_bg_theme(), "presets": BG_PRESETS})
+            return
+
         if not self._authed():
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
@@ -772,6 +777,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     "httpsPort": TABLET_HTTPS_PORT,
                     "tlsEnabled": TLS_ENABLED,
                     "tlsFingerprint": TLS_FINGERPRINT,
+                    "bgTheme": load_bg_theme(),
                 },
             )
             return
@@ -1026,6 +1032,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     "tlsFingerprint": TLS_FINGERPRINT,
                 },
             )
+            return
+
+        if path == "/api/bg-theme":
+            body = self._read_json() or {}
+            theme = save_bg_theme(body)
+            self._send_json(200, {"ok": True, "theme": theme, "presets": BG_PRESETS})
             return
 
         if not self._authed():
