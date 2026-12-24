@@ -444,8 +444,10 @@ def capture_jpeg(
         ):
             return _last_frame_bytes, dict(_last_frame_meta)
 
-        # v2.2.0: Prefer DXGI Desktop Duplication hardware capture for physical monitors
-        if mon_idx >= 0:
+        # v2.2.0: Prefer DXGI Desktop Duplication hardware capture for the primary physical monitor.
+        # For virtual/extended monitors (mon_idx > 0), use GDI BitBlt/StretchBlt with SRCCOPY so the
+        # full composed desktop is cleanly overwritten every frame (prevents blank screen + cursor trails).
+        if mon_idx == 0:
             try:
                 from dxgi_capture import capture_jpeg_dxgi
                 mons = list_monitors()

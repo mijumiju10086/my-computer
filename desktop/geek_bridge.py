@@ -455,14 +455,14 @@ class GeekBridge:
             argv = [
                 self.adb_path, "-s", target, "exec-out",
                 "CLASSPATH=/data/local/tmp/mc_adb_grab.dex",
-                "app_process", "/", "McGrab", "960", "80", "stream",
+                "app_process", "/", "McGrab", "720", "58", "stream",
             ]
         else:
             if not self.hdc_path:
                 self.hdc_path = find_hdc()
             if not self.hdc_path:
                 return False
-            sw = 640
+            sw = 480
             ratio = (self.screen_height / float(self.screen_width)) if self.screen_width > 0 else (2832.0 / 1280.0)
             sh = max(320, int(round(sw * ratio / 2.0) * 2))
             shell_cmd = (

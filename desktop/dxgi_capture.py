@@ -627,6 +627,21 @@ class DxgiDuplicator:
                 self._last_error = f"AcquireNextFrame hr=0x{u32:08X}"
                 return None, {"backend": "dxgi", "error": self._last_error}
 
+            # Cursor-only update (LastPresentTime == 0): do NOT overwrite the buffer with an uninitialized
+            # black surface or stamp a second cursor on top of a stale frame.
+            if int(finfo.LastPresentTime) == 0:
+                _com_release(res)
+                try:
+                    _com_vcall(self._dupl, 14, ctypes.c_long)(self._dupl)
+                except Exception:
+                    pass
+                if self._last_jpeg is not None and self._last_key == cache_key:
+                    meta = dict(self._last_meta)
+                    meta["reused"] = True
+                    meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                    return self._last_jpeg, meta
+                return None, {"backend": "dxgi", "error": "no_present_yet"}
+
             tex = ctypes.c_void_p()
             mapped = D3D11_MAPPED_SUBRESOURCE()
             mapped_ok = False

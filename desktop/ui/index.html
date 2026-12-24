@@ -681,14 +681,15 @@
 
   /* Quick-Switch Device Pills (Phone HDC + Tablet ADB) */
   .geek-device-pills {
-    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
-    margin-bottom: 12px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    margin-bottom: 14px;
   }
   .geek-dev-pill {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 6px 10px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--surface);
-    color: var(--text); font-size: 12.5px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 9px;
+    padding: 9px 14px; border-radius: 12px;
+    border: 1px solid var(--border-strong); background: var(--surface);
+    color: var(--text); font-size: 13px; cursor: pointer;
+    box-shadow: var(--shadow-xs);
     transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
   }
   .geek-dev-pill:hover { border-color: var(--theme-accent-border); background: var(--inset); }
@@ -697,8 +698,9 @@
     background: var(--theme-accent-soft);
     font-weight: 600;
   }
+  .geek-dev-pill.offline { opacity: 0.78; border-style: dashed; }
   .geek-dev-kind {
-    font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 5px;
+    font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 6px;
     background: var(--inset); color: var(--text-2); border: 1px solid var(--border);
   }
   .geek-dev-pill.active .geek-dev-kind {
@@ -706,10 +708,52 @@
   }
   .geek-dev-popbtn {
     border: 1px solid var(--border); background: var(--bg); color: var(--text-2);
-    border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+    border-radius: 7px; padding: 3px 9px; font-size: 11.5px; cursor: pointer;
     transition: background 0.14s, color 0.14s, border-color 0.14s;
   }
   .geek-dev-popbtn:hover { background: var(--theme-accent); color: #fff; border-color: transparent; }
+
+  /* Per-Device Section Cards (Files / Clipboard / Photos) */
+  .dev-sections { display: flex; flex-direction: column; gap: 16px; }
+  .dev-section-card {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    padding: 16px 18px;
+    box-shadow: var(--shadow-xs), var(--specular);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .dev-section-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  .dev-section-title {
+    display: inline-flex; align-items: center; gap: 9px;
+    font-size: 14.5px; font-weight: 600; color: var(--text);
+  }
+  .dev-section-tag {
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 6px;
+    background: var(--inset); color: var(--text-2); border: 1px solid var(--border);
+  }
+  .dev-section-tag.phone { background: var(--green-soft); color: var(--green); border-color: var(--green-border); }
+  .dev-section-tag.tablet { background: rgba(124,58,237,0.12); color: #7c3aed; border-color: rgba(124,58,237,0.32); }
+  .dev-section-tag.pc { background: var(--accent-soft); color: var(--text); border-color: var(--border-strong); }
+  .dev-section-count { font-size: 12px; color: var(--muted); font-weight: 500; }
+
+  /* Wireless Debugging Guide Modal */
+  .guide-steps { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 4px; }
+  .guide-step {
+    display: flex; gap: 10px; align-items: flex-start;
+    padding: 10px 12px; border-radius: 10px;
+    background: var(--inset); border: 1px solid var(--border);
+    font-size: 12.5px; line-height: 1.55; color: var(--text);
+  }
+  .guide-num {
+    width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
+    background: var(--theme-accent); color: #fff;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 11px; font-weight: 700; margin-top: 1px;
+  }
 
   /* Standalone Popout Mirror Window Mode (Sleek Device-Hugging Frame) */
   body.popout-mirror { display: block; background: #0d1014; overflow: hidden; }
@@ -807,10 +851,30 @@
   }
   .extend-mode-card h4 { font-size: 13.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
   .extend-mode-card p { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  @media (max-width: 1100px) {
+    .sidebar { width: 210px; padding: 14px 10px; }
+    .main { padding: 18px 20px; }
+    .home-grid { grid-template-columns: 1fr; }
+    .pair-stage { justify-content: flex-start; }
+  }
   @media (max-width: 860px) {
+    body { flex-direction: column; overflow-y: auto; }
+    .sidebar { width: 100%; height: auto; border-right: none; border-bottom: 1px solid var(--border); padding: 10px 14px; }
+    .sidebar-footer, .device-card, .brand span { display: none; }
+    .nav { flex-direction: row; overflow-x: auto; gap: 6px; padding-top: 8px; }
+    .nav-group { flex-direction: row; gap: 4px; }
+    .nav-group-label { display: none; }
+    .nav-btn { white-space: nowrap; padding: 6px 10px; font-size: 12px; }
+    .main { overflow: visible; padding: 14px; }
+    .pair-stage { flex-direction: column; align-items: flex-start; }
+    .pair-stage img { width: 156px !important; height: 156px !important; }
+    .mirror-layout { grid-template-columns: 1fr; }
+    .phone-shell, .phone-shell.landscape { width: 100%; max-width: 420px; }
     .quick-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .extend-mode-grid { grid-template-columns: 1fr; }
   }
+  .pair-qr-box { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; flex-shrink: 0; }
+  .pair-qr-box img { width: 148px; height: 148px; max-width: 42vw; max-height: 42vw; object-fit: contain; border-radius: 11px; border: 1px solid var(--border-strong); background: #fff; display: block; padding: 6px; }
 </style>
 </head>
 <body>
@@ -968,10 +1032,8 @@
     <div class="page-head">
       <div>
         <h2>概览</h2>
-        <p>局域网零账号直连 · 设备状态、文件秒传与剪贴板同步</p>
       </div>
       <div class="row">
-        <button class="btn ghost" onclick="switchTab('mirror', document.querySelector('[data-tab=mirror]'))">投屏反控</button>
         <button class="btn primary lg" onclick="document.getElementById('filePicker').click()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           发送文件
@@ -991,48 +1053,16 @@
 
     <div class="card hero-card">
       <div class="card-head">
-        <h3>当前已连接设备</h3>
+        <h3>已连接设备</h3>
         <div class="telemetry-bar">
           <span class="metric-pill">延迟 <strong id="statLatency">-- ms</strong></span>
-          <span class="metric-pill">剪贴板 <strong id="statClipMode">自动同步</strong></span>
-          <span class="metric-pill">记录 <strong id="statClipCount">0 条</strong></span>
+          <span class="metric-pill">剪贴板 <strong id="statClipMode">自动</strong></span>
           <span id="connectedSummaryBadge" class="badge">检测中...</span>
         </div>
       </div>
       <div id="connectedDevicesRow" style="display:flex;flex-wrap:wrap;gap:10px;padding:2px 0;">
         <div class="muted" style="font-size:13px;">正在检测已连接的手机与平板...</div>
       </div>
-    </div>
-
-    <div class="quick-tiles" aria-label="快捷功能入口">
-      <button class="quick-tile" onclick="switchTab('files', document.querySelector('[data-tab=files]'))">
-        <div class="quick-tile-ico">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-        </div>
-        <div class="quick-tile-title">文件中心</div>
-        <div class="quick-tile-sub">局域网高速互传</div>
-      </button>
-      <button class="quick-tile" onclick="switchTab('mirror', document.querySelector('[data-tab=mirror]'))">
-        <div class="quick-tile-ico">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
-        </div>
-        <div class="quick-tile-title">投屏反控</div>
-        <div class="quick-tile-sub">键鼠直控手机平板</div>
-      </button>
-      <button class="quick-tile" onclick="switchTab('extend', document.querySelector('[data-tab=extend]')); loadVddStatus();">
-        <div class="quick-tile-ico">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="14" height="11" rx="2"/><rect x="10" y="9" width="12" height="10" rx="2"/></svg>
-        </div>
-        <div class="quick-tile-title">镜像屏 / 扩展屏</div>
-        <div class="quick-tile-sub">平板变身低延迟副屏</div>
-      </button>
-      <button class="quick-tile" onclick="setupUsbTunnel()">
-        <div class="quick-tile-ico">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/></svg>
-        </div>
-        <div class="quick-tile-title">USB 极速通道</div>
-        <div class="quick-tile-sub">有线直连超低延迟</div>
-      </button>
     </div>
 
     <div class="home-grid">
@@ -1085,32 +1115,27 @@
                 <button class="btn ghost sm" onclick="rotateUnifiedPin()">刷新配对码</button>
               </div>
             </div>
-            <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;">
+            <div class="pair-qr-box">
               <div style="text-align:center;">
-                <img id="qrPairImg" alt="扫码连接" style="width:142px;height:142px;border-radius:11px;border:1px solid var(--border-strong);background:#fff;display:block;padding:5px;" />
+                <img id="qrPairImg" alt="扫码连接" />
                 <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">扫码直连</div>
               </div>
               <div id="qrApkWrap" style="text-align:center;display:none;">
-                <img id="qrApkImg" alt="扫码下载平板 App" style="width:142px;height:142px;border-radius:11px;border:1px solid var(--border-strong);background:#fff;display:block;padding:5px;" />
-                <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">扫码装平板 App</div>
+                <img id="qrApkImg" alt="扫码下载平板 App" />
+                <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">下载平板 App</div>
               </div>
             </div>
           </div>
 
           <div class="conn-mode-grid">
             <div class="conn-mode-box lan">
-              <span class="conn-mode-tag lan">Wi-Fi 局域网 / USB（推荐）</span>
-              <div>支持全功能：键鼠触控、剪贴板、文件互传、相册同步与<strong>投屏反控</strong>。</div>
+              <span class="conn-mode-tag lan">Wi-Fi / USB</span>
+              <div>全功能直连（含<strong>投屏反控</strong>）</div>
             </div>
             <div class="conn-mode-box bt">
-              <span class="conn-mode-tag bt">蓝牙无网直连（SPP）</span>
-              <div>无 Wi-Fi 时应急可用：仅支持键鼠触控、手柄与剪贴板同步。<span class="bt-warn-note">⚠ 蓝牙连接不支持投屏反控</span></div>
+              <span class="conn-mode-tag bt">蓝牙 SPP</span>
+              <div>仅键鼠与剪贴板</div>
             </div>
-          </div>
-
-          <div class="pair-meta-strip">
-            <span>局域网 / USB 零账号直连 · 默认静音</span>
-            <span>配对后本机保存单向哈希凭证</span>
           </div>
 
           <details class="fold-panel">
@@ -1147,42 +1172,32 @@
     <div class="page-head">
       <div>
         <h2>剪贴板流</h2>
-        <p>电脑、手机、平板多端文本同步记录，按来源设备独立区分与筛选</p>
       </div>
     </div>
     <div class="card">
       <div class="row">
-        <textarea id="clipInput" rows="2" placeholder="也可以直接在这里输入文本手动推送到手机..."></textarea>
-        <button class="btn primary" style="height:58px;padding:0 18px" onclick="sendManualClip()">推送到手机</button>
+        <textarea id="clipInput" rows="2" placeholder="输入文本手动推送到已连接设备..."></textarea>
+        <button class="btn primary" style="height:58px;padding:0 18px" onclick="sendManualClip()">推送</button>
       </div>
     </div>
-    <div id="clipDevicePills" class="geek-dev-pills" style="margin-bottom:12px"></div>
-    <div id="fullClipList" class="list"></div>
+    <div id="clipDevicePills" class="geek-device-pills"></div>
+    <div id="fullClipList" class="dev-sections"></div>
   </section>
 
   <!-- TAB 3: FILES -->
   <section id="tab-files" class="tab">
     <div class="page-head">
       <div>
-        <h2>多端文件中心</h2>
-        <p>按来源设备区分手机共享文件、平板上传文件与电脑接收文件，一键拉取或管理</p>
+        <h2>文件中心</h2>
       </div>
       <div class="row">
-        <button class="btn" onclick="openLocalDir()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>
-          打开接收目录
-        </button>
-        <button class="btn primary" onclick="refreshFiles()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-          刷新列表
-        </button>
+        <button class="btn" onclick="openLocalDir()">打开接收目录</button>
+        <button class="btn primary" onclick="refreshFiles()">刷新列表</button>
       </div>
     </div>
-    <div class="card">
-      <div id="fileDevicePills" class="geek-dev-pills" style="margin-bottom:12px"></div>
-      <div id="fileList" class="list">
-        <div class="empty">点击右上角「刷新列表」加载多端文件。</div>
-      </div>
+    <div id="fileDevicePills" class="geek-device-pills"></div>
+    <div id="fileList" class="dev-sections">
+      <div class="empty">点击右上角「刷新列表」加载各设备文件。</div>
     </div>
   </section>
 
@@ -1190,36 +1205,21 @@
   <section id="tab-photos" class="tab">
     <div class="page-head">
       <div>
-        <h2>多端相册无感同步 <span class="badge pc" style="vertical-align:middle;margin-left:6px">鸿蒙 HDC + 安卓 ADB</span></h2>
-        <p>支持鸿蒙手机（HDC）与安卓平板/手机（ADB）增量拉取原图到本地 synced_photos，按设备独立分目录存储</p>
+        <h2>相册同步</h2>
       </div>
       <div class="row">
-        <button class="btn" onclick="openPhotosDir()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>
-          打开相册目录
-        </button>
-        <button id="btnSync12" class="btn primary" onclick="syncPhotos(12)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          同步最新 12 张
-        </button>
+        <button class="btn" onclick="openWirelessGuide('harmony')">无线调试指引</button>
+        <button class="btn" onclick="openPhotosDir()">打开目录</button>
+        <button id="btnSync12" class="btn primary" onclick="syncPhotos(12)">同步最新 12 张</button>
         <button id="btnSync30" class="btn" onclick="syncPhotos(30)">最新 30 张</button>
       </div>
     </div>
-    <div class="card">
-      <div class="card-head">
-        <h3>按设备选择同步目标 &amp; 浏览已同步照片</h3>
-        <span id="photoGeekBadge" class="badge">正在检测极客通道...</span>
-      </div>
-      <div id="photoDevicePills" class="geek-dev-pills" style="margin-bottom:10px"></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:8px 10px;border-radius:10px;background:var(--inset,rgba(128,128,128,0.06));border:1px solid var(--border)">
-        <span class="muted" style="font-size:12px">拔线后无线调试直连（鸿蒙 HDC / 安卓 ADB）：</span>
-        <input id="photoWirelessIp" type="text" placeholder="设备 IP:端口（如 192.168.43.18:38421）" style="flex:1;min-width:190px;max-width:260px;height:30px;font-size:12px" />
-        <input id="photoWirelessPairCode" type="text" placeholder="6位配对码（首次无线配对必填）" style="width:170px;height:30px;font-size:12px" />
-        <button class="btn sm primary" onclick="enableWirelessFromPhotos()">连接无线调试</button>
-      </div>
-      <div id="photoGrid" class="photo-grid">
-        <div class="empty" style="grid-column:1/-1">点击右上角「同步最新 12 张」增量拉取当前选中设备的最新照片与截图。</div>
-      </div>
+    <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <div id="photoDevicePills" class="geek-device-pills" style="margin-bottom:0"></div>
+      <span id="photoGeekBadge" class="badge">检测中...</span>
+    </div>
+    <div id="photoGrid" class="dev-sections">
+      <div class="empty">选择设备后点击「同步最新 12 张」。</div>
     </div>
   </section>
 
@@ -1227,25 +1227,19 @@
   <section id="tab-mirror" class="tab">
     <div class="page-head">
       <div>
-        <h2>手机 / 平板实时投屏与键鼠反控 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
-        <p>同时支持鸿蒙手机（HDC）与安卓平板（ADB 无线/USB），一键切换目标，拖动顶部横杠或点「弹出小窗」即开自适应比例边框窗口</p>
+        <h2>投屏反控</h2>
       </div>
       <div class="row">
-        <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"/></svg>
-          开启实时刷新
-        </button>
-        <button class="btn" onclick="refreshMirrorOnce()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-          刷新一帧
-        </button>
-        <button class="btn" onclick="popoutMirrorWindow()" title="按当前设备真实比例弹出紧凑独立反控窗口">弹出自适应小窗</button>
+        <button class="btn" onclick="openWirelessGuide('harmony')">无线调试指引</button>
+        <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">开启实时刷新</button>
+        <button class="btn" onclick="refreshMirrorOnce()">刷新一帧</button>
+        <button class="btn" onclick="popoutMirrorWindow()">弹出小窗</button>
       </div>
     </div>
     <div id="geekDevicePills" class="geek-device-pills"></div>
     <div class="mirror-layout">
       <div id="phoneShell" class="phone-shell">
-        <div id="mirrorDragBar" class="mirror-drag-bar" title="按住拖动横杠弹出独立反控窗口（双击也可弹出）">
+        <div id="mirrorDragBar" class="mirror-drag-bar" title="拖动弹出独立小窗">
           <div class="mirror-drag-pill"></div>
           <span class="mirror-drag-tip">拖动弹出</span>
         </div>
@@ -1256,44 +1250,38 @@
         </div>
         <div id="screenWrap" class="screen-wrap">
           <img id="phoneScreen" draggable="false" style="display:none" alt="设备画面" />
-          <div id="screenEmpty" class="screen-empty">点击「开启实时刷新」或「刷新一帧」查看手机/平板屏幕</div>
+          <div id="screenEmpty" class="screen-empty">选择上方手机或平板开始投屏</div>
         </div>
-        <div class="phone-keys" aria-label="安卓三键导航栏">
+        <div class="phone-keys" aria-label="导航栏">
           <button class="btn sm" onclick="sendGeekKey(2)" title="返回"><span class="nav-sym">◁</span>返回</button>
-          <button class="btn sm" onclick="sendGeekKey(1)" title="桌面（主页）"><span class="nav-sym">○</span>桌面</button>
-          <button class="btn sm" onclick="sendGeekKey(2078)" title="菜单（多任务）"><span class="nav-sym">□</span>菜单</button>
+          <button class="btn sm" onclick="sendGeekKey(1)" title="桌面"><span class="nav-sym">○</span>桌面</button>
+          <button class="btn sm" onclick="sendGeekKey(2078)" title="多任务"><span class="nav-sym">□</span>菜单</button>
         </div>
       </div>
       <div class="mirror-side-col" style="display:flex;flex-direction:column;gap:14px">
         <div class="card">
           <div class="card-head">
-            <h3>极客通道状态（手机 HDC / 平板 ADB）</h3>
+            <h3>反控目标</h3>
             <span id="mirrorGeekBadge" class="badge">检测中...</span>
           </div>
-          <div class="row" style="margin-bottom:10px">
-            <select id="geekDeviceSelect" onchange="selectGeekDevice(this.value)" style="flex:1;min-width:200px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)">
+          <div class="row">
+            <select id="geekDeviceSelect" onchange="selectGeekDevice(this.value)" style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)">
               <option value="">自动选择可用设备...</option>
             </select>
-            <button class="btn sm" onclick="refreshGeekStatus()">刷新设备</button>
-          </div>
-          <p class="muted" style="line-height:1.6">支持同时识别鸿蒙手机（HDC）与安卓平板（ADB，含 USB 与无线调试），上方下拉框可一键切换反控目标。<strong>注意：蓝牙连接不支持投屏反控</strong>，插线时留空点「开启无线极客连接」可开启 5555 端口。</p>
-          <div class="row">
-            <input id="wirelessIp" type="text" placeholder="IP 或 IP:端口（插线时留空自动连 5555）" />
-            <input id="wirelessPairCode" type="text" maxlength="6" style="max-width:130px" placeholder="配对码(可选)" />
-            <button class="btn primary" onclick="enableWirelessGeek()">开启无线极客连接</button>
+            <button class="btn sm" onclick="refreshGeekStatus()">刷新</button>
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h3>电脑键盘直输与快捷按键</h3></div>
+          <div class="card-head"><h3>键盘直输与按键</h3></div>
           <div class="row">
-            <input id="geekTextInput" type="text" placeholder="输入英文/数字直接键入手机输入框，按回车发送..." onkeydown="if(event.key==='Enter')sendGeekText()" />
-            <button class="btn primary" onclick="sendGeekText()">直输</button>
+            <input id="geekTextInput" type="text" placeholder="输入英文/数字，回车发送..." onkeydown="if(event.key==='Enter')sendGeekText()" />
+            <button class="btn primary" onclick="sendGeekText()">发送</button>
           </div>
-          <div class="row">
-            <button class="btn sm" onclick="sendGeekKey(2054)">回车 Enter</button>
-            <button class="btn sm" onclick="sendGeekKey(2055)">退格 Backspace</button>
+          <div class="row" style="flex-wrap:wrap">
+            <button class="btn sm" onclick="sendGeekKey(2054)">回车</button>
+            <button class="btn sm" onclick="sendGeekKey(2055)">退格</button>
             <button class="btn sm" onclick="sendGeekKey(18)">电源键</button>
-            <button class="btn sm" onclick="pushGeekTextAsClipboard()">中文走剪贴板推送</button>
+            <button class="btn sm" onclick="pushGeekTextAsClipboard()">中文走剪贴板</button>
           </div>
         </div>
       </div>
@@ -1429,6 +1417,30 @@
   </div>
 </div>
 
+<div id="wirelessGuideModal" class="modal-backdrop" onclick="if(event.target===this)closeWirelessGuide()">
+  <div class="modal-box" style="max-width:460px">
+    <h3 id="wirelessGuideTitle">如何开启无线调试</h3>
+    <div class="row" style="gap:6px;margin-top:8px">
+      <button id="wgTabHarmony" class="btn sm primary" onclick="switchWirelessGuideTab('harmony')">鸿蒙 HarmonyOS</button>
+      <button id="wgTabAndroid" class="btn sm" onclick="switchWirelessGuideTab('android')">安卓 Android</button>
+    </div>
+    <div id="wgStepsHarmony" class="guide-steps">
+      <div class="guide-step"><span class="guide-num">1</span><div>打开手机「设置 → 关于本机」，连续点击<strong>版本号</strong> 7 次开启开发者模式。</div></div>
+      <div class="guide-step"><span class="guide-num">2</span><div>返回「设置 → 系统 → 开发者选项」，打开<strong>无线调试</strong>开关（确保和电脑在同一 Wi-Fi）。</div></div>
+      <div class="guide-step"><span class="guide-num">3</span><div>最省心方式：插一次 USB 线到电脑，系统会自动切到无线模式，拔线后投屏反控与相册同步即可直连。</div></div>
+    </div>
+    <div id="wgStepsAndroid" class="guide-steps" style="display:none">
+      <div class="guide-step"><span class="guide-num">1</span><div>打开平板/手机「设置 → 关于本机」，连续点击<strong>版本号 / MIUI/HyperOS 版本</strong>开启开发者选项。</div></div>
+      <div class="guide-step"><span class="guide-num">2</span><div>进入「更多设置 → 开发者选项」，打开<strong>USB 调试</strong>与<strong>无线调试</strong>（部分机型需同时开启「USB 调试（安全设置）」以支持触控反控）。</div></div>
+      <div class="guide-step"><span class="guide-num">3</span><div>首次配对后保持在同一 Wi-Fi，电脑会自动重连投屏与相册同步。</div></div>
+    </div>
+    <div class="modal-actions" style="justify-content:space-between">
+      <button class="btn sm" onclick="refreshGeekStatus();toast('已重新扫描无线调试设备')">重新检测设备</button>
+      <button class="btn primary" onclick="closeWirelessGuide()">知道了</button>
+    </div>
+  </div>
+</div>
+
 <div id="toasts" class="toasts"></div>
 <div id="lightbox" class="lightbox" onclick="if(event.target===this)this.classList.remove('open')">
   <img id="lightboxImg" src="" alt="原图预览" />
@@ -1485,9 +1497,40 @@ function switchTab(name, btn) {
 
 let activeClipDeviceFilter = 'all';
 
+function formatFriendlyDeviceName(name) {
+  const s = String(name || '').trim();
+  if (!s) return '未知设备';
+  if (/^22081281AC$/i.test(s)) return '小米平板 5 Pro';
+  return s;
+}
+
+function openWirelessGuide(tab) {
+  const m = document.getElementById('wirelessGuideModal');
+  if (!m) return;
+  m.classList.add('open');
+  switchWirelessGuideTab(tab || 'harmony');
+}
+
+function closeWirelessGuide() {
+  const m = document.getElementById('wirelessGuideModal');
+  if (m) m.classList.remove('open');
+}
+
+function switchWirelessGuideTab(tab) {
+  const t = tab === 'android' ? 'android' : 'harmony';
+  const th = document.getElementById('wgTabHarmony');
+  const ta = document.getElementById('wgTabAndroid');
+  const bh = document.getElementById('wgBodyHarmony');
+  const ba = document.getElementById('wgBodyAndroid');
+  if (th) th.classList.toggle('primary', t === 'harmony');
+  if (ta) ta.classList.toggle('primary', t === 'android');
+  if (bh) bh.style.display = t === 'harmony' ? '' : 'none';
+  if (ba) ba.style.display = t === 'android' ? '' : 'none';
+}
+
 function clipDeviceKey(it) {
   const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
-  const dn = it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机'));
+  const dn = formatFriendlyDeviceName(it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机')));
   return `${dt}:${dn}`;
 }
 
@@ -1521,6 +1564,32 @@ function setClipDeviceFilter(key) {
   document.getElementById('fullClipList').innerHTML = renderClipCards(currentClipHistory, 0, activeClipDeviceFilter);
 }
 
+function _buildSingleClipCard(it, origIdx) {
+  const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
+  const dn = formatFriendlyDeviceName(it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机')));
+  const badgeCls = dt === 'pc' ? 'pc' : 'phone';
+  const badgeStyle = dt === 'tablet' ? ' style="background:rgba(124,58,237,0.14);color:#7c3aed;border-color:rgba(124,58,237,0.35)"' : '';
+  const badgeTxt = dt === 'pc'
+    ? '电脑 → 多端'
+    : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
+  const preview = it.preview !== undefined ? it.preview : (it.text || '');
+  return `
+    <div class="list-item clip-item">
+      <div class="clip-top">
+        <div class="row">
+          <span class="badge ${badgeCls}"${badgeStyle}>${escapeHtml(badgeTxt)}</span>
+          <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
+        </div>
+        <div class="row">
+          <button class="btn sm" onclick="copyHistory(${origIdx})">复制</button>
+          <button class="btn sm" onclick="repushHistory(${origIdx})">重发</button>
+        </div>
+      </div>
+      <div class="clip-body">${escapeHtml(preview)}</div>
+    </div>
+  `;
+}
+
 function renderClipCards(items, limit, filterKey) {
   const indexed = items.map((it, origIdx) => ({ it, origIdx }));
   const filtered = (filterKey && filterKey !== 'all')
@@ -1528,28 +1597,31 @@ function renderClipCards(items, limit, filterKey) {
     : indexed;
   const slice = limit ? filtered.slice(0, limit) : filtered;
   if (!slice.length) return '<div class="empty">当前筛选下暂无剪贴板同步记录。</div>';
-  return slice.map(({ it, origIdx }) => {
-    const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
-    const dn = it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机'));
-    const badgeCls = dt === 'pc' ? 'pc' : 'phone';
-    const badgeStyle = dt === 'tablet' ? ' style="background:rgba(124,58,237,0.14);color:#7c3aed;border-color:rgba(124,58,237,0.35)"' : '';
-    const badgeTxt = dt === 'pc'
-      ? '电脑 → 多端'
-      : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
-    const preview = it.preview !== undefined ? it.preview : (it.text || '');
+  if (limit) {
+    return slice.map(({ it, origIdx }) => _buildSingleClipCard(it, origIdx)).join('');
+  }
+  const groups = new Map();
+  for (const entry of slice) {
+    const k = clipDeviceKey(entry.it);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(entry);
+  }
+  const orderRank = (k) => k.startsWith('phone:') ? 0 : (k.startsWith('tablet:') ? 1 : 2);
+  const sortedKeys = Array.from(groups.keys()).sort((a, b) => orderRank(a) - orderRank(b));
+  return sortedKeys.map(k => {
+    const sep = k.indexOf(':');
+    const dt = k.slice(0, sep);
+    const dn = k.slice(sep + 1);
+    const kind = dt === 'pc' ? '电脑' : (dt === 'tablet' ? '平板' : '手机');
+    const list = groups.get(k);
     return `
-      <div class="list-item clip-item">
-        <div class="clip-top">
-          <div class="row">
-            <span class="badge ${badgeCls}"${badgeStyle}>${escapeHtml(badgeTxt)}</span>
-            <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
-          </div>
-          <div class="row">
-            <button class="btn sm" onclick="copyHistory(${origIdx})">复制</button>
-            <button class="btn sm" onclick="repushHistory(${origIdx})">重发手机</button>
-          </div>
+      <div class="dev-section-card">
+        <div class="dev-section-head">
+          <span class="dev-section-tag">${kind}</span>
+          <span>${escapeHtml(dn)}</span>
+          <span class="dev-section-count">${list.length} 条</span>
         </div>
-        <div class="clip-body">${escapeHtml(preview)}</div>
+        <div class="list">${list.map(({ it, origIdx }) => _buildSingleClipCard(it, origIdx)).join('')}</div>
       </div>
     `;
   }).join('');
@@ -1749,6 +1821,7 @@ async function refreshState() {
     }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
+    window.__lastPcState = d;
     _pollFailCount = 0;
     const dot = document.getElementById('sideDot');
     const devName = document.getElementById('sideDevName');
@@ -1761,10 +1834,10 @@ async function refreshState() {
     const sideTabListEl = document.getElementById('sideTabletList');
 
     if (d.paired) {
-      devName.textContent = d.deviceName || d.host;
+      devName.textContent = formatFriendlyDeviceName(d.deviceName || d.host);
       dot.className = d.online ? 'pulse on' : 'pulse';
       if (d.online) {
-        status.textContent = `${d.host} · ${d.latencyMs != null ? d.latencyMs + ' ms' : '在线'}`;
+        status.textContent = `手机 · ${d.latencyMs != null ? d.latencyMs + ' ms' : '在线'}`;
         status.style.color = '';
         status.onclick = null;
       } else if (d.authExpired) {
@@ -1786,11 +1859,11 @@ async function refreshState() {
       }
     } else if (sideTabs.length > 0) {
       const primaryTab = onlineTabs[0] || sideTabs[0];
-      devName.textContent = primaryTab.name || 'Android 设备';
+      devName.textContent = formatFriendlyDeviceName(primaryTab.name || 'Android 平板');
       dot.className = onlineTabs.length > 0 ? 'pulse on' : 'pulse';
       status.textContent = onlineTabs.length > 0
-        ? `已连 ${onlineTabs.length} 台安卓设备 · 在线`
-        : `已信任 ${sideTabs.length} 台安卓设备`;
+        ? `平板 · 在线`
+        : `已信任 ${sideTabs.length} 台设备`;
       status.style.color = '';
       status.onclick = null;
       bat.style.display = 'none';
@@ -1802,16 +1875,18 @@ async function refreshState() {
     }
 
     if (sideTabListEl) {
-      if (d.paired && sideTabs.length > 0) {
+      const displayTabs = onlineTabs.length > 0 ? onlineTabs : sideTabs.slice(0, 1);
+      if (d.paired && displayTabs.length > 0) {
         sideTabListEl.style.display = 'flex';
-        sideTabListEl.innerHTML = sideTabs.slice(0, 4).map(t => {
+        sideTabListEl.innerHTML = displayTabs.slice(0, 4).map(t => {
           const isOn = !!t.online;
-          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--text-2);padding:2px 2px;">`
+          const tName = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--text-2);padding:3px 2px;">`
             + `<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">`
-            + `<span style="width:6px;height:6px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
-            + `<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(t.name || 'Android 设备')}</span>`
+            + `<span style="width:7px;height:7px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
+            + `<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500;">${escapeHtml(tName)}</span>`
             + `</span>`
-            + `<span style="color:${isOn ? 'var(--green)' : 'var(--muted)'};font-size:10.5px;flex-shrink:0;">${isOn ? '在线' : '已信任'}</span>`
+            + `<span style="color:${isOn ? 'var(--green)' : 'var(--muted)'};font-size:11px;flex-shrink:0;">${isOn ? '在线' : '离线'}</span>`
             + `</div>`;
         }).join('');
       } else {
@@ -1908,8 +1983,8 @@ async function refreshState() {
       for (const t of tabs) {
         const isOn = !!t.online;
         if (isOn) onlineTotal++;
-        const tabLabel = t.displayName || t.alias || t.name || 'Android 平板';
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(tabLabel)}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '已信任'}</span><button type="button" class="btn sm danger" style="height:22px;padding:0 8px;font-size:11px;margin-left:4px;" data-revoke-tablet="${escapeHtml(t.id || '')}" data-tablet-name="${escapeHtml(tabLabel)}">移除</button></div>`);
+        const tabLabel = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:10px;border:1px solid ${isOn ? 'rgba(30,122,70,0.45)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.09)' : 'var(--inset,rgba(128,128,128,0.08))'};font-size:13px;font-weight:600;"><span style="width:9px;height:9px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(tabLabel)}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span><button type="button" class="btn sm danger" style="height:22px;padding:0 8px;font-size:11px;margin-left:4px;" data-revoke-tablet="${escapeHtml(t.id || '')}" data-tablet-name="${escapeHtml(tabLabel)}">移除</button></div>`);
       }
       if (!chips.length) {
         connRow.innerHTML = '<div class="muted" style="font-size:13px;">暂未连接手机或平板，请在手机/平板右上角点「+ 添加电脑」输入下方 6 位配对码。</div>';
@@ -1952,7 +2027,8 @@ async function refreshState() {
     document.getElementById('ctrlTransportBadge').textContent = trMap[d.ctrlTransport] || '检测中';
 
     currentClipHistory = d.clipHistory || [];
-    document.getElementById('statClipCount').textContent = `${currentClipHistory.length} 条`;
+    const statClipEl = document.getElementById('statClipCount');
+    if (statClipEl) statClipEl.textContent = `${currentClipHistory.length} 条`;
     const newClipKey = JSON.stringify(currentClipHistory.map(x => x.id + x.time + (x.deviceName || '')));
     if (newClipKey !== lastClipHtml) {
       lastClipHtml = newClipKey;
@@ -2136,7 +2212,7 @@ let activeFileDeviceFilter = 'all';
 
 function fileDeviceKey(f) {
   const st = f.sourceType || (f.direction === 'from_tablet' ? 'tablet' : (f.location === 'pc_received' ? 'pc_received' : 'phone'));
-  const sd = f.sourceDevice || (st === 'tablet' ? '平板' : (st === 'pc_received' ? '电脑接收目录' : '手机'));
+  const sd = formatFriendlyDeviceName(f.sourceDevice || (st === 'tablet' ? '平板' : (st === 'pc_received' ? '电脑接收目录' : '手机')));
   return `${st}:${sd}`;
 }
 
@@ -2174,32 +2250,50 @@ function renderFileList() {
   const list = activeFileDeviceFilter === 'all'
     ? allFilesCache
     : allFilesCache.filter(f => fileDeviceKey(f) === activeFileDeviceFilter);
-  document.getElementById('fileList').innerHTML = !list.length
-    ? '<div class="empty">当前设备分组暂无文件。</div>'
-    : list.map(f => {
-      const st = f.sourceType || 'phone';
-      const sd = f.sourceDevice || '手机';
-      const isTablet = st === 'tablet';
-      const isPhone = st === 'phone';
-      const badgeCls = isPhone ? 'phone' : 'pc';
-      const badgeStyle = isTablet ? ' style="background:rgba(124,58,237,0.14);color:#7c3aed;border-color:rgba(124,58,237,0.35)"' : '';
-      const badgeLabel = isTablet
-        ? `平板 · ${sd}`
-        : (isPhone ? (f.direction === 'from_phone_desktop' ? `手机直达桌面 · ${sd}` : `手机 · ${sd}`) : sd);
+  const el = document.getElementById('fileList');
+  if (!list.length) {
+    el.innerHTML = '<div class="empty">当前设备分组暂无文件。</div>';
+    return;
+  }
+  const groups = new Map();
+  for (const f of list) {
+    const k = fileDeviceKey(f);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(f);
+  }
+  const orderRank = (k) => k.startsWith('phone:') ? 0 : (k.startsWith('tablet:') ? 1 : 2);
+  const sortedKeys = Array.from(groups.keys()).sort((a, b) => orderRank(a) - orderRank(b));
+  el.innerHTML = sortedKeys.map(k => {
+    const sep = k.indexOf(':');
+    const st = k.slice(0, sep);
+    const sd = k.slice(sep + 1);
+    const kind = st === 'tablet' ? '平板' : (st === 'phone' ? '手机' : (st === 'pc_to_phone' ? '发往手机' : '电脑本地'));
+    const files = groups.get(k);
+    const rows = files.map(f => {
       const loc = f.location || 'phone';
       const actionBtn = loc === 'phone'
         ? `<button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}">拉取到电脑</button>`
         : `<button class="btn sm" data-file-action="open_dir" data-file-name="${escapeHtml(f.name)}">打开目录</button>`;
       return `
-      <div class="list-item">
-        <span class="badge ${badgeCls}"${badgeStyle}>${escapeHtml(badgeLabel)}</span>
-        <div class="file-name">${escapeHtml(f.name)}</div>
-        <span class="muted">${f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB'}</span>
-        ${actionBtn}
-        <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}" data-file-location="${escapeHtml(loc)}">删除</button>
+        <div class="list-item">
+          <div class="file-name">${escapeHtml(f.name)}</div>
+          <span class="muted">${f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB'}</span>
+          ${actionBtn}
+          <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}" data-file-location="${escapeHtml(loc)}">删除</button>
+        </div>
+      `;
+    }).join('');
+    return `
+      <div class="dev-section-card">
+        <div class="dev-section-head">
+          <span class="dev-section-tag">${kind}</span>
+          <span>${escapeHtml(sd)}</span>
+          <span class="dev-section-count">${files.length} 个文件</span>
+        </div>
+        <div class="list">${rows}</div>
       </div>
     `;
-    }).join('');
+  }).join('');
 }
 
 async function refreshFiles() {
@@ -2280,24 +2374,42 @@ async function refreshGeekStatus() {
     if (sel) sel.innerHTML = optionsHtml;
     if (popSel) popSel.innerHTML = optionsHtml;
     if (pillsBox) {
-      if (devices.length === 0) {
-        pillsBox.innerHTML = '<span class="muted" style="font-size:12px;">当前未检测到已连接投屏设备（支持鸿蒙手机 HDC / 安卓平板 ADB 无线与 USB）</span>';
-      } else {
-        pillsBox.innerHTML = devices.map(dev => {
-          const isAct = dev.id && dev.id === d.activeDeviceId;
-          const isTablet = dev.backend === 'adb';
-          const kindTxt = isTablet ? '平板 ADB' : '手机 HDC';
-          const modeTxt = String(dev.serial || '').includes(':') ? '无线' : 'USB';
-          const safeId = escapeHtml(dev.id || '');
-          const safeSerial = escapeHtml(dev.serial || '');
-          const safeBackend = escapeHtml(dev.backend || '');
-          return `<div class="geek-dev-pill${isAct ? ' active' : ''}" data-geek-dev="${safeId}" onclick="selectGeekDevice(this.dataset.geekDev)">
-            <span class="geek-dev-kind">${kindTxt}</span>
-            <span>${safeSerial} · ${modeTxt}</span>
-            <button type="button" class="geek-dev-popbtn" data-pop-dev="${safeId}" data-pop-backend="${safeBackend}" onclick="event.stopPropagation();popoutMirrorWindow(this.dataset.popDev, this.dataset.popBackend)" title="弹出该设备的自适应小窗">弹出小窗</button>
-          </div>`;
-        }).join('');
+      const pc = window.__lastPcState || {};
+      const pillHtmls = [];
+      let hasPhone = false;
+      let hasTablet = false;
+      for (const dev of devices) {
+        const isAct = dev.id && dev.id === d.activeDeviceId;
+        const isTablet = dev.backend === 'adb';
+        if (isTablet) hasTablet = true;
+        else hasPhone = true;
+        const kindTxt = isTablet ? '平板' : '手机';
+        const modeTxt = String(dev.serial || '').includes(':') ? '无线' : 'USB';
+        const safeId = escapeHtml(dev.id || '');
+        const friendly = formatFriendlyDeviceName(isTablet ? (pc.connectedTablets && pc.connectedTablets[0] ? pc.connectedTablets[0].name : dev.serial) : (pc.deviceName || dev.serial));
+        const safeBackend = escapeHtml(dev.backend || '');
+        pillHtmls.push(`<div class="geek-dev-pill${isAct ? ' active' : ''}" data-geek-dev="${safeId}" onclick="selectGeekDevice(this.dataset.geekDev)">
+          <span class="geek-dev-kind">${kindTxt} · ${modeTxt}</span>
+          <span>${escapeHtml(friendly)}</span>
+          <button type="button" class="geek-dev-popbtn" data-pop-dev="${safeId}" data-pop-backend="${safeBackend}" onclick="event.stopPropagation();popoutMirrorWindow(this.dataset.popDev, this.dataset.popBackend)" title="弹出该设备的自适应小窗">弹出小窗</button>
+        </div>`);
       }
+      if (!hasPhone) {
+        const pName = formatFriendlyDeviceName(pc.deviceName || '鸿蒙手机');
+        pillHtmls.unshift(`<div class="geek-dev-pill offline" onclick="openWirelessGuide('harmony')" title="点击查看鸿蒙无线调试开启指引">
+          <span class="geek-dev-kind">手机 · 未开调试</span>
+          <span>${escapeHtml(pName)}</span>
+        </div>`);
+      }
+      if (!hasTablet) {
+        const onlineTab = (Array.isArray(pc.connectedTablets) ? pc.connectedTablets : []).find(t => t.online) || (pc.connectedTablets && pc.connectedTablets[0]);
+        const tName = formatFriendlyDeviceName((onlineTab && (onlineTab.displayName || onlineTab.name)) || '安卓平板');
+        pillHtmls.push(`<div class="geek-dev-pill offline" onclick="openWirelessGuide('android')" title="点击查看安卓无线调试开启指引">
+          <span class="geek-dev-kind">平板 · 未开调试</span>
+          <span>${escapeHtml(tName)}</span>
+        </div>`);
+      }
+      pillsBox.innerHTML = pillHtmls.join('');
     }
     if (d.screenWidth) geekScreenW = d.screenWidth;
     if (d.screenHeight) geekScreenH = d.screenHeight;
@@ -2403,21 +2515,41 @@ function renderPhotoGrid(photos) {
     ? photos
     : photos.filter(p => (p.deviceKey || 'legacy') === activePhotoDeviceFilter);
   if (!list.length) {
-    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">当前设备分组暂无已同步照片，点击右上角「同步最新 12 张」即可增量拉取。</div>';
+    grid.innerHTML = '<div class="empty">当前设备分组暂无已同步照片，点击右上角「同步最新 12 张」即可增量拉取。</div>';
     return;
   }
-  grid.innerHTML = list.map(p => {
-    const rel = p.relPath || p.name;
-    const enc = encodeURIComponent(rel);
-    const sz = p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + ' MB' : (p.size / 1024).toFixed(0) + ' KB';
-    const devLbl = p.deviceLabel || (p.backend === 'adb' ? '安卓 ADB' : '鸿蒙 HDC');
-    return `
-      <div class="photo-card" data-photo-name="${escapeHtml(rel)}">
-        <img class="photo-thumb" loading="lazy" src="${authUrl('/api/geek/photo_file?name=' + enc + '&thumb=1')}" alt="${escapeHtml(p.name)}" />
-        <div class="photo-meta">
-          <div class="photo-name">${escapeHtml(p.name)}</div>
-          <div class="photo-sub">${escapeHtml(devLbl)} · ${escapeHtml(p.time)} · ${sz}</div>
+  const groups = new Map();
+  for (const p of list) {
+    const dk = p.deviceKey || 'legacy';
+    if (!groups.has(dk)) groups.set(dk, { label: p.deviceLabel || dk, backend: p.backend || 'hdc', items: [] });
+    groups.get(dk).items.push(p);
+  }
+  const orderRank = (g) => g.backend === 'hdc' ? 0 : 1;
+  const entries = Array.from(groups.entries()).sort((a, b) => orderRank(a[1]) - orderRank(b[1]));
+  grid.innerHTML = entries.map(([dk, grp]) => {
+    const kind = grp.backend === 'adb' ? '平板' : '手机';
+    const cards = grp.items.map(p => {
+      const rel = p.relPath || p.name;
+      const enc = encodeURIComponent(rel);
+      const sz = p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + ' MB' : (p.size / 1024).toFixed(0) + ' KB';
+      return `
+        <div class="photo-card" data-photo-name="${escapeHtml(rel)}">
+          <img class="photo-thumb" loading="lazy" src="${authUrl('/api/geek/photo_file?name=' + enc + '&thumb=1')}" alt="${escapeHtml(p.name)}" />
+          <div class="photo-meta">
+            <div class="photo-name">${escapeHtml(p.name)}</div>
+            <div class="photo-sub">${escapeHtml(p.time)} · ${sz}</div>
+          </div>
         </div>
+      `;
+    }).join('');
+    return `
+      <div class="dev-section-card">
+        <div class="dev-section-head">
+          <span class="dev-section-tag">${kind}</span>
+          <span>${escapeHtml(formatFriendlyDeviceName(grp.label))}</span>
+          <span class="dev-section-count">${grp.items.length} 张</span>
+        </div>
+        <div class="photo-grid">${cards}</div>
       </div>
     `;
   }).join('');
@@ -2479,37 +2611,11 @@ async function syncPhotos(limit) {
 }
 
 async function enableWirelessFromPhotos() {
-  const ip = (document.getElementById('photoWirelessIp')?.value || '').trim();
-  const pairCode = (document.getElementById('photoWirelessPairCode')?.value || '').trim();
-  if (!ip) { toast('请输入设备无线调试地址（如 192.168.43.18:38421）', true); return; }
-  const r = await fetch('/api/geek/wireless', {
-    method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ ip, port: 5555, pairCode })
-  });
-  const d = await r.json();
-  if (d.ok) {
-    toast(`无线调试已连上：${d.addr}，现在可直接点「同步最新 12 张」`);
-    await refreshGeekStatus();
-    loadLocalPhotos();
-  } else {
-    toast(d.error || d.output || '无线调试连接失败，请确认 IP:端口 与 6位配对码', true);
-  }
+  openWirelessGuide('harmony');
 }
 
 async function enableWirelessGeek() {
-  const ip = document.getElementById('wirelessIp').value.trim();
-  const pairCode = (document.getElementById('wirelessPairCode')?.value || '').trim();
-  const r = await fetch('/api/geek/wireless', {
-    method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ ip, port: 5555, pairCode })
-  });
-  const d = await r.json();
-  if (d.ok) {
-    toast(`无线极客模式已就绪：${d.addr}`);
-    refreshGeekStatus();
-  } else {
-    toast(d.error || d.output || '无线连接失败', true);
-  }
+  openWirelessGuide('android');
 }
 
 function activeMirrorDeviceId() {
@@ -2596,10 +2702,14 @@ function toggleMirrorLoop() {
     img.onload = () => {
       if (empty) empty.style.display = 'none';
       img.style.display = 'block';
-      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-        if (img.naturalWidth !== geekScreenW || img.naturalHeight !== geekScreenH) {
-          geekScreenW = img.naturalWidth;
-          geekScreenH = img.naturalHeight;
+      // Only update aspect ratio when orientation/ratio actually flips significantly (never thrash on downscaled JPEG width)
+      if (img.naturalWidth > 0 && img.naturalHeight > 0 && geekScreenW > 0 && geekScreenH > 0) {
+        const natRatio = img.naturalWidth / img.naturalHeight;
+        const curRatio = geekScreenW / geekScreenH;
+        if (Math.abs(natRatio - curRatio) > 0.15) {
+          const oldW = geekScreenW;
+          geekScreenW = geekScreenH;
+          geekScreenH = oldW;
           if (typeof syncShellOrientation === 'function') syncShellOrientation();
         }
       }
@@ -2740,7 +2850,7 @@ function popoutMirrorWindow(explicitDevId, backendHint) {
   const h = sz.winH;
   const left = Math.max(30, Math.round((window.screen.availWidth - w) / 2));
   const top = Math.max(30, Math.round((window.screen.availHeight - h) / 2));
-  const url = authUrl('/?popout=mirror' + (devId ? '&device=' + encodeURIComponent(devId) : ''));
+  const url = authUrl('/?popout=mirror' + (devId ? '&device=' + encodeURIComponent(devId) : '') + `&w=${sw || 0}&h=${sh || 0}`);
   const targetName = 'MyComputerMirror_' + (devId ? devId.replace(/[^a-zA-Z0-9]/g, '_') : 'default');
   const win = window.open(url, targetName, `popup=yes,width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=no,status=no,resizable=yes`);
   if (win) {
@@ -2852,13 +2962,35 @@ sw.addEventListener('pointerup', e => {
   dragStart = null;
 });
 sw.addEventListener('pointercancel', () => { dragStart = null; });
+let _wheelAccumX = 0;
+let _wheelAccumY = 0;
+let _wheelLastFire = 0;
+let _wheelResetTimer = null;
 sw.addEventListener('wheel', e => {
   e.preventDefault();
+  _wheelAccumX += e.deltaX;
+  _wheelAccumY += e.deltaY;
+  if (_wheelResetTimer) clearTimeout(_wheelResetTimer);
+  _wheelResetTimer = setTimeout(() => { _wheelAccumX = 0; _wheelAccumY = 0; }, 180);
+  const now = Date.now();
+  if (now - _wheelLastFire < 320) return;
+  const absX = Math.abs(_wheelAccumX);
+  const absY = Math.abs(_wheelAccumY);
+  if (Math.max(absX, absY) < 28) return;
+  _wheelLastFire = now;
   const cx = Math.round(geekScreenW * 0.5);
   const cy = Math.round(geekScreenH * 0.5);
-  const delta = Math.round(geekScreenH * 0.22);
-  if (e.deltaY > 0) sendGeekInput({ type: 'swipe', x1: cx, y1: cy + delta, x2: cx, y2: cy - delta, duration: 200 });
-  else sendGeekInput({ type: 'swipe', x1: cx, y1: cy - delta, x2: cx, y2: cy + delta, duration: 200 });
+  if (absY >= absX) {
+    const delta = Math.round(geekScreenH * 0.28);
+    if (_wheelAccumY > 0) sendGeekInput({ type: 'swipe', x1: cx, y1: cy + delta, x2: cx, y2: cy - delta, duration: 220 });
+    else sendGeekInput({ type: 'swipe', x1: cx, y1: cy - delta, x2: cx, y2: cy + delta, duration: 220 });
+  } else {
+    const delta = Math.round(geekScreenW * 0.28);
+    if (_wheelAccumX > 0) sendGeekInput({ type: 'swipe', x1: cx + delta, y1: cy, x2: cx - delta, y2: cy, duration: 220 });
+    else sendGeekInput({ type: 'swipe', x1: cx - delta, y1: cy, x2: cx + delta, y2: cy, duration: 220 });
+  }
+  _wheelAccumX = 0;
+  _wheelAccumY = 0;
 }, { passive: false });
 
 // Auto-enter standalone popout mode if ?popout=mirror, or open requested tab via ?tab=/#hash
@@ -2868,14 +3000,26 @@ sw.addEventListener('wheel', e => {
     document.body.classList.add('popout-mirror');
     document.title = 'My Computer · 独立反控窗口';
     const targetDev = qs.get('device') || '';
+    const initW = parseInt(qs.get('w') || '0', 10);
+    const initH = parseInt(qs.get('h') || '0', 10);
+    if (initW > 0 && initH > 0) {
+      geekScreenW = initW;
+      geekScreenH = initH;
+      const sz = computeAdaptivePopoutSize(initW, initH);
+      _lastPopoutRatioKey = sz.ratioKey;
+    } else if (targetDev.startsWith('adb:')) {
+      geekScreenW = 2560;
+      geekScreenH = 1600;
+      _lastPopoutRatioKey = computeAdaptivePopoutSize(2560, 1600, 'adb').ratioKey;
+    }
+    if (typeof syncShellOrientation === 'function') syncShellOrientation();
     setTimeout(async () => {
       if (typeof refreshGeekStatus === 'function') await refreshGeekStatus();
       if (targetDev && typeof selectGeekDevice === 'function') {
         await selectGeekDevice(targetDev);
       }
-      syncShellOrientation();
       if (!mirrorRunning) toggleMirrorLoop();
-    }, 200);
+    }, 120);
     return;
   }
   const initTab = qs.get('tab') || (window.location.hash ? window.location.hash.replace(/^#/, '') : '');
