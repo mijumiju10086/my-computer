@@ -41,9 +41,9 @@ Get-FileHash -Algorithm SHA256 .\MyComputerTablet.apk
 
 | 产物文件 | 大小（字节） | SHA-256 |
 | --- | ---: | --- |
-| `dist/MyComputer-Setup-v2.2.0-win64.exe` | 9037312 | `85f25887b1406e21a2e91da2aceca1821cfd99fdda9290cdec4661a49976079c` |
-| `dist/MyComputer-v2.2.0-win64.zip` | 8985628 | `79e879386657da665ab8e99780fd0c446d46494c418825b265277a66af658a1f` |
-| `My Computer.exe` | 45568 | `3c48a54bae0d20c515ad40698d5afcb51bcbdbb737ff50b04729f65d45080770` |
-| `android_tablet/build/MyComputerTablet.apk` | 111223 | `6730483db3ee3d6d0d711c11703595fb4ab4687f3142b5b611b65363c0c73c64` |
-| `desktop/ui/MyComputerTablet.apk` | 111223 | `6730483db3ee3d6d0d711c11703595fb4ab4687f3142b5b611b65363c0c73c64` |
-| `harmony/entry/build/default/outputs/default/entry-default-signed.hap`（调试签名 `com.pivotlink.harmony`） | 896688 | `c08c2b6332e9736bd67bca2d5974e738230024980bae856ea1c42eb9b74f2047` |
+| `dist/MyComputer-Setup-v2.2.0-win64.exe` | 9572864 | `75edee69933b0cdc54052e65083d51448ce47c8ee815b930b59cf96f8ee7dfe9` |
+| `dist/MyComputer-v2.2.0-win64.zip` | 9462848 | `a9c21f1ed0575bf592c7000ad5915ed5200c73ab83c59c9acb71aa07a203e4a8` |
+| `My Computer.exe` | 103936 | `4ddcaedb62955b0afe3b59ca1e336d136be94854c0a5d54ffa985d0448f98d7b` |
+| `android_tablet/build/MyComputerTablet.apk` | 287351 | `26a167bf28dac7bea3c87b40718df93433f5ad6f4c88039f28b0e5f4d58a82c6` |
+| `desktop/ui/MyComputerTablet.apk` | 287351 | `26a167bf28dac7bea3c87b40718df93433f5ad6f4c88039f28b0e5f4d58a82c6` |
+| `harmony/entry/build/default/outputs/default/entry-default-signed.hap`（调试签名 `com.pivotlink.harmony`） | 1253038 | `ee7299017b70b4bcf8e3eb6b8665a6b209ceb313acef224b36950ccf8089039a` |
