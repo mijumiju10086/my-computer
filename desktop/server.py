@@ -1467,9 +1467,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.end_headers()
             fail_streak = 0
+            last_seq = 0
             try:
                 while True:
-                    data, _err = GEEK.capture_screen(max_width=640, quality=82)
+                    data, last_seq, _err = GEEK.wait_next_frame(last_seq, timeout=4.0)
                     if data is None:
                         fail_streak += 1
                         if fail_streak >= 4:

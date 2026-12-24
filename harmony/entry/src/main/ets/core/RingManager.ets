@@ -67,22 +67,12 @@ export class RingManager {
 
   private pulseVibration(): void {
     try {
-      // Use 'touch' / 'physicalFeedback' so vibration still works when phone is in Mute/DND (e.g. library)
+      // Strictly use 'touch' usage so library mute mode NEVER triggers ringing or alarm-class fallback
       vibrator.startVibration(
         { type: 'time', duration: 900 },
         { usage: 'touch' }
-      ).catch(() => {
-        vibrator.startVibration(
-          { type: 'preset', effectId: 'haptic.clock.timer', count: 2 },
-          { usage: 'physicalFeedback' }
-        ).catch(() => {
-          vibrator.startVibration(
-            { type: 'time', duration: 800 },
-            { usage: 'unknown' }
-          ).catch((err: Error) => {
-            hilog.warn(DOMAIN, TAG, 'startVibration all usages failed: %{public}s', err.message);
-          });
-        });
+      ).catch((err: Error) => {
+        hilog.warn(DOMAIN, TAG, 'startVibration(touch) failed: %{public}s', err.message);
       });
     } catch (err) {
       hilog.warn(DOMAIN, TAG, 'pulseVibration error: %{public}s', String(err));
