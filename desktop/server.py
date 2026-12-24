@@ -1444,6 +1444,12 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/screen":
+            req_dev = (qs.get("device") or qs.get("deviceId") or qs.get("device_id") or [""])[0].strip()
+            if req_dev:
+                cur_b, cur_t = GEEK.active_device()
+                cur_id = f"{cur_b}:{cur_t}" if cur_t else ""
+                if req_dev != cur_id and req_dev != (cur_t or ""):
+                    GEEK.select_device(req_dev)
             data, err = GEEK.capture_screen(max_width=640, quality=84)
             if data is None:
                 self._send_json(502, {"ok": False, "error": err or "截屏失败"})
@@ -1460,6 +1466,12 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/stream":
+            req_dev = (qs.get("device") or qs.get("deviceId") or qs.get("device_id") or [""])[0].strip()
+            if req_dev:
+                cur_b, cur_t = GEEK.active_device()
+                cur_id = f"{cur_b}:{cur_t}" if cur_t else ""
+                if req_dev != cur_id and req_dev != (cur_t or ""):
+                    GEEK.select_device(req_dev)
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -1757,7 +1769,13 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/geek/select":
             body = self._read_json() or {}
-            device_id = str(body.get("deviceId", "")).strip()
+            device_id = str(
+                body.get("deviceId")
+                or body.get("device_id")
+                or body.get("device")
+                or body.get("id")
+                or ""
+            ).strip()
             res = GEEK.select_device(device_id)
             if res.get("ok"):
                 STATE.log(f"极客反控设备已切换: {res.get('activeDeviceId')}")

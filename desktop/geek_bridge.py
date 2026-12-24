@@ -208,6 +208,8 @@ class GeekBridge:
         proc = self._stream_proc
         self._stream_proc = None
         self._stream_key = ("", "")
+        self._last_frame = None
+        self._last_frame_ts = 0.0
         if proc is not None:
             try:
                 proc.terminate()
