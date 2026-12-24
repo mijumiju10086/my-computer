@@ -121,6 +121,11 @@ def _query_pnp_display_devices() -> List[Dict[str, str]]:
         return []
 
 
+def _bundled_vdd_zip() -> Optional[pathlib.Path]:
+    p = pathlib.Path(__file__).resolve().parent / "vdd_bundle" / "VirtualDisplayDriver-x64.Driver.Only.zip"
+    return p if p.is_file() else None
+
+
 def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Return accurate virtual display driver & active monitor status."""
     if monitors is None:
@@ -143,22 +148,16 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
     open_installed = len(open_vdd_devs) > 0
     open_ok = any(d.get("status", "").lower() == "ok" for d in open_vdd_devs)
     extended_active = mon_count >= 2
+    bundled_ready = _bundled_vdd_zip() is not None
 
     if extended_active:
         hint = f"已检测到 {mon_count} 块活跃屏幕，可直接在平板端切换到第二屏作为独立拓展桌面。"
     elif open_installed:
-        hint = "已检测到开源虚拟扩展屏驱动，点击「开启拓展屏」即可点亮独立第二桌面。"
-    elif third_party_devs:
-        names = "、".join(sorted({d["name"] for d in third_party_devs if d.get("name")}))
-        hint = (
-            f"当前仅检测到 1 块活跃屏幕。本机虽有 {names}，但它们是第三方私有按需驱动（当前未挂载虚拟显示器）。"
-            "点击「一键安装开源虚拟屏驱动（需 UAC 授权）」或外接显示器即可启用真正的独立拓展屏。"
-        )
+        hint = "已检测到内置开源虚拟拓展屏驱动，点击「开启独立拓展屏」即可点亮第二桌面。"
+    elif bundled_ready:
+        hint = "已内置 MIT 开源虚拟屏驱动：首次点击「开启独立拓展屏」将自动弹一次管理员授权并静默完成，之后免配置即点即开。"
     else:
-        hint = (
-            "当前仅检测到 1 块活跃屏幕。点击「一键安装开源虚拟屏驱动（需 UAC 授权）」"
-            "（MIT 开源 Virtual Display Driver）或接入外接显示器即可开启真实拓展屏。"
-        )
+        hint = "当前仅检测到 1 块活跃屏幕，请接入外接显示器或检查内置驱动包是否完整。"
 
     with _STATE_LOCK:
         auto_restore = _AUTO_RESTORE_ENABLED
@@ -171,6 +170,7 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
         "monitors": monitors,
         "openVddInstalled": open_installed,
         "openVddEnabled": bool(open_ok and extended_active),
+        "bundledDriverReady": bundled_ready,
         "openVddDevices": open_vdd_devs,
         "thirdPartyAdapters": third_party_devs,
         "autoRestoreOnDisconnect": auto_restore,
@@ -184,82 +184,160 @@ def _write_vdd_install_script() -> pathlib.Path:
     vdd_dir = pathlib.Path(base) / "MyComputer" / "vdd"
     vdd_dir.mkdir(parents=True, exist_ok=True)
     script_path = vdd_dir / "install_open_vdd.ps1"
-    ps_code = r'''
+    bundled = _bundled_vdd_zip()
+    bundled_str = str(bundled).replace("'", "''") if bundled else ""
+    log_str = str(vdd_dir / "install.log").replace("'", "''")
+    ps_code = f'''
 $ErrorActionPreference = "Stop"
-Write-Host "=== My Computer: MIT 开源虚拟拓展屏驱动 (Virtual Display Driver) 安装助手 ===" -ForegroundColor Cyan
-$workDir = Join-Path $env:LOCALAPPDATA "MyComputer\vdd"
-New-Item -ItemType Directory -Force -Path $workDir | Out-Null
+$logFile = '{log_str}'
+function Log([string]$m) {{
+    $ts = Get-Date -Format "HH:mm:ss"
+    Add-Content -Path $logFile -Value "[$ts] $m" -Encoding UTF8 -ErrorAction SilentlyContinue
+}}
+Log "Start bundled MIT VDD silent setup"
 
-# 1. Check if already installed
-$existing = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object {
+$existing = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object {{
     $_.FriendlyName -match 'Virtual Display Driver|IddSampleDriver|Mtt|Sudo' -and
     $_.FriendlyName -notmatch 'Todesk|GameViewer|Xiaomi'
-}
-if ($existing) {
-    Write-Host "检测到已安装的开源虚拟屏驱动，正在启用并切换到扩展模式..." -ForegroundColor Green
-    $existing | ForEach-Object { Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }
-    Start-Sleep -Seconds 1
+}}
+if ($existing) {{
+    Log "Existing open VDD detected; enabling..."
+    $existing | ForEach-Object {{ Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }}
+    Start-Sleep -Milliseconds 800
     & DisplaySwitch.exe /extend
-    Write-Host "完成！请返回 My Computer 查看拓展屏。" -ForegroundColor Green
-    Start-Sleep -Seconds 2
+    Log "Done enabling existing VDD"
     exit 0
-}
+}}
 
-# 2. Download latest official MIT Virtual-Display-Driver release from GitHub
-Write-Host "正在从 GitHub 获取官方 MIT 开源 Virtual-Display-Driver 最新版本..." -ForegroundColor Yellow
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$apiUrl = "https://api.github.com/repos/VirtualDrivers/Virtual-Display-Driver/releases/latest"
-try {
-    $rel = Invoke-RestMethod -Uri $apiUrl -Headers @{ "User-Agent" = "MyComputer-VDD-Setup" } -TimeoutSec 20
-    $asset = $rel.assets | Where-Object { $_.name -match '\.exe$' -or $_.name -match 'x64.*\.zip$' } | Select-Object -First 1
-    if (-not $asset) {
-        $asset = $rel.assets | Where-Object { $_.name -match '\.zip$' } | Select-Object -First 1
-    }
-    if (-not $asset) { throw "未在 Release 中找到安装包资源" }
-    $outFile = Join-Path $workDir $asset.name
-    Write-Host "正在下载: $($asset.name) ..." -ForegroundColor Cyan
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $outFile -UseBasicParsing -TimeoutSec 120
-    if ($outFile -match '\.exe$') {
-        Write-Host "正在启动官方安装程序..." -ForegroundColor Green
-        Start-Process -FilePath $outFile -Wait
-    } else {
-        $extractDir = Join-Path $workDir "extracted"
-        if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
-        Expand-Archive -Path $outFile -DestinationPath $extractDir -Force
-        $inf = Get-ChildItem -Path $extractDir -Recurse -Filter "*.inf" | Select-Object -First 1
-        if ($inf) {
-            Write-Host "正在通过 pnputil 注册驱动: $($inf.FullName)" -ForegroundColor Green
-            & pnputil.exe /add-driver $inf.FullName /install
-        }
-        $setupExe = Get-ChildItem -Path $extractDir -Recurse -Filter "*.exe" | Where-Object { $_.Name -match 'install|setup|vdd' } | Select-Object -First 1
-        if ($setupExe) {
-            Start-Process -FilePath $setupExe.FullName -Wait
-        }
-    }
-    Start-Sleep -Seconds 2
-    & DisplaySwitch.exe /extend
-    Write-Host "安装完成并已请求切换扩展显示模式！若桌面未出现第二屏，请在 Windows 显示设置中选择「扩展这些显示器」。" -ForegroundColor Green
-} catch {
-    Write-Host "自动下载失败: $($_.Exception.Message)" -ForegroundColor Red
-    Write-Host "正在为您打开官方开源发布页，您可手动下载安装后点 My Computer「刷新」：" -ForegroundColor Yellow
-    Start-Process "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/latest"
-}
-Write-Host "按任意键关闭窗口..."
-$null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
+$zipPath = '{bundled_str}'
+if (-not $zipPath -or -not (Test-Path $zipPath)) {{
+    Log "Bundled zip missing: $zipPath"
+    exit 2
+}}
+
+$targetDir = 'C:\\VirtualDisplayDriver'
+New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force
+Log "Extracted bundled VDD to $targetDir"
+
+# Trust driver catalog certificate so pnputil / UpdateDriver succeeds silently
+$catFile = Join-Path $targetDir 'MttVDD.cat'
+if (Test-Path $catFile) {{
+    try {{
+        $sig = Get-AuthenticodeSignature -FilePath $catFile
+        if ($sig -and $sig.SignerCertificate) {{
+            $cert = $sig.SignerCertificate
+            foreach ($storeName in @('Root', 'TrustedPublisher')) {{
+                $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
+                $store.Open('ReadWrite')
+                if (-not ($store.Certificates | Where-Object {{ $_.Thumbprint -eq $cert.Thumbprint }})) {{
+                    $store.Add($cert)
+                    Log "Imported signer cert into LocalMachine\\$storeName"
+                }}
+                $store.Close()
+            }}
+        }}
+    }} catch {{
+        Log "Cert import note: $($_.Exception.Message)"
+    }}
+}}
+
+$infPath = Join-Path $targetDir 'MttVDD.inf'
+$pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
+Log "pnputil: $pnpOut"
+
+# Create root-enumerated Display device node (Root\\MttVDD) and bind MttVDD.inf without external devcon
+$csCode = @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class VddDevInstaller {{
+    static readonly Guid GUID_DEVCLASS_DISPLAY = new Guid("4d36e968-e325-11ce-bfc1-08002be10318");
+    const uint SPDRP_HARDWAREID = 0x00000001;
+    const uint DIF_REGISTERDEVICE = 0x00000019;
+    const uint INSTALLFLAG_FORCE = 0x00000001;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct SP_DEVINFO_DATA {{
+        public uint cbSize;
+        public Guid ClassGuid;
+        public uint DevInst;
+        public IntPtr Reserved;
+    }}
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid ClassGuid, IntPtr hwndParent);
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiCreateDeviceInfoW(
+        IntPtr DeviceInfoSet, string DeviceName, ref Guid ClassGuid,
+        string DeviceDescription, IntPtr hwndParent, uint CreationFlags, ref SP_DEVINFO_DATA DeviceInfoData);
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool SetupDiSetDeviceRegistryPropertyW(
+        IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, uint Property, byte[] PropertyBuffer, uint PropertyBufferSize);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiCallClassInstaller(uint InstallFunction, IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
+
+    [DllImport("newdev.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool UpdateDriverForPlugAndPlayDevicesW(
+        IntPtr hwndParent, string HardwareId, string FullInfPath, uint InstallFlags, out bool bRebootRequired);
+
+    public static string Install(string hwId, string infPath) {{
+        Guid g = GUID_DEVCLASS_DISPLAY;
+        IntPtr infoSet = SetupDiCreateDeviceInfoList(ref g, IntPtr.Zero);
+        if (infoSet == IntPtr.Zero || infoSet.ToInt64() == -1) return "CreateListFailed:" + Marshal.GetLastWin32Error();
+        try {{
+            SP_DEVINFO_DATA data = new SP_DEVINFO_DATA();
+            data.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+            if (!SetupDiCreateDeviceInfoW(infoSet, "Display", ref g, null, IntPtr.Zero, 1, ref data)) {{
+                return "CreateDevFailed:" + Marshal.GetLastWin32Error();
+            }}
+            byte[] buf = System.Text.Encoding.Unicode.GetBytes(hwId + "\\0\\0");
+            if (!SetupDiSetDeviceRegistryPropertyW(infoSet, ref data, SPDRP_HARDWAREID, buf, (uint)buf.Length)) {{
+                return "SetHwIdFailed:" + Marshal.GetLastWin32Error();
+            }}
+            if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, infoSet, ref data)) {{
+                return "RegisterFailed:" + Marshal.GetLastWin32Error();
+            }}
+            bool reboot = false;
+            if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, hwId, infPath, INSTALLFLAG_FORCE, out reboot)) {{
+                return "UpdateDriverFailed:" + Marshal.GetLastWin32Error();
+            }}
+            return reboot ? "OK_REBOOT" : "OK";
+        }} finally {{
+            SetupDiDestroyDeviceInfoList(infoSet);
+        }}
+    }}
+}}
+"@
+Add-Type -TypeDefinition $csCode -Language CSharp
+$instRes = [VddDevInstaller]::Install('Root\\MttVDD', $infPath)
+Log "VddDevInstaller: $instRes"
+Start-Sleep -Seconds 1
+& DisplaySwitch.exe /extend
+Log "Requested DisplaySwitch /extend"
 '''
     script_path.write_text(ps_code.strip() + "\n", encoding="utf-8-sig")
     return script_path
 
 
-def install_vdd_uac() -> Dict[str, Any]:
-    """Launch UAC-elevated MIT Virtual Display Driver installer helper."""
+def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
+    """Launch UAC-elevated offline bundled MIT Virtual Display Driver installer."""
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
+    if _bundled_vdd_zip() is None:
+        return {"ok": False, "error": "未找到内置虚拟屏驱动包 (desktop/vdd_bundle)"}
     try:
         script = _write_vdd_install_script()
+        win_style = "-WindowStyle Hidden" if silent else ""
         ps_cmd = (
-            f"Start-Process powershell -Verb RunAs -ArgumentList "
-            f"'-NoProfile -ExecutionPolicy Bypass -File \"{str(script)}\"'"
+            f"Start-Process powershell -Verb RunAs {win_style} -ArgumentList "
+            f"'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{str(script)}\"'"
         )
         subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
@@ -268,22 +346,35 @@ def install_vdd_uac() -> Dict[str, Any]:
         return {
             "ok": True,
             "launched": True,
+            "installing": True,
+            "uacPrompted": True,
             "script": str(script),
-            "message": "已在电脑端弹出 UAC 管理员授权窗口，确认后将自动安装 MIT 开源虚拟拓展屏驱动。",
+            "message": "首次开启拓展屏：已在电脑端弹出一次管理员授权，点「是」后将自动静默完成并亮屏。",
         }
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
 
 def enable_extend_display() -> Dict[str, Any]:
-    """Try to enable extended display; verifies real active monitor count >= 2."""
+    """Enable extended display; on first use auto-installs bundled MIT VDD via 1 UAC prompt."""
     global _EXTENDED_BY_APP
     if not IS_WINDOWS:
         return {"ok": False, "extended": False, "error": "仅支持 Windows 系统"}
     try:
         from screen_stream import list_monitors
+        mons = list_monitors(force_refresh=True)
+        if len(mons) >= 2:
+            subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=CREATE_NO_WINDOW)
+            with _STATE_LOCK:
+                _EXTENDED_BY_APP = True
+            return {
+                "ok": True,
+                "extended": True,
+                "monitors": mons,
+                "message": f"已开启拓展屏（当前共 {len(mons)} 块活跃屏幕）",
+            }
         subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=CREATE_NO_WINDOW)
-        time.sleep(0.6)
+        time.sleep(0.5)
         mons = list_monitors(force_refresh=True)
         if len(mons) >= 2:
             with _STATE_LOCK:
@@ -310,11 +401,24 @@ def enable_extend_display() -> Dict[str, Any]:
                     creationflags=CREATE_NO_WINDOW,
                 )
                 return {
-                    "ok": False,
+                    "ok": True,
                     "extended": False,
+                    "installing": True,
                     "uacPrompted": True,
                     "monitors": mons,
-                    "error": "已请求管理员权限启用虚拟拓展屏驱动，请在电脑端确认 UAC 弹窗后稍等 2 秒再刷新。",
+                    "message": "已在电脑端请求激活内置虚拟拓展屏，确认弹窗后 2 秒内自动亮屏。",
+                }
+        # Plan B: automatically run bundled silent UAC installer on first Extend click!
+        if st.get("bundledDriverReady"):
+            inst = install_vdd_uac(silent=True)
+            if inst.get("ok"):
+                return {
+                    "ok": True,
+                    "extended": False,
+                    "installing": True,
+                    "uacPrompted": True,
+                    "monitors": mons,
+                    "message": inst.get("message") or "首次开启拓展屏：请在电脑端确认管理员授权，随后将自动亮屏。",
                 }
         return {
             "ok": False,

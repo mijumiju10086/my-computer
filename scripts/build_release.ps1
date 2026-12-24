@@ -73,6 +73,9 @@ Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | Copy-Item -Destinatio
 if (Test-Path (Join-Path $Root "desktop\mc_adb_grab.dex")) {
     Copy-Item (Join-Path $Root "desktop\mc_adb_grab.dex") (Join-Path $StageDir "desktop")
 }
+if (Test-Path (Join-Path $Root "desktop\vdd_bundle")) {
+    Copy-Item -Path (Join-Path $Root "desktop\vdd_bundle") -Destination (Join-Path $StageDir "desktop\vdd_bundle") -Recurse -Force
+}
 Copy-Item $IconPath (Join-Path $StageDir "desktop")
 Copy-Item (Join-Path $Root "desktop\ui\index.html") (Join-Path $StageDir "desktop\ui")
 Copy-Item (Join-Path $Root "desktop\ui\tablet.html") (Join-Path $StageDir "desktop\ui")

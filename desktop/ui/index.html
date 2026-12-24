@@ -679,33 +679,75 @@
   .phone-keys .btn:hover { background: #303746; }
   .phone-keys .nav-sym { font-size: 13px; opacity: 0.9; line-height: 1; }
 
-  /* Standalone Popout Mirror Window Mode */
-  body.popout-mirror { display: block; background: #111419; overflow: hidden; }
+  /* Quick-Switch Device Pills (Phone HDC + Tablet ADB) */
+  .geek-device-pills {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin-bottom: 12px;
+  }
+  .geek-dev-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 10px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); font-size: 12.5px; cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease, transform 0.12s ease;
+  }
+  .geek-dev-pill:hover { border-color: var(--theme-accent-border); background: var(--inset); }
+  .geek-dev-pill.active {
+    border-color: var(--theme-accent);
+    background: var(--theme-accent-soft);
+    font-weight: 600;
+  }
+  .geek-dev-kind {
+    font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 5px;
+    background: var(--inset); color: var(--text-2); border: 1px solid var(--border);
+  }
+  .geek-dev-pill.active .geek-dev-kind {
+    background: var(--theme-accent); color: #ffffff; border-color: transparent;
+  }
+  .geek-dev-popbtn {
+    border: 1px solid var(--border); background: var(--bg); color: var(--text-2);
+    border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .geek-dev-popbtn:hover { background: var(--theme-accent); color: #fff; border-color: transparent; }
+
+  /* Standalone Popout Mirror Window Mode (Sleek Device-Hugging Frame) */
+  body.popout-mirror { display: block; background: #0d1014; overflow: hidden; }
   body.popout-mirror .sidebar,
   body.popout-mirror .tab:not(#tab-mirror),
   body.popout-mirror #tab-mirror .page-head,
+  body.popout-mirror #geekDevicePills,
   body.popout-mirror #tab-mirror .mirror-side-col { display: none !important; }
   body.popout-mirror main { padding: 0; margin: 0; max-width: none; height: 100vh; }
   body.popout-mirror #tab-mirror { display: flex !important; height: 100vh; padding: 0; }
   body.popout-mirror .mirror-layout { display: flex; width: 100%; height: 100%; gap: 0; }
   body.popout-mirror .phone-shell,
   body.popout-mirror .phone-shell.landscape {
-    width: 100%; height: 100%; border-radius: 0; border: none; box-shadow: none;
-    padding: 8px 10px 10px; justify-content: space-between;
+    width: 100%; max-width: 100%; min-width: 0; height: 100vh; box-sizing: border-box; overflow: hidden;
+    border-radius: 0; border: none; box-shadow: none;
+    background: #0d1014; padding: 4px 5px 6px; gap: 4px; justify-content: space-between;
   }
+  body.popout-mirror .mirror-drag-bar { display: none !important; }
   body.popout-mirror .screen-wrap,
   body.popout-mirror .phone-shell.landscape .screen-wrap {
-    width: 100%; flex: 1; max-height: none; aspect-ratio: auto; border-radius: 12px;
+    width: 100%; max-width: 100%; min-width: 0; flex: 1; min-height: 0; max-height: none; aspect-ratio: auto;
+    border-radius: 10px; background: #000000;
   }
   body.popout-mirror .popout-topbar { display: flex !important; }
   .popout-topbar {
-    display: none; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
-    padding: 2px 4px; color: #E2E8F0; font-size: 12px;
+    display: none; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; overflow: hidden;
+    align-items: center; justify-content: space-between; gap: 4px;
+    padding: 0 2px; color: #E2E8F0; font-size: 11px; flex-shrink: 0;
   }
   .popout-topbar select {
-    flex: 1; background: #222730; color: #F1F5F9; border: 1px solid #353D4B;
-    border-radius: 7px; padding: 4px 8px; font-size: 12px;
+    width: 0; flex: 1 1 0; min-width: 0; height: 24px; background: #1c2028; color: #F1F5F9; border: 1px solid #303744;
+    border-radius: 6px; padding: 0 6px; font-size: 11px; overflow: hidden; text-overflow: ellipsis;
   }
+  .popout-topbar .btn.sm {
+    height: 24px; padding: 0 6px; font-size: 11px; border-radius: 6px; flex-shrink: 0; white-space: nowrap;
+  }
+  body.popout-mirror .phone-keys { gap: 4px; padding-top: 0; flex-shrink: 0; width: 100%; max-width: 100%; min-width: 0; }
+  body.popout-mirror .phone-keys .btn { height: 28px; font-size: 11px; padding: 0 4px; border-radius: 7px; min-width: 0; white-space: nowrap; overflow: hidden; }
 
   /* Connection Mode Badges (LAN vs Bluetooth) */
   .conn-mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
@@ -1176,8 +1218,8 @@
   <section id="tab-mirror" class="tab">
     <div class="page-head">
       <div>
-        <h2>实时画面预览与键鼠反控 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
-        <p>点击屏幕精准触控，按住上下左右拖动四向滑动，拖动顶部横杠可弹出独立反控窗口（仅 USB / 局域网支持，蓝牙不可反控）</p>
+        <h2>手机 / 平板实时投屏与键鼠反控 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
+        <p>同时支持鸿蒙手机（HDC）与安卓平板（ADB 无线/USB），一键切换目标，拖动顶部横杠或点「弹出小窗」即开自适应比例边框窗口</p>
       </div>
       <div class="row">
         <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">
@@ -1188,9 +1230,10 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
           刷新一帧
         </button>
-        <button class="btn" onclick="popoutMirrorWindow()" title="弹出独立反控窗口">独立窗口</button>
+        <button class="btn" onclick="popoutMirrorWindow()" title="按当前设备真实比例弹出紧凑独立反控窗口">弹出自适应小窗</button>
       </div>
     </div>
+    <div id="geekDevicePills" class="geek-device-pills"></div>
     <div class="mirror-layout">
       <div id="phoneShell" class="phone-shell">
         <div id="mirrorDragBar" class="mirror-drag-bar" title="按住拖动横杠弹出独立反控窗口（双击也可弹出）">
@@ -1337,15 +1380,15 @@
 
     <div class="card hero-card">
       <div class="card-head">
-        <h3>虚拟拓展屏驱动与状态</h3>
+        <h3>虚拟拓展屏状态（已内置 MIT 开源驱动）</h3>
         <span id="vddStatusBadge" class="badge">检测中...</span>
       </div>
-      <p id="vddStatusHint" class="muted" style="font-size:12.5px;line-height:1.6;">正在检测 Windows 活跃屏幕与 MIT 开源虚拟拓展屏驱动...</p>
+      <p id="vddStatusHint" class="muted" style="font-size:12.5px;line-height:1.6;">已内置 MIT 开源虚拟屏驱动：首次点击「一键开启拓展屏」将自动静默配置（仅需确认一次系统 UAC 授权），无需额外下载或打开网页，之后即开即用。</p>
       <div class="row" style="flex-wrap:wrap;gap:8px;">
-        <button class="btn primary" onclick="runVddAction('install')">一键安装开源虚拟屏驱动 (UAC)</button>
-        <button class="btn" onclick="runVddAction('enable')">开启拓展屏 (Win+P)</button>
+        <button class="btn primary" onclick="runVddAction('enable')">一键开启拓展屏</button>
         <button class="btn" onclick="runVddAction('disable')">恢复电脑单屏</button>
-        <button class="btn ghost" onclick="loadVddStatus()">重新检测</button>
+        <button class="btn" onclick="loadVddStatus()">刷新屏幕状态</button>
+        <button class="btn ghost" onclick="runVddAction('install')">修复内置驱动</button>
       </div>
       <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2);cursor:pointer;padding-top:6px;border-top:1px solid var(--border);">
         <input type="checkbox" id="vddAutoRestoreChk" checked onchange="runVddAction('auto_restore', { enabled: this.checked })" />
@@ -1549,6 +1592,7 @@ async function loadVddStatus() {
 }
 setTimeout(loadVddStatus, 1200);
 
+let _vddPollTimer = null;
 async function runVddAction(action, extra) {
   try {
     const body = Object.assign({ action }, extra || {});
@@ -1560,6 +1604,19 @@ async function runVddAction(action, extra) {
     const d = await r.json();
     if (d && d.ok) {
       toast(d.message || (action === 'auto_restore' ? '自动恢复设置已保存' : '操作成功'));
+      if (d.installing) {
+        if (_vddPollTimer) clearInterval(_vddPollTimer);
+        let tries = 0;
+        _vddPollTimer = setInterval(async () => {
+          tries += 1;
+          await loadVddStatus();
+          const b = document.getElementById('vddStatusBadge');
+          if ((b && b.textContent && b.textContent.includes('已开启拓展屏')) || tries >= 10) {
+            clearInterval(_vddPollTimer);
+            _vddPollTimer = null;
+          }
+        }, 2500);
+      }
     } else {
       toast((d && d.error) || '操作未生效，请检查权限或显示器状态', true);
     }
@@ -2089,7 +2146,9 @@ async function refreshGeekStatus() {
     if (b2) { b2.textContent = label; b2.className = cls; }
     const sel = document.getElementById('geekDeviceSelect');
     const popSel = document.getElementById('popoutDeviceSelect');
+    const pillsBox = document.getElementById('geekDevicePills');
     const devices = Array.isArray(d.devices) ? d.devices : [];
+    window.__lastGeekDevices = devices;
     const optionsHtml = devices.length === 0
       ? '<option value="">未检测到可用设备（请检查 USB 或无线调试）</option>'
       : devices.map(dev => {
@@ -2100,6 +2159,26 @@ async function refreshGeekStatus() {
         }).join('');
     if (sel) sel.innerHTML = optionsHtml;
     if (popSel) popSel.innerHTML = optionsHtml;
+    if (pillsBox) {
+      if (devices.length === 0) {
+        pillsBox.innerHTML = '<span class="muted" style="font-size:12px;">当前未检测到已连接投屏设备（支持鸿蒙手机 HDC / 安卓平板 ADB 无线与 USB）</span>';
+      } else {
+        pillsBox.innerHTML = devices.map(dev => {
+          const isAct = dev.id && dev.id === d.activeDeviceId;
+          const isTablet = dev.backend === 'adb';
+          const kindTxt = isTablet ? '平板 ADB' : '手机 HDC';
+          const modeTxt = String(dev.serial || '').includes(':') ? '无线' : 'USB';
+          const safeId = escapeHtml(dev.id || '');
+          const safeSerial = escapeHtml(dev.serial || '');
+          const safeBackend = escapeHtml(dev.backend || '');
+          return `<div class="geek-dev-pill${isAct ? ' active' : ''}" data-geek-dev="${safeId}" onclick="selectGeekDevice(this.dataset.geekDev)">
+            <span class="geek-dev-kind">${kindTxt}</span>
+            <span>${safeSerial} · ${modeTxt}</span>
+            <button type="button" class="geek-dev-popbtn" data-pop-dev="${safeId}" data-pop-backend="${safeBackend}" onclick="event.stopPropagation();popoutMirrorWindow(this.dataset.popDev, this.dataset.popBackend)" title="弹出该设备的自适应小窗">弹出小窗</button>
+          </div>`;
+        }).join('');
+      }
+    }
     if (d.screenWidth) geekScreenW = d.screenWidth;
     if (d.screenHeight) geekScreenH = d.screenHeight;
     if (typeof syncShellOrientation === 'function') syncShellOrientation();
@@ -2310,6 +2389,13 @@ function toggleMirrorLoop() {
     img.onload = () => {
       if (empty) empty.style.display = 'none';
       img.style.display = 'block';
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        if (img.naturalWidth !== geekScreenW || img.naturalHeight !== geekScreenH) {
+          geekScreenW = img.naturalWidth;
+          geekScreenH = img.naturalHeight;
+          if (typeof syncShellOrientation === 'function') syncShellOrientation();
+        }
+      }
     };
     img.onerror = () => {
       if (!mirrorRunning) return;
@@ -2364,27 +2450,96 @@ async function pushGeekTextAsClipboard() {
   else toast(d.error || '推送失败', true);
 }
 
-function syncShellOrientation() {
-  const shell = document.getElementById('phoneShell');
-  if (!shell) return;
-  if (geekScreenW > geekScreenH) shell.classList.add('landscape');
-  else shell.classList.remove('landscape');
+let _lastPopoutRatioKey = '';
+
+function computeAdaptivePopoutSize(sw, sh, backendHint) {
+  let w0 = Number(sw) || 0;
+  let h0 = Number(sh) || 0;
+  if (w0 <= 0 || h0 <= 0) {
+    if (backendHint === 'adb') { w0 = 2560; h0 = 1600; }
+    else { w0 = 1280; h0 = 2832; }
+  }
+  const ratio = w0 / Math.max(1, h0);
+  const availW = (window.screen && window.screen.availWidth) ? window.screen.availWidth : 1920;
+  const availH = (window.screen && window.screen.availHeight) ? window.screen.availHeight : 1080;
+  const CHROME_W = 12;
+  const CHROME_H = 68;
+  let innerW, innerH;
+  if (ratio < 1) {
+    // Portrait phone or portrait tablet: sleek compact height (~64% screen height, max 600px)
+    const targetH = Math.min(600, Math.max(460, Math.round(availH * 0.62)));
+    innerH = targetH;
+    innerW = Math.round(innerH * ratio);
+    if (innerW < 236) { innerW = 236; innerH = Math.round(innerW / ratio); }
+    if (innerW > 420) { innerW = 420; innerH = Math.round(innerW / ratio); }
+  } else {
+    // Landscape tablet or landscape phone: compact width (~38% screen width, max 640px)
+    const targetW = Math.min(640, Math.max(460, Math.round(availW * 0.38)));
+    innerW = targetW;
+    innerH = Math.round(innerW / ratio);
+    if (innerH > 430) { innerH = 430; innerW = Math.round(innerH * ratio); }
+    if (innerH < 240) { innerH = 240; innerW = Math.round(innerH * ratio); }
+  }
+  const winW = innerW + CHROME_W;
+  const winH = innerH + CHROME_H;
+  return {
+    innerW, innerH,
+    winW, winH,
+    outerW: winW + 16,
+    outerH: winH + 38,
+    isLand: ratio >= 1,
+    ratioKey: `${Math.round(ratio * 100)}_${ratio >= 1 ? 'L' : 'P'}`
+  };
 }
 
-function popoutMirrorWindow() {
-  const sel = document.getElementById('geekDeviceSelect');
-  const devId = (sel && sel.value) ? sel.value : '';
+function syncShellOrientation() {
+  const shell = document.getElementById('phoneShell');
+  const wrap = document.getElementById('screenWrap');
+  if (!shell) return;
   const isLand = geekScreenW > geekScreenH;
-  const w = isLand ? 920 : 420;
-  const h = isLand ? 660 : 860;
-  const left = Math.max(40, Math.round((window.screen.availWidth - w) / 2));
-  const top = Math.max(40, Math.round((window.screen.availHeight - h) / 2));
+  if (isLand) shell.classList.add('landscape');
+  else shell.classList.remove('landscape');
+  if (!document.body.classList.contains('popout-mirror')) {
+    if (wrap && geekScreenW > 0 && geekScreenH > 0) {
+      wrap.style.aspectRatio = `${geekScreenW} / ${geekScreenH}`;
+    }
+    return;
+  }
+  // In standalone popout window: hug device real aspect ratio automatically
+  const sz = computeAdaptivePopoutSize(geekScreenW, geekScreenH);
+  if (sz.ratioKey !== _lastPopoutRatioKey) {
+    _lastPopoutRatioKey = sz.ratioKey;
+    try {
+      const dx = Math.max(0, window.outerWidth - window.innerWidth) || 16;
+      const dy = Math.max(0, window.outerHeight - window.innerHeight) || 38;
+      window.resizeTo(sz.winW + dx, sz.winH + dy);
+    } catch (_) {}
+  }
+}
+
+function popoutMirrorWindow(explicitDevId, backendHint) {
+  const sel = document.getElementById('geekDeviceSelect');
+  const devId = explicitDevId || ((sel && sel.value) ? sel.value : '');
+  const curId = (sel && sel.value) ? sel.value : '';
+  let sw = geekScreenW;
+  let sh = geekScreenH;
+  let bHint = backendHint || (devId.startsWith('adb:') ? 'adb' : (devId.startsWith('hdc:') ? 'hdc' : ''));
+  // If popping out a different device than currently active, use its default proportion until first frame arrives
+  if (devId && curId && devId !== curId) {
+    sw = 0; sh = 0;
+  }
+  const sz = computeAdaptivePopoutSize(sw, sh, bHint);
+  const w = sz.winW;
+  const h = sz.winH;
+  const left = Math.max(30, Math.round((window.screen.availWidth - w) / 2));
+  const top = Math.max(30, Math.round((window.screen.availHeight - h) / 2));
   const url = authUrl('/?popout=mirror' + (devId ? '&device=' + encodeURIComponent(devId) : ''));
-  const win = window.open(url, 'MyComputerMirrorPopout', `width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=no,status=no,resizable=yes`);
+  const targetName = 'MyComputerMirror_' + (devId ? devId.replace(/[^a-zA-Z0-9]/g, '_') : 'default');
+  const win = window.open(url, targetName, `popup=yes,width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=no,status=no,resizable=yes`);
   if (win) {
     win.focus();
-    if (mirrorRunning) stopMirrorLoop(true);
-    toast('已弹出独立反控窗口');
+    if (mirrorRunning && (!devId || devId === curId)) stopMirrorLoop(true);
+    toast(`已弹出自适应比例小窗（${w}×${h}）`);
   } else {
     toast('浏览器拦截了独立窗口，请允许弹窗后重试', true);
   }
@@ -2499,7 +2654,7 @@ sw.addEventListener('wheel', e => {
   else sendGeekInput({ type: 'swipe', x1: cx, y1: cy - delta, x2: cx, y2: cy + delta, duration: 200 });
 }, { passive: false });
 
-// Auto-enter standalone popout mode if ?popout=mirror
+// Auto-enter standalone popout mode if ?popout=mirror, or open requested tab via ?tab=/#hash
 (function initPopoutModeIfRequested() {
   const qs = new URLSearchParams(window.location.search);
   if (qs.get('popout') === 'mirror') {
@@ -2514,6 +2669,11 @@ sw.addEventListener('wheel', e => {
       syncShellOrientation();
       if (!mirrorRunning) toggleMirrorLoop();
     }, 200);
+    return;
+  }
+  const initTab = qs.get('tab') || (window.location.hash ? window.location.hash.replace(/^#/, '') : '');
+  if (initTab && document.getElementById('tab-' + initTab) && typeof switchTab === 'function') {
+    setTimeout(() => switchTab(initTab), 80);
   }
 })();
 

@@ -896,16 +896,16 @@
 <div class="modal-bg" id="extendGuideModal">
   <div class="modal" style="width:min(440px,100%);">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-      <span style="font-size:17px;font-weight:700;">拓展屏设置引导</span>
+      <span style="font-size:17px;font-weight:700;">独立拓展屏管理</span>
       <button class="btn" id="btnCloseExtendGuide" style="height:30px;padding:0 12px;font-size:12px;">关闭</button>
     </div>
-    <div id="extendGuideStatus" style="font-size:13px;color:var(--sub);line-height:1.6;margin-bottom:12px;">正在检测电脑显示器状态...</div>
+    <div id="extendGuideStatus" style="font-size:13px;color:var(--sub);line-height:1.6;margin-bottom:12px;">已内置开源虚拟屏驱动，首次点击开启时仅需在电脑端确认一次 UAC 授权即可自动完成配置。</div>
     <div style="display:flex;flex-direction:column;gap:8px;">
-      <button class="btn primary" id="btnExtendSwitch" style="width:100%;height:38px;">一键切换 Windows 扩展模式 (Win+P)</button>
-      <button class="btn" id="btnExtendInstallVdd" style="width:100%;height:36px;">一键安装开源虚拟屏驱动 (UAC 授权)</button>
+      <button class="btn primary" id="btnExtendSwitch" style="width:100%;height:38px;">一键开启独立拓展屏（首次自动配置）</button>
       <button class="btn" id="btnExtendRestore" style="width:100%;height:36px;">恢复电脑单屏（防止鼠标留在副屏）</button>
       <button class="btn" id="btnExtendSettings" style="width:100%;height:36px;">打开电脑显示设置（调整屏幕布局方向）</button>
       <button class="btn" id="btnExtendRefresh" style="width:100%;height:34px;font-size:12.5px;">重新检测屏幕列表</button>
+      <button class="btn" id="btnExtendInstallVdd" style="width:100%;height:32px;font-size:12px;color:var(--muted);">重新修复内置虚拟屏驱动</button>
     </div>
   </div>
 </div>
@@ -3450,11 +3450,33 @@
       if (dispRunning && !dispPaused) restartActiveDisplay();
       showToast(`已切换为拓展屏：${ext.name || ('屏幕 ' + (Number(ext.id) + 1))}`);
     } else {
-      renderExtendGuideStatus();
-      $('extendGuideModal').classList.add('show');
+      showToast('正在开启电脑独立拓展屏...');
+      await callDisplayMode('extend');
     }
   });
   $('btnCloseExtendGuide').addEventListener('click', () => $('extendGuideModal').classList.remove('show'));
+  let _extendPollTimer = null;
+  const startExtendReadyPoll = (maxTries = 12) => {
+    if (_extendPollTimer) { clearInterval(_extendPollTimer); _extendPollTimer = null; }
+    let tries = 0;
+    _extendPollTimer = setInterval(async () => {
+      tries += 1;
+      await loadDisplayMonitors();
+      if (dispMonitors.length > 1) {
+        clearInterval(_extendPollTimer);
+        _extendPollTimer = null;
+        const ext = dispMonitors.find((m) => !m.primary) || dispMonitors[1];
+        $('dispMonitorSel').value = String(Number(ext.id));
+        $('extendGuideModal').classList.remove('show');
+        syncDispModeButtons();
+        if (dispRunning && !dispPaused) restartActiveDisplay();
+        showToast('独立拓展屏已就绪并自动切换！');
+      } else if (tries >= maxTries) {
+        clearInterval(_extendPollTimer);
+        _extendPollTimer = null;
+      }
+    }, 2000);
+  };
   const callDisplayMode = async (mode) => {
     if (!authed || !token) { showToast('请先连接电脑'); return; }
     try {
@@ -3462,25 +3484,36 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
         body: JSON.stringify({ mode }),
-      }, 4000);
+      }, 6000);
       const j = await r.json().catch(() => ({}));
       if (r.ok && j.ok) {
-        showToast(j.message || '已发送显示模式切换指令');
-        setTimeout(async () => {
-          await loadDisplayMonitors();
-          if (dispMonitors.length > 1) {
-            const ext = dispMonitors.find((m) => !m.primary) || dispMonitors[1];
-            $('dispMonitorSel').value = String(Number(ext.id));
-            $('extendGuideModal').classList.remove('show');
-            restartActiveDisplay();
-            showToast('已检测到拓展屏并自动切换！');
-          }
-        }, 800);
+        const msg = j.message || (j.installing ? '首次使用正在自动配置虚拟屏，请在电脑端确认一次 UAC 授权...' : '已发送显示模式切换指令');
+        showToast(msg);
+        if ($('extendGuideStatus')) {
+          $('extendGuideStatus').innerHTML = `<span style="color:var(--ok);font-weight:600;">${escHtml(msg)}</span>`;
+        }
+        if (j.installing) {
+          startExtendReadyPoll(14);
+        } else {
+          setTimeout(async () => {
+            await loadDisplayMonitors();
+            if (dispMonitors.length > 1) {
+              const ext = dispMonitors.find((m) => !m.primary) || dispMonitors[1];
+              $('dispMonitorSel').value = String(Number(ext.id));
+              $('extendGuideModal').classList.remove('show');
+              syncDispModeButtons();
+              restartActiveDisplay();
+              showToast('已检测到拓展屏并自动切换！');
+            }
+          }, 800);
+        }
       } else {
         const reason = j.error || '切换失败，当前电脑仅检测到 1 块活跃屏幕';
+        renderExtendGuideStatus();
         if ($('extendGuideStatus')) {
           $('extendGuideStatus').innerHTML = `<span style="color:var(--danger);font-weight:600;">拓展屏未生效：</span>${escHtml(reason)}`;
         }
+        $('extendGuideModal').classList.add('show');
         showToast(reason);
       }
     } catch (_) {
