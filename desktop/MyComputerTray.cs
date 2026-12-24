@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -63,6 +64,68 @@ namespace MyComputerApp
             return Path.GetDirectoryName(Application.ExecutablePath) ?? AppDomain.CurrentDomain.BaseDirectory;
         }
 
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        private const int WM_SETICON = 0x0080;
+
+        private static Icon _cachedBigIcon;
+        private static Icon _cachedSmallIcon;
+
+        internal static string ResolveIconPath()
+        {
+            string p1 = Path.Combine(GetRootDir(), "desktop", "MyComputer.ico");
+            if (File.Exists(p1)) return p1;
+            string p2 = Path.Combine(GetRootDir(), "MyComputer.ico");
+            if (File.Exists(p2)) return p2;
+            return "";
+        }
+
+        internal static void ApplyAppWindowIconAsync()
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    string icoPath = ResolveIconPath();
+                    if (string.IsNullOrEmpty(icoPath)) return;
+                    if (_cachedBigIcon == null) _cachedBigIcon = new Icon(icoPath, 48, 48);
+                    if (_cachedSmallIcon == null) _cachedSmallIcon = new Icon(icoPath, 16, 16);
+                    for (int attempt = 0; attempt < 30; attempt++)
+                    {
+                        Thread.Sleep(250);
+                        bool applied = false;
+                        EnumWindows((hWnd, lParam) =>
+                        {
+                            if (!IsWindowVisible(hWnd)) return true;
+                            StringBuilder sb = new StringBuilder(128);
+                            GetWindowText(hWnd, sb, sb.Capacity);
+                            string title = sb.ToString();
+                            if (title.IndexOf("My Computer", StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                SendMessage(hWnd, WM_SETICON, new IntPtr(1), _cachedBigIcon.Handle);
+                                SendMessage(hWnd, WM_SETICON, new IntPtr(0), _cachedSmallIcon.Handle);
+                                applied = true;
+                            }
+                            return true;
+                        }, IntPtr.Zero);
+                        if (applied && attempt >= 10) break;
+                    }
+                }
+                catch { }
+            });
+        }
+
         internal static void LaunchAppWindow()
         {
             try
@@ -71,6 +134,20 @@ namespace MyComputerApp
                 string dataDir = Path.Combine(localAppData, "MyComputer");
                 string profileDir = Path.Combine(dataDir, "edge_profile");
                 Directory.CreateDirectory(profileDir);
+
+                // Clear stale Edge favicon cache if older than MyComputer.ico so taskbar/titlebar icon updates immediately
+                try
+                {
+                    string icoPath = ResolveIconPath();
+                    string favPath = Path.Combine(profileDir, "Default", "Favicons");
+                    if (!string.IsNullOrEmpty(icoPath) && File.Exists(favPath) && File.GetLastWriteTimeUtc(favPath) < File.GetLastWriteTimeUtc(icoPath))
+                    {
+                        File.Delete(favPath);
+                        string favJournal = favPath + "-journal";
+                        if (File.Exists(favJournal)) File.Delete(favJournal);
+                    }
+                }
+                catch { }
 
                 string edgeArgs = string.Format(
                     "--app={0} --user-data-dir=\"{1}\" --window-size=1120,760",
@@ -94,6 +171,7 @@ namespace MyComputerApp
                             Arguments = edgeArgs,
                             UseShellExecute = false
                         });
+                        ApplyAppWindowIconAsync();
                         return;
                     }
                 }

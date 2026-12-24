@@ -2099,17 +2099,31 @@ struct Index {
             this.handlePadTouch(event);
           })
 
-          // Embedded Top-Center PC Keyboard Toggle Pill + Top-Right "更多" when keyboard is open (so keyboard top-right key is never covered!)
+          // Embedded Top-Center PC Keyboard Toggle Pill + Zoom (- / +) right next to it
           Column() {
             Stack({ alignContent: Alignment.Center }) {
-              Text(this.showKbBar ? '⌃ 收起键盘' : '⌨ 键盘')
+              Row({ space: 6 }) {
+                Row({ space: 6 }) {
+                  if (this.showKbBar) {
+                    Text('⌃ 收起键盘')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.fgBtnActive())
+                  } else {
+                    Image(this.darkMode ? $r('app.media.ic_keyboard_light') : $r('app.media.ic_keyboard_dark'))
+                      .width(15)
+                      .height(15)
+                    Text('键盘')
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.fgInk())
+                  }
+                }
                 .height(30)
-                .padding({ left: 16, right: 16 })
-                .textAlign(TextAlign.Center)
-                .fontSize(12)
-                .fontWeight(FontWeight.Medium)
+                .padding({ left: 14, right: 14 })
+                .justifyContent(FlexAlign.Center)
+                .alignItems(VerticalAlign.Center)
                 .backgroundColor(this.showKbBar ? this.bgBtnActive() : this.bgInset())
-                .fontColor(this.showKbBar ? this.fgBtnActive() : this.fgInk())
                 .borderRadius(15)
                 .border({ width: 0.5, color: this.showKbBar ? this.bgBtnActive() : this.lineStrong() })
                 .onClick(() => {
@@ -2118,6 +2132,50 @@ struct Index {
                   this.showKbBar = !this.showKbBar;
                 })
                 .hitTestBehavior(HitTestMode.Block)
+
+                // Zoom (- / +) buttons moved to top row right next to Keyboard button
+                Row({ space: 2 }) {
+                  Text('−')
+                    .width(30)
+                    .height(26)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.fgInk())
+                    .backgroundColor(this.bgBtn())
+                    .borderRadius({ topLeft: 13, bottomLeft: 13, topRight: 4, bottomRight: 4 })
+                    .onClick(() => {
+                      this.hapticBubble('key');
+                      this.server.sendFastZoom(-120);
+                      this.showPadHud('缩小');
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+
+                  Text('+')
+                    .width(30)
+                    .height(26)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.fgInk())
+                    .backgroundColor(this.bgBtn())
+                    .borderRadius({ topLeft: 4, bottomLeft: 4, topRight: 13, bottomRight: 13 })
+                    .onClick(() => {
+                      this.hapticBubble('key');
+                      this.server.sendFastZoom(120);
+                      this.showPadHud('放大');
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+                }
+                .height(30)
+                .padding({ left: 2, right: 2 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(this.bgInset())
+                .borderRadius(15)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .hitTestBehavior(HitTestMode.Block)
+              }
+              .hitTestBehavior(HitTestMode.Transparent)
 
               if (this.showKbBar) {
                 Row({ space: 6 }) {
@@ -2168,7 +2226,7 @@ struct Index {
           .alignItems(HorizontalAlign.Center)
           .hitTestBehavior(HitTestMode.Transparent)
 
-          // Embedded Bottom-Center Left/Right Buttons + Dedicated Zoom Slider when keyboard is closed
+          // Embedded Bottom-Center Left/Right Buttons when keyboard is closed (zoom moved to top row)
           if (!this.showKbBar) {
             Column() {
               Row({ space: 3 }) {
@@ -2186,70 +2244,6 @@ struct Index {
                   })
                   .hitTestBehavior(HitTestMode.Block)
 
-                // Dedicated horizontal zoom slider (- [●] +)
-                Row({ space: 4 }) {
-                  Text('−')
-                    .width(24)
-                    .height(34)
-                    .textAlign(TextAlign.Center)
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.fgSub())
-                    .backgroundColor(this.bgBtn())
-                    .borderRadius(7)
-                    .onClick(() => {
-                      this.hapticBubble('key');
-                      this.server.sendFastZoom(-120);
-                      this.showPadHud('缩小');
-                    })
-                    .hitTestBehavior(HitTestMode.Block)
-
-                  Stack({ alignContent: Alignment.Center }) {
-                    Row()
-                      .width(52)
-                      .height(3)
-                      .borderRadius(2)
-                      .backgroundColor(this.lineStrong())
-                    Row()
-                      .width(22)
-                      .height(18)
-                      .borderRadius(9)
-                      .backgroundColor(this.signalColor())
-                      .translate({ x: this.zoomKnobX, y: 0 })
-                  }
-                  .width(66)
-                  .height(34)
-                  .backgroundColor(this.bgSurface())
-                  .borderRadius(17)
-                  .border({ width: 0.5, color: this.lineStrong() })
-                  .onTouch((ev: TouchEvent) => {
-                    this.handleZoomSliderTouch(ev, false);
-                  })
-                  .hitTestBehavior(HitTestMode.Block)
-
-                  Text('+')
-                    .width(24)
-                    .height(34)
-                    .textAlign(TextAlign.Center)
-                    .fontSize(16)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.fgSub())
-                    .backgroundColor(this.bgBtn())
-                    .borderRadius(7)
-                    .onClick(() => {
-                      this.hapticBubble('key');
-                      this.server.sendFastZoom(120);
-                      this.showPadHud('放大');
-                    })
-                    .hitTestBehavior(HitTestMode.Block)
-                }
-                .height(42)
-                .padding({ left: 4, right: 4 })
-                .alignItems(VerticalAlign.Center)
-                .backgroundColor(this.bgInset())
-                .borderRadius(6)
-                .hitTestBehavior(HitTestMode.Block)
-
                 Text('右键')
                   .layoutWeight(1)
                   .height(42)
@@ -2264,7 +2258,7 @@ struct Index {
                   })
                   .hitTestBehavior(HitTestMode.Block)
               }
-              .width('78%')
+              .width('64%')
               .padding(3)
               .margin({ bottom: 14 })
               .backgroundColor(this.bgInset())
@@ -3228,6 +3222,22 @@ struct Index {
           }
           .width('100%')
 
+          Row({ space: 6 }) {
+            Text('Wi-Fi 局域网连接')
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#0F766E')
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.darkMode ? '#123332' : '#E6F7F5')
+              .borderRadius(6)
+            Text('全功能：键鼠 · 剪贴板 · 文件互传 · 投屏反控')
+              .fontSize(11.5)
+              .fontColor(this.fgSub())
+              .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+
           if (this.discoveredPcs.length > 0 && this.pcHostInput.trim().length > 0) {
             Text(`✓ 已自动定位电脑（${this.pcHostInput}），免填 IP，直接输入下方 6 位配对码即可`)
               .fontSize(12.5)
@@ -3322,11 +3332,17 @@ struct Index {
 
           if (this.btClient.isSupported()) {
             Column({ space: 8 }) {
-              Divider().color(this.lineColor()).strokeWidth(0.5)
-              Row() {
-                Text('蓝牙无网直连（SPP 免 Wi-Fi）')
+              Row({ space: 6 }) {
+                Text('蓝牙 SPP')
+                  .fontSize(11)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#4F46E5')
+                  .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                  .backgroundColor(this.darkMode ? '#23204A' : '#EEF2FF')
+                  .borderRadius(6)
+                Text('蓝牙无网直连')
                   .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
+                  .fontWeight(FontWeight.Bold)
                   .fontColor(this.fgInk())
                 Blank()
                 if (this.btConnected) {
@@ -3360,9 +3376,34 @@ struct Index {
               }
               .width('100%')
 
+              Text('仅支持：键鼠触控、手柄与剪贴板同步')
+                .fontSize(11.5)
+                .fontColor(this.fgSub())
+                .width('100%')
+
+              Row({ space: 6 }) {
+                Text('提示')
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#B45309')
+                  .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+                  .backgroundColor(this.darkMode ? '#3B280D' : '#FEF3C7')
+                  .borderRadius(4)
+                Text('蓝牙连接不支持投屏反控与大文件传输，需投屏反控请改用 Wi-Fi 局域网或 USB 连接。')
+                  .fontSize(11.5)
+                  .fontColor(this.darkMode ? '#FBBF24' : '#92400E')
+                  .lineHeight(17)
+                  .layoutWeight(1)
+              }
+              .width('100%')
+              .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+              .backgroundColor(this.darkMode ? '#291E0B' : '#FFFBEB')
+              .borderRadius(8)
+              .border({ width: 0.5, color: this.darkMode ? '#6B4612' : '#FDE68A' })
+
               Text(this.btConnected
-                ? `✓ 蓝牙已连接：${this.btDeviceName}（SPP 通道就绪）`
-                : '需先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。')
+                ? `✓ 蓝牙已连接：${this.btDeviceName}（SPP 通道就绪，不支持投屏反控）`
+                : '无 Wi-Fi 时可用：先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。')
                 .fontSize(12)
                 .fontColor(this.btConnected ? this.okColor() : this.fgSub())
                 .width('100%')
@@ -3492,14 +3533,37 @@ struct Index {
         }
         .width('100%')
 
-        Column({ space: 3 }) {
-          Text('My Computer')
-            .fontSize(28)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.fgInk())
-          Text(`${this.lanIp}:${DEFAULT_HTTP_PORT} · ${this.keepAliveOn ? '后台保活中' : '前台模式'}`)
+        Column({ space: 4 }) {
+          Row({ space: 8 }) {
+            Text('My Computer')
+              .fontSize(28)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(this.fgInk())
+            if (this.btConnected) {
+              Text('蓝牙模式 · 不可反控')
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#4F46E5')
+                .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                .backgroundColor(this.darkMode ? '#23204A' : '#EEF2FF')
+                .borderRadius(6)
+            } else {
+              Text('局域网全功能')
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#0F766E')
+                .padding({ left: 7, right: 7, top: 3, bottom: 3 })
+                .backgroundColor(this.darkMode ? '#123332' : '#E6F7F5')
+                .borderRadius(6)
+            }
+          }
+          .alignItems(VerticalAlign.Center)
+
+          Text(this.btConnected
+            ? `蓝牙 SPP 已连 ${this.btDeviceName}（仅键鼠/剪贴板，不支持投屏反控）`
+            : `${this.lanIp}:${DEFAULT_HTTP_PORT} · ${this.keepAliveOn ? '后台保活中' : '前台模式'}`)
             .fontSize(12.5)
-            .fontColor(this.fgMuted())
+            .fontColor(this.btConnected ? '#6366F1' : this.fgMuted())
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -3916,30 +3980,74 @@ struct Index {
           .border({ width: { top: 0.5 }, color: this.lineColor() })
 
           // Hairline Section 3: Wireless Debug Mode
-          Row() {
-            Column({ space: 2 }) {
-              Row({ space: 6 }) {
-                Image(this.darkMode ? $r('app.media.ic_wifi_dark') : $r('app.media.ic_wifi'))
-                  .width(15)
-                  .height(15)
-                Text('无线调试增强')
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.fgInk())
-              }
-              Text('开启后配合电脑端使用投屏反控与相册同步')
-                .fontSize(12)
-                .fontColor(this.fgMuted())
-            }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+          Column({ space: 10 }) {
+            Row() {
+              Column({ space: 2 }) {
+                Row({ space: 6 }) {
+                  Image(this.darkMode ? $r('app.media.ic_wifi_dark') : $r('app.media.ic_wifi'))
+                    .width(15)
+                    .height(15)
+                  Text('无线调试增强')
+                    .fontSize(15)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                  Text(this.geekMode ? '已生效' : '未开启')
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.geekMode ? '#0F766E' : this.fgMuted())
+                    .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+                    .backgroundColor(this.geekMode
+                      ? (this.darkMode ? '#123332' : '#E6F7F5')
+                      : this.bgInset())
+                    .borderRadius(6)
+                }
+                Text('开启后配合电脑端使用投屏反控与相册同步')
+                  .fontSize(12)
+                  .fontColor(this.fgMuted())
+              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
 
-            Toggle({ type: ToggleType.Switch, isOn: this.geekMode })
-              .selectedColor(this.bgBtnActive())
-              .onChange((isOn: boolean) => {
-                this.geekMode = isOn;
-                this.server.setGeekMode(isOn);
-                this.discovery.configure(deviceInfo.marketName || 'HarmonyOS Phone', DEFAULT_HTTP_PORT, isOn);
-                this.statusMsg = isOn ? '已开启无线调试增强' : '已切回标准模式';
-              })
+              Toggle({ type: ToggleType.Switch, isOn: this.geekMode })
+                .selectedColor(this.bgBtnActive())
+                .onChange((isOn: boolean) => {
+                  this.geekMode = isOn;
+                  this.server.setGeekMode(isOn);
+                  this.discovery.configure(deviceInfo.marketName || 'HarmonyOS Phone', DEFAULT_HTTP_PORT, isOn);
+                  this.statusMsg = isOn ? '已开启无线调试增强' : '已切回标准模式';
+                })
+            }
+            .width('100%')
+
+            if (this.geekMode) {
+              Column({ space: 6 }) {
+                Row({ space: 6 }) {
+                  Circle({ width: 8, height: 8 })
+                    .fill('#10B981')
+                  Text('增强广播已生效 · 正在向局域网电脑宣告投屏反控能力')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.okColor())
+                    .layoutWeight(1)
+                }
+                .width('100%')
+                .alignItems(VerticalAlign.Center)
+
+                Text(`本机地址：${this.lanIp}:${DEFAULT_HTTP_PORT} · 默认静音响应`)
+                  .fontSize(11.5)
+                  .fontColor(this.fgInk())
+                  .width('100%')
+
+                Text('说明：无线调试增强用于配合电脑端「实时画面反控」「相册增量同步」与「边缘键鼠共享」。请确保系统「开发者选项 → 无线调试」已开启，电脑端即可直接识别并反控（蓝牙连接不支持此功能）。')
+                  .fontSize(11.5)
+                  .fontColor(this.fgSub())
+                  .lineHeight(17)
+                  .width('100%')
+              }
+              .width('100%')
+              .padding(12)
+              .backgroundColor(this.darkMode ? '#112221' : '#F0FDFA')
+              .borderRadius(10)
+              .border({ width: 0.5, color: this.darkMode ? '#1E4A47' : '#99F6E4' })
+            }
           }
           .width('100%')
           .padding({ top: 16, bottom: 16 })

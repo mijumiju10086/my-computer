@@ -1187,6 +1187,32 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(403, {"ok": False, "error": "forbidden host or origin"})
             return
 
+        if path == "/icon.png":
+            icon_file = os.path.join(os.path.dirname(UI_FILE), "icon.png")
+            if os.path.isfile(icon_file):
+                with open(icon_file, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
+        if path == "/favicon.ico":
+            ico_file = os.path.join(os.path.dirname(os.path.dirname(UI_FILE)), "MyComputer.ico")
+            if os.path.isfile(ico_file):
+                with open(ico_file, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/x-icon")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-cache")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+
         if path in ("/", "/index.html"):
             with open(UI_FILE, "r", encoding="utf-8") as f:
                 html = f.read()
@@ -1418,7 +1444,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/screen":
-            data, err = GEEK.capture_screen(max_width=400, quality=70)
+            data, err = GEEK.capture_screen(max_width=640, quality=84)
             if data is None:
                 self._send_json(502, {"ok": False, "error": err or "截屏失败"})
                 return
@@ -1443,12 +1469,12 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             fail_streak = 0
             try:
                 while True:
-                    data, _err = GEEK.capture_screen(max_width=400, quality=68)
+                    data, _err = GEEK.capture_screen(max_width=640, quality=82)
                     if data is None:
                         fail_streak += 1
                         if fail_streak >= 4:
                             break
-                        time.sleep(0.3)
+                        time.sleep(0.25)
                         continue
                     fail_streak = 0
                     ctype = b"image/png" if data.startswith(b"\x89PNG") else b"image/jpeg"

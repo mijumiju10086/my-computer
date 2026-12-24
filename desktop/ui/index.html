@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>My Computer</title>
-<link rel="icon" type="image/png" href="/icon.png">
+<link rel="icon" type="image/png" href="/icon.png?v=20261224">
+<link rel="shortcut icon" href="/favicon.ico?v=20261224">
 <style>
   :root {
     --bg: #E6E9EE;
@@ -517,23 +518,90 @@
   .photo-sub { font-size: 10.5px; color: var(--muted); margin-top: 2px; }
 
   /* Mirror & Remote Control */
-  .mirror-layout { display: grid; grid-template-columns: 310px 1fr; gap: 18px; align-items: start; }
+  .mirror-layout { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: start; }
   .phone-shell {
-    background: #16191E; border: 1px solid var(--border-strong); border-radius: 28px;
-    padding: 12px 10px 14px; display: flex; flex-direction: column; align-items: center; gap: 10px;
-    box-shadow: 0 14px 36px rgba(22, 25, 30, 0.18);
+    background: #16191E; border: 1px solid var(--border-strong); border-radius: 26px;
+    padding: 8px 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    box-shadow: 0 14px 36px rgba(22, 25, 30, 0.18); width: 310px; transition: width 0.2s ease;
   }
-  .phone-notch { width: 48px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.22); }
+  .phone-shell.landscape { width: 480px; border-radius: 20px; }
+  .mirror-drag-bar {
+    width: 100%; height: 22px; display: flex; align-items: center; justify-content: center; gap: 6px;
+    cursor: grab; user-select: none; border-radius: 12px; transition: background 0.15s ease;
+    position: relative;
+  }
+  .mirror-drag-bar:hover { background: rgba(255,255,255,0.08); }
+  .mirror-drag-bar:active, .mirror-drag-bar.dragging { cursor: grabbing; background: rgba(96,165,250,0.22); }
+  .mirror-drag-pill { width: 56px; height: 5px; border-radius: 99px; background: rgba(255,255,255,0.34); transition: width 0.15s ease, background 0.15s ease; }
+  .mirror-drag-bar:hover .mirror-drag-pill { width: 72px; background: rgba(255,255,255,0.68); }
+  .mirror-drag-tip {
+    position: absolute; right: 8px; font-size: 10px; color: rgba(255,255,255,0.52);
+    opacity: 0; transition: opacity 0.15s ease; pointer-events: none;
+  }
+  .mirror-drag-bar:hover .mirror-drag-tip { opacity: 1; }
   .screen-wrap {
-    width: 280px; aspect-ratio: 1280 / 2832; background: #000000; border-radius: 20px;
+    width: 286px; aspect-ratio: 1280 / 2832; max-height: 610px; background: #000000; border-radius: 18px;
     overflow: hidden; position: relative; border: 1px solid rgba(255,255,255,0.08);
-    display: flex; align-items: center; justify-content: center; user-select: none; cursor: crosshair;
+    display: flex; align-items: center; justify-content: center; user-select: none; cursor: pointer;
+    touch-action: none;
   }
-  .screen-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+  .phone-shell.landscape .screen-wrap { width: 456px; aspect-ratio: 16 / 10; border-radius: 12px; }
+  .screen-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; -webkit-user-drag: none; user-select: none; }
   .screen-empty { color: #9CA3AF; font-size: 12px; text-align: center; padding: 16px; }
-  .phone-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; }
-  .phone-keys .btn { background: #262B34; color: #EFF1F4; border-color: #353C49; }
-  .phone-keys .btn:hover { background: #353C49; }
+  .touch-ripple {
+    position: absolute; width: 26px; height: 26px; margin-left: -13px; margin-top: -13px;
+    border-radius: 50%; border: 2px solid #60A5FA; background: rgba(96,165,250,0.28);
+    pointer-events: none; animation: rippleFade 0.38s ease-out forwards;
+  }
+  @keyframes rippleFade {
+    0% { transform: scale(0.5); opacity: 1; }
+    100% { transform: scale(1.6); opacity: 0; }
+  }
+  .phone-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; width: 100%; padding-top: 2px; }
+  .phone-keys .btn {
+    background: #222730; color: #F1F5F9; border-color: #323946;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 34px; font-weight: 500;
+  }
+  .phone-keys .btn:hover { background: #303746; }
+  .phone-keys .nav-sym { font-size: 13px; opacity: 0.9; line-height: 1; }
+
+  /* Standalone Popout Mirror Window Mode */
+  body.popout-mirror { display: block; background: #111419; overflow: hidden; }
+  body.popout-mirror .sidebar,
+  body.popout-mirror .tab:not(#tab-mirror),
+  body.popout-mirror #tab-mirror .page-head,
+  body.popout-mirror #tab-mirror .mirror-side-col { display: none !important; }
+  body.popout-mirror main { padding: 0; margin: 0; max-width: none; height: 100vh; }
+  body.popout-mirror #tab-mirror { display: flex !important; height: 100vh; padding: 0; }
+  body.popout-mirror .mirror-layout { display: flex; width: 100%; height: 100%; gap: 0; }
+  body.popout-mirror .phone-shell,
+  body.popout-mirror .phone-shell.landscape {
+    width: 100%; height: 100%; border-radius: 0; border: none; box-shadow: none;
+    padding: 8px 10px 10px; justify-content: space-between;
+  }
+  body.popout-mirror .screen-wrap,
+  body.popout-mirror .phone-shell.landscape .screen-wrap {
+    width: 100%; flex: 1; max-height: none; aspect-ratio: auto; border-radius: 12px;
+  }
+  body.popout-mirror .popout-topbar { display: flex !important; }
+  .popout-topbar {
+    display: none; width: 100%; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 2px 4px; color: #E2E8F0; font-size: 12px;
+  }
+  .popout-topbar select {
+    flex: 1; background: #222730; color: #F1F5F9; border: 1px solid #353D4B;
+    border-radius: 7px; padding: 4px 8px; font-size: 12px;
+  }
+
+  /* Connection Mode Badges (LAN vs Bluetooth) */
+  .conn-mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .conn-mode-box { padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); font-size: 11.5px; line-height: 1.5; }
+  .conn-mode-box.lan { border-color: rgba(15,118,110,0.32); background: rgba(15,118,110,0.06); }
+  .conn-mode-box.bt { border-color: rgba(79,70,229,0.32); background: rgba(79,70,229,0.06); }
+  .conn-mode-tag { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 5px; margin-bottom: 4px; }
+  .conn-mode-tag.lan { background: rgba(15,118,110,0.16); color: #0F766E; }
+  .conn-mode-tag.bt { background: rgba(79,70,229,0.16); color: #4F46E5; }
+  .bt-warn-note { color: #B45309; font-weight: 600; display: block; margin-top: 3px; }
 
   /* Lightbox */
   .lightbox {
@@ -793,6 +861,17 @@
             </div>
           </div>
 
+          <div class="conn-mode-grid">
+            <div class="conn-mode-box lan">
+              <span class="conn-mode-tag lan">Wi-Fi 局域网 / USB（推荐）</span>
+              <div>支持全功能：键鼠触控、剪贴板、文件互传、相册同步与<strong>投屏反控</strong>。</div>
+            </div>
+            <div class="conn-mode-box bt">
+              <span class="conn-mode-tag bt">蓝牙无网直连（SPP）</span>
+              <div>无 Wi-Fi 时应急可用：仅支持键鼠触控、手柄与剪贴板同步。<span class="bt-warn-note">⚠ 蓝牙连接不支持投屏反控</span></div>
+            </div>
+          </div>
+
           <div class="pair-meta-strip">
             <span>局域网 / USB 零账号直连 · 默认静音</span>
             <span>配对后本机保存单向哈希凭证</span>
@@ -810,6 +889,9 @@
                 <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
               </div>
               <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);"></div>
+              <div style="font-size:11.5px;color:#B45309;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.28);border-radius:8px;padding:7px 10px;line-height:1.5;">
+                <strong>蓝牙与局域网区别：</strong>蓝牙无网通道仅用于无 Wi-Fi 时的键鼠与剪贴板同步，<strong>不支持投屏反控与文件传输</strong>；如需投屏反控请使用局域网 Wi-Fi 或 USB 连接。
+              </div>
               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
                 <span style="font-size:12px;color:var(--text-2);">查找手机（默认仅静音震动，需二次确认）</span>
                 <div class="row">
@@ -901,7 +983,7 @@
     <div class="page-head">
       <div>
         <h2>实时画面预览与键鼠反控 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
-        <p>点击屏幕即触控点击，按住拖动即滑动；全程静音无干扰</p>
+        <p>点击屏幕精准触控，按住上下左右拖动四向滑动，拖动顶部横杠可弹出独立反控窗口（仅 USB / 局域网支持，蓝牙不可反控）</p>
       </div>
       <div class="row">
         <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">
@@ -909,25 +991,34 @@
           开启实时刷新
         </button>
         <button class="btn" onclick="refreshMirrorOnce()">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
           刷新一帧
         </button>
+        <button class="btn" onclick="popoutMirrorWindow()" title="弹出独立反控窗口">独立窗口</button>
       </div>
     </div>
     <div class="mirror-layout">
-      <div class="phone-shell">
-        <div class="phone-notch"></div>
-        <div id="screenWrap" class="screen-wrap">
-          <img id="phoneScreen" style="display:none" alt="手机画面" />
-          <div id="screenEmpty" class="screen-empty">点击「开启实时刷新」或「刷新一帧」查看手机屏幕</div>
+      <div id="phoneShell" class="phone-shell">
+        <div id="mirrorDragBar" class="mirror-drag-bar" title="按住拖动横杠弹出独立反控窗口（双击也可弹出）">
+          <div class="mirror-drag-pill"></div>
+          <span class="mirror-drag-tip">拖动弹出</span>
         </div>
-        <div class="phone-keys">
-          <button class="btn sm" onclick="sendGeekKey(2)">返回</button>
-          <button class="btn sm" onclick="sendGeekKey(1)">桌面</button>
-          <button class="btn sm" onclick="sendGeekKey(18)">电源</button>
+        <div class="popout-topbar">
+          <select id="popoutDeviceSelect" onchange="selectGeekDevice(this.value)"></select>
+          <button class="btn sm" style="background:#222730;color:#F1F5F9;border-color:#353D4B" onclick="toggleMirrorLoop()">实时/暂停</button>
+          <button class="btn sm" style="background:#222730;color:#F1F5F9;border-color:#353D4B" onclick="refreshMirrorOnce()">刷新</button>
+        </div>
+        <div id="screenWrap" class="screen-wrap">
+          <img id="phoneScreen" draggable="false" style="display:none" alt="设备画面" />
+          <div id="screenEmpty" class="screen-empty">点击「开启实时刷新」或「刷新一帧」查看手机/平板屏幕</div>
+        </div>
+        <div class="phone-keys" aria-label="安卓三键导航栏">
+          <button class="btn sm" onclick="sendGeekKey(2)" title="返回"><span class="nav-sym">◁</span>返回</button>
+          <button class="btn sm" onclick="sendGeekKey(1)" title="桌面（主页）"><span class="nav-sym">○</span>桌面</button>
+          <button class="btn sm" onclick="sendGeekKey(2078)" title="菜单（多任务）"><span class="nav-sym">□</span>菜单</button>
         </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:14px">
+      <div class="mirror-side-col" style="display:flex;flex-direction:column;gap:14px">
         <div class="card">
           <div class="card-head">
             <h3>极客通道状态（手机 HDC / 平板 ADB）</h3>
@@ -939,7 +1030,7 @@
             </select>
             <button class="btn sm" onclick="refreshGeekStatus()">刷新设备</button>
           </div>
-          <p class="muted" style="line-height:1.6">支持同时识别鸿蒙手机（HDC）与安卓平板（ADB，含 USB 与无线调试），上方下拉框可一键切换反控目标。插线时留空点「开启无线极客连接」可开启 5555 端口。</p>
+          <p class="muted" style="line-height:1.6">支持同时识别鸿蒙手机（HDC）与安卓平板（ADB，含 USB 与无线调试），上方下拉框可一键切换反控目标。<strong>注意：蓝牙连接不支持投屏反控</strong>，插线时留空点「开启无线极客连接」可开启 5555 端口。</p>
           <div class="row">
             <input id="wirelessIp" type="text" placeholder="IP 或 IP:端口（插线时留空自动连 5555）" />
             <input id="wirelessPairCode" type="text" maxlength="6" style="max-width:130px" placeholder="配对码(可选)" />
@@ -947,7 +1038,7 @@
           </div>
         </div>
         <div class="card">
-          <div class="card-head"><h3>电脑键盘直输手机</h3></div>
+          <div class="card-head"><h3>电脑键盘直输与快捷按键</h3></div>
           <div class="row">
             <input id="geekTextInput" type="text" placeholder="输入英文/数字直接键入手机输入框，按回车发送..." onkeydown="if(event.key==='Enter')sendGeekText()" />
             <button class="btn primary" onclick="sendGeekText()">直输</button>
@@ -955,6 +1046,7 @@
           <div class="row">
             <button class="btn sm" onclick="sendGeekKey(2054)">回车 Enter</button>
             <button class="btn sm" onclick="sendGeekKey(2055)">退格 Backspace</button>
+            <button class="btn sm" onclick="sendGeekKey(18)">电源键</button>
             <button class="btn sm" onclick="pushGeekTextAsClipboard()">中文走剪贴板推送</button>
           </div>
         </div>
@@ -1701,21 +1793,21 @@ async function refreshGeekStatus() {
     if (b1) { b1.textContent = label; b1.className = cls; }
     if (b2) { b2.textContent = label; b2.className = cls; }
     const sel = document.getElementById('geekDeviceSelect');
-    if (sel) {
-      const devices = Array.isArray(d.devices) ? d.devices : [];
-      if (devices.length === 0) {
-        sel.innerHTML = '<option value="">未检测到可用设备（请检查 USB 或无线调试）</option>';
-      } else {
-        sel.innerHTML = devices.map(dev => {
+    const popSel = document.getElementById('popoutDeviceSelect');
+    const devices = Array.isArray(d.devices) ? d.devices : [];
+    const optionsHtml = devices.length === 0
+      ? '<option value="">未检测到可用设备（请检查 USB 或无线调试）</option>'
+      : devices.map(dev => {
           const val = escapeHtml(dev.id || '');
           const txt = escapeHtml(dev.label || dev.id || '');
           const chosen = (dev.id && dev.id === d.activeDeviceId) ? ' selected' : '';
           return `<option value="${val}"${chosen}>${txt}</option>`;
         }).join('');
-      }
-    }
+    if (sel) sel.innerHTML = optionsHtml;
+    if (popSel) popSel.innerHTML = optionsHtml;
     if (d.screenWidth) geekScreenW = d.screenWidth;
     if (d.screenHeight) geekScreenH = d.screenHeight;
+    if (typeof syncShellOrientation === 'function') syncShellOrientation();
   } catch (e) {}
 }
 
@@ -1851,7 +1943,11 @@ async function refreshMirrorOnce() {
     }
     const w = parseInt(r.headers.get('X-Screen-Width') || '1280', 10);
     const h = parseInt(r.headers.get('X-Screen-Height') || '2832', 10);
-    if (w > 0 && h > 0) { geekScreenW = w; geekScreenH = h; }
+    if (w > 0 && h > 0) {
+      geekScreenW = w;
+      geekScreenH = h;
+      if (typeof syncShellOrientation === 'function') syncShellOrientation();
+    }
     const blob = await r.blob();
     const img = document.getElementById('phoneScreen');
     const oldUrl = img.dataset.objUrl;
@@ -1940,30 +2036,158 @@ async function pushGeekTextAsClipboard() {
   else toast(d.error || '推送失败', true);
 }
 
-// Mouse click & drag-swipe on phone screen
+function syncShellOrientation() {
+  const shell = document.getElementById('phoneShell');
+  if (!shell) return;
+  if (geekScreenW > geekScreenH) shell.classList.add('landscape');
+  else shell.classList.remove('landscape');
+}
+
+function popoutMirrorWindow() {
+  const sel = document.getElementById('geekDeviceSelect');
+  const devId = (sel && sel.value) ? sel.value : '';
+  const isLand = geekScreenW > geekScreenH;
+  const w = isLand ? 920 : 420;
+  const h = isLand ? 660 : 860;
+  const left = Math.max(40, Math.round((window.screen.availWidth - w) / 2));
+  const top = Math.max(40, Math.round((window.screen.availHeight - h) / 2));
+  const url = authUrl('/?popout=mirror' + (devId ? '&device=' + encodeURIComponent(devId) : ''));
+  const win = window.open(url, 'MyComputerMirrorPopout', `width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=no,status=no,resizable=yes`);
+  if (win) {
+    win.focus();
+    if (mirrorRunning) stopMirrorLoop(true);
+    toast('已弹出独立反控窗口');
+  } else {
+    toast('浏览器拦截了独立窗口，请允许弹窗后重试', true);
+  }
+}
+
+// Top horizontal drag-handle bar: drag to pop out standalone mirror window
+(function initMirrorDragPopout() {
+  const bar = document.getElementById('mirrorDragBar');
+  if (!bar) return;
+  let barStart = null;
+  let popped = false;
+  bar.addEventListener('pointerdown', e => {
+    if (document.body.classList.contains('popout-mirror')) return;
+    e.preventDefault();
+    bar.setPointerCapture(e.pointerId);
+    bar.classList.add('dragging');
+    barStart = { x: e.clientX, y: e.clientY };
+    popped = false;
+  });
+  bar.addEventListener('pointermove', e => {
+    if (!barStart || popped) return;
+    const dist = Math.hypot(e.clientX - barStart.x, e.clientY - barStart.y);
+    if (dist >= 26) {
+      popped = true;
+      bar.classList.remove('dragging');
+      barStart = null;
+      popoutMirrorWindow();
+    }
+  });
+  const endDrag = () => { bar.classList.remove('dragging'); barStart = null; };
+  bar.addEventListener('pointerup', endDrag);
+  bar.addEventListener('pointercancel', endDrag);
+  bar.addEventListener('dblclick', () => {
+    if (!document.body.classList.contains('popout-mirror')) popoutMirrorWindow();
+  });
+})();
+
+// Exact object-fit:contain coordinate mapping for reliable click & 4-direction swipe
+function getMappedScreenPoint(clientX, clientY) {
+  const swEl = document.getElementById('screenWrap');
+  const imgEl = document.getElementById('phoneScreen');
+  const rect = swEl.getBoundingClientRect();
+  const natW = (imgEl && imgEl.naturalWidth > 0) ? imgEl.naturalWidth : geekScreenW;
+  const natH = (imgEl && imgEl.naturalHeight > 0) ? imgEl.naturalHeight : geekScreenH;
+  const boxRatio = rect.width / Math.max(1, rect.height);
+  const imgRatio = natW / Math.max(1, natH);
+  let renderW = rect.width, renderH = rect.height, offsetX = 0, offsetY = 0;
+  if (imgRatio > boxRatio) {
+    renderW = rect.width;
+    renderH = rect.width / imgRatio;
+    offsetY = (rect.height - renderH) / 2;
+  } else {
+    renderH = rect.height;
+    renderW = rect.height * imgRatio;
+    offsetX = (rect.width - renderW) / 2;
+  }
+  const relX = Math.max(0, Math.min(1, (clientX - rect.left - offsetX) / Math.max(1, renderW)));
+  const relY = Math.max(0, Math.min(1, (clientY - rect.top - offsetY) / Math.max(1, renderH)));
+  return {
+    x: Math.round(relX * geekScreenW),
+    y: Math.round(relY * geekScreenH),
+    localX: clientX - rect.left,
+    localY: clientY - rect.top,
+  };
+}
+
+function showTouchRipple(localX, localY) {
+  const swEl = document.getElementById('screenWrap');
+  if (!swEl) return;
+  const dot = document.createElement('div');
+  dot.className = 'touch-ripple';
+  dot.style.left = localX + 'px';
+  dot.style.top = localY + 'px';
+  swEl.appendChild(dot);
+  setTimeout(() => dot.remove(), 400);
+}
+
+// Reliable Pointer Click & 4-Direction Swipe on device screen
 let dragStart = null;
 const sw = document.getElementById('screenWrap');
-sw.addEventListener('mousedown', e => {
-  const rect = sw.getBoundingClientRect();
-  dragStart = {
-    x: Math.round(((e.clientX - rect.left) / rect.width) * geekScreenW),
-    y: Math.round(((e.clientY - rect.top) / rect.height) * geekScreenH),
-    t: Date.now()
-  };
+sw.addEventListener('dragstart', e => e.preventDefault());
+sw.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  try { sw.setPointerCapture(e.pointerId); } catch (_) {}
+  const pt = getMappedScreenPoint(e.clientX, e.clientY);
+  dragStart = { x: pt.x, y: pt.y, localX: pt.localX, localY: pt.localY, t: Date.now() };
 });
-sw.addEventListener('mouseup', e => {
+sw.addEventListener('pointerup', e => {
   if (!dragStart) return;
-  const rect = sw.getBoundingClientRect();
-  const x2 = Math.round(((e.clientX - rect.left) / rect.width) * geekScreenW);
-  const y2 = Math.round(((e.clientY - rect.top) / rect.height) * geekScreenH);
-  const dist = Math.hypot(x2 - dragStart.x, y2 - dragStart.y);
-  if (dist < 24) {
-    sendGeekInput({ type: 'click', x: x2, y: y2 });
+  e.preventDefault();
+  try { sw.releasePointerCapture(e.pointerId); } catch (_) {}
+  const pt = getMappedScreenPoint(e.clientX, e.clientY);
+  const dist = Math.hypot(pt.x - dragStart.x, pt.y - dragStart.y);
+  const localDist = Math.hypot(pt.localX - dragStart.localX, pt.localY - dragStart.localY);
+  showTouchRipple(pt.localX, pt.localY);
+  if (dist < 22 && localDist < 10) {
+    sendGeekInput({ type: 'click', x: pt.x, y: pt.y });
   } else {
-    sendGeekInput({ type: 'swipe', x1: dragStart.x, y1: dragStart.y, x2, y2, duration: Math.min(800, Math.max(150, Date.now() - dragStart.t)) });
+    const dur = Math.min(700, Math.max(120, Date.now() - dragStart.t));
+    sendGeekInput({ type: 'swipe', x1: dragStart.x, y1: dragStart.y, x2: pt.x, y2: pt.y, duration: dur });
   }
   dragStart = null;
 });
+sw.addEventListener('pointercancel', () => { dragStart = null; });
+sw.addEventListener('wheel', e => {
+  e.preventDefault();
+  const cx = Math.round(geekScreenW * 0.5);
+  const cy = Math.round(geekScreenH * 0.5);
+  const delta = Math.round(geekScreenH * 0.22);
+  if (e.deltaY > 0) sendGeekInput({ type: 'swipe', x1: cx, y1: cy + delta, x2: cx, y2: cy - delta, duration: 200 });
+  else sendGeekInput({ type: 'swipe', x1: cx, y1: cy - delta, x2: cx, y2: cy + delta, duration: 200 });
+}, { passive: false });
+
+// Auto-enter standalone popout mode if ?popout=mirror
+(function initPopoutModeIfRequested() {
+  const qs = new URLSearchParams(window.location.search);
+  if (qs.get('popout') === 'mirror') {
+    document.body.classList.add('popout-mirror');
+    document.title = 'My Computer · 独立反控窗口';
+    const targetDev = qs.get('device') || '';
+    setTimeout(async () => {
+      if (typeof refreshGeekStatus === 'function') await refreshGeekStatus();
+      if (targetDev && typeof selectGeekDevice === 'function') {
+        await selectGeekDevice(targetDev);
+      }
+      syncShellOrientation();
+      if (!mirrorRunning) toggleMirrorLoop();
+    }, 200);
+  }
+})();
 
 // Drag & drop
 const dz = document.getElementById('dropzone');

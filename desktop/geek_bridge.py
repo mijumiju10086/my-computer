@@ -27,6 +27,7 @@ _HARMONY_TO_ANDROID_KEY: Dict[int, int] = {
     2: 4,      # Back
     1: 3,      # Home
     18: 26,    # Power
+    2078: 187, # Recents / Menu (KEYCODE_APP_SWITCH)
     2054: 66,  # Enter
     2055: 67,  # Backspace
 }
@@ -109,6 +110,27 @@ class GeekBridge:
             return res.returncode, res.stdout.strip(), res.stderr.strip()
         except subprocess.TimeoutExpired:
             return -2, "", "HDC 命令超时"
+        except Exception as e:
+            return -3, "", str(e)
+
+    def _run_adb(self, args: List[str], timeout: float = 15.0) -> Tuple[int, str, str]:
+        if not self.adb_path:
+            self.adb_path = find_adb()
+        if not self.adb_path:
+            return -1, "", "未找到 adb 工具"
+        try:
+            res = subprocess.run(
+                [self.adb_path, *args],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            return res.returncode, res.stdout.strip(), res.stderr.strip()
+        except subprocess.TimeoutExpired:
+            return -2, "", "ADB 命令超时"
         except Exception as e:
             return -3, "", str(e)
 
@@ -359,7 +381,7 @@ class GeekBridge:
         return False
 
     # --- Live Screen Preview & Remote Input ---
-    def capture_screen(self, max_width: int = 400, quality: int = 70) -> Tuple[Optional[bytes], Optional[str]]:
+    def capture_screen(self, max_width: int = 640, quality: int = 82) -> Tuple[Optional[bytes], Optional[str]]:
         backend, target = self.active_device()
         if not target:
             return None, "未检测到 HDC 或 ADB 设备（请插 USB 或连接无线调试）"
@@ -399,9 +421,10 @@ class GeekBridge:
                         with Image.open(io.BytesIO(raw_png)) as img:
                             w, h = img.size
                             self.screen_width, self.screen_height = w, h
-                            if max_width > 0 and w > max_width:
-                                new_h = max(1, int(h * (max_width / float(w))))
-                                img = img.resize((max_width, new_h), Image.Resampling.BILINEAR)
+                            adb_max_w = max(max_width, 960) if w > h else max_width
+                            if adb_max_w > 0 and w > adb_max_w:
+                                new_h = max(1, int(h * (adb_max_w / float(w))))
+                                img = img.resize((adb_max_w, new_h), Image.Resampling.BILINEAR)
                             buf = io.BytesIO()
                             img.convert("RGB").save(buf, format="JPEG", quality=quality)
                             data = buf.getvalue()
@@ -412,7 +435,7 @@ class GeekBridge:
                 return data, None
 
             remote_path = "/data/local/tmp/pl_screen.jpeg"
-            sw = max(240, int(max_width))
+            sw = max(320, min(960, int(max_width)))
             ratio = (self.screen_height / float(self.screen_width)) if self.screen_width > 0 else (2832.0 / 1280.0)
             sh = max(320, int(round(sw * ratio / 2.0) * 2))
 
@@ -474,15 +497,15 @@ class GeekBridge:
         cx = max(0, min(4096, int(x)))
         cy = max(0, min(4096, int(y)))
         cmd = f"input tap {cx} {cy}" if backend == "adb" else f"uinput -T -c {cx} {cy}"
-        if self._send_shell_fast(backend, target, cmd):
-            return {"ok": True, "output": "fast"}
-        if backend == "hdc":
-            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
+        if backend == "adb":
+            rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=4.0)
             if rc != 0:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err}
-        self.invalidate_target_cache()
-        return {"ok": False, "error": "ADB 点击发送失败"}
+            return {"ok": rc == 0, "output": out or err, "x": cx, "y": cy, "backend": backend}
+        rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
+        if rc != 0:
+            self.invalidate_target_cache()
+        return {"ok": rc == 0, "output": out or err, "x": cx, "y": cy, "backend": backend}
 
     def touch_swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 240) -> Dict[str, Any]:
         backend, target = self.active_device()
@@ -494,15 +517,15 @@ class GeekBridge:
         cy2 = max(0, min(4096, int(y2)))
         dur = max(80, min(2000, int(duration_ms)))
         cmd = f"input swipe {cx1} {cy1} {cx2} {cy2} {dur}" if backend == "adb" else f"uinput -T -m {cx1} {cy1} {cx2} {cy2} {dur}"
-        if self._send_shell_fast(backend, target, cmd):
-            return {"ok": True, "output": "fast"}
-        if backend == "hdc":
-            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
+        if backend == "adb":
+            rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=5.0)
             if rc != 0:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err}
-        self.invalidate_target_cache()
-        return {"ok": False, "error": "ADB 滑动发送失败"}
+            return {"ok": rc == 0, "output": out or err, "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend}
+        rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
+        if rc != 0:
+            self.invalidate_target_cache()
+        return {"ok": rc == 0, "output": out or err, "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend}
 
     def send_key(self, keycode: int) -> Dict[str, Any]:
         backend, target = self.active_device()
@@ -512,17 +535,24 @@ class GeekBridge:
         if backend == "adb":
             ak = _HARMONY_TO_ANDROID_KEY.get(k, k)
             cmd = f"input keyevent {ak}"
-        else:
-            cmd = f"uinput -K -d {k} -u {k}"
-        if self._send_shell_fast(backend, target, cmd):
-            return {"ok": True, "output": "fast"}
-        if backend == "hdc":
-            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
+            rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=4.0)
             if rc != 0:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err}
-        self.invalidate_target_cache()
-        return {"ok": False, "error": "ADB 按键发送失败"}
+            return {"ok": rc == 0, "output": out or err, "keycode": k, "backend": backend}
+        # HarmonyOS Recents/Menu (2078): bottom-edge swipe-up-hold works reliably across both 3-button and gesture nav
+        if k == 2078:
+            sw = max(320, int(self.screen_width or 1280))
+            sh = max(480, int(self.screen_height or 2832))
+            cx = sw // 2
+            sy = max(10, sh - 12)
+            ey = max(10, int(sh * 0.76))
+            cmd = f"uinput -T -m {cx} {sy} {cx} {ey} 550"
+        else:
+            cmd = f"uinput -K -d {k} -u {k}"
+        rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
+        if rc != 0:
+            self.invalidate_target_cache()
+        return {"ok": rc == 0, "output": out or err, "keycode": k, "backend": backend}
 
     def input_text(self, text: str) -> Dict[str, Any]:
         backend, target = self.active_device()
@@ -533,17 +563,15 @@ class GeekBridge:
             return {"ok": False, "error": "文本为空"}
         if backend == "adb":
             cmd = f"input text {_shq(clean.replace(' ', '%s'))}"
-        else:
-            cmd = f"uinput -K -t {_shq(clean)}"
-        if self._send_shell_fast(backend, target, cmd):
-            return {"ok": True, "output": "fast"}
-        if backend == "hdc":
-            rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
+            rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=5.0)
             if rc != 0:
                 self.invalidate_target_cache()
             return {"ok": rc == 0, "output": out or err}
-        self.invalidate_target_cache()
-        return {"ok": False, "error": "ADB 文本输入失败"}
+        cmd = f"uinput -K -t {_shq(clean)}"
+        rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
+        if rc != 0:
+            self.invalidate_target_cache()
+        return {"ok": rc == 0, "output": out or err}
 
     # --- Incremental Photo Sync via mediatool ---
     def _list_remote_photos(self, target: str) -> List[Dict[str, Any]]:
