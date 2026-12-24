@@ -1921,6 +1921,14 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200 if res.get("ok") else 400, res)
             return
 
+        if path == "/api/geek/quality":
+            body = self._read_json() or {}
+            mode = str(body.get("mode") or body.get("quality") or body.get("qualityMode") or "fast").strip().lower()
+            res = GEEK.set_quality_mode(mode)
+            STATE.log(f"投屏画质模式已切换: {'极速' if res.get('qualityMode') == 'fast' else '清晰'}")
+            self._send_json(200, res)
+            return
+
         if path == "/api/geek/wireless":
             body = self._read_json() or {}
             ip = str(body.get("ip", "")).strip() or STATE.host

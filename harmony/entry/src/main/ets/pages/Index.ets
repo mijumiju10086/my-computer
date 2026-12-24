@@ -4404,9 +4404,6 @@ struct Index {
                       : this.bgInset())
                     .borderRadius(6)
                 }
-                Text('开启后配合电脑端使用投屏反控与相册同步')
-                  .fontSize(12)
-                  .fontColor(this.fgMuted())
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
 
               Toggle({ type: ToggleType.Switch, isOn: this.geekMode })
@@ -4425,7 +4422,7 @@ struct Index {
                 Row({ space: 6 }) {
                   Circle({ width: 8, height: 8 })
                     .fill('#10B981')
-                  Text('增强广播已生效 · 正在向局域网电脑宣告投屏反控能力')
+                  Text('无线调试增强已生效')
                     .fontSize(12)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.okColor())
@@ -4434,12 +4431,12 @@ struct Index {
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
 
-                Text(`本机地址：${this.lanIp}:${DEFAULT_HTTP_PORT} · 默认静音响应`)
+                Text(`本机地址：${this.lanIp}:${DEFAULT_HTTP_PORT}`)
                   .fontSize(11.5)
                   .fontColor(this.fgInk())
                   .width('100%')
 
-                Text('说明：无线调试增强用于配合电脑端「实时画面反控」「相册增量同步」与「边缘键鼠共享」。请确保系统「开发者选项 → 无线调试」已开启，电脑端即可直接识别并反控（蓝牙连接不支持此功能）。')
+                Text('请在系统「开发者选项 → 无线调试」中开启，电脑端将自动连接。')
                   .fontSize(11.5)
                   .fontColor(this.fgSub())
                   .lineHeight(17)

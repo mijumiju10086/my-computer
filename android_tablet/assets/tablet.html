@@ -635,8 +635,9 @@
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <div class="app-title">My Computer</div>
         <span id="connModeBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(148,163,184,0.14);color:var(--sub);border:1px solid var(--line);">未连接</span>
+        <span id="adbDebugBadge" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')" style="cursor:pointer;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(14,165,233,0.12);color:#38bdf8;border:1px solid rgba(56,189,248,0.32);">无线调试</span>
       </div>
-      <div class="app-sub" id="homeSub">平板伴侣 · 局域网直连</div>
+      <div class="app-sub" id="homeSub" style="display:none"></div>
     </div>
   </div>
   <div class="home-scroll">
@@ -681,7 +682,6 @@
             <button class="btn primary sm" id="btnPushClip">推文本</button>
           </div>
         </div>
-        <div class="card-sub">局域网直连双向同步文本与图片，纯内存不落盘</div>
         <div class="clip-box" id="clipPreview">暂无剪贴板记录</div>
         <div class="row" style="gap:4px;flex-wrap:wrap;">
           <button class="btn ghost sm" id="btnPullImgClip">拉图片</button>
@@ -699,7 +699,6 @@
           <span>照片与文件 (<span id="fileCountNum">0</span>)</span>
           <button class="btn ghost sm" id="btnRefreshFiles">刷新</button>
         </div>
-        <div class="card-sub">上传后自动保存到电脑接收目录</div>
         <div class="row">
           <input type="file" id="filePicker" multiple style="display:none">
           <input type="file" id="photoPicker" accept="image/*,video/*" multiple style="display:none">
@@ -1186,19 +1185,32 @@
 
   const syncConnModeBadge = (mode) => {
     const badge = $('connModeBadge');
+    const adbBadge = $('adbDebugBadge');
     if (!badge) return;
     if (mode === 'bt') {
-      badge.textContent = '蓝牙无网直连 · 不支持投屏反控';
+      badge.textContent = '蓝牙直连';
       badge.style.background = 'rgba(99,102,241,0.18)';
       badge.style.color = '#818cf8';
       badge.style.borderColor = 'rgba(99,102,241,0.38)';
+      if (adbBadge) {
+        adbBadge.textContent = '无线调试 · 需连 Wi-Fi';
+        adbBadge.style.color = 'var(--sub)';
+        adbBadge.style.borderColor = 'var(--line)';
+        adbBadge.style.background = 'rgba(148,163,184,0.12)';
+      }
     } else if (mode === 'lan') {
-      badge.textContent = 'Wi-Fi 局域网全功能';
+      badge.textContent = 'Wi-Fi 局域网';
       badge.style.background = 'rgba(23,120,67,0.16)';
       badge.style.color = '#4ade80';
       badge.style.borderColor = 'rgba(74,222,128,0.34)';
+      if (adbBadge) {
+        adbBadge.textContent = '无线调试 · 可投屏反控';
+        adbBadge.style.color = '#38bdf8';
+        adbBadge.style.borderColor = 'rgba(56,189,248,0.34)';
+        adbBadge.style.background = 'rgba(14,165,233,0.12)';
+      }
     } else if (mode === 'warn') {
-      badge.textContent = '已发现电脑 · 待配对';
+      badge.textContent = '待配对';
       badge.style.background = 'rgba(245,158,11,0.16)';
       badge.style.color = '#fbbf24';
       badge.style.borderColor = 'rgba(245,158,11,0.36)';

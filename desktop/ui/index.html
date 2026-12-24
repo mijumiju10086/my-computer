@@ -1254,6 +1254,10 @@
         <h2>投屏反控</h2>
       </div>
       <div class="row">
+        <div class="row" style="gap:4px;background:var(--bg);padding:3px;border-radius:10px;border:1px solid var(--border)">
+          <button id="btnQualityFast" class="btn sm primary" onclick="setMirrorQuality('fast')" title="更低延迟，流畅操作">极速</button>
+          <button id="btnQualitySharp" class="btn sm" onclick="setMirrorQuality('sharp')" title="更高清晰度，适合看字">清晰</button>
+        </div>
         <button class="btn" onclick="openWirelessGuide('harmony')">无线调试指引</button>
         <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">开启实时刷新</button>
         <button class="btn" onclick="refreshMirrorOnce()">刷新一帧</button>
@@ -2501,9 +2505,40 @@ async function refreshGeekStatus() {
     }
     if (d.screenWidth) geekScreenW = d.screenWidth;
     if (d.screenHeight) geekScreenH = d.screenHeight;
+    if (typeof syncMirrorQualityButtons === 'function') syncMirrorQualityButtons(d.qualityMode || 'fast');
     if (typeof syncShellOrientation === 'function') syncShellOrientation();
     if (typeof renderPhotoDevicePills === 'function') renderPhotoDevicePills();
   } catch (e) {}
+}
+
+function syncMirrorQualityButtons(mode) {
+  const m = mode === 'sharp' ? 'sharp' : 'fast';
+  const bf = document.getElementById('btnQualityFast');
+  const bs = document.getElementById('btnQualitySharp');
+  if (bf) bf.className = m === 'fast' ? 'btn sm primary' : 'btn sm';
+  if (bs) bs.className = m === 'sharp' ? 'btn sm primary' : 'btn sm';
+}
+
+async function setMirrorQuality(mode) {
+  const m = mode === 'sharp' ? 'sharp' : 'fast';
+  try {
+    const r = await fetch('/api/geek/quality', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ mode: m })
+    });
+    const d = await r.json();
+    syncMirrorQualityButtons(d.qualityMode || m);
+    toast(m === 'sharp' ? '已切换至清晰画质' : '已切换至极速低延迟');
+    if (mirrorRunning) {
+      stopMirrorLoop(false);
+      await refreshMirrorOnce();
+      toggleMirrorLoop();
+    } else {
+      await refreshMirrorOnce();
+    }
+  } catch (e) {
+    toast('切换画质失败: ' + e.message, true);
+  }
 }
 
 async function selectGeekDevice(deviceId) {
@@ -2545,6 +2580,35 @@ function deviceIdToPhotoKey(devId) {
   return `${backend}_${serial}`;
 }
 
+function photoLogicalGroup(p) {
+  const bk = String((p && p.backend) || '').toLowerCase();
+  const dk = String((p && p.deviceKey) || '').toLowerCase();
+  if (bk === 'adb' || dk.startsWith('adb_')) return 'tablet';
+  return 'phone';
+}
+
+function photoGroupDisplayName(groupKey) {
+  const pc = window.__lastPcState || {};
+  if (groupKey === 'tablet') {
+    const tabs = Array.isArray(pc.connectedTablets) ? pc.connectedTablets : [];
+    const onlineTab = tabs.find(t => t.online) || tabs[0];
+    return formatFriendlyDeviceName((onlineTab && (onlineTab.displayName || onlineTab.name)) || '安卓平板');
+  }
+  return formatFriendlyDeviceName(pc.deviceName || '鸿蒙手机');
+}
+
+function dedupeGroupPhotos(items) {
+  const seen = new Set();
+  const out = [];
+  for (const p of items) {
+    const k = String(p.name || p.relPath || '');
+    if (k && seen.has(k)) continue;
+    if (k) seen.add(k);
+    out.push(p);
+  }
+  return out;
+}
+
 function renderPhotoDevicePills() {
   const box = document.getElementById('photoDevicePills');
   if (!box) return;
@@ -2554,30 +2618,25 @@ function renderPhotoDevicePills() {
   } else if (selectedSyncDeviceId && devices.length > 0 && !devices.some(d => d.id === selectedSyncDeviceId)) {
     selectedSyncDeviceId = devices[0].id || '';
   }
-  const photoCounts = new Map();
-  const photoLabels = new Map();
-  for (const p of allLocalPhotos) {
-    const dk = p.deviceKey || 'legacy';
-    photoCounts.set(dk, (photoCounts.get(dk) || 0) + 1);
-    if (!photoLabels.has(dk)) photoLabels.set(dk, p.deviceLabel || dk);
-  }
+  const phoneItems = dedupeGroupPhotos(allLocalPhotos.filter(p => photoLogicalGroup(p) === 'phone'));
+  const tabletItems = dedupeGroupPhotos(allLocalPhotos.filter(p => photoLogicalGroup(p) === 'tablet'));
+  const totalUnique = phoneItems.length + tabletItems.length;
+  const phoneDev = devices.find(d => d.backend === 'hdc');
+  const tabletDev = devices.find(d => d.backend === 'adb');
   const pills = [
-    `<div class="geek-dev-pill${activePhotoDeviceFilter === 'all' ? ' active' : ''}" onclick="selectPhotoFilter('all', '')"><span>全部已同步</span><span class="geek-dev-kind">${allLocalPhotos.length} 张</span></div>`
+    `<div class="geek-dev-pill${activePhotoDeviceFilter === 'all' ? ' active' : ''}" onclick="selectPhotoFilter('all', '')"><span>全部设备</span><span class="geek-dev-kind">${totalUnique} 张</span></div>`
   ];
-  const seenKeys = new Set();
-  for (const dev of devices) {
-    const dk = deviceIdToPhotoKey(dev.id);
-    seenKeys.add(dk);
-    const cnt = photoCounts.get(dk) || 0;
-    const isSel = (activePhotoDeviceFilter === dk) || (activePhotoDeviceFilter === 'all' && selectedSyncDeviceId === dev.id);
-    const kindTxt = dev.backend === 'adb' ? '安卓 ADB' : '鸿蒙 HDC';
-    const modeTxt = String(dev.serial || '').includes(':') ? '无线' : 'USB';
-    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === dk ? ' active' : ''}" data-pfilter="${escapeHtml(dk)}" data-pdevid="${escapeHtml(dev.id)}" onclick="selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid)" title="点击设为同步目标并筛选该设备照片"><span class="geek-dev-kind">${kindTxt} · ${modeTxt}</span><span>${escapeHtml(dev.serial)} (${cnt} 张)${selectedSyncDeviceId === dev.id ? ' · 同步目标' : ''}</span></div>`);
+  if (phoneDev || phoneItems.length > 0) {
+    const pName = photoGroupDisplayName('phone');
+    const modeTxt = phoneDev ? (String(phoneDev.serial || '').includes(':') ? '无线' : 'USB') : '离线';
+    const devId = phoneDev ? phoneDev.id : '';
+    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === 'phone' ? ' active' : ''}" data-pfilter="phone" data-pdevid="${escapeHtml(devId)}" onclick="selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid)"><span class="geek-dev-kind">手机 · ${modeTxt}</span><span>${escapeHtml(pName)} (${phoneItems.length} 张)</span></div>`);
   }
-  for (const [dk, cnt] of photoCounts.entries()) {
-    if (seenKeys.has(dk)) continue;
-    const lbl = photoLabels.get(dk) || dk;
-    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === dk ? ' active' : ''}" data-pfilter="${escapeHtml(dk)}" onclick="selectPhotoFilter(this.dataset.pfilter, '')"><span class="geek-dev-kind">历史已同步</span><span>${escapeHtml(lbl)} (${cnt} 张)</span></div>`);
+  if (tabletDev || tabletItems.length > 0) {
+    const tName = photoGroupDisplayName('tablet');
+    const modeTxt = tabletDev ? (String(tabletDev.serial || '').includes(':') ? '无线' : 'USB') : '离线';
+    const devId = tabletDev ? tabletDev.id : '';
+    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === 'tablet' ? ' active' : ''}" data-pfilter="tablet" data-pdevid="${escapeHtml(devId)}" onclick="selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid)"><span class="geek-dev-kind">平板 · ${modeTxt}</span><span>${escapeHtml(tName)} (${tabletItems.length} 张)</span></div>`);
   }
   box.innerHTML = pills.join('');
 }
@@ -2601,23 +2660,24 @@ function renderPhotoGrid(photos) {
   const grid = document.getElementById('photoGrid');
   const list = activePhotoDeviceFilter === 'all'
     ? photos
-    : photos.filter(p => (p.deviceKey || 'legacy') === activePhotoDeviceFilter);
+    : photos.filter(p => photoLogicalGroup(p) === activePhotoDeviceFilter);
   if (!list.length) {
     grid.innerHTML = '<div class="empty">当前设备分组暂无已同步照片，点击右上角「同步最新 12 张」即可增量拉取。</div>';
     return;
   }
-  const groups = new Map();
+  const buckets = new Map();
   for (const p of list) {
-    const dk = p.deviceKey || 'legacy';
-    if (!groups.has(dk)) groups.set(dk, { label: p.deviceLabel || dk, backend: p.backend || 'hdc', items: [] });
-    groups.get(dk).items.push(p);
+    const gk = photoLogicalGroup(p);
+    if (!buckets.has(gk)) buckets.set(gk, []);
+    buckets.get(gk).push(p);
   }
-  const orderRank = (g) => g.backend === 'hdc' ? 0 : 1;
-  const entries = Array.from(groups.entries()).sort((a, b) => orderRank(a[1]) - orderRank(b[1]));
-  const colHtmls = entries.map(([dk, grp]) => {
-    const kind = grp.backend === 'adb' ? '平板' : '手机';
-    const tagCls = grp.backend === 'adb' ? 'tablet' : 'phone';
-    const cards = grp.items.map(p => {
+  const orderedKeys = ['phone', 'tablet'].filter(k => buckets.has(k));
+  const colHtmls = orderedKeys.map((gk) => {
+    const items = dedupeGroupPhotos(buckets.get(gk));
+    const kind = gk === 'tablet' ? '平板' : '手机';
+    const tagCls = gk === 'tablet' ? 'tablet' : 'phone';
+    const title = photoGroupDisplayName(gk);
+    const cards = items.map(p => {
       const rel = p.relPath || p.name;
       const enc = encodeURIComponent(rel);
       const sz = p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + ' MB' : (p.size / 1024).toFixed(0) + ' KB';
@@ -2634,8 +2694,8 @@ function renderPhotoGrid(photos) {
     return `
       <div class="dev-section-card">
         <div class="dev-section-head">
-          <span class="dev-section-title"><span class="dev-section-tag ${tagCls}">${kind}</span><span>${escapeHtml(formatFriendlyDeviceName(grp.label))}</span></span>
-          <span class="dev-section-count">${grp.items.length} 张</span>
+          <span class="dev-section-title"><span class="dev-section-tag ${tagCls}">${kind}</span><span>${escapeHtml(title)}</span></span>
+          <span class="dev-section-count">${items.length} 张</span>
         </div>
         <div class="photo-grid">${cards}</div>
       </div>

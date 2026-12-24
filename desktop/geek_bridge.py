@@ -97,7 +97,8 @@ class GeekBridge:
         self._frame_cond = threading.Condition(self._stream_lock)
         self._stream_proc: Optional[subprocess.Popen] = None
         self._stream_thread: Optional[threading.Thread] = None
-        self._stream_key: Tuple[str, str] = ("", "")
+        self._stream_key: Tuple[str, str, str] = ("", "", "")
+        self._quality_mode: str = "fast"
         self._stream_seq: int = 0
         self._stream_last_use: float = 0.0
         self._stream_stop_flag: bool = False
@@ -209,7 +210,7 @@ class GeekBridge:
         self._stream_stop_flag = True
         proc = self._stream_proc
         self._stream_proc = None
-        self._stream_key = ("", "")
+        self._stream_key = ("", "", "")
         self._last_frame = None
         self._last_frame_ts = 0.0
         if proc is not None:
@@ -338,6 +339,14 @@ class GeekBridge:
                 return addr
         return None
 
+    def set_quality_mode(self, mode: str) -> Dict[str, Any]:
+        normalized = "sharp" if str(mode or "").strip().lower() == "sharp" else "fast"
+        with self._stream_lock:
+            if self._quality_mode != normalized:
+                self._quality_mode = normalized
+                self._stop_stream_locked()
+        return {"ok": True, "qualityMode": self._quality_mode}
+
     def status(self, fallback_ip: str = "") -> Dict[str, Any]:
         hdc_targets = self.list_targets()
         if not hdc_targets and (fallback_ip or self._last_wireless_hdc_addr):
@@ -372,6 +381,7 @@ class GeekBridge:
             "connected": bool(active),
             "screenWidth": self.screen_width,
             "screenHeight": self.screen_height,
+            "qualityMode": self._quality_mode,
         }
 
     def enable_wireless(self, ip: str, port: int = 5555, pair_code: str = "") -> Dict[str, Any]:
@@ -473,7 +483,8 @@ class GeekBridge:
         return cand if os.path.isfile(cand) else ""
 
     def _ensure_stream_locked(self, backend: str, target: str) -> bool:
-        key = (backend, target)
+        mode = self._quality_mode
+        key = (backend, target, mode)
         self._stream_last_use = time.time()
         if (
             self._stream_key == key
@@ -500,17 +511,18 @@ class GeekBridge:
                 if rc != 0:
                     return False
                 self._pushed_dex_targets.add(target)
+            adb_w, adb_q = ("960", "76") if mode == "sharp" else ("540", "48")
             argv = [
                 self.adb_path, "-s", target, "exec-out",
                 "CLASSPATH=/data/local/tmp/mc_adb_grab.dex",
-                "app_process", "/", "McGrab", "720", "58", "stream",
+                "app_process", "/", "McGrab", adb_w, adb_q, "stream",
             ]
         else:
             if not self.hdc_path:
                 self.hdc_path = find_hdc()
             if not self.hdc_path:
                 return False
-            sw = 480
+            sw = 640 if mode == "sharp" else 384
             ratio = (self.screen_height / float(self.screen_width)) if self.screen_width > 0 else (2832.0 / 1280.0)
             sh = max(320, int(round(sw * ratio / 2.0) * 2))
             shell_cmd = (
@@ -527,7 +539,7 @@ class GeekBridge:
                 creationflags=_CREATE_NO_WINDOW,
             )
         except Exception:
-            self._stream_key = ("", "")
+            self._stream_key = ("", "", "")
             return False
 
         self._stream_proc = proc
@@ -617,7 +629,7 @@ class GeekBridge:
             with self._stream_lock:
                 if self._stream_proc is proc:
                     self._stream_proc = None
-                    self._stream_key = ("", "")
+                    self._stream_key = ("", "", "")
                     self._frame_cond.notify_all()
 
     def wait_next_frame(self, last_seq: int = 0, timeout: float = 4.0) -> Tuple[Optional[bytes], int, Optional[str]]:
