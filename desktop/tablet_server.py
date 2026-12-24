@@ -463,6 +463,7 @@ TABLET_HTTPS_PORT = int(os.environ.get("PIVOTLINK_TABLET_HTTPS_PORT", "19802"))
 TLS_ENABLED: bool = False
 TLS_FINGERPRINT: str = ""
 ON_HARMONY_PAIRED = None
+HARMONY_TOKEN_VERIFIER = None
 
 
 class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -544,8 +545,19 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
 
     def _authed_peer_id(self) -> str:
-        tok = (self.headers.get("X-MyComputer-Token") or self.headers.get("X-Tablet-Token") or "").strip()
+        tok = (
+            self.headers.get("X-MyComputer-Token")
+            or self.headers.get("X-Tablet-Token")
+            or self.headers.get("X-Local-Token")
+            or ""
+        ).strip()
         pid = TABLET_PEERS.resolve_peer_id(tok)
+        if not pid and tok and callable(HARMONY_TOKEN_VERIFIER):
+            try:
+                if HARMONY_TOKEN_VERIFIER(tok):
+                    pid = "harmony_paired"
+            except Exception:
+                pass
         if pid:
             now_m = time.monotonic()
             should_touch = False
@@ -1034,15 +1046,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             )
             return
 
+        if not self._authed():
+            self._drain_small_body()
+            self._send_json(401, {"ok": False, "error": "unauthorized"})
+            return
+
         if path == "/api/bg-theme":
             body = self._read_json() or {}
             theme = save_bg_theme(body)
             self._send_json(200, {"ok": True, "theme": theme, "presets": BG_PRESETS})
-            return
-
-        if not self._authed():
-            self._drain_small_body()
-            self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
 
         if path == "/api/cmd":

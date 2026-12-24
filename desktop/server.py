@@ -1895,21 +1895,20 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/geek/input":
             body = self._read_json() or {}
             dev_id = str(body.get("device_id") or body.get("deviceId") or "").strip()
-            if dev_id:
-                GEEK.select_device(dev_id)
             kind = str(body.get("type", ""))
             if kind == "click":
-                res = GEEK.touch_click(_parse_int(body.get("x", 0)), _parse_int(body.get("y", 0)))
+                res = GEEK.touch_click(_parse_int(body.get("x", 0)), _parse_int(body.get("y", 0)), device_id=dev_id)
             elif kind == "swipe":
                 res = GEEK.touch_swipe(
                     _parse_int(body.get("x1", 0)), _parse_int(body.get("y1", 0)),
                     _parse_int(body.get("x2", 0)), _parse_int(body.get("y2", 0)),
                     _parse_int(body.get("duration", 240), default=240, min_val=20, max_val=5000),
+                    device_id=dev_id,
                 )
             elif kind == "key":
-                res = GEEK.send_key(_parse_int(body.get("keycode", 0)))
+                res = GEEK.send_key(_parse_int(body.get("keycode", 0)), device_id=dev_id)
             elif kind == "text":
-                res = GEEK.input_text(str(body.get("text", "")))
+                res = GEEK.input_text(str(body.get("text", "")), device_id=dev_id)
             else:
                 res = {"ok": False, "error": "unknown input type"}
             self._send_json(200 if res.get("ok") else 502, res)
@@ -1946,6 +1945,10 @@ def main() -> None:
                 STATE.save_config()
             STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
+        tablet_server.HARMONY_TOKEN_VERIFIER = lambda tok: bool(
+            (STATE.token and hmac.compare_digest(tok, STATE.token))
+            or (LOCAL_TOKEN and hmac.compare_digest(tok, LOCAL_TOKEN))
+        )
         tablet_server.ON_TABLET_CLIPBOARD = STATE.watcher.note_remote_text
         tablet_server.ON_AUDIT_EVENT = lambda action, peer_id, cip, detail="": STATE.log(
             f"[审计] {action} peer={peer_id or '-'} ip={cip or '-'} {detail}".strip()

@@ -89,21 +89,26 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
   :root {
-    --bg-c1: #1e3a8a;
+    --bg-c1: #2563eb;
     --bg-c2: #6d28d9;
     --bg-c3: #0f172a;
     --bg-angle: 135deg;
-    --bg-orb1: rgba(59, 130, 246, 0.42);
-    --bg-orb2: rgba(168, 85, 247, 0.36);
+    --bg-orb1: rgba(37, 99, 235, 0.14);
+    --bg-orb2: rgba(109, 40, 217, 0.10);
+    --bg-orb1-light: rgba(37, 99, 235, 0.08);
+    --bg-orb2-light: rgba(109, 40, 217, 0.06);
+    --theme-accent: #2563eb;
+    --theme-accent-2: #6d28d9;
+    --theme-accent-soft: rgba(37, 99, 235, 0.14);
+    --theme-accent-border: rgba(37, 99, 235, 0.36);
   }
-  /* True Liquid Glassmorphism (MIT glassmorphism / layered acrylic principles) */
+  /* Monochrome Liquid Glassmorphism: neutral black/white base + subtle edge glow + theme accent on controls */
   body {
     font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
     background:
-      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
-      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
-      radial-gradient(48% 46% at 54% 92%, rgba(255, 255, 255, 0.22), transparent 68%),
-      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+      radial-gradient(42% 38% at 10% 8%, var(--bg-orb1-light), transparent 68%),
+      radial-gradient(38% 36% at 92% 90%, var(--bg-orb2-light), transparent 68%),
+      linear-gradient(var(--bg-angle), #F6F7FA 0%, #ECEFF4 54%, #E6E9F0 100%);
     background-attachment: fixed;
     color: var(--text);
     display: flex;
@@ -114,12 +119,30 @@
   .main { background: transparent !important; }
   html[data-theme="dark"] body {
     background:
-      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
-      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
-      radial-gradient(48% 44% at 52% 94%, rgba(56, 189, 248, 0.18), transparent 66%),
-      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+      radial-gradient(42% 38% at 10% 8%, var(--bg-orb1), transparent 68%),
+      radial-gradient(38% 36% at 92% 90%, var(--bg-orb2), transparent 68%),
+      linear-gradient(var(--bg-angle), #0C0E13 0%, #12151C 54%, #090B0E 100%);
     background-attachment: fixed;
   }
+  /* Theme Accent on Primary Buttons, Active Nav, Switches, Ranges, and Badges */
+  .btn.primary {
+    background: linear-gradient(var(--bg-angle), var(--theme-accent), var(--theme-accent-2)) !important;
+    color: #FFFFFF !important;
+    border-color: var(--theme-accent-border) !important;
+    box-shadow: 0 4px 14px var(--theme-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.26) !important;
+  }
+  .btn.primary:hover { filter: brightness(1.07); }
+  .nav-btn.active {
+    background: var(--theme-accent-soft) !important;
+    border-color: var(--theme-accent-border) !important;
+  }
+  .nav-btn.active::before { background: var(--theme-accent) !important; }
+  .nav-btn.active svg { color: var(--theme-accent) !important; opacity: 1; }
+  .bg-preset-chip.active {
+    border-color: var(--theme-accent) !important;
+    box-shadow: 0 0 0 2px var(--theme-accent-soft) !important;
+  }
+  input[type="range"], input[type="checkbox"] { accent-color: var(--theme-accent); }
 
   /* Sidebar - Frosted Liquid Glass */
   .sidebar {
@@ -1179,10 +1202,10 @@
     </div>
     <div class="card">
       <div class="card-head">
-        <h3>渐变背景与玻璃质感</h3>
-        <span class="badge">预设 + 自定义 · 保存后三端同步生效</span>
+        <h3>主题强调色与玻璃质感</h3>
+        <span class="badge">三端同步</span>
       </div>
-      <div style="font-size:12.5px;color:var(--muted);">选择内置渐变预设或自定义三种渐变色，保存后电脑、平板、手机会自动同步切换。</div>
+      <p class="muted" style="font-size:12.5px;margin-bottom:12px;">黑白灰为主基调，所选配色主要应用于主按钮、选中态、开关与徽章，并在背景边缘点缀低饱和微光；保存后电脑、平板、手机同步生效。</p>
       <div id="bgPresetGrid" class="bg-preset-grid"></div>
       <div class="bg-custom-row">
         <label class="bg-color-item">主色 1 <input type="color" id="bgColor1" value="#1e3a8a" oninput="previewCustomBgTheme()"></label>
@@ -2038,11 +2061,18 @@ async function enableWirelessGeek() {
   }
 }
 
-function activeMirrorDeviceQuery() {
+function activeMirrorDeviceId() {
   const pop = document.getElementById('popoutDeviceSelect');
   const sel = document.getElementById('geekDeviceSelect');
-  const dev = (document.body.classList.contains('popout-mirror') ? (pop && pop.value) : (sel && sel.value))
-    || (sel && sel.value) || (pop && pop.value) || '';
+  const qsDev = new URLSearchParams(location.search).get('device') || '';
+  if (document.body.classList.contains('popout-mirror')) {
+    return (pop && pop.value) || qsDev || (sel && sel.value) || '';
+  }
+  return (sel && sel.value) || (pop && pop.value) || '';
+}
+
+function activeMirrorDeviceQuery() {
+  const dev = activeMirrorDeviceId();
   return dev ? ('&device_id=' + encodeURIComponent(dev)) : '';
 }
 
@@ -2132,9 +2162,11 @@ function toggleMirrorLoop() {
 }
 
 async function sendGeekInput(payload) {
+  const devId = activeMirrorDeviceId();
+  const bodyObj = devId ? Object.assign({}, payload, { device_id: devId }) : payload;
   const r = await fetch('/api/geek/input', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify(payload)
+    body: JSON.stringify(bodyObj)
   });
   const d = await r.json();
   if (!d.ok) toast(d.error || '操控失败', true);
@@ -2412,13 +2444,24 @@ function hexToRgba(hex, alpha) {
 
 function applyBgThemeVars(t) {
   if (!t) return;
+  const c1 = t.color1 || '#2563eb';
+  const c2 = t.color2 || '#6d28d9';
+  const c3 = t.color3 || '#0f172a';
+  const rawAng = Number(t.angle ?? 135);
+  const normAng = Number.isFinite(rawAng) ? ((rawAng % 360) + 360) % 360 : 135;
   const r = document.documentElement.style;
-  r.setProperty('--bg-c1', t.color1 || '#1e3a8a');
-  r.setProperty('--bg-c2', t.color2 || '#6d28d9');
-  r.setProperty('--bg-c3', t.color3 || '#0f172a');
-  r.setProperty('--bg-angle', `${Number(t.angle ?? 135)}deg`);
-  r.setProperty('--bg-orb1', hexToRgba(t.color1 || '#1e3a8a', 0.44));
-  r.setProperty('--bg-orb2', hexToRgba(t.color2 || '#6d28d9', 0.38));
+  r.setProperty('--bg-c1', c1);
+  r.setProperty('--bg-c2', c2);
+  r.setProperty('--bg-c3', c3);
+  r.setProperty('--bg-angle', `${normAng}deg`);
+  r.setProperty('--theme-accent', c1);
+  r.setProperty('--theme-accent-2', c2);
+  r.setProperty('--theme-accent-soft', hexToRgba(c1, 0.15));
+  r.setProperty('--theme-accent-border', hexToRgba(c1, 0.40));
+  r.setProperty('--bg-orb1', hexToRgba(c1, 0.14));
+  r.setProperty('--bg-orb2', hexToRgba(c2, 0.10));
+  r.setProperty('--bg-orb1-light', hexToRgba(c1, 0.08));
+  r.setProperty('--bg-orb2-light', hexToRgba(c2, 0.06));
 }
 
 function renderBgPresetUI() {
@@ -2455,7 +2498,8 @@ function previewCustomBgTheme() {
   const c1 = document.getElementById('bgColor1')?.value || '#1e3a8a';
   const c2 = document.getElementById('bgColor2')?.value || '#6d28d9';
   const c3 = document.getElementById('bgColor3')?.value || '#0f172a';
-  const angle = parseInt(document.getElementById('bgAngle')?.value || '135', 10) || 135;
+  const rawAng = parseInt(document.getElementById('bgAngle')?.value ?? '135', 10);
+  const angle = Number.isFinite(rawAng) ? ((rawAng % 360) + 360) % 360 : 135;
   const angVal = document.getElementById('bgAngleVal');
   if (angVal) angVal.textContent = `${angle}°`;
   currentBgTheme = { preset: 'custom', color1: c1, color2: c2, color3: c3, angle, updatedAt: currentBgTheme.updatedAt };
@@ -2495,10 +2539,12 @@ async function saveBgThemeToServer() {
 function syncBgThemeFromServer(t) {
   if (!t || !t.color1) return;
   const ts = Number(t.updatedAt || 0);
+  const curAng = Number(currentBgTheme.angle ?? 135);
+  const nextAng = Number(t.angle ?? 135);
   if (bgEditingDirty && ts <= Number(currentBgTheme.updatedAt || 0)) return;
-  if (ts !== Number(currentBgTheme.updatedAt || 0) || t.color1 !== currentBgTheme.color1 || t.color2 !== currentBgTheme.color2 || t.color3 !== currentBgTheme.color3) {
+  if (ts !== Number(currentBgTheme.updatedAt || 0) || t.color1 !== currentBgTheme.color1 || t.color2 !== currentBgTheme.color2 || t.color3 !== currentBgTheme.color3 || nextAng !== curAng) {
     bgEditingDirty = false;
-    currentBgTheme = { ...t };
+    currentBgTheme = { ...t, angle: Number.isFinite(nextAng) ? ((nextAng % 360) + 360) % 360 : 135 };
     applyBgThemeVars(currentBgTheme);
     renderBgPresetUI();
   }

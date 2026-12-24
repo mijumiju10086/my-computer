@@ -721,8 +721,21 @@ class GeekBridge:
             except Exception as e:
                 return None, str(e)
 
-    def touch_click(self, x: int, y: int) -> Dict[str, Any]:
-        backend, target = self.active_device()
+    def _resolve_target(self, device_id: str = "") -> Tuple[str, Optional[str]]:
+        dev_id = str(device_id or "").strip()
+        if not dev_id:
+            return self.active_device()
+        if ":" in dev_id and dev_id.split(":", 1)[0] in ("adb", "hdc"):
+            b, s = dev_id.split(":", 1)
+            if s:
+                return b, s
+        for d in self.list_all_devices():
+            if d["id"] == dev_id or d["serial"] == dev_id:
+                return d["backend"], d["serial"]
+        return "", None
+
+    def touch_click(self, x: int, y: int, device_id: str = "") -> Dict[str, Any]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         cx = max(0, min(4096, int(x)))
@@ -730,16 +743,16 @@ class GeekBridge:
         cmd = f"input tap {cx} {cy}" if backend == "adb" else f"uinput -T -c {cx} {cy}"
         if backend == "adb":
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=4.0)
-            if rc != 0:
+            if rc != 0 and not device_id:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err, "x": cx, "y": cy, "backend": backend}
+            return {"ok": rc == 0, "output": out or err, "x": cx, "y": cy, "backend": backend, "deviceId": f"{backend}:{target}"}
         rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
-        if rc != 0:
+        if rc != 0 and not device_id:
             self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err, "x": cx, "y": cy, "backend": backend}
+        return {"ok": rc == 0, "output": out or err, "x": cx, "y": cy, "backend": backend, "deviceId": f"{backend}:{target}"}
 
-    def touch_swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 240) -> Dict[str, Any]:
-        backend, target = self.active_device()
+    def touch_swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 240, device_id: str = "") -> Dict[str, Any]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         cx1 = max(0, min(4096, int(x1)))
@@ -750,16 +763,16 @@ class GeekBridge:
         cmd = f"input swipe {cx1} {cy1} {cx2} {cy2} {dur}" if backend == "adb" else f"uinput -T -m {cx1} {cy1} {cx2} {cy2} {dur}"
         if backend == "adb":
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=5.0)
-            if rc != 0:
+            if rc != 0 and not device_id:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err, "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend}
+            return {"ok": rc == 0, "output": out or err, "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend, "deviceId": f"{backend}:{target}"}
         rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
-        if rc != 0:
+        if rc != 0 and not device_id:
             self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err, "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend}
+        return {"ok": rc == 0, "output": out or err, "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend, "deviceId": f"{backend}:{target}"}
 
-    def send_key(self, keycode: int) -> Dict[str, Any]:
-        backend, target = self.active_device()
+    def send_key(self, keycode: int, device_id: str = "") -> Dict[str, Any]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         k = max(0, min(65535, int(keycode)))
@@ -767,13 +780,15 @@ class GeekBridge:
             ak = _HARMONY_TO_ANDROID_KEY.get(k, k)
             cmd = f"input keyevent {ak}"
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=4.0)
-            if rc != 0:
+            if rc != 0 and not device_id:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err, "keycode": k, "backend": backend}
+            return {"ok": rc == 0, "output": out or err, "keycode": k, "backend": backend, "deviceId": f"{backend}:{target}"}
         # HarmonyOS Recents/Menu (2078): bottom-edge swipe-up-hold works reliably across both 3-button and gesture nav
         if k == 2078:
-            sw = max(320, int(self.screen_width or 1280))
-            sh = max(480, int(self.screen_height or 2832))
+            dev_key = f"{backend}:{target}"
+            cached_sz = self._device_sizes.get(dev_key)
+            sw = max(320, int((cached_sz[0] if cached_sz else self.screen_width) or 1280))
+            sh = max(480, int((cached_sz[1] if cached_sz else self.screen_height) or 2832))
             cx = sw // 2
             sy = max(10, sh - 12)
             ey = max(10, int(sh * 0.76))
@@ -781,12 +796,12 @@ class GeekBridge:
         else:
             cmd = f"uinput -K -d {k} -u {k}"
         rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
-        if rc != 0:
+        if rc != 0 and not device_id:
             self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err, "keycode": k, "backend": backend}
+        return {"ok": rc == 0, "output": out or err, "keycode": k, "backend": backend, "deviceId": f"{backend}:{target}"}
 
-    def input_text(self, text: str) -> Dict[str, Any]:
-        backend, target = self.active_device()
+    def input_text(self, text: str, device_id: str = "") -> Dict[str, Any]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return {"ok": False, "error": "未连接 HDC/ADB 设备"}
         clean = str(text or "").replace("\x00", "").replace("\r", " ").replace("\n", " ")[:512]
@@ -795,14 +810,14 @@ class GeekBridge:
         if backend == "adb":
             cmd = f"input text {_shq(clean.replace(' ', '%s'))}"
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=5.0)
-            if rc != 0:
+            if rc != 0 and not device_id:
                 self.invalidate_target_cache()
-            return {"ok": rc == 0, "output": out or err}
+            return {"ok": rc == 0, "output": out or err, "backend": backend, "deviceId": f"{backend}:{target}"}
         cmd = f"uinput -K -t {_shq(clean)}"
         rc, out, err = self._run(["-t", target, "shell", cmd], timeout=5.0)
-        if rc != 0:
+        if rc != 0 and not device_id:
             self.invalidate_target_cache()
-        return {"ok": rc == 0, "output": out or err}
+        return {"ok": rc == 0, "output": out or err, "backend": backend, "deviceId": f"{backend}:{target}"}
 
     # --- Incremental Photo Sync via mediatool ---
     def _list_remote_photos(self, target: str) -> List[Dict[str, Any]]:

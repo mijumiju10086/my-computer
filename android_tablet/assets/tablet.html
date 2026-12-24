@@ -36,20 +36,25 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   :root {
-    --bg-c1: #1e3a8a;
+    --bg-c1: #2563eb;
     --bg-c2: #6d28d9;
     --bg-c3: #0f172a;
     --bg-angle: 135deg;
-    --bg-orb1: rgba(59, 130, 246, 0.44);
-    --bg-orb2: rgba(168, 85, 247, 0.38);
+    --bg-orb1: rgba(37, 99, 235, 0.14);
+    --bg-orb2: rgba(109, 40, 217, 0.10);
+    --bg-orb1-light: rgba(37, 99, 235, 0.08);
+    --bg-orb2-light: rgba(109, 40, 217, 0.06);
+    --theme-accent: #2563eb;
+    --theme-accent-2: #6d28d9;
+    --theme-accent-soft: rgba(37, 99, 235, 0.15);
+    --theme-accent-border: rgba(37, 99, 235, 0.40);
   }
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%; height: 100dvh; overflow: hidden;
     background:
-      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
-      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
-      radial-gradient(48% 46% at 54% 92%, rgba(255, 255, 255, 0.22), transparent 68%),
-      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+      radial-gradient(42% 38% at 10% 8%, var(--bg-orb1-light), transparent 68%),
+      radial-gradient(38% 36% at 92% 90%, var(--bg-orb2-light), transparent 68%),
+      linear-gradient(var(--bg-angle), #F6F7FA 0%, #ECEFF4 54%, #E6E9F0 100%);
     background-attachment: fixed;
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans", "PingFang SC", sans-serif;
@@ -59,12 +64,22 @@
   html[data-theme="dark"],
   html[data-theme="dark"] body {
     background:
-      radial-gradient(56% 52% at 14% 12%, var(--bg-orb1), transparent 66%),
-      radial-gradient(52% 48% at 86% 20%, var(--bg-orb2), transparent 64%),
-      radial-gradient(48% 44% at 52% 94%, rgba(56, 189, 248, 0.18), transparent 66%),
-      linear-gradient(var(--bg-angle), var(--bg-c1) 0%, var(--bg-c2) 52%, var(--bg-c3) 100%);
+      radial-gradient(42% 38% at 10% 8%, var(--bg-orb1), transparent 68%),
+      radial-gradient(38% 36% at 92% 90%, var(--bg-orb2), transparent 68%),
+      linear-gradient(var(--bg-angle), #0C0E13 0%, #12151C 54%, #090B0E 100%);
     background-attachment: fixed;
   }
+  .btn.primary, .cta-primary {
+    background: linear-gradient(var(--bg-angle), var(--theme-accent), var(--theme-accent-2)) !important;
+    color: #FFFFFF !important;
+    border-color: var(--theme-accent-border) !important;
+    box-shadow: 0 6px 18px var(--theme-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
+  }
+  .bg-preset-chip.active {
+    border-color: var(--theme-accent) !important;
+    box-shadow: 0 0 0 2px var(--theme-accent-soft) !important;
+  }
+  input[type="range"], input[type="checkbox"] { accent-color: var(--theme-accent); }
   .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: transparent; }
   .screen.active { display: flex; }
   /* True Liquid Glassmorphism Surfaces (MIT glassmorphism / layered acrylic principles) & Overflow Containment */
@@ -93,7 +108,6 @@
       inset 0 -1px 0 rgba(255, 255, 255, 0.14),
       inset 0 8px 24px rgba(255, 255, 255, 0.08) !important;
   }
-  .modal { max-height: 90dvh; overflow-y: auto; overflow-x: hidden; }
   .status-pill, .icon-btn, .disp-bar, .btn:not(.primary):not(.ghost):not(.danger) {
     backdrop-filter: blur(18px) saturate(170%);
     -webkit-backdrop-filter: blur(18px) saturate(170%);
@@ -104,7 +118,7 @@
     border: 1px solid rgba(255, 255, 255, 0.28); background: rgba(255, 255, 255, 0.08);
     color: var(--ink); font-size: 12px; font-weight: 500; cursor: pointer;
   }
-  .bg-preset-chip.active { border-color: #60a5fa; box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.42); }
+  .bg-preset-chip.active { border-color: var(--theme-accent); box-shadow: 0 0 0 2px var(--theme-accent-soft); }
   .bg-swatch-dot { width: 18px; height: 18px; border-radius: 50%; flex-shrink: 0; border: 1.5px solid rgba(255, 255, 255, 0.6); }
   .bg-custom-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
   .bg-color-item { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--sub); }
@@ -159,8 +173,8 @@
   }
   .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   .title-block { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .app-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: #FFFFFF; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.28); }
-  .app-sub { font-size: 12.5px; color: rgba(255, 255, 255, 0.84); }
+  .app-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--ink); }
+  .app-sub { font-size: 12.5px; color: var(--sub); }
   .home-scroll {
     flex: 1; min-height: 0; overflow-y: auto; padding: 6px 32px 24px; touch-action: pan-y;
     display: flex; flex-direction: column; gap: 15px;
@@ -514,7 +528,7 @@
   /* MODALS & TOAST */
   .modal-bg { position: fixed; inset: 0; background: rgba(16,18,22,0.55); z-index: 50; display: none; align-items: center; justify-content: center; padding: 18px; }
   .modal-bg.show { display: flex; }
-  .modal { width: min(520px, 100%); max-height: 88vh; overflow-y: auto; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 14px; padding: 20px; touch-action: pan-y; }
+  .modal { width: min(520px, 100%); max-height: 90dvh; overflow-y: auto; overflow-x: hidden; border-radius: 16px; padding: 20px; touch-action: pan-y; }
   .peer-item { padding: 12px; border-radius: 10px; background: var(--inset); border: 1px solid var(--line); margin-bottom: 8px; }
   .peer-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
   .peer-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: none; font-size: 12.5px; color: var(--sub); }
@@ -929,13 +943,14 @@
     <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">设置</span><button class="btn" id="btnCloseSettings" style="height:32px;padding:0 12px;">关闭</button></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">设备名称</div>
     <div class="row" style="margin-bottom:16px;"><input class="text-in" id="deviceNameIn" placeholder="设备名称" value="Android 平板"></div>
-    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">渐变背景与玻璃质感（三端同步）</div>
-    <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">选择预设或自定义渐变色，保存后电脑、平板、手机同步生效。</div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">主题强调色与玻璃质感（三端同步）</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">黑白灰为主基调，所选颜色应用于按钮、选中态与微光点缀，保存后三端同步生效。</div>
     <div id="tabBgPresetGrid" class="bg-preset-grid"></div>
     <div class="bg-custom-row">
       <label class="bg-color-item">主色1 <input type="color" id="tabBgColor1" value="#1e3a8a"></label>
       <label class="bg-color-item">主色2 <input type="color" id="tabBgColor2" value="#6d28d9"></label>
       <label class="bg-color-item">底色3 <input type="color" id="tabBgColor3" value="#0f172a"></label>
+      <label class="bg-color-item">角度 <input type="range" id="tabBgAngle" min="0" max="360" value="135" style="width:88px;"> <span id="tabBgAngleVal">135°</span></label>
       <button class="btn primary" id="btnSaveBgTheme" style="height:34px;padding:0 12px;font-size:12px;">保存并同步三端</button>
     </div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
@@ -2007,6 +2022,25 @@
     })();
   };
 
+  const showClipImgPreview = (dataUrl) => {
+    const imgEl = $('clipImgPreview');
+    const wrapEl = $('clipImgWrap');
+    if (!imgEl) return;
+    imgEl.src = dataUrl;
+    imgEl.style.display = 'block';
+    if (wrapEl) {
+      wrapEl.classList.add('show');
+      wrapEl.onclick = () => {
+        const lb = $('imgLightboxModal');
+        const lbImg = $('imgLightboxSrc');
+        if (lb && lbImg && imgEl.src) {
+          lbImg.src = imgEl.src;
+          lb.classList.add('open');
+        }
+      };
+    }
+  };
+
   $('btnPullImgClip').addEventListener('click', async () => {
     if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
     vib(10);
@@ -2017,21 +2051,7 @@
         return;
       }
       if (!res.ok) { showToast('拉取图片失败'); return; }
-      const imgEl = $('clipImgPreview');
-      const wrapEl = $('clipImgWrap');
-      imgEl.src = 'data:image/png;base64,' + res.base64;
-      if (wrapEl) {
-        wrapEl.classList.add('show');
-        wrapEl.onclick = () => {
-          const lb = $('imgLightboxModal');
-          const lbImg = $('imgLightboxSrc');
-          if (lb && lbImg && imgEl.src) {
-            lbImg.src = imgEl.src;
-            lb.classList.add('open');
-          }
-        };
-      }
-      imgEl.style.display = 'block';
+      showClipImgPreview('data:image/png;base64,' + res.base64);
       showToast('已拉取电脑剪贴板图片（点击可放大查看）');
     } catch (_) { showToast('拉取图片失败'); }
   });
@@ -2083,12 +2103,8 @@
         15000
       );
       if (res.ok) {
-        const imgEl = $('clipImgPreview');
-        const wrapEl = $('clipImgWrap');
-        imgEl.src = 'data:image/png;base64,' + pngB64;
-        if (wrapEl) wrapEl.classList.add('show');
-        imgEl.style.display = 'block';
-        showToast('已推送图片到电脑剪贴板（可直接 Ctrl+V）');
+        showClipImgPreview('data:image/png;base64,' + pngB64);
+        showToast('已推送图片到电脑剪贴板（点击可放大查看）');
       } else {
         showToast('推送图片失败');
       }
@@ -3775,14 +3791,25 @@
 
   const applyTabletBgTheme = (t) => {
     if (!t || !t.color1) return;
+    const c1 = t.color1;
+    const c2 = t.color2 || '#6d28d9';
+    const c3 = t.color3 || '#0f172a';
+    const rawAng = Number(t.angle ?? 135);
+    const normAng = Number.isFinite(rawAng) ? ((rawAng % 360) + 360) % 360 : 135;
     const r = document.documentElement.style;
-    r.setProperty('--bg-c1', t.color1);
-    r.setProperty('--bg-c2', t.color2 || '#6d28d9');
-    r.setProperty('--bg-c3', t.color3 || '#0f172a');
-    r.setProperty('--bg-angle', `${Number(t.angle ?? 135)}deg`);
-    r.setProperty('--bg-orb1', hexToRgba(t.color1, 0.44));
-    r.setProperty('--bg-orb2', hexToRgba(t.color2 || '#6d28d9', 0.38));
-    try { localStorage.setItem(KEY_BG_THEME, JSON.stringify(t)); } catch (_) {}
+    r.setProperty('--bg-c1', c1);
+    r.setProperty('--bg-c2', c2);
+    r.setProperty('--bg-c3', c3);
+    r.setProperty('--bg-angle', `${normAng}deg`);
+    r.setProperty('--theme-accent', c1);
+    r.setProperty('--theme-accent-2', c2);
+    r.setProperty('--theme-accent-soft', hexToRgba(c1, 0.15));
+    r.setProperty('--theme-accent-border', hexToRgba(c1, 0.40));
+    r.setProperty('--bg-orb1', hexToRgba(c1, 0.14));
+    r.setProperty('--bg-orb2', hexToRgba(c2, 0.10));
+    r.setProperty('--bg-orb1-light', hexToRgba(c1, 0.08));
+    r.setProperty('--bg-orb2-light', hexToRgba(c2, 0.06));
+    try { localStorage.setItem(KEY_BG_THEME, JSON.stringify({ ...t, angle: normAng })); } catch (_) {}
   };
 
   const renderTabletBgPresets = () => {
@@ -3806,30 +3833,38 @@
     if ($('tabBgColor1')) $('tabBgColor1').value = tabletBgTheme.color1 || '#1e3a8a';
     if ($('tabBgColor2')) $('tabBgColor2').value = tabletBgTheme.color2 || '#6d28d9';
     if ($('tabBgColor3')) $('tabBgColor3').value = tabletBgTheme.color3 || '#0f172a';
+    const normAng = Number.isFinite(Number(tabletBgTheme.angle)) ? ((Number(tabletBgTheme.angle) % 360) + 360) % 360 : 135;
+    if ($('tabBgAngle')) $('tabBgAngle').value = String(normAng);
+    if ($('tabBgAngleVal')) $('tabBgAngleVal').textContent = `${normAng}°`;
   };
 
   function syncTabletBgTheme(t) {
     if (!t || !t.color1) return;
     const ts = Number(t.updatedAt || 0);
+    const curAng = Number.isFinite(Number(tabletBgTheme.angle)) ? ((Number(tabletBgTheme.angle) % 360) + 360) % 360 : 135;
+    const nextAng = Number.isFinite(Number(t.angle)) ? ((Number(t.angle) % 360) + 360) % 360 : 135;
     if (tabletBgDirty && ts <= Number(tabletBgTheme.updatedAt || 0)) return;
-    if (ts !== Number(tabletBgTheme.updatedAt || 0) || t.color1 !== tabletBgTheme.color1 || t.color2 !== tabletBgTheme.color2 || t.color3 !== tabletBgTheme.color3) {
+    if (ts !== Number(tabletBgTheme.updatedAt || 0) || t.color1 !== tabletBgTheme.color1 || t.color2 !== tabletBgTheme.color2 || t.color3 !== tabletBgTheme.color3 || nextAng !== curAng) {
       tabletBgDirty = false;
-      tabletBgTheme = { ...t };
+      tabletBgTheme = { ...t, angle: nextAng };
       applyTabletBgTheme(tabletBgTheme);
       renderTabletBgPresets();
     }
   }
 
-  ['tabBgColor1', 'tabBgColor2', 'tabBgColor3'].forEach(id => {
+  ['tabBgColor1', 'tabBgColor2', 'tabBgColor3', 'tabBgAngle'].forEach(id => {
     const el = $(id);
     if (el) el.addEventListener('input', () => {
       tabletBgDirty = true;
+      const rawAng = parseInt($('tabBgAngle') ? $('tabBgAngle').value : '135', 10);
+      const angle = Number.isFinite(rawAng) ? ((rawAng % 360) + 360) % 360 : 135;
+      if ($('tabBgAngleVal')) $('tabBgAngleVal').textContent = `${angle}°`;
       tabletBgTheme = {
         preset: 'custom',
         color1: $('tabBgColor1').value,
         color2: $('tabBgColor2').value,
         color3: $('tabBgColor3').value,
-        angle: tabletBgTheme.angle ?? 135,
+        angle,
         updatedAt: tabletBgTheme.updatedAt,
       };
       applyTabletBgTheme(tabletBgTheme);

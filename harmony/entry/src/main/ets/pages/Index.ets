@@ -131,6 +131,7 @@ struct Index {
   @State bgAngle: number = 135;
   @State bgUpdatedAt: number = 0;
   @State bgSaveBusy: boolean = false;
+  private bgEditingDirty: boolean = false;
   private bgSyncTimer: number = -1;
   @State showSettings: boolean = false;
   @State pairedPeers: PairedPeer[] = [];
@@ -317,6 +318,10 @@ struct Index {
 
   aboutToDisappear(): void {
     this.stopInputHeartbeat();
+    if (this.bgSyncTimer >= 0) {
+      clearInterval(this.bgSyncTimer);
+      this.bgSyncTimer = -1;
+    }
     this.releaseAllTouchpadInputs();
     if (this.gamepadOpen) {
       this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
@@ -474,12 +479,29 @@ struct Index {
   }
 
   private applyBgPreset(id: string, c1: string, c2: string, c3: string, angle: number): void {
+    this.bgEditingDirty = true;
     this.bgPreset = id;
     this.bgColor1 = c1;
     this.bgColor2 = c2;
     this.bgColor3 = c3;
-    this.bgAngle = angle;
+    this.bgAngle = isNaN(angle) ? 135 : ((Math.round(angle) % 360) + 360) % 360;
     this.persistBgThemeLocal();
+  }
+
+  private resolvePcAuthToken(): string {
+    const host: string = this.resolvePcThemeHost();
+    for (let i = 0; i < this.pairedPeers.length; i++) {
+      const p: PairedPeer = this.pairedPeers[i];
+      if (p.token && p.token.length > 0 && host.length > 0 && p.host === host) {
+        return p.token;
+      }
+    }
+    for (let i = 0; i < this.pairedPeers.length; i++) {
+      if (this.pairedPeers[i].token && this.pairedPeers[i].token.length > 0) {
+        return this.pairedPeers[i].token;
+      }
+    }
+    return '';
   }
 
   private resolvePcThemeHost(): string {
@@ -498,10 +520,17 @@ struct Index {
     if (host.length === 0) {
       return;
     }
+    const tok: string = this.resolvePcAuthToken();
+    const hdrs: Record<string, string> = {};
+    if (tok.length > 0) {
+      hdrs['X-Local-Token'] = tok;
+      hdrs['X-MyComputer-Token'] = tok;
+    }
     const req: http.HttpRequest = http.createHttp();
     try {
       const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/bg-theme`, {
         method: http.RequestMethod.GET,
+        header: hdrs,
         usingProxy: false,
         connectTimeout: 1800,
         readTimeout: 2500
@@ -514,15 +543,21 @@ struct Index {
           const c1: string = String(tObj['color1'] ?? '');
           const c2: string = String(tObj['color2'] ?? '');
           const c3: string = String(tObj['color3'] ?? '');
-          const ang: number = Number(tObj['angle'] ?? 135);
+          const rawAng: Object | undefined = tObj['angle'];
+          const ang: number = rawAng !== undefined && rawAng !== null ? Number(rawAng) : 135;
+          const normAng: number = isNaN(ang) ? 135 : ((Math.round(ang) % 360) + 360) % 360;
           const preset: string = String(tObj['preset'] ?? 'custom');
+          if (this.bgEditingDirty && ts <= this.bgUpdatedAt) {
+            return;
+          }
           if (this.isValidHex(c1) && this.isValidHex(c2) && this.isValidHex(c3)) {
-            if (ts !== this.bgUpdatedAt || c1 !== this.bgColor1 || c2 !== this.bgColor2 || c3 !== this.bgColor3) {
+            if (ts !== this.bgUpdatedAt || c1 !== this.bgColor1 || c2 !== this.bgColor2 || c3 !== this.bgColor3 || normAng !== this.bgAngle) {
+              this.bgEditingDirty = false;
               this.bgPreset = preset;
               this.bgColor1 = c1;
               this.bgColor2 = c2;
               this.bgColor3 = c3;
-              this.bgAngle = isNaN(ang) ? 135 : ang;
+              this.bgAngle = normAng;
               this.bgUpdatedAt = isNaN(ts) ? 0 : ts;
               this.persistBgThemeLocal();
             }
@@ -550,23 +585,31 @@ struct Index {
     this.persistBgThemeLocal();
     const host: string = this.resolvePcThemeHost();
     if (host.length === 0) {
+      this.bgEditingDirty = false;
       this.showBgToast('已保存在本机，连上电脑后自动同步三端');
       return;
+    }
+    const tok: string = this.resolvePcAuthToken();
+    const hdrs: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (tok.length > 0) {
+      hdrs['X-Local-Token'] = tok;
+      hdrs['X-MyComputer-Token'] = tok;
     }
     this.bgSaveBusy = true;
     const req: http.HttpRequest = http.createHttp();
     try {
+      const normAng: number = isNaN(this.bgAngle) ? 135 : ((Math.round(this.bgAngle) % 360) + 360) % 360;
       const payload: string = JSON.stringify({
         preset: this.bgPreset,
         color1: this.bgColor1.trim().toLowerCase(),
         color2: this.bgColor2.trim().toLowerCase(),
         color3: this.bgColor3.trim().toLowerCase(),
-        angle: this.bgAngle,
+        angle: normAng,
         customOverride: this.bgPreset === 'custom'
       });
       const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/bg-theme`, {
         method: http.RequestMethod.POST,
-        header: { 'Content-Type': 'application/json' },
+        header: hdrs,
         extraData: payload,
         usingProxy: false,
         connectTimeout: 2000,
@@ -579,7 +622,10 @@ struct Index {
           this.bgUpdatedAt = Number(tObj['updatedAt'] ?? Date.now());
           this.persistBgThemeLocal();
         }
+        this.bgEditingDirty = false;
         this.showBgToast('渐变背景已保存，三端自动同步生效');
+      } else if (resp.responseCode === 401) {
+        this.showBgToast('已本地生效，请先与电脑完成配对再同步');
       } else {
         this.showBgToast('已本地生效，同步电脑失败');
       }
@@ -622,18 +668,23 @@ struct Index {
     }
   }
 
-  private bgSurface(): string { return this.bgColor3; }
-  private bgInset(): string { return this.darkMode ? '#28FFFFFF' : '#94FFFFFF'; }
-  private bgInput(): string { return this.darkMode ? '#22FFFFFF' : '#B5FFFFFF'; }
-  private bgBtn(): string { return this.darkMode ? '#2EFFFFFF' : '#BDFFFFFF'; }
-  private bgBtnActive(): string { return this.darkMode ? '#F5FFFFFF' : '#16191E'; }
-  private fgBtnActive(): string { return this.darkMode ? '#101216' : '#FCFCFD'; }
-  private fgInk(): string { return this.darkMode ? '#F6F8FC' : '#141820'; }
-  private fgSub(): string { return this.darkMode ? '#DCE4F2' : '#333D4D'; }
-  private fgMuted(): string { return this.darkMode ? '#B4C2D8' : '#535F73'; }
-  private lineColor(): string { return this.darkMode ? '#4AFFFFFF' : '#CCFFFFFF'; }
-  private lineSubtle(): string { return this.darkMode ? '#33FFFFFF' : '#A6FFFFFF'; }
-  private lineStrong(): string { return this.darkMode ? '#66FFFFFF' : '#E0FFFFFF'; }
+  private accentColor(): string { return this.isValidHex(this.bgColor1) ? this.bgColor1 : '#2563EB'; }
+  private accentTintHex(alphaHex: string): string {
+    const c: string = this.accentColor().replace('#', '');
+    return `#${alphaHex}${c}`;
+  }
+  private bgSurface(): string { return this.darkMode ? '#0C0E13' : '#F4F6FA'; }
+  private bgInset(): string { return this.darkMode ? '#1AFFFFFF' : '#CCFFFFFF'; }
+  private bgInput(): string { return this.darkMode ? '#14FFFFFF' : '#E6FFFFFF'; }
+  private bgBtn(): string { return this.darkMode ? '#22FFFFFF' : '#DCFFFFFF'; }
+  private bgBtnActive(): string { return this.accentColor(); }
+  private fgBtnActive(): string { return '#FFFFFF'; }
+  private fgInk(): string { return this.darkMode ? '#F6F8FC' : '#0F172A'; }
+  private fgSub(): string { return this.darkMode ? '#DCE4F2' : '#1E293B'; }
+  private fgMuted(): string { return this.darkMode ? '#9BA6B8' : '#475569'; }
+  private lineColor(): string { return this.darkMode ? '#2EFFFFFF' : '#D9DCE6'; }
+  private lineSubtle(): string { return this.darkMode ? '#1EFFFFFF' : '#E5E8F0'; }
+  private lineStrong(): string { return this.darkMode ? '#44FFFFFF' : '#C8CDD9'; }
   private signalColor(): string { return this.darkMode ? '#E8263F' : '#CF0A2C'; }
   private signalSoft(): string { return this.darkMode ? '#2E1A1E' : '#FDF2F4'; }
   private signalBorder(): string { return this.darkMode ? '#592931' : '#F3C7CF'; }
@@ -2977,12 +3028,12 @@ struct Index {
         Column({ space: 20 }) {
           // Section 0: Gradient Background & Liquid Glass (Synced across PC/Tablet/Phone)
           Column({ space: 10 }) {
-            Text('渐变背景与玻璃质感（三端同步）')
+            Text('主题强调色与玻璃质感（三端同步）')
               .fontSize(15)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.fgInk())
               .width('100%')
-            Text('选择预设渐变或自定义颜色，保存后电脑、平板、手机同步生效。')
+            Text('黑白灰为主基调，所选颜色主要应用于按钮、选中态、开关与徽章，并在背景边缘点缀微光；保存后三端同步生效。')
               .fontSize(12)
               .fontColor(this.fgMuted())
               .width('100%')
@@ -3059,6 +3110,7 @@ struct Index {
                 .backgroundColor(this.bgInput())
                 .borderRadius(8)
                 .onChange((val: string) => {
+                  this.bgEditingDirty = true;
                   this.bgColor1 = val.trim();
                   if (this.isValidHex(this.bgColor1)) {
                     this.bgPreset = 'custom';
@@ -3072,6 +3124,7 @@ struct Index {
                 .backgroundColor(this.bgInput())
                 .borderRadius(8)
                 .onChange((val: string) => {
+                  this.bgEditingDirty = true;
                   this.bgColor2 = val.trim();
                   if (this.isValidHex(this.bgColor2)) {
                     this.bgPreset = 'custom';
@@ -3085,12 +3138,30 @@ struct Index {
                 .backgroundColor(this.bgInput())
                 .borderRadius(8)
                 .onChange((val: string) => {
+                  this.bgEditingDirty = true;
                   this.bgColor3 = val.trim();
                   if (this.isValidHex(this.bgColor3)) {
                     this.bgPreset = 'custom';
                   }
                 })
             }.width('100%')
+
+            // Angle Slider (supports 0..360° including 0°)
+            Row({ space: 8 }) {
+              Text(`角度 ${this.bgAngle}°`)
+                .fontSize(12)
+                .fontColor(this.fgSub())
+                .width(68)
+              Slider({ value: this.bgAngle, min: 0, max: 360, step: 5 })
+                .layoutWeight(1)
+                .selectedColor(this.bgBtnActive())
+                .onChange((val: number) => {
+                  this.bgEditingDirty = true;
+                  const normAng: number = isNaN(val) ? 135 : ((Math.round(val) % 360) + 360) % 360;
+                  this.bgAngle = normAng;
+                  this.bgPreset = 'custom';
+                })
+            }.width('100%').alignItems(VerticalAlign.Center)
 
             Button(this.bgSaveBusy ? '同步中...' : '保存并同步三端')
               .width('100%')
@@ -3108,7 +3179,7 @@ struct Index {
           .width('100%')
           .padding(14)
           .backgroundColor(this.bgInset())
-          .backgroundBlurStyle(BlurStyle.Thin)
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
           .borderRadius(14)
           .border({ width: 0.8, color: this.lineColor() })
           .clip(true)
@@ -3214,8 +3285,10 @@ struct Index {
                   .width('100%')
                   .padding(14)
                   .backgroundColor(this.bgInset())
-                  .borderRadius(10)
-                  .border({ width: 0.5, color: this.lineColor() })
+                  .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+                  .borderRadius(12)
+                  .border({ width: 0.8, color: this.lineColor() })
+                  .clip(true)
                 }, (peer: PairedPeer) => peer.id)
               }.width('100%')
             }
@@ -3258,8 +3331,10 @@ struct Index {
             .width('100%')
             .padding(14)
             .backgroundColor(this.bgInset())
-            .borderRadius(10)
-            .border({ width: 0.5, color: this.lineColor() })
+            .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+            .borderRadius(12)
+            .border({ width: 0.8, color: this.lineColor() })
+            .clip(true)
           }.width('100%')
         }
         .padding({
@@ -3274,6 +3349,12 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(this.bgSurface())
+    .linearGradient({
+      angle: this.bgAngle,
+      colors: this.darkMode
+        ? [[this.accentTintHex('26'), 0.0], ['#0C0E13', 0.36], ['#101319', 0.72], ['#090B0E', 1.0]]
+        : [[this.accentTintHex('14'), 0.0], ['#F5F7FA', 0.34], ['#EEF1F6', 0.72], ['#E8ECF2', 1.0]]
+    })
   }
 
   @Builder
@@ -3854,9 +3935,9 @@ struct Index {
               Text('局域网全功能')
                 .fontSize(10.5)
                 .fontWeight(FontWeight.Bold)
-                .fontColor('#0F766E')
+                .fontColor(this.accentColor())
                 .padding({ left: 7, right: 7, top: 3, bottom: 3 })
-                .backgroundColor(this.darkMode ? '#123332' : '#E6F7F5')
+                .backgroundColor(this.accentTintHex(this.darkMode ? '28' : '18'))
                 .borderRadius(6)
             }
           }
@@ -4159,8 +4240,14 @@ struct Index {
             }
           }
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
-          .border({ width: { top: 0.5 }, color: this.lineColor() })
+          .padding(14)
+          .margin({ bottom: 12 })
+          .backgroundColor(this.bgInset())
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .borderRadius(16)
+          .border({ width: 1, color: this.lineColor() })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#180F172A', offsetX: 0, offsetY: 6 })
+          .clip(true)
 
           // Hairline Section 2: Files & Photos
           Column({ space: 12 }) {
@@ -4282,8 +4369,14 @@ struct Index {
             }
           }
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
-          .border({ width: { top: 0.5 }, color: this.lineColor() })
+          .padding(14)
+          .margin({ bottom: 12 })
+          .backgroundColor(this.bgInset())
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .borderRadius(16)
+          .border({ width: 1, color: this.lineColor() })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#180F172A', offsetX: 0, offsetY: 6 })
+          .clip(true)
 
           // Hairline Section 3: Wireless Debug Mode
           Column({ space: 10 }) {
@@ -4359,8 +4452,14 @@ struct Index {
             }
           }
           .width('100%')
-          .padding({ top: 16, bottom: 16 })
-          .border({ width: { top: 0.5 }, color: this.lineColor() })
+          .padding(14)
+          .margin({ bottom: 12 })
+          .backgroundColor(this.bgInset())
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .borderRadius(16)
+          .border({ width: 1, color: this.lineColor() })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#180F172A', offsetX: 0, offsetY: 6 })
+          .clip(true)
         }
         .padding({
           left: 20,
@@ -4372,13 +4471,12 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(this.bgSurface())
     .linearGradient({
       angle: this.bgAngle,
-      colors: [
-        [this.isValidHex(this.bgColor1) ? this.bgColor1 : '#1e3a8a', 0.0],
-        [this.isValidHex(this.bgColor2) ? this.bgColor2 : '#6d28d9', 0.52],
-        [this.isValidHex(this.bgColor3) ? this.bgColor3 : '#0f172a', 1.0]
-      ]
+      colors: this.darkMode
+        ? [[this.accentTintHex('26'), 0.0], ['#0C0E13', 0.36], ['#101319', 0.72], ['#090B0E', 1.0]]
+        : [[this.accentTintHex('14'), 0.0], ['#F5F7FA', 0.34], ['#EEF1F6', 0.72], ['#E8ECF2', 1.0]]
     })
     }
   }
