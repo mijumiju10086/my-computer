@@ -91,7 +91,14 @@ BT_STATUS_PROVIDER = None
 
 MAX_STREAM_CLIENTS = 3
 _ACTIVE_STREAMS_LOCK = threading.Lock()
-_ACTIVE_STREAMS: Dict[str, Tuple[str, threading.Event]] = {}
+_ACTIVE_STREAMS: Dict[str, Tuple[str, threading.Event, threading.Event]] = {}
+
+
+def _notify_screen_dirty() -> None:
+    """Wake active screen streams immediately after tablet input so reaction frames flush with minimal latency."""
+    with _ACTIVE_STREAMS_LOCK:
+        for _okey, _stop_ev, dirty_ev in _ACTIVE_STREAMS.values():
+            dirty_ev.set()
 
 _VDD_CACHE_LOCK = threading.Lock()
 _VDD_CACHE_TS: float = 0.0
@@ -677,16 +684,18 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             )
             stream_id = secrets.token_hex(8)
             stop_ev = threading.Event()
+            dirty_ev = threading.Event()
             too_many = False
             with _ACTIVE_STREAMS_LOCK:
-                for sid, (okey, old_ev) in list(_ACTIVE_STREAMS.items()):
+                for sid, (okey, old_ev, old_dirty) in list(_ACTIVE_STREAMS.items()):
                     if okey == owner_key:
                         old_ev.set()
+                        old_dirty.set()
                         _ACTIVE_STREAMS.pop(sid, None)
                 if len(_ACTIVE_STREAMS) >= MAX_STREAM_CLIENTS:
                     too_many = True
                 else:
-                    _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev)
+                    _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev, dirty_ev)
             if too_many:
                 self._send_json(
                     429,
@@ -725,11 +734,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     self.connection.settimeout(10.0)
                     try:
                         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+                        # Tight send buffer prevents TCP bufferbloat queuing stale frames on Wi-Fi hotspots
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 49152)
                     except OSError:
                         pass
+                    b_sep = f"--{boundary}\r\n".encode("ascii")
+                    self.wfile.write(b_sep)
+                    self.wfile.flush()
                     last_sent_ref: Any = None
                     last_send_ts = 0.0
+                    dyn_qual = qual
                     while not stop_ev.is_set():
                         if authed_by_ticket:
                             if not verify_screen_ticket(ticket):
@@ -737,34 +751,52 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                         else:
                             if not self._authed():
                                 break
+                        was_dirty = dirty_ev.is_set()
+                        if was_dirty:
+                            dirty_ev.clear()
                         t0 = time.monotonic()
                         jpeg_bytes, meta = capture_jpeg(
                             monitor_idx=mon_idx,
                             max_width=max_w,
-                            quality=qual,
+                            quality=dyn_qual,
                             show_cursor=show_cursor,
+                            force_fresh=was_dirty,
                         )
+                        write_ms = 0.0
                         if jpeg_bytes:
                             reused_same = (
-                                bool(meta.get("reused"))
+                                not was_dirty
+                                and bool(meta.get("reused"))
                                 and jpeg_bytes is last_sent_ref
-                                and (t0 - last_send_ts) < 0.45
+                                and (t0 - last_send_ts) < 0.8
                             )
                             if not reused_same:
                                 hdr = (
-                                    f"--{boundary}\r\n"
                                     f"Content-Type: image/jpeg\r\n"
                                     f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"
                                 ).encode("ascii")
-                                self.wfile.write(hdr + jpeg_bytes + b"\r\n")
+                                tw0 = time.monotonic()
+                                # Append closing --boundary immediately so WebView/Chromium paints Frame N without waiting for Frame N+1
+                                self.wfile.write(hdr + jpeg_bytes + b"\r\n" + b_sep)
                                 self.wfile.flush()
+                                write_ms = (time.monotonic() - tw0) * 1000.0
                                 last_sent_ref = jpeg_bytes
                                 last_send_ts = time.monotonic()
+                                # Adaptive quality backpressure to prevent hotspot TCP bufferbloat
+                                if write_ms > 22.0:
+                                    dyn_qual = max(36, dyn_qual - 6)
+                                elif write_ms < 9.0 and dyn_qual < qual:
+                                    dyn_qual = min(qual, dyn_qual + 2)
                         elapsed = time.monotonic() - t0
                         wait = min_interval - elapsed
-                        if wait > 0.002:
-                            if stop_ev.wait(wait):
-                                break
+                        if wait > 0.002 and not dirty_ev.is_set():
+                            # Wake immediately on stop_ev or input-triggered dirty_ev
+                            deadline = time.monotonic() + wait
+                            while not stop_ev.is_set() and not dirty_ev.is_set():
+                                rem = deadline - time.monotonic()
+                                if rem <= 0.002:
+                                    break
+                                dirty_ev.wait(min(rem, 0.02))
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                     pass
             finally:
@@ -1066,9 +1098,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     if isinstance(item, dict):
                         if not execute_pc_command(item):
                             all_ok = False
+                _notify_screen_dirty()
                 self._send_json(200, {"ok": all_ok, "uipiBlocked": get_last_uipi_blocked()})
                 return
             ok = execute_pc_command(body)
+            _notify_screen_dirty()
             self._send_json(200, {"ok": ok, "uipiBlocked": get_last_uipi_blocked()})
             return
 
@@ -1208,7 +1242,24 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 if mode == "extend":
                     _audit_action("screen.display_mode", caller_id, cip, "extend")
                     subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=0x08000000)
-                    self._send_json(200, {"ok": True, "mode": "extend", "message": "已切换为 Windows 扩展显示模式"})
+                    time.sleep(0.6)
+                    mons = list_monitors(force_refresh=True)
+                    if len(mons) >= 2:
+                        self._send_json(200, {
+                            "ok": True,
+                            "extended": True,
+                            "mode": "extend",
+                            "monitors": mons,
+                            "message": f"已切换到拓展屏（当前共 {len(mons)} 块活跃屏幕）",
+                        })
+                    else:
+                        self._send_json(200, {
+                            "ok": False,
+                            "extended": False,
+                            "mode": "extend",
+                            "monitors": mons,
+                            "error": "未检测到第 2 块活跃屏幕，拓展屏未生效。Windows 需要外接显示器、HDMI 显卡欺骗器，或以管理员权限安装开源虚拟屏驱动（如 Virtual Display Driver）后才可真正分出第二桌面。",
+                        })
                 elif mode == "clone":
                     _audit_action("screen.display_mode", caller_id, cip, "clone")
                     subprocess.Popen(["DisplaySwitch.exe", "/clone"], creationflags=0x08000000)

@@ -422,6 +422,7 @@ def capture_jpeg(
     max_width: int = 1280,
     quality: int = 65,
     show_cursor: bool = True,
+    force_fresh: bool = False,
 ) -> Tuple[Optional[bytes], Dict[str, Any]]:
     """Capture the requested monitor (or -1 for all monitors) and encode as JPEG bytes."""
     global _last_frame_key, _last_frame_ts, _last_frame_bytes, _last_frame_meta
@@ -436,7 +437,8 @@ def capture_jpeg(
 
     with _capture_lock:
         if (
-            _last_frame_bytes
+            not force_fresh
+            and _last_frame_bytes
             and _last_frame_key == key
             and (now - _last_frame_ts) < _CACHE_TTL_SEC
         ):

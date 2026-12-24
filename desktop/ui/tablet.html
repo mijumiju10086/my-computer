@@ -780,15 +780,15 @@
     <button class="disp-pill" id="btnDispExtend" title="使用第二屏 / 扩展屏">拓展屏</button>
     <select class="disp-sel" id="dispMonitorSel" title="选择屏幕"><option value="0">主屏</option></select>
     <select class="disp-sel" id="dispQualitySel" title="清晰度">
-      <option value="960,48">极速 960p</option>
-      <option value="1280,58" selected>低延迟 1280p</option>
-      <option value="1600,72">高清 1600p</option>
-      <option value="1920,82">原画 1920p</option>
+      <option value="960,44">极速 960p</option>
+      <option value="1280,50" selected>低延迟 1280p</option>
+      <option value="1600,68">高清 1600p</option>
+      <option value="1920,78">原画 1920p</option>
     </select>
     <select class="disp-sel" id="dispFpsSel" title="帧率上限">
       <option value="15">15 FPS</option>
-      <option value="30">30 FPS</option>
-      <option value="45" selected>45 FPS</option>
+      <option value="30" selected>30 FPS</option>
+      <option value="45">45 FPS</option>
       <option value="60">60 FPS</option>
     </select>
     <button class="disp-pill active" id="btnDispProto" title="切换传输模式">极速流</button>
@@ -3280,9 +3280,13 @@
             restartActiveDisplay();
             showToast('已检测到拓展屏并自动切换！');
           }
-        }, 1200);
+        }, 800);
       } else {
-        showToast(j.error || '切换失败，请在电脑端按 Win+P 选择扩展');
+        const reason = j.error || '切换失败，当前电脑仅检测到 1 块活跃屏幕';
+        if ($('extendGuideStatus')) {
+          $('extendGuideStatus').innerHTML = `<span style="color:var(--danger);font-weight:600;">拓展屏未生效：</span>${escHtml(reason)}`;
+        }
+        showToast(reason);
       }
     } catch (_) {
       showToast('请求失败，请检查电脑连接');

@@ -4040,7 +4040,7 @@ struct Index {
           Row({ space: 8 }) {
             Button({ type: ButtonType.Normal }) {
               Row({ space: 8 }) {
-                Image(this.darkMode ? $r('app.media.ic_touchpad_on_light') : $r('app.media.ic_touchpad_on_ink'))
+                Image($r('app.media.ic_touchpad_on_ink'))
                   .width(18)
                   .height(18)
                 Text('横屏触控板')
