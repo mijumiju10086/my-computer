@@ -91,6 +91,69 @@ except OSError:
     RECEIVED_DIR = os.path.join(tempfile.gettempdir(), "MyComputer", "received_files")
     os.makedirs(RECEIVED_DIR, exist_ok=True)
 ON_TABLET_CLIPBOARD = None
+_FILE_SOURCES_LOCK = threading.Lock()
+
+
+def _file_sources_path() -> str:
+    return os.path.join(RECEIVED_DIR, ".file_sources.json")
+
+
+def load_file_sources() -> Dict[str, Dict[str, Any]]:
+    with _FILE_SOURCES_LOCK:
+        p = _file_sources_path()
+        if not os.path.isfile(p):
+            return {}
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+
+def record_file_source(filename: str, device_id: str, device_name: str, device_type: str = "tablet") -> None:
+    if not filename:
+        return
+    with _FILE_SOURCES_LOCK:
+        p = _file_sources_path()
+        data: Dict[str, Any] = {}
+        if os.path.isfile(p):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    raw = json.load(f)
+                if isinstance(raw, dict):
+                    data = raw
+            except Exception:
+                data = {}
+        data[os.path.basename(filename)] = {
+            "deviceId": str(device_id or ""),
+            "deviceName": str(device_name or "平板"),
+            "deviceType": str(device_type or "tablet"),
+            "uploadedAt": int(time.time()),
+        }
+        tmp = f"{p}.{secrets.token_hex(3)}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, p)
+        except OSError:
+            try:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _resolve_peer_name(peer_id: str) -> str:
+    if not peer_id:
+        return "平板"
+    try:
+        for p in TABLET_PEERS.list_public():
+            if p.get("id") == peer_id:
+                return str(p.get("alias") or p.get("name") or "平板")
+    except Exception:
+        pass
+    return "平板"
 ON_AUDIT_EVENT = None
 CLIPBOARD_HISTORY = ClipboardHistoryStore(max_items=20)
 USB_TUNNEL = UsbTunnelManager()
@@ -1127,10 +1190,17 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             body = self._read_json()
             txt = str(body.get("text", ""))
             if txt:
-                CLIPBOARD_HISTORY.push_text(txt, source="tablet")
+                peer_id = self._authed_peer_id()
+                peer_name = _resolve_peer_name(peer_id)
+                CLIPBOARD_HISTORY.push_text(txt, source=f"tablet:{peer_name}")
                 if callable(ON_TABLET_CLIPBOARD):
                     try:
-                        ON_TABLET_CLIPBOARD(txt)
+                        ON_TABLET_CLIPBOARD(txt, peer_name)
+                    except TypeError:
+                        try:
+                            ON_TABLET_CLIPBOARD(txt)
+                        except Exception:
+                            pass
                     except Exception:
                         pass
                 set_clipboard_text(txt)
@@ -1230,6 +1300,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(400, {"ok": False, "error": "incomplete upload"})
                     return
                 os.replace(part_path, dest)
+                peer_id = self._authed_peer_id()
+                peer_name = _resolve_peer_name(peer_id)
+                record_file_source(clean, peer_id, peer_name, device_type="tablet")
             except Exception as e:
                 try:
                     if os.path.exists(part_path):

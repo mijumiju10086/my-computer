@@ -87,6 +87,7 @@ class GeekBridge:
         self._cached_backend: str = ""
         self._cached_target_ts: float = 0.0
         self._selected_device_id: str = ""
+        self._last_wireless_hdc_addr: str = ""
         self._shell_lock = threading.Lock()
         self._shell_proc: Optional[subprocess.Popen] = None
         self._shell_key: Tuple[str, str] = ("", "")
@@ -361,8 +362,10 @@ class GeekBridge:
         if not ok:
             hint = out or err or "连接失败"
             if not usb:
-                hint = f"连接 {addr} 失败（{hint}）。如手机正在开个人热点，请先插一次 USB 点此按钮开启 5555 端口再拔线。"
+                hint = f"连接 {addr} 失败（{hint}）。鸿蒙系统「无线调试」使用随机端口，请填入手机无线调试页显示的 IP:端口 与 6 位配对码；或先插一次 USB 点此按钮开启 5555 端口再拔线。"
             return {"ok": False, "addr": addr, "error": hint, "output": out or err}
+        self._last_wireless_hdc_addr = addr
+        self.invalidate_target_cache()
         return {"ok": True, "addr": addr, "output": out or err}
 
     def connect_wireless(self, addr: str) -> Dict[str, Any]:
@@ -819,7 +822,40 @@ class GeekBridge:
             self.invalidate_target_cache()
         return {"ok": rc == 0, "output": out or err, "backend": backend, "deviceId": f"{backend}:{target}"}
 
-    # --- Incremental Photo Sync via mediatool ---
+    # --- Incremental Photo Sync (HarmonyOS HDC mediatool + Android ADB) ---
+    def _device_folder_and_label(self, backend: str, target: str) -> Tuple[str, str]:
+        safe_serial = re.sub(r"[^A-Za-z0-9._-]+", "_", str(target or "unknown")).strip("_") or "unknown"
+        folder = f"{backend}_{safe_serial}"
+        mode = "无线" if ":" in str(target or "") else "USB"
+        kind = "平板 ADB" if backend == "adb" else "手机 HDC"
+        label = f"{kind} · {target} ({mode})"
+        return folder, label
+
+    def _save_device_photo_meta(self, dev_dir: str, backend: str, target: str, label: str) -> None:
+        meta_path = os.path.join(dev_dir, ".device_meta.json")
+        try:
+            import json as _json
+            with open(meta_path, "w", encoding="utf-8") as f:
+                _json.dump({"backend": backend, "serial": target, "label": label}, f, ensure_ascii=False)
+        except OSError:
+            pass
+
+    def _read_device_photo_meta(self, folder: str) -> Tuple[str, str]:
+        meta_path = os.path.join(self.synced_photos_dir, folder, ".device_meta.json")
+        if os.path.isfile(meta_path):
+            try:
+                import json as _json
+                with open(meta_path, "r", encoding="utf-8") as f:
+                    d = _json.load(f)
+                return str(d.get("backend") or ""), str(d.get("label") or folder)
+            except Exception:
+                pass
+        if folder.startswith("adb_"):
+            return "adb", f"平板 ADB · {folder[4:]}"
+        if folder.startswith("hdc_"):
+            return "hdc", f"手机 HDC · {folder[4:]}"
+        return "hdc", "历史已同步照片"
+
     def _list_remote_photos(self, target: str) -> List[Dict[str, Any]]:
         rc, out, _ = self._run(
             ["-t", target, "shell", "mediatool ls -l /storage/media/100/local/files/Photo"],
@@ -867,15 +903,100 @@ class GeekBridge:
         items.sort(key=lambda x: (x["date"], x["name"]), reverse=True)
         return items
 
-    def sync_recent_photos(self, limit: int = 12) -> Dict[str, Any]:
-        backend, target = self.active_device()
-        if backend != "hdc" or not target:
-            hdc_targets = self.list_targets()
-            target = hdc_targets[0] if hdc_targets else None
-        if not target:
-            return {"ok": False, "error": "相册同步仅支持鸿蒙 HDC 设备（请先连接鸿蒙手机）"}
+    def _list_adb_remote_photos(self, target: str) -> List[Dict[str, Any]]:
+        scan_dirs = [
+            "/sdcard/DCIM/Camera",
+            "/sdcard/Pictures/Screenshots",
+            "/sdcard/DCIM/Screenshots",
+            "/sdcard/Pictures",
+        ]
+        cmd = " ; ".join(
+            f"if [ -d {_shq(d)} ]; then echo __D_{d}__ ; ls -lt {_shq(d)} 2>/dev/null | head -n 60 ; fi"
+            for d in scan_dirs
+        )
+        rc, out, _ = self._run_adb(["-s", target, "shell", cmd], timeout=15.0)
+        if rc != 0 and not out:
+            return []
+        items: List[Dict[str, Any]] = []
+        seen_names: set = set()
+        cur_dir = ""
+        for raw_line in out.splitlines():
+            line = raw_line.strip()
+            if line.startswith("__D_") and line.endswith("__"):
+                cur_dir = line[4:-2]
+                continue
+            if not cur_dir or not line.startswith("-"):
+                continue
+            parts = line.split()
+            if len(parts) >= 8:
+                try:
+                    size = int(parts[4])
+                    dt_str = f"{parts[5]} {parts[6]}"
+                    name = " ".join(parts[7:])
+                    ext = os.path.splitext(name)[1].lower()
+                    if ext in IMAGE_EXTS and name not in seen_names:
+                        seen_names.add(name)
+                        items.append({
+                            "name": name,
+                            "size": size,
+                            "date": dt_str,
+                            "remotePath": f"{cur_dir}/{name}",
+                        })
+                except Exception:
+                    continue
+        items.sort(key=lambda x: (x["date"], x["name"]), reverse=True)
+        return items
 
-        remote_photos = self._list_remote_photos(target)
+    def _try_reconnect_hdc_wireless(self, fallback_ip: str = "") -> Optional[str]:
+        candidates: List[str] = []
+        if self._last_wireless_hdc_addr:
+            candidates.append(self._last_wireless_hdc_addr)
+        ip_clean = str(fallback_ip or "").strip()
+        if ip_clean and re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip_clean):
+            addr5555 = f"{ip_clean}:5555"
+            if addr5555 not in candidates:
+                candidates.append(addr5555)
+        for addr in candidates:
+            rc, out, _ = self._run(["tconn", addr], timeout=6.0)
+            if rc == 0 and ("OK" in out or "already" in out.lower() or addr in self.list_targets()):
+                self._last_wireless_hdc_addr = addr
+                self.invalidate_target_cache()
+                return addr
+        return None
+
+    def sync_recent_photos(self, limit: int = 12, device_id: str = "", fallback_ip: str = "") -> Dict[str, Any]:
+        req_dev = str(device_id or "").strip()
+        backend = ""
+        target: Optional[str] = None
+        if req_dev:
+            backend, target = self._resolve_target(req_dev)
+            if not target and req_dev.startswith("hdc:"):
+                reconn = self._try_reconnect_hdc_wireless(fallback_ip)
+                if reconn:
+                    backend, target = "hdc", reconn
+        else:
+            backend, target = self.active_device(force_refresh=True)
+            if not target:
+                reconn = self._try_reconnect_hdc_wireless(fallback_ip)
+                if reconn:
+                    backend, target = "hdc", reconn
+
+        if not target or backend not in ("hdc", "adb"):
+            return {
+                "ok": False,
+                "error": "未检测到在线的鸿蒙(HDC)或安卓(ADB)设备。鸿蒙手机拔掉数据线后，请在手机「无线调试」中查看 IP:端口 与 6 位配对码，并在上方输入后点击「连接无线调试」；或先插线开启 5555 端口再拔线。",
+            }
+
+        folder, dev_label = self._device_folder_and_label(backend, target)
+        dev_dir = os.path.join(self.synced_photos_dir, folder)
+        os.makedirs(dev_dir, exist_ok=True)
+        self._save_device_photo_meta(dev_dir, backend, target, dev_label)
+
+        remote_photos = (
+            self._list_adb_remote_photos(target)
+            if backend == "adb"
+            else self._list_remote_photos(target)
+        )
         candidates = remote_photos[: max(1, min(200, limit))]
         synced: List[str] = []
         skipped = 0
@@ -888,7 +1009,7 @@ class GeekBridge:
             ext = os.path.splitext(fname)[1].lower()
             if ext not in IMAGE_EXTS:
                 continue
-            dest = os.path.join(self.synced_photos_dir, fname)
+            dest = os.path.join(dev_dir, fname)
             if os.path.islink(dest):
                 errors.append(f"{fname}: 拒绝符号链接目标")
                 continue
@@ -896,37 +1017,43 @@ class GeekBridge:
                 skipped += 1
                 continue
 
-            # Query media URI by display name, then recv to /data/local/tmp (POSIX-quoted against shell injection)
-            rc_q, out_q, _ = self._run(
-                ["-t", target, "shell", f"mediatool query {_shq(fname)} -u"],
-                timeout=8.0,
-            )
-            uri = ""
-            for line in out_q.splitlines():
-                line = line.strip()
-                if line.startswith("file://media/"):
-                    uri = line
-                    break
-            src_arg = uri if uri else item["remotePath"]
-            tmp_remote = f"/data/local/tmp/pl_photo_{int(time.time() * 1000)}_{re.sub(r'[^A-Za-z0-9._-]', '_', fname)}"
-            rc_r, out_r, err_r = self._run(
-                ["-t", target, "shell", f"mediatool recv {_shq(src_arg)} {_shq(tmp_remote)}"],
-                timeout=20.0,
-            )
-            if rc_r != 0:
-                errors.append(f"{fname}: {err_r or out_r}")
-                continue
-
             part_dest = f"{dest}.{int(time.time() * 1000)}.part"
-            rc_p, out_p, err_p = self._run(
-                ["-t", target, "file", "recv", tmp_remote, part_dest],
-                timeout=30.0,
-            )
-            self._run(["-t", target, "shell", f"rm -f {_shq(tmp_remote)}"], timeout=5.0)
+            if backend == "adb":
+                rc_p, out_p, err_p = self._run_adb(
+                    ["-s", target, "pull", item["remotePath"], part_dest],
+                    timeout=30.0,
+                )
+            else:
+                # Query media URI by display name, then recv to /data/local/tmp (POSIX-quoted against shell injection)
+                rc_q, out_q, _ = self._run(
+                    ["-t", target, "shell", f"mediatool query {_shq(fname)} -u"],
+                    timeout=8.0,
+                )
+                uri = ""
+                for line in out_q.splitlines():
+                    line = line.strip()
+                    if line.startswith("file://media/"):
+                        uri = line
+                        break
+                src_arg = uri if uri else item["remotePath"]
+                tmp_remote = f"/data/local/tmp/pl_photo_{int(time.time() * 1000)}_{re.sub(r'[^A-Za-z0-9._-]', '_', fname)}"
+                rc_r, out_r, err_r = self._run(
+                    ["-t", target, "shell", f"mediatool recv {_shq(src_arg)} {_shq(tmp_remote)}"],
+                    timeout=20.0,
+                )
+                if rc_r != 0:
+                    errors.append(f"{fname}: {err_r or out_r}")
+                    continue
+                rc_p, out_p, err_p = self._run(
+                    ["-t", target, "file", "recv", tmp_remote, part_dest],
+                    timeout=30.0,
+                )
+                self._run(["-t", target, "shell", f"rm -f {_shq(tmp_remote)}"], timeout=5.0)
+
             if rc_p == 0 and os.path.exists(part_dest):
                 os.replace(part_dest, dest)
                 synced.append(fname)
-                self._ensure_thumbnail(dest)
+                self._ensure_thumbnail(dest, thumb_key=f"{folder}__{fname}")
             else:
                 try:
                     if os.path.exists(part_dest):
@@ -937,6 +1064,9 @@ class GeekBridge:
 
         return {
             "ok": True,
+            "backend": backend,
+            "deviceKey": folder,
+            "deviceLabel": dev_label,
             "remoteTotal": len(remote_photos),
             "syncedCount": len(synced),
             "skippedCount": skipped,
@@ -945,11 +1075,12 @@ class GeekBridge:
             "localPhotos": self.list_local_photos(),
         }
 
-    def _ensure_thumbnail(self, img_path: str) -> Optional[str]:
+    def _ensure_thumbnail(self, img_path: str, thumb_key: str = "") -> Optional[str]:
         if Image is None:
             return None
-        name = os.path.basename(img_path)
-        thumb_path = os.path.join(self.thumb_dir, name + ".jpg")
+        name = thumb_key or os.path.basename(img_path)
+        safe_thumb = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
+        thumb_path = os.path.join(self.thumb_dir, safe_thumb + ".jpg")
         if os.path.exists(thumb_path):
             return thumb_path
         try:
@@ -960,38 +1091,76 @@ class GeekBridge:
         except Exception:
             return None
 
-    def list_local_photos(self) -> List[Dict[str, Any]]:
+    def list_local_photos(self, device_key: str = "") -> List[Dict[str, Any]]:
         out: List[Dict[str, Any]] = []
         if not os.path.isdir(self.synced_photos_dir):
             return out
-        for name in os.listdir(self.synced_photos_dir):
-            p = os.path.join(self.synced_photos_dir, name)
-            if not os.path.isfile(p):
+        want_key = str(device_key or "").strip()
+
+        for entry in os.listdir(self.synced_photos_dir):
+            if entry.startswith("."):
                 continue
-            if os.path.splitext(name)[1].lower() not in IMAGE_EXTS:
-                continue
-            st = os.stat(p)
-            out.append({
-                "name": name,
-                "size": st.st_size,
-                "mtime": int(st.st_mtime),
-                "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
-            })
+            full_entry = os.path.join(self.synced_photos_dir, entry)
+            if os.path.isdir(full_entry):
+                if want_key and entry != want_key:
+                    continue
+                backend, dev_label = self._read_device_photo_meta(entry)
+                for fname in os.listdir(full_entry):
+                    if fname.startswith("."):
+                        continue
+                    p = os.path.join(full_entry, fname)
+                    if not os.path.isfile(p) or os.path.splitext(fname)[1].lower() not in IMAGE_EXTS:
+                        continue
+                    st = os.stat(p)
+                    out.append({
+                        "name": fname,
+                        "relPath": f"{entry}/{fname}",
+                        "deviceKey": entry,
+                        "deviceLabel": dev_label,
+                        "backend": backend,
+                        "size": st.st_size,
+                        "mtime": int(st.st_mtime),
+                        "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                    })
+            elif os.path.isfile(full_entry) and os.path.splitext(entry)[1].lower() in IMAGE_EXTS:
+                if want_key and want_key != "legacy":
+                    continue
+                st = os.stat(full_entry)
+                out.append({
+                    "name": entry,
+                    "relPath": entry,
+                    "deviceKey": "legacy",
+                    "deviceLabel": "历史已同步照片",
+                    "backend": "hdc",
+                    "size": st.st_size,
+                    "mtime": int(st.st_mtime),
+                    "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+                })
         out.sort(key=lambda x: x["mtime"], reverse=True)
         return out
 
     def get_photo_bytes(self, name: str, thumb: bool = False) -> Tuple[Optional[bytes], str]:
-        safe = os.path.basename(name)
-        full = os.path.join(self.synced_photos_dir, safe)
+        raw_rel = str(name or "").replace("\\", "/").strip("/")
+        if not raw_rel or ".." in raw_rel.split("/"):
+            return None, "application/octet-stream"
+        parts = [p for p in raw_rel.split("/") if p]
+        if len(parts) == 1:
+            full = os.path.join(self.synced_photos_dir, parts[0])
+            thumb_key = parts[0]
+        elif len(parts) == 2:
+            full = os.path.join(self.synced_photos_dir, parts[0], parts[1])
+            thumb_key = f"{parts[0]}__{parts[1]}"
+        else:
+            return None, "application/octet-stream"
         base_real = os.path.realpath(self.synced_photos_dir)
         full_real = os.path.realpath(full)
-        if not safe or os.path.islink(full) or not full_real.startswith(base_real + os.sep) or not os.path.isfile(full):
+        if os.path.islink(full) or not full_real.startswith(base_real + os.sep) or not os.path.isfile(full):
             return None, "application/octet-stream"
-        ext = os.path.splitext(safe)[1].lower()
+        ext = os.path.splitext(parts[-1])[1].lower()
         if ext not in IMAGE_EXTS:
             return None, "application/octet-stream"
         if thumb:
-            tp = self._ensure_thumbnail(full)
+            tp = self._ensure_thumbnail(full, thumb_key=thumb_key)
             if tp and os.path.isfile(tp):
                 with open(tp, "rb") as f:
                     return f.read(), "image/jpeg"

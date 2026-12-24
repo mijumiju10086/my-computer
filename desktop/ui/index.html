@@ -1146,8 +1146,8 @@
   <section id="tab-clip" class="tab">
     <div class="page-head">
       <div>
-        <h2>剪贴板</h2>
-        <p>电脑与手机双向文本同步记录</p>
+        <h2>剪贴板流</h2>
+        <p>电脑、手机、平板多端文本同步记录，按来源设备独立区分与筛选</p>
       </div>
     </div>
     <div class="card">
@@ -1156,6 +1156,7 @@
         <button class="btn primary" style="height:58px;padding:0 18px" onclick="sendManualClip()">推送到手机</button>
       </div>
     </div>
+    <div id="clipDevicePills" class="geek-dev-pills" style="margin-bottom:12px"></div>
     <div id="fullClipList" class="list"></div>
   </section>
 
@@ -1163,8 +1164,8 @@
   <section id="tab-files" class="tab">
     <div class="page-head">
       <div>
-        <h2>手机文件中心</h2>
-        <p>查看已传到手机或手机分享出来的文件，一键流式拉取到电脑本地</p>
+        <h2>多端文件中心</h2>
+        <p>按来源设备区分手机共享文件、平板上传文件与电脑接收文件，一键拉取或管理</p>
       </div>
       <div class="row">
         <button class="btn" onclick="openLocalDir()">
@@ -1178,8 +1179,9 @@
       </div>
     </div>
     <div class="card">
+      <div id="fileDevicePills" class="geek-dev-pills" style="margin-bottom:12px"></div>
       <div id="fileList" class="list">
-        <div class="empty">点击右上角「刷新列表」拉取手机文件。</div>
+        <div class="empty">点击右上角「刷新列表」加载多端文件。</div>
       </div>
     </div>
   </section>
@@ -1188,8 +1190,8 @@
   <section id="tab-photos" class="tab">
     <div class="page-head">
       <div>
-        <h2>相册无感增量同步 <span class="badge pc" style="vertical-align:middle;margin-left:6px">极客增强</span></h2>
-        <p>直连鸿蒙系统相册增量拉取原图到本地 synced_photos，跳过已同步照片，支持缩略图网格与原图预览</p>
+        <h2>多端相册无感同步 <span class="badge pc" style="vertical-align:middle;margin-left:6px">鸿蒙 HDC + 安卓 ADB</span></h2>
+        <p>支持鸿蒙手机（HDC）与安卓平板/手机（ADB）增量拉取原图到本地 synced_photos，按设备独立分目录存储</p>
       </div>
       <div class="row">
         <button class="btn" onclick="openPhotosDir()">
@@ -1205,11 +1207,18 @@
     </div>
     <div class="card">
       <div class="card-head">
-        <h3>已同步到电脑的照片</h3>
+        <h3>按设备选择同步目标 &amp; 浏览已同步照片</h3>
         <span id="photoGeekBadge" class="badge">正在检测极客通道...</span>
       </div>
+      <div id="photoDevicePills" class="geek-dev-pills" style="margin-bottom:10px"></div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:12px;padding:8px 10px;border-radius:10px;background:var(--inset,rgba(128,128,128,0.06));border:1px solid var(--border)">
+        <span class="muted" style="font-size:12px">拔线后无线调试直连（鸿蒙 HDC / 安卓 ADB）：</span>
+        <input id="photoWirelessIp" type="text" placeholder="设备 IP:端口（如 192.168.43.18:38421）" style="flex:1;min-width:190px;max-width:260px;height:30px;font-size:12px" />
+        <input id="photoWirelessPairCode" type="text" placeholder="6位配对码（首次无线配对必填）" style="width:170px;height:30px;font-size:12px" />
+        <button class="btn sm primary" onclick="enableWirelessFromPhotos()">连接无线调试</button>
+      </div>
       <div id="photoGrid" class="photo-grid">
-        <div class="empty" style="grid-column:1/-1">点击右上角「同步最新 12 张」增量拉取手机最新照片与截图。</div>
+        <div class="empty" style="grid-column:1/-1">点击右上角「同步最新 12 张」增量拉取当前选中设备的最新照片与截图。</div>
       </div>
     </div>
   </section>
@@ -1474,22 +1483,70 @@ function switchTab(name, btn) {
   else { stopMirrorLoop(false); }
 }
 
-function renderClipCards(items, limit) {
-  const slice = limit ? items.slice(0, limit) : items;
-  if (!slice.length) return '<div class="empty">暂无剪贴板同步记录。现在在电脑按一次 Ctrl+C 试试！</div>';
-  return slice.map((it, idx) => {
-    const isPc = it.direction === 'pc_to_phone';
+let activeClipDeviceFilter = 'all';
+
+function clipDeviceKey(it) {
+  const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
+  const dn = it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机'));
+  return `${dt}:${dn}`;
+}
+
+function renderClipDevicePills(items) {
+  const box = document.getElementById('clipDevicePills');
+  if (!box) return;
+  const counts = new Map();
+  for (const it of items) {
+    const k = clipDeviceKey(it);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  if (activeClipDeviceFilter !== 'all' && !counts.has(activeClipDeviceFilter)) {
+    activeClipDeviceFilter = 'all';
+  }
+  const pills = [
+    `<div class="geek-dev-pill${activeClipDeviceFilter === 'all' ? ' active' : ''}" onclick="setClipDeviceFilter('all')"><span>全部设备</span><span class="geek-dev-kind">${items.length}</span></div>`
+  ];
+  for (const [k, cnt] of counts.entries()) {
+    const sep = k.indexOf(':');
+    const dt = k.slice(0, sep);
+    const dn = k.slice(sep + 1);
+    const kind = dt === 'pc' ? '电脑' : (dt === 'tablet' ? '平板' : '手机');
+    pills.push(`<div class="geek-dev-pill${activeClipDeviceFilter === k ? ' active' : ''}" data-clip-filter="${escapeHtml(k)}" onclick="setClipDeviceFilter(this.dataset.clipFilter)"><span class="geek-dev-kind">${kind}</span><span>${escapeHtml(dn)} (${cnt})</span></div>`);
+  }
+  box.innerHTML = pills.join('');
+}
+
+function setClipDeviceFilter(key) {
+  activeClipDeviceFilter = key || 'all';
+  renderClipDevicePills(currentClipHistory);
+  document.getElementById('fullClipList').innerHTML = renderClipCards(currentClipHistory, 0, activeClipDeviceFilter);
+}
+
+function renderClipCards(items, limit, filterKey) {
+  const indexed = items.map((it, origIdx) => ({ it, origIdx }));
+  const filtered = (filterKey && filterKey !== 'all')
+    ? indexed.filter(x => clipDeviceKey(x.it) === filterKey)
+    : indexed;
+  const slice = limit ? filtered.slice(0, limit) : filtered;
+  if (!slice.length) return '<div class="empty">当前筛选下暂无剪贴板同步记录。</div>';
+  return slice.map(({ it, origIdx }) => {
+    const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
+    const dn = it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机'));
+    const badgeCls = dt === 'pc' ? 'pc' : 'phone';
+    const badgeStyle = dt === 'tablet' ? ' style="background:rgba(124,58,237,0.14);color:#7c3aed;border-color:rgba(124,58,237,0.35)"' : '';
+    const badgeTxt = dt === 'pc'
+      ? '电脑 → 多端'
+      : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
     const preview = it.preview !== undefined ? it.preview : (it.text || '');
     return `
       <div class="list-item clip-item">
         <div class="clip-top">
           <div class="row">
-            <span class="badge ${isPc ? 'pc' : 'phone'}">${isPc ? '电脑 → 手机' : '手机 → 电脑'}</span>
+            <span class="badge ${badgeCls}"${badgeStyle}>${escapeHtml(badgeTxt)}</span>
             <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
           </div>
           <div class="row">
-            <button class="btn sm" onclick="copyHistory(${idx})">复制</button>
-            <button class="btn sm" onclick="repushHistory(${idx})">重发手机</button>
+            <button class="btn sm" onclick="copyHistory(${origIdx})">复制</button>
+            <button class="btn sm" onclick="repushHistory(${origIdx})">重发手机</button>
           </div>
         </div>
         <div class="clip-body">${escapeHtml(preview)}</div>
@@ -1896,11 +1953,12 @@ async function refreshState() {
 
     currentClipHistory = d.clipHistory || [];
     document.getElementById('statClipCount').textContent = `${currentClipHistory.length} 条`;
-    const newClipKey = JSON.stringify(currentClipHistory.map(x => x.id + x.time));
+    const newClipKey = JSON.stringify(currentClipHistory.map(x => x.id + x.time + (x.deviceName || '')));
     if (newClipKey !== lastClipHtml) {
       lastClipHtml = newClipKey;
-      document.getElementById('homeClipList').innerHTML = renderClipCards(currentClipHistory, 4);
-      document.getElementById('fullClipList').innerHTML = renderClipCards(currentClipHistory, 0);
+      document.getElementById('homeClipList').innerHTML = renderClipCards(currentClipHistory, 4, 'all');
+      renderClipDevicePills(currentClipHistory);
+      document.getElementById('fullClipList').innerHTML = renderClipCards(currentClipHistory, 0, activeClipDeviceFilter);
     }
 
     document.getElementById('logs').innerHTML = (d.logs || []).map(x => `<div>${escapeHtml(x)}</div>`).join('') || '就绪。';
@@ -2073,25 +2131,83 @@ async function uploadFiles(files) {
   refreshState();
 }
 
-async function refreshFiles() {
-  const r = await fetch('/api/files');
-  const d = await r.json();
-  const list = d.files || [];
+let allFilesCache = [];
+let activeFileDeviceFilter = 'all';
+
+function fileDeviceKey(f) {
+  const st = f.sourceType || (f.direction === 'from_tablet' ? 'tablet' : (f.location === 'pc_received' ? 'pc_received' : 'phone'));
+  const sd = f.sourceDevice || (st === 'tablet' ? '平板' : (st === 'pc_received' ? '电脑接收目录' : '手机'));
+  return `${st}:${sd}`;
+}
+
+function renderFileDevicePills() {
+  const box = document.getElementById('fileDevicePills');
+  if (!box) return;
+  const counts = new Map();
+  for (const f of allFilesCache) {
+    const k = fileDeviceKey(f);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  if (activeFileDeviceFilter !== 'all' && !counts.has(activeFileDeviceFilter)) {
+    activeFileDeviceFilter = 'all';
+  }
+  const pills = [
+    `<div class="geek-dev-pill${activeFileDeviceFilter === 'all' ? ' active' : ''}" onclick="setFileDeviceFilter('all')"><span>全部设备</span><span class="geek-dev-kind">${allFilesCache.length}</span></div>`
+  ];
+  for (const [k, cnt] of counts.entries()) {
+    const sep = k.indexOf(':');
+    const st = k.slice(0, sep);
+    const sd = k.slice(sep + 1);
+    const kind = st === 'tablet' ? '平板' : (st === 'phone' ? '手机' : (st === 'pc_to_phone' ? '发往手机' : '电脑本地'));
+    pills.push(`<div class="geek-dev-pill${activeFileDeviceFilter === k ? ' active' : ''}" data-file-filter="${escapeHtml(k)}" onclick="setFileDeviceFilter(this.dataset.fileFilter)"><span class="geek-dev-kind">${kind}</span><span>${escapeHtml(sd)} (${cnt})</span></div>`);
+  }
+  box.innerHTML = pills.join('');
+}
+
+function setFileDeviceFilter(key) {
+  activeFileDeviceFilter = key || 'all';
+  renderFileDevicePills();
+  renderFileList();
+}
+
+function renderFileList() {
+  const list = activeFileDeviceFilter === 'all'
+    ? allFilesCache
+    : allFilesCache.filter(f => fileDeviceKey(f) === activeFileDeviceFilter);
   document.getElementById('fileList').innerHTML = !list.length
-    ? '<div class="empty">手机共享目录暂无文件。</div>'
+    ? '<div class="empty">当前设备分组暂无文件。</div>'
     : list.map(f => {
-      const fromPhone = f.direction === 'from_phone' || f.direction === 'from_phone_desktop';
-      const badgeLabel = f.direction === 'from_phone_desktop' ? '手机直达桌面' : (fromPhone ? '手机发来' : '来自电脑');
+      const st = f.sourceType || 'phone';
+      const sd = f.sourceDevice || '手机';
+      const isTablet = st === 'tablet';
+      const isPhone = st === 'phone';
+      const badgeCls = isPhone ? 'phone' : 'pc';
+      const badgeStyle = isTablet ? ' style="background:rgba(124,58,237,0.14);color:#7c3aed;border-color:rgba(124,58,237,0.35)"' : '';
+      const badgeLabel = isTablet
+        ? `平板 · ${sd}`
+        : (isPhone ? (f.direction === 'from_phone_desktop' ? `手机直达桌面 · ${sd}` : `手机 · ${sd}`) : sd);
+      const loc = f.location || 'phone';
+      const actionBtn = loc === 'phone'
+        ? `<button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}">拉取到电脑</button>`
+        : `<button class="btn sm" data-file-action="open_dir" data-file-name="${escapeHtml(f.name)}">打开目录</button>`;
       return `
       <div class="list-item">
-        <span class="badge ${fromPhone ? 'phone' : 'pc'}">${badgeLabel}</span>
+        <span class="badge ${badgeCls}"${badgeStyle}>${escapeHtml(badgeLabel)}</span>
         <div class="file-name">${escapeHtml(f.name)}</div>
         <span class="muted">${f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB'}</span>
-        <button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}">拉取到电脑</button>
-        <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}">删除</button>
+        ${actionBtn}
+        <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}" data-file-location="${escapeHtml(loc)}">删除</button>
       </div>
     `;
     }).join('');
+}
+
+async function refreshFiles() {
+  const r = await fetch('/api/files');
+  const d = await r.json();
+  allFilesCache = d.files || [];
+  renderFileDevicePills();
+  renderFileList();
 }
 
 async function downloadFile(name) {
@@ -2102,15 +2218,19 @@ async function downloadFile(name) {
   refreshState();
 }
 
-async function deleteRemoteFile(name) {
-  if (!confirm(`确认删除手机共享目录中的文件「${name}」？此操作不可撤销。`)) return;
+async function deleteRemoteFile(name, location) {
+  const loc = location || 'phone';
+  const msg = loc === 'pc_received'
+    ? `确认删除电脑接收目录中的文件「${name}」？此操作不可撤销。`
+    : `确认删除手机共享目录中的文件「${name}」？此操作不可撤销。`;
+  if (!confirm(msg)) return;
   const r = await fetch('/api/files/delete', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ name })
+    body: JSON.stringify({ name, location: loc })
   });
   const d = await r.json();
   if (d.ok) {
-    toast(`已删除手机端文件：${name}`);
+    toast(loc === 'pc_received' ? `已删除本地文件：${name}` : `已删除手机端文件：${name}`);
     refreshFiles();
   } else {
     toast(d.error || '删除失败', true);
@@ -2182,6 +2302,7 @@ async function refreshGeekStatus() {
     if (d.screenWidth) geekScreenW = d.screenWidth;
     if (d.screenHeight) geekScreenH = d.screenHeight;
     if (typeof syncShellOrientation === 'function') syncShellOrientation();
+    if (typeof renderPhotoDevicePills === 'function') renderPhotoDevicePills();
   } catch (e) {}
 }
 
@@ -2211,27 +2332,91 @@ async function selectGeekDevice(deviceId) {
   }
 }
 
+let allLocalPhotos = [];
+let activePhotoDeviceFilter = 'all';
+let selectedSyncDeviceId = '';
+
+function deviceIdToPhotoKey(devId) {
+  const s = String(devId || '').trim();
+  const idx = s.indexOf(':');
+  if (idx < 0) return '';
+  const backend = s.slice(0, idx);
+  const serial = s.slice(idx + 1).replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'unknown';
+  return `${backend}_${serial}`;
+}
+
+function renderPhotoDevicePills() {
+  const box = document.getElementById('photoDevicePills');
+  if (!box) return;
+  const devices = Array.isArray(window.__lastGeekDevices) ? window.__lastGeekDevices : [];
+  if (!selectedSyncDeviceId && devices.length > 0) {
+    selectedSyncDeviceId = devices[0].id || '';
+  } else if (selectedSyncDeviceId && devices.length > 0 && !devices.some(d => d.id === selectedSyncDeviceId)) {
+    selectedSyncDeviceId = devices[0].id || '';
+  }
+  const photoCounts = new Map();
+  const photoLabels = new Map();
+  for (const p of allLocalPhotos) {
+    const dk = p.deviceKey || 'legacy';
+    photoCounts.set(dk, (photoCounts.get(dk) || 0) + 1);
+    if (!photoLabels.has(dk)) photoLabels.set(dk, p.deviceLabel || dk);
+  }
+  const pills = [
+    `<div class="geek-dev-pill${activePhotoDeviceFilter === 'all' ? ' active' : ''}" onclick="selectPhotoFilter('all', '')"><span>全部已同步</span><span class="geek-dev-kind">${allLocalPhotos.length} 张</span></div>`
+  ];
+  const seenKeys = new Set();
+  for (const dev of devices) {
+    const dk = deviceIdToPhotoKey(dev.id);
+    seenKeys.add(dk);
+    const cnt = photoCounts.get(dk) || 0;
+    const isSel = (activePhotoDeviceFilter === dk) || (activePhotoDeviceFilter === 'all' && selectedSyncDeviceId === dev.id);
+    const kindTxt = dev.backend === 'adb' ? '安卓 ADB' : '鸿蒙 HDC';
+    const modeTxt = String(dev.serial || '').includes(':') ? '无线' : 'USB';
+    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === dk ? ' active' : ''}" data-pfilter="${escapeHtml(dk)}" data-pdevid="${escapeHtml(dev.id)}" onclick="selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid)" title="点击设为同步目标并筛选该设备照片"><span class="geek-dev-kind">${kindTxt} · ${modeTxt}</span><span>${escapeHtml(dev.serial)} (${cnt} 张)${selectedSyncDeviceId === dev.id ? ' · 同步目标' : ''}</span></div>`);
+  }
+  for (const [dk, cnt] of photoCounts.entries()) {
+    if (seenKeys.has(dk)) continue;
+    const lbl = photoLabels.get(dk) || dk;
+    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === dk ? ' active' : ''}" data-pfilter="${escapeHtml(dk)}" onclick="selectPhotoFilter(this.dataset.pfilter, '')"><span class="geek-dev-kind">历史已同步</span><span>${escapeHtml(lbl)} (${cnt} 张)</span></div>`);
+  }
+  box.innerHTML = pills.join('');
+}
+
+function selectPhotoFilter(dk, devId) {
+  activePhotoDeviceFilter = dk || 'all';
+  if (devId) selectedSyncDeviceId = devId;
+  renderPhotoDevicePills();
+  renderPhotoGrid(allLocalPhotos);
+}
+
 async function loadLocalPhotos() {
   const r = await fetch('/api/geek/photos');
   const d = await r.json();
-  renderPhotoGrid(d.photos || []);
+  allLocalPhotos = d.photos || [];
+  renderPhotoDevicePills();
+  renderPhotoGrid(allLocalPhotos);
 }
 
 function renderPhotoGrid(photos) {
   const grid = document.getElementById('photoGrid');
-  if (!photos.length) {
-    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">本地相册目录暂无照片，点击右上角「同步最新 12 张」即可无感拉取。</div>';
+  const list = activePhotoDeviceFilter === 'all'
+    ? photos
+    : photos.filter(p => (p.deviceKey || 'legacy') === activePhotoDeviceFilter);
+  if (!list.length) {
+    grid.innerHTML = '<div class="empty" style="grid-column:1/-1">当前设备分组暂无已同步照片，点击右上角「同步最新 12 张」即可增量拉取。</div>';
     return;
   }
-  grid.innerHTML = photos.map(p => {
-    const enc = encodeURIComponent(p.name);
+  grid.innerHTML = list.map(p => {
+    const rel = p.relPath || p.name;
+    const enc = encodeURIComponent(rel);
     const sz = p.size >= 1048576 ? (p.size / 1048576).toFixed(1) + ' MB' : (p.size / 1024).toFixed(0) + ' KB';
+    const devLbl = p.deviceLabel || (p.backend === 'adb' ? '安卓 ADB' : '鸿蒙 HDC');
     return `
-      <div class="photo-card" data-photo-name="${escapeHtml(p.name)}">
+      <div class="photo-card" data-photo-name="${escapeHtml(rel)}">
         <img class="photo-thumb" loading="lazy" src="${authUrl('/api/geek/photo_file?name=' + enc + '&thumb=1')}" alt="${escapeHtml(p.name)}" />
         <div class="photo-meta">
           <div class="photo-name">${escapeHtml(p.name)}</div>
-          <div class="photo-sub">${escapeHtml(p.time)} · ${sz}</div>
+          <div class="photo-sub">${escapeHtml(devLbl)} · ${escapeHtml(p.time)} · ${sz}</div>
         </div>
       </div>
     `;
@@ -2273,19 +2458,41 @@ async function syncPhotos(limit) {
   try {
     const r = await fetch('/api/geek/sync_photos', {
       method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ limit })
+      body: JSON.stringify({ limit, deviceId: selectedSyncDeviceId || '' })
     });
     const d = await r.json();
     if (d.ok) {
-      toast(`同步完成：新增 ${d.syncedCount} 张，跳过 ${d.skippedCount} 张`);
-      renderPhotoGrid(d.localPhotos || []);
+      toast(`同步完成（${d.deviceLabel || d.target || ''}）：新增 ${d.syncedCount} 张，跳过 ${d.skippedCount} 张`);
+      allLocalPhotos = d.localPhotos || [];
+      if (d.deviceKey) activePhotoDeviceFilter = d.deviceKey;
+      renderPhotoDevicePills();
+      renderPhotoGrid(allLocalPhotos);
     } else {
       toast(d.error || '相册同步失败', true);
     }
   } finally {
     btn.textContent = old;
     btn.disabled = false;
+    refreshGeekStatus();
     refreshState();
+  }
+}
+
+async function enableWirelessFromPhotos() {
+  const ip = (document.getElementById('photoWirelessIp')?.value || '').trim();
+  const pairCode = (document.getElementById('photoWirelessPairCode')?.value || '').trim();
+  if (!ip) { toast('请输入设备无线调试地址（如 192.168.43.18:38421）', true); return; }
+  const r = await fetch('/api/geek/wireless', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ ip, port: 5555, pairCode })
+  });
+  const d = await r.json();
+  if (d.ok) {
+    toast(`无线调试已连上：${d.addr}，现在可直接点「同步最新 12 张」`);
+    await refreshGeekStatus();
+    loadLocalPhotos();
+  } else {
+    toast(d.error || d.output || '无线调试连接失败，请确认 IP:端口 与 6位配对码', true);
   }
 }
 
@@ -2714,9 +2921,11 @@ if (fileListEl) {
     const btn = e.target.closest('[data-file-action]');
     if (!btn) return;
     const name = btn.dataset.fileName || '';
+    const loc = btn.dataset.fileLocation || 'phone';
+    if (btn.dataset.fileAction === 'open_dir') { openLocalDir(); return; }
     if (!name) return;
     if (btn.dataset.fileAction === 'download') downloadFile(name);
-    else if (btn.dataset.fileAction === 'delete') deleteRemoteFile(name);
+    else if (btn.dataset.fileAction === 'delete') deleteRemoteFile(name, loc);
   });
 }
 const photoGridEl = document.getElementById('photoGrid');

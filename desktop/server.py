@@ -540,13 +540,29 @@ class AppState:
             self.logs.insert(0, f"[{ts}] {msg}")
             self.logs = self.logs[:50]
 
-    def add_clip_history(self, direction: str, text: str) -> None:
+    def add_clip_history(self, direction: str, text: str, device_name: str = "", device_type: str = "") -> None:
         orig_len = len(text)
         stored_text = text[:MAX_CLIP_HISTORY_CHARS] if orig_len > MAX_CLIP_HISTORY_CHARS else text
         preview = stored_text[:240] + ("…" if orig_len > 240 else "")
+        if not device_type:
+            if direction == "pc_to_phone":
+                device_type = "pc"
+            elif direction == "tablet_to_pc":
+                device_type = "tablet"
+            else:
+                device_type = "phone"
+        if not device_name:
+            if device_type == "pc":
+                device_name = "本机电脑"
+            elif device_type == "tablet":
+                device_name = "平板"
+            else:
+                device_name = self.device_name or "鸿蒙手机"
         item = {
             "id": f"{int(time.time() * 1000)}_{secrets.token_hex(2)}",
-            "direction": direction,  # "pc_to_phone" | "phone_to_pc"
+            "direction": direction,  # "pc_to_phone" | "phone_to_pc" | "tablet_to_pc"
+            "deviceType": device_type,
+            "deviceName": device_name,
             "text": stored_text,
             "preview": preview,
             "time": time.strftime("%H:%M:%S"),
@@ -554,11 +570,16 @@ class AppState:
             "truncated": orig_len > MAX_CLIP_HISTORY_CHARS,
         }
         with self.lock:
-            if self.clip_history and self.clip_history[0]["text"] == stored_text and self.clip_history[0]["direction"] == direction:
+            if (
+                self.clip_history
+                and self.clip_history[0]["text"] == stored_text
+                and self.clip_history[0]["direction"] == direction
+                and self.clip_history[0].get("deviceName") == device_name
+            ):
                 self.clip_history[0]["time"] = item["time"]
                 return
             self.clip_history.insert(0, item)
-            self.clip_history = self.clip_history[:25]
+            self.clip_history = self.clip_history[:30]
 
     def load_config(self) -> None:
         src = CONFIG_FILE if os.path.exists(CONFIG_FILE) else LEGACY_CONFIG_FILE
@@ -1298,11 +1319,13 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     {
                         "id": x.get("id", ""),
                         "direction": x.get("direction", ""),
+                        "deviceType": x.get("deviceType", "pc" if x.get("direction") == "pc_to_phone" else "phone"),
+                        "deviceName": x.get("deviceName", "本机电脑" if x.get("direction") == "pc_to_phone" else (STATE.device_name or "鸿蒙手机")),
                         "preview": x.get("preview") if "preview" in x else (str(x.get("text", ""))[:240]),
                         "time": x.get("time", ""),
                         "length": x.get("length", len(str(x.get("text", "")))),
                     }
-                    for x in STATE.clip_history[:20]
+                    for x in STATE.clip_history[:30]
                 ]
                 state_payload = {
                     "ok": True,
@@ -1372,15 +1395,66 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/files":
+            merged = []
+            phone_err = ""
+            phone_label = STATE.device_name or "鸿蒙手机"
             cli = STATE.client()
-            if not cli or not cli.token:
-                self._send_json(400, {"ok": False, "error": "请先配对手机"})
-                return
+            if cli and cli.token:
+                try:
+                    res = cli.list_files()
+                    if res.get("ok"):
+                        for f in (res.get("files") or []):
+                            item = dict(f)
+                            d_dir = str(item.get("direction", ""))
+                            if d_dir in ("from_phone", "from_phone_desktop"):
+                                item["sourceType"] = "phone"
+                                item["sourceDevice"] = phone_label
+                            else:
+                                item["sourceType"] = "pc_to_phone"
+                                item["sourceDevice"] = f"电脑 → {phone_label}"
+                            item["location"] = "phone"
+                            merged.append(item)
+                    else:
+                        phone_err = str(res.get("error", ""))
+                except Exception as e:
+                    phone_err = str(e)
             try:
-                res = cli.list_files()
-                self._send_json(200 if res.get("ok") else 502, res)
-            except Exception as e:
-                self._send_json(502, {"ok": False, "error": str(e)})
+                import tablet_server as _ts
+                src_map = _ts.load_file_sources()
+            except Exception:
+                src_map = {}
+            try:
+                if os.path.isdir(RECEIVED_DIR):
+                    for fn in os.listdir(RECEIVED_DIR):
+                        if fn.startswith(".") or fn.endswith(".part"):
+                            continue
+                        fp = os.path.join(RECEIVED_DIR, fn)
+                        if not os.path.isfile(fp) or os.path.islink(fp):
+                            continue
+                        try:
+                            st = os.stat(fp)
+                        except OSError:
+                            continue
+                        meta = src_map.get(fn) if isinstance(src_map, dict) else None
+                        if isinstance(meta, dict):
+                            s_type = str(meta.get("deviceType") or "tablet")
+                            s_dev = str(meta.get("deviceName") or "平板")
+                        else:
+                            s_type = "pc_received"
+                            s_dev = "电脑接收目录"
+                        merged.append({
+                            "name": fn,
+                            "size": st.st_size,
+                            "mtime": int(st.st_mtime * 1000),
+                            "direction": "from_tablet" if s_type == "tablet" else "received",
+                            "sourceType": s_type,
+                            "sourceDevice": s_dev,
+                            "location": "pc_received",
+                        })
+            except Exception:
+                pass
+            merged.sort(key=lambda x: int(x.get("mtime") or 0), reverse=True)
+            self._send_json(200, {"ok": True, "files": merged, "phoneError": phone_err})
             return
 
         if path == "/api/download":
@@ -1436,7 +1510,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/photos":
-            self._send_json(200, {"ok": True, "photos": GEEK.list_local_photos()})
+            dev_key = (qs.get("deviceKey") or qs.get("device_key") or [""])[0].strip()
+            self._send_json(200, {"ok": True, "photos": GEEK.list_local_photos(device_key=dev_key)})
             return
 
         if path == "/api/geek/photo_file":
@@ -1747,8 +1822,27 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/files/delete":
             body = self._read_json() or {}
             name = str(body.get("name", ""))
+            location = str(body.get("location", "phone")).strip()
+            if not name:
+                self._send_json(400, {"ok": False, "error": "缺少参数"})
+                return
+            if location == "pc_received":
+                safe = os.path.basename(name)
+                full = os.path.join(RECEIVED_DIR, safe)
+                base_real = os.path.realpath(RECEIVED_DIR)
+                full_real = os.path.realpath(full)
+                if not safe or safe.startswith(".") or not full_real.startswith(base_real + os.sep) or os.path.islink(full) or not os.path.isfile(full):
+                    self._send_json(404, {"ok": False, "error": "本地文件不存在"})
+                    return
+                try:
+                    os.remove(full)
+                    STATE.log(f"已删除电脑接收目录文件: {safe}")
+                    self._send_json(200, {"ok": True})
+                except Exception as e:
+                    self._send_json(500, {"ok": False, "error": str(e)})
+                return
             cli = STATE.client()
-            if not cli or not cli.token or not name:
+            if not cli or not cli.token:
                 self._send_json(400, {"ok": False, "error": "缺少参数或未配对"})
                 return
             try:
@@ -1804,9 +1898,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/geek/sync_photos":
             body = self._read_json() or {}
             limit = _parse_int(body.get("limit", 12), default=12, min_val=1, max_val=200)
-            res = GEEK.sync_recent_photos(limit=limit)
+            device_id = str(body.get("deviceId") or body.get("device_id") or "").strip()
+            res = GEEK.sync_recent_photos(limit=limit, device_id=device_id, fallback_ip=STATE.host)
             if res.get("ok"):
-                STATE.log(f"相册增量同步完成：新增 {res.get('syncedCount', 0)} 张，跳过 {res.get('skippedCount', 0)} 张")
+                dev_lbl = res.get("deviceLabel") or res.get("target") or ""
+                STATE.log(f"相册增量同步完成（{dev_lbl}）：新增 {res.get('syncedCount', 0)} 张，跳过 {res.get('skippedCount', 0)} 张")
             self._send_json(200 if res.get("ok") else 502, res)
             return
 
@@ -1844,17 +1940,18 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if body is None:
                 self._send_json(400, {"ok": False, "error": "invalid json"})
                 return
-            name = os.path.basename(str(body.get("name", "")))
-            ext = os.path.splitext(name)[1].lower()
-            full = os.path.join(SYNCED_PHOTOS_DIR, name)
-            if not name or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
+            rel = str(body.get("name", "")).replace("\\", "/").lstrip("/")
+            base_real = os.path.realpath(SYNCED_PHOTOS_DIR)
+            full = os.path.realpath(os.path.join(SYNCED_PHOTOS_DIR, rel)) if rel else ""
+            ext = os.path.splitext(full)[1].lower()
+            if not rel or not full.startswith(base_real + os.sep) or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
                 self._send_json(404, {"ok": False, "error": "照片不存在或格式不支持"})
                 return
             STATE.watcher.note_remote_files([full])
             ok = set_clipboard_files([full])
             if ok:
                 STATE.watcher.update_win_seq()
-                STATE.log(f"已复制手机照片到电脑剪贴板: {name}")
+                STATE.log(f"已复制照片到电脑剪贴板: {os.path.basename(full)}")
             self._send_json(200 if ok else 500, {"ok": ok})
             return
 
@@ -1863,10 +1960,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if body is None:
                 self._send_json(400, {"ok": False, "error": "invalid json"})
                 return
-            name = os.path.basename(str(body.get("name", "")))
-            ext = os.path.splitext(name)[1].lower()
-            full = os.path.join(SYNCED_PHOTOS_DIR, name)
-            if not name or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
+            rel = str(body.get("name", "")).replace("\\", "/").lstrip("/")
+            base_real = os.path.realpath(SYNCED_PHOTOS_DIR)
+            full = os.path.realpath(os.path.join(SYNCED_PHOTOS_DIR, rel)) if rel else ""
+            ext = os.path.splitext(full)[1].lower()
+            if not rel or not full.startswith(base_real + os.sep) or ext not in SAFE_PHOTO_EXTS or os.path.islink(full) or not os.path.isfile(full):
                 self._send_json(404, {"ok": False, "error": "照片不存在或格式不支持"})
                 return
             try:
@@ -1979,7 +2077,12 @@ def main() -> None:
             (STATE.token and hmac.compare_digest(tok, STATE.token))
             or (LOCAL_TOKEN and hmac.compare_digest(tok, LOCAL_TOKEN))
         )
-        tablet_server.ON_TABLET_CLIPBOARD = STATE.watcher.note_remote_text
+        def _on_tablet_clipboard(txt: str, peer_name: str = "") -> None:
+            STATE.watcher.note_remote_text(txt)
+            label = (peer_name or "").strip() or "平板"
+            STATE.add_clip_history("tablet_to_pc", txt, device_name=label, device_type="tablet")
+            STATE.log(f"已接收平板剪贴板（{label}，{len(txt)} 字）")
+        tablet_server.ON_TABLET_CLIPBOARD = _on_tablet_clipboard
         tablet_server.ON_AUDIT_EVENT = lambda action, peer_id, cip, detail="": STATE.log(
             f"[审计] {action} peer={peer_id or '-'} ip={cip or '-'} {detail}".strip()
         )
