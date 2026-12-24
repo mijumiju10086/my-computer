@@ -724,6 +724,51 @@
   }
   .lightbox.open { display: flex; }
   .lightbox img { max-width: 90vw; max-height: 82vh; border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,0.65); }
+  /* Quick Launch 4-Tile Strip (Clean ToDesk-inspired layout, monochrome glass + accent icons) */
+  .quick-tiles {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    flex-shrink: 0;
+  }
+  .quick-tile {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow-xs), var(--specular);
+    border-radius: 12px;
+    padding: 14px 12px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+    cursor: pointer; color: var(--text); text-align: center;
+    transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
+  }
+  .quick-tile:hover {
+    transform: translateY(-2px);
+    border-color: var(--accent);
+    background: var(--hover);
+    box-shadow: var(--shadow-sm), var(--specular);
+  }
+  .quick-tile-ico {
+    width: 38px; height: 38px; border-radius: 10px;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .quick-tile-ico svg { width: 19px; height: 19px; }
+  .quick-tile-title { font-size: 13px; font-weight: 600; color: var(--text); }
+  .quick-tile-sub { font-size: 11px; color: var(--muted); }
+  .extend-mode-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  }
+  .extend-mode-card {
+    background: var(--inset); border: 1px solid var(--border); border-radius: 11px;
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .extend-mode-card h4 { font-size: 13.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
+  .extend-mode-card p { font-size: 12px; color: var(--muted); line-height: 1.55; }
+  @media (max-width: 860px) {
+    .quick-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .extend-mode-grid { grid-template-columns: 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -792,6 +837,10 @@
       <button class="nav-btn" data-tab="mirror" onclick="switchTab('mirror', this)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
         投屏反控
+      </button>
+      <button class="nav-btn" data-tab="extend" onclick="switchTab('extend', this); loadVddStatus();">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="14" height="11" rx="2"/><rect x="10" y="9" width="12" height="10" rx="2"/><line x1="6" y1="19" x2="10" y2="19"/></svg>
+        镜像屏 / 扩展屏
       </button>
     </div>
     <div class="nav-group">
@@ -911,6 +960,37 @@
       <div id="connectedDevicesRow" style="display:flex;flex-wrap:wrap;gap:10px;padding:2px 0;">
         <div class="muted" style="font-size:13px;">正在检测已连接的手机与平板...</div>
       </div>
+    </div>
+
+    <div class="quick-tiles" aria-label="快捷功能入口">
+      <button class="quick-tile" onclick="switchTab('files', document.querySelector('[data-tab=files]'))">
+        <div class="quick-tile-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        </div>
+        <div class="quick-tile-title">文件中心</div>
+        <div class="quick-tile-sub">局域网高速互传</div>
+      </button>
+      <button class="quick-tile" onclick="switchTab('mirror', document.querySelector('[data-tab=mirror]'))">
+        <div class="quick-tile-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+        </div>
+        <div class="quick-tile-title">投屏反控</div>
+        <div class="quick-tile-sub">键鼠直控手机平板</div>
+      </button>
+      <button class="quick-tile" onclick="switchTab('extend', document.querySelector('[data-tab=extend]')); loadVddStatus();">
+        <div class="quick-tile-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="14" height="11" rx="2"/><rect x="10" y="9" width="12" height="10" rx="2"/></svg>
+        </div>
+        <div class="quick-tile-title">镜像屏 / 扩展屏</div>
+        <div class="quick-tile-sub">平板变身低延迟副屏</div>
+      </button>
+      <button class="quick-tile" onclick="setupUsbTunnel()">
+        <div class="quick-tile-ico">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/></svg>
+        </div>
+        <div class="quick-tile-title">USB 极速通道</div>
+        <div class="quick-tile-sub">有线直连超低延迟</div>
+      </button>
     </div>
 
     <div class="home-grid">
@@ -1241,6 +1321,49 @@
       </div>
     </details>
   </section>
+
+  <!-- TAB 7: MIRROR / EXTEND SECONDARY DISPLAY -->
+  <section id="tab-extend" class="tab">
+    <div class="page-head">
+      <div>
+        <h2>镜像屏 / 扩展屏</h2>
+        <p>把平板变成电脑的零缓冲超低延迟无线或 USB 有线副屏，支持开源虚拟扩展屏与自动恢复单屏</p>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="loadVddStatus()">刷新屏幕状态</button>
+        <button class="btn primary" onclick="setupUsbTunnel()">一键开启 USB 极速通道</button>
+      </div>
+    </div>
+
+    <div class="card hero-card">
+      <div class="card-head">
+        <h3>虚拟拓展屏驱动与状态</h3>
+        <span id="vddStatusBadge" class="badge">检测中...</span>
+      </div>
+      <p id="vddStatusHint" class="muted" style="font-size:12.5px;line-height:1.6;">正在检测 Windows 活跃屏幕与 MIT 开源虚拟拓展屏驱动...</p>
+      <div class="row" style="flex-wrap:wrap;gap:8px;">
+        <button class="btn primary" onclick="runVddAction('install')">一键安装开源虚拟屏驱动 (UAC)</button>
+        <button class="btn" onclick="runVddAction('enable')">开启拓展屏 (Win+P)</button>
+        <button class="btn" onclick="runVddAction('disable')">恢复电脑单屏</button>
+        <button class="btn ghost" onclick="loadVddStatus()">重新检测</button>
+      </div>
+      <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2);cursor:pointer;padding-top:6px;border-top:1px solid var(--border);">
+        <input type="checkbox" id="vddAutoRestoreChk" checked onchange="runVddAction('auto_restore', { enabled: this.checked })" />
+        平板断开拓展屏 12 秒后自动恢复电脑单屏（防止鼠标误入不可见副屏）
+      </label>
+    </div>
+
+    <div class="extend-mode-grid">
+      <div class="extend-mode-card">
+        <h4>镜像屏模式 <span class="badge phone">即开即用</span></h4>
+        <p>在平板端点击「无线副屏 → 镜像屏」，实时同步电脑主屏画面并支持触屏直点、触控板与快捷键，采用 Canvas 零缓冲直绘，自动丢弃积压旧帧。</p>
+      </div>
+      <div class="extend-mode-card">
+        <h4>独立拓展屏模式 <span class="badge pc">MIT 开源 VDD</span></h4>
+        <p>安装开源 Virtual Display Driver 后，Windows 会新增一块独立第二屏（同壁纸、任务栏，中间空白桌面），可自由拖放窗口到平板上作为双屏工作区。</p>
+      </div>
+    </div>
+  </section>
 </main>
 
 <div id="ringConfirmModal" class="modal-backdrop" onclick="if(event.target===this)closeRingConfirm()">
@@ -1402,6 +1525,48 @@ async function setKvmTarget(mode) {
     toast('切换键鼠目标失败', true);
   }
   refreshState();
+}
+
+async function loadVddStatus() {
+  const badge = document.getElementById('vddStatusBadge');
+  const hint = document.getElementById('vddStatusHint');
+  const chk = document.getElementById('vddAutoRestoreChk');
+  try {
+    const r = await fetch('/api/vdd/status');
+    const d = await r.json();
+    if (d && d.ok) {
+      if (badge) {
+        badge.textContent = d.extendedActive
+          ? `已开启拓展屏（${d.activeMonitorCount} 屏）`
+          : (d.openVddInstalled ? '驱动已就绪 · 单屏' : `单屏（${d.activeMonitorCount} 屏）`);
+      }
+      if (hint) hint.textContent = d.hint || '';
+      if (chk && typeof d.autoRestoreOnDisconnect === 'boolean') {
+        chk.checked = d.autoRestoreOnDisconnect;
+      }
+    }
+  } catch (_) {}
+}
+setTimeout(loadVddStatus, 1200);
+
+async function runVddAction(action, extra) {
+  try {
+    const body = Object.assign({ action }, extra || {});
+    const r = await fetch('/api/vdd/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if (d && d.ok) {
+      toast(d.message || (action === 'auto_restore' ? '自动恢复设置已保存' : '操作成功'));
+    } else {
+      toast((d && d.error) || '操作未生效，请检查权限或显示器状态', true);
+    }
+  } catch (_) {
+    toast('虚拟拓展屏请求失败', true);
+  }
+  setTimeout(loadVddStatus, 900);
 }
 
 async function setupUsbTunnel() {

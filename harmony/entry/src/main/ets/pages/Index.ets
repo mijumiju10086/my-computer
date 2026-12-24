@@ -294,6 +294,8 @@ struct Index {
 
   onPageShow(): void {
     this.lanIp = this.detectLanIp();
+    this.refreshPeers();
+    this.pullBgThemeFromPc();
   }
 
   onPageHide(): void {
@@ -490,15 +492,17 @@ struct Index {
 
   private resolvePcAuthToken(): string {
     const host: string = this.resolvePcThemeHost();
-    for (let i = 0; i < this.pairedPeers.length; i++) {
+    // Iterate newest -> oldest so freshly paired PC token always takes priority
+    for (let i = this.pairedPeers.length - 1; i >= 0; i--) {
       const p: PairedPeer = this.pairedPeers[i];
       if (p.token && p.token.length > 0 && host.length > 0 && p.host === host) {
         return p.token;
       }
     }
-    for (let i = 0; i < this.pairedPeers.length; i++) {
-      if (this.pairedPeers[i].token && this.pairedPeers[i].token.length > 0) {
-        return this.pairedPeers[i].token;
+    for (let i = this.pairedPeers.length - 1; i >= 0; i--) {
+      const p: PairedPeer = this.pairedPeers[i];
+      if (p.token && p.token.length > 0) {
+        return p.token;
       }
     }
     return '';

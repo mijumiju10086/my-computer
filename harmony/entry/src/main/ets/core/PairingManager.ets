@@ -177,12 +177,38 @@ export class PairingManager {
           }
         }
         this.peers = clean;
-        if (migrated) {
+        const deduped: boolean = this.dedupePeersInPlace();
+        if (migrated || deduped) {
           this.savePeers();
         }
       }
     } catch (_e) {
     }
+  }
+
+  private dedupePeersInPlace(): boolean {
+    const before: number = this.peers.length;
+    if (before <= 1) {
+      return false;
+    }
+    // Keep newest pairedAt per (host || name) key
+    const sorted: PairedPeer[] = this.peers.slice().sort((a: PairedPeer, b: PairedPeer) => (b.pairedAt || 0) - (a.pairedAt || 0));
+    const seenKeys: Set<string> = new Set<string>();
+    const kept: PairedPeer[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const p: PairedPeer = sorted[i];
+      const hostKey: string = (p.host ?? '').trim().toLowerCase();
+      const nameKey: string = (p.name ?? '').trim().toLowerCase();
+      const key: string = hostKey.length > 0 ? `h:${hostKey}` : (nameKey.length > 0 ? `n:${nameKey}` : `id:${p.id}`);
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        kept.push(p);
+      }
+    }
+    // Restore chronological order (oldest -> newest)
+    kept.reverse();
+    this.peers = kept;
+    return this.peers.length !== before;
   }
 
   private savePeers(): void {
@@ -300,6 +326,7 @@ export class PairingManager {
       pairedAt: Date.now()
     };
     this.peers.push(storedPeer);
+    this.dedupePeersInPlace();
     const evictedHashes: string[] = [];
     while (this.peers.length > 8) {
       const removed: PairedPeer | undefined = this.peers.shift();
@@ -347,6 +374,7 @@ export class PairingManager {
       pairedAt: pending.pairedAt || Date.now()
     };
     this.peers.push(storedPeer);
+    this.dedupePeersInPlace();
     const evictedHashes: string[] = [];
     while (this.peers.length > 8) {
       const removed: PairedPeer | undefined = this.peers.shift();

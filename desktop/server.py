@@ -1352,6 +1352,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "theme": load_bg_theme(), "presets": BG_PRESETS})
             return
 
+        if path == "/api/vdd/status":
+            from vdd_manager import get_vdd_status
+            self._send_json(200, get_vdd_status())
+            return
+
         if path == "/api/usb/status":
             self._send_json(200, get_usb_status())
             return
@@ -1628,6 +1633,31 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             theme = save_bg_theme(body)
             STATE.log(f"已更新渐变背景主题 ({theme.get('preset', 'custom')})，三端同步生效")
             self._send_json(200, {"ok": True, "theme": theme, "presets": BG_PRESETS})
+            return
+
+        if path == "/api/vdd/action":
+            from vdd_manager import (
+                enable_extend_display,
+                install_vdd_uac,
+                restore_single_display,
+                set_auto_restore,
+            )
+            body = self._read_json() or {}
+            action = str(body.get("action", "")).strip().lower()
+            if action == "install":
+                res = install_vdd_uac()
+            elif action == "enable":
+                res = enable_extend_display()
+            elif action == "disable":
+                res = restore_single_display()
+            elif action == "auto_restore":
+                val = set_auto_restore(bool(body.get("enabled", True)))
+                res = {"ok": True, "autoRestoreOnDisconnect": val}
+            else:
+                self._send_json(400, {"ok": False, "error": "unsupported vdd action"})
+                return
+            STATE.log(f"虚拟拓展屏操作 ({action}): {res.get('message') or res.get('error') or '完成'}")
+            self._send_json(200, res)
             return
 
         if path == "/api/settings":

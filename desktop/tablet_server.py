@@ -51,6 +51,14 @@ from screen_stream import (
 )
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 from usb_tunnel import UsbTunnelManager, detect_virtual_displays
+from vdd_manager import (
+    enable_extend_display,
+    get_vdd_status,
+    install_vdd_uac,
+    notify_extended_stream_state,
+    restore_single_display,
+    set_auto_restore,
+)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
@@ -721,6 +729,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     fps_cap = 30
                 show_cursor = str((qs.get("cursor") or ["1"])[0]).strip().lower() not in ("0", "false", "no")
                 min_interval = 1.0 / float(fps_cap)
+                notify_extended_stream_state(mon_idx, True)
                 boundary = "mycomputerframe"
                 self.close_connection = True
                 self.send_response(200)
@@ -800,6 +809,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                     pass
             finally:
+                try:
+                    notify_extended_stream_state(mon_idx, False)
+                except Exception:
+                    pass
                 with _ACTIVE_STREAMS_LOCK:
                     _ACTIVE_STREAMS.pop(stream_id, None)
             return
@@ -855,6 +868,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/screen/virtual-displays":
             self._send_json(200, {"ok": True, **detect_virtual_displays()})
+            return
+
+        if path == "/api/screen/vdd":
+            self._send_json(200, get_vdd_status())
             return
 
         if path == "/api/devices":
@@ -1230,6 +1247,25 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(peer_id=peer_id), "ttl": 600})
             return
 
+        if path == "/api/screen/vdd":
+            body = self._read_json() or {}
+            action = str(body.get("action", "")).strip().lower()
+            caller_id = self._authed_peer_id()
+            cip = str(self.client_address[0] if self.client_address else "")
+            _audit_action("screen.vdd", caller_id, cip, action)
+            if action == "install":
+                self._send_json(200, install_vdd_uac())
+            elif action == "enable":
+                self._send_json(200, enable_extend_display())
+            elif action == "disable":
+                self._send_json(200, restore_single_display())
+            elif action == "auto_restore":
+                val = set_auto_restore(bool(body.get("enabled", True)))
+                self._send_json(200, {"ok": True, "autoRestoreOnDisconnect": val})
+            else:
+                self._send_json(400, {"ok": False, "error": "unsupported vdd action"})
+            return
+
         if path == "/api/screen/display_mode":
             body = self._read_json()
             mode = str(body.get("mode", "")).strip().lower()
@@ -1241,25 +1277,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 if mode == "extend":
                     _audit_action("screen.display_mode", caller_id, cip, "extend")
-                    subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=0x08000000)
-                    time.sleep(0.6)
-                    mons = list_monitors(force_refresh=True)
-                    if len(mons) >= 2:
-                        self._send_json(200, {
-                            "ok": True,
-                            "extended": True,
-                            "mode": "extend",
-                            "monitors": mons,
-                            "message": f"已切换到拓展屏（当前共 {len(mons)} 块活跃屏幕）",
-                        })
-                    else:
-                        self._send_json(200, {
-                            "ok": False,
-                            "extended": False,
-                            "mode": "extend",
-                            "monitors": mons,
-                            "error": "未检测到第 2 块活跃屏幕，拓展屏未生效。Windows 需要外接显示器、HDMI 显卡欺骗器，或以管理员权限安装开源虚拟屏驱动（如 Virtual Display Driver）后才可真正分出第二桌面。",
-                        })
+                    res = enable_extend_display()
+                    res["mode"] = "extend"
+                    self._send_json(200, res)
+                elif mode == "internal":
+                    _audit_action("screen.display_mode", caller_id, cip, "internal")
+                    res = restore_single_display()
+                    res["mode"] = "internal"
+                    self._send_json(200, res)
                 elif mode == "clone":
                     _audit_action("screen.display_mode", caller_id, cip, "clone")
                     subprocess.Popen(["DisplaySwitch.exe", "/clone"], creationflags=0x08000000)

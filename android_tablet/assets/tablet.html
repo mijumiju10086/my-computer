@@ -569,14 +569,15 @@
     align-items: center; justify-content: center; overflow: hidden;
     background: #050608; touch-action: none;
   }
-  #screenImg {
+  #screenImg, #screenCanvas {
     max-width: 100%; max-height: 100%; width: auto; height: auto;
     object-fit: contain; display: block; pointer-events: none;
     user-select: none; -webkit-user-drag: none;
   }
-  #screenImg.fit-cover {
+  #screenImg.fit-cover, #screenCanvas.fit-cover {
     width: 100%; height: 100%; object-fit: cover;
   }
+  #screenCanvas { display: none; }
   .disp-shortcut-bar {
     height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 6px;
     padding: 0 10px; background: rgba(14,17,22,0.94);
@@ -791,7 +792,8 @@
       <option value="45">45 FPS</option>
       <option value="60">60 FPS</option>
     </select>
-    <button class="disp-pill active" id="btnDispProto" title="切换传输模式">极速流</button>
+    <button class="disp-pill active" id="btnDispProto" title="切换传输模式（零缓冲画布 / MJPEG / 逐帧）">零缓冲流</button>
+    <button class="disp-pill" id="btnDispUsb" title="切换 USB 有线超低延迟通道 (127.0.0.1)">USB 极速</button>
     <button class="disp-pill active" id="btnDispMode">触屏直点</button>
     <button class="disp-pill" id="btnDispFit" title="切换自适应或铺满画面">自适应</button>
     <button class="disp-pill" id="btnDispShortcuts" title="展开常用组合键与文字输入">快捷键</button>
@@ -815,6 +817,7 @@
   </div>
   <div class="disp-stage" id="dispStage">
     <img id="screenImg" alt="电脑画面回传">
+    <canvas id="screenCanvas" aria-label="电脑画面零缓冲画布"></canvas>
     <div class="disp-empty" id="dispEmpty">正在连接电脑画面...</div>
     <button class="disp-restore" id="btnDispShowBar">☰ 控制栏</button>
     <div class="disp-mouse-bar" id="dispMouseBar">
@@ -899,6 +902,8 @@
     <div id="extendGuideStatus" style="font-size:13px;color:var(--sub);line-height:1.6;margin-bottom:12px;">正在检测电脑显示器状态...</div>
     <div style="display:flex;flex-direction:column;gap:8px;">
       <button class="btn primary" id="btnExtendSwitch" style="width:100%;height:38px;">一键切换 Windows 扩展模式 (Win+P)</button>
+      <button class="btn" id="btnExtendInstallVdd" style="width:100%;height:36px;">一键安装开源虚拟屏驱动 (UAC 授权)</button>
+      <button class="btn" id="btnExtendRestore" style="width:100%;height:36px;">恢复电脑单屏（防止鼠标留在副屏）</button>
       <button class="btn" id="btnExtendSettings" style="width:100%;height:36px;">打开电脑显示设置（调整屏幕布局方向）</button>
       <button class="btn" id="btnExtendRefresh" style="width:100%;height:34px;font-size:12.5px;">重新检测屏幕列表</button>
     </div>
@@ -1546,6 +1551,11 @@
       const inputVal = cleanBase($('serverUrlIn').value);
       if (inputVal) candidates.push(inputVal);
       if (serverBase && !candidates.includes(cleanBase(serverBase))) candidates.push(cleanBase(serverBase));
+      const USB_TUNNEL_URL = 'http://' + ['127', '0', '0', '1'].join('.') + ':' + String(19801);
+      // Fast-path USB ADB reverse tunnel: fails in <5ms if unplugged
+      if (token && !candidates.includes(USB_TUNNEL_URL)) {
+        candidates.unshift(USB_TUNNEL_URL);
+      }
       if (isFileProto && candidates.length === 0 && loadSavedPcs().length === 0) {
         authed = false;
         setStatus('off', '请先添加电脑地址与 6 位配对码');
@@ -2995,7 +3005,11 @@
   let dispHasExtended = false;
   let dispVddInfo = { hasVirtualDisplay: false, virtualAdapters: [], guide: '' };
   let dispTouchMode = 'touch'; // 'touch' | 'trackpad' | 'view'
+  let dispStreamMode = 'canvas'; // 'canvas' | 'mjpeg' | 'frame'
   let dispUseMjpeg = true;
+  let dispCanvasActive = false;
+  let dispCanvasAbort = null;
+  let dispLanBackupBase = '';
   let dispFitCover = false;
   let dispDragLocked = false;
   let dispTicket = '';
@@ -3003,26 +3017,40 @@
   let dispInFlight = false;
   let dispMjpegStallTimer = null;
 
+  const isUsbServerBase = () => {
+    try { return new URL(cleanBase(serverBase)).hostname === '127.0.0.1'; } catch (_) { return false; }
+  };
+
   const syncDispModeButtons = () => {
     const selVal = Number($('dispMonitorSel').value || 0);
     const isExt = dispMonitors.length > 1 && selVal > 0;
     if ($('btnDispMirror')) $('btnDispMirror').classList.toggle('active', !isExt);
     if ($('btnDispExtend')) $('btnDispExtend').classList.toggle('active', isExt);
     if ($('dispMouseBar')) $('dispMouseBar').classList.toggle('show', dispTouchMode === 'trackpad');
+    if ($('btnDispUsb')) {
+      const usbOn = isUsbServerBase();
+      $('btnDispUsb').classList.toggle('active', usbOn);
+      $('btnDispUsb').textContent = usbOn ? 'USB 已连' : 'USB 极速';
+    }
+    if ($('btnDispProto')) {
+      const labelMap = { canvas: '零缓冲流', mjpeg: 'MJPEG流', frame: '兼容逐帧' };
+      $('btnDispProto').textContent = labelMap[dispStreamMode] || '零缓冲流';
+      $('btnDispProto').classList.toggle('active', dispStreamMode !== 'frame');
+    }
   };
 
   const renderExtendGuideStatus = () => {
     const el = $('extendGuideStatus');
     if (!el) return;
     const count = dispMonitors.length;
-    const hasVdd = !!(dispVddInfo && dispVddInfo.hasVirtualDisplay);
+    const hasOpenVdd = !!(dispVddInfo && (dispVddInfo.hasOpenVdd || dispVddInfo.hasVirtualDisplay));
     const guide = (dispVddInfo && dispVddInfo.guide) || '';
     if (count > 1) {
       el.innerHTML = `<b style="color:var(--ok);">已检测到 ${count} 块显示器！</b><br>你可以直接关闭弹窗并在顶部切换屏幕，或点击下方按钮调整扩展屏左右位置布局。`;
-    } else if (hasVdd) {
+    } else if (hasOpenVdd) {
       el.innerHTML = `当前电脑仅启用了 <b>1 块屏幕</b>，但已检测到虚拟扩展屏驱动。<br>点击下方「一键切换 Windows 扩展模式」即可把平板变为独立第二屏。`;
     } else {
-      el.innerHTML = `当前电脑仅检测到 <b>1 块物理屏幕</b>（未检测到外接显示器或虚拟显卡驱动）。<br>${escHtml(guide || '如电脑接有第二台显示器或已装虚拟屏驱动，可点下方一键切换扩展模式；若无第二屏硬件，安装开源 Virtual Display Driver 后即可开启独立拓展屏。')}`;
+      el.innerHTML = `当前电脑仅检测到 <b>1 块物理屏幕</b>（未检测到外接显示器或已激活的开源虚拟屏驱动）。<br>${escHtml(guide || '点击下方「一键安装开源虚拟屏驱动」并在电脑端确认 UAC 授权，即可开启独立拓展屏。')}`;
     }
   };
 
@@ -3035,7 +3063,7 @@
   const getMjpegBaseUrl = () => {
     try {
       const u = new URL(cleanBase(serverBase));
-      // Native <img> rejects self-signed HTTPS in WebView; use LAN HTTP 19801 for MJPEG stream (strictly LAN-checked)
+      // Native <img> & Canvas fetch avoid self-signed HTTPS issues via LAN/USB HTTP 19801 (strictly LAN-checked)
       if (u.protocol === 'https:') {
         const httpUrl = `http://${u.hostname}:19801`;
         if (isAllowedLanUrl(httpUrl)) return httpUrl;
@@ -3087,8 +3115,20 @@
 
   const scheduleNextFrame = (delayMs) => {
     if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
-    if (!dispRunning || dispPaused || document.hidden || dispUseMjpeg) return;
+    if (!dispRunning || dispPaused || document.hidden || dispStreamMode !== 'frame') return;
     dispTimer = setTimeout(pullDisplayFrame, Math.max(4, delayMs));
+  };
+
+  const stopCanvasStream = () => {
+    if (dispCanvasAbort) {
+      try { dispCanvasAbort.abort(); } catch (_) {}
+      dispCanvasAbort = null;
+    }
+    dispCanvasActive = false;
+    const cvs = $('screenCanvas');
+    const img = $('screenImg');
+    if (cvs) cvs.style.display = 'none';
+    if (img) img.style.display = 'block';
   };
 
   const stopMjpegStream = () => {
@@ -3101,23 +3141,175 @@
     }
   };
 
+  const startCanvasStream = async () => {
+    stopCanvasStream();
+    stopMjpegStream();
+    if (!dispRunning || dispPaused || document.hidden) return;
+    const cvs = $('screenCanvas');
+    const img = $('screenImg');
+    if (!cvs || typeof ReadableStream === 'undefined' || typeof createImageBitmap !== 'function') {
+      dispStreamMode = 'mjpeg';
+      dispUseMjpeg = true;
+      syncDispModeButtons();
+      startMjpegStream();
+      return;
+    }
+    const base = getMjpegBaseUrl();
+    const ticket = dispTicket || await fetchScreenTicket();
+    if (!base || !ticket || !dispRunning || dispPaused) {
+      dispStreamMode = 'frame';
+      dispUseMjpeg = false;
+      syncDispModeButtons();
+      pullDisplayFrame();
+      return;
+    }
+    const mon = Number($('dispMonitorSel').value || 0);
+    const qParts = String($('dispQualitySel').value || '1280,50').split(',');
+    const w = Number(qParts[0]) || 1280;
+    const q = Number(qParts[1]) || 50;
+    const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 30)));
+    const streamUrl = `${base}/api/screen/stream?ticket=${encodeURIComponent(ticket)}&monitor=${mon}&width=${w}&quality=${q}&fps=${fpsCap}&cursor=1&_t=${Date.now()}`;
+    const ctrl = new AbortController();
+    dispCanvasAbort = ctrl;
+    dispCanvasActive = true;
+    if (img) img.style.display = 'none';
+    cvs.style.display = 'block';
+    const ctx = cvs.getContext('2d', { alpha: false, desynchronized: true }) || cvs.getContext('2d');
+    let latestJpeg = null;
+    let decoding = false;
+    let gotAnyFrame = false;
+    dispFrameTimes = [];
+
+    const fallbackToMjpeg = (reason) => {
+      if (dispCanvasAbort !== ctrl) return;
+      stopCanvasStream();
+      if (!dispRunning || dispPaused) return;
+      dispStreamMode = 'mjpeg';
+      dispUseMjpeg = true;
+      syncDispModeButtons();
+      if (reason) $('dispHud').textContent = reason;
+      startMjpegStream();
+    };
+
+    const drawLatest = () => {
+      if (decoding || !latestJpeg || dispCanvasAbort !== ctrl) return;
+      const jpegBytes = latestJpeg;
+      latestJpeg = null; // drop older frames automatically (zero bufferbloat)
+      decoding = true;
+      const tDec = performance.now();
+      const blob = new Blob([jpegBytes], { type: 'image/jpeg' });
+      createImageBitmap(blob).then((bmp) => {
+        if (dispCanvasAbort !== ctrl) { bmp.close(); return; }
+        if (cvs.width !== bmp.width || cvs.height !== bmp.height) {
+          cvs.width = bmp.width;
+          cvs.height = bmp.height;
+        }
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
+        gotAnyFrame = true;
+        $('dispEmpty').style.display = 'none';
+        const now = performance.now();
+        const decMs = Math.max(1, Math.round(now - tDec));
+        dispFrameTimes.push(now);
+        while (dispFrameTimes.length > 0 && now - dispFrameTimes[0] > 1500) dispFrameTimes.shift();
+        const fps = dispFrameTimes.length > 1
+          ? Math.round(((dispFrameTimes.length - 1) * 1000) / Math.max(1, now - dispFrameTimes[0]))
+          : 1;
+        const rect = getActiveMonitorRect();
+        const modeTag = (dispMonitors.length > 1 && mon > 0) ? '拓展屏' : '镜像屏';
+        const linkTag = isUsbServerBase() ? 'USB' : 'Wi-Fi';
+        $('dispHud').textContent = `${modeTag} · 零缓冲 · ${linkTag} · ${fps} FPS · 解码 ${decMs}ms · ${rect.width}×${rect.height}`;
+      }).catch(() => {}).finally(() => {
+        decoding = false;
+        if (latestJpeg && dispCanvasAbort === ctrl) drawLatest();
+      });
+    };
+
+    const stallTimer = setTimeout(() => {
+      if (!gotAnyFrame && dispCanvasAbort === ctrl) {
+        fallbackToMjpeg('自动切换 MJPEG 流...');
+      }
+    }, 3200);
+
+    try {
+      const resp = await fetch(streamUrl, { signal: ctrl.signal, cache: 'no-store' });
+      if (!resp.ok || !resp.body) {
+        clearTimeout(stallTimer);
+        fallbackToMjpeg('自动切换 MJPEG 流...');
+        return;
+      }
+      const reader = resp.body.getReader();
+      let buf = new Uint8Array(0);
+      while (dispCanvasAbort === ctrl && dispRunning && !dispPaused) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value || value.length === 0) continue;
+        const merged = new Uint8Array(buf.length + value.length);
+        merged.set(buf, 0);
+        merged.set(value, buf.length);
+        buf = merged;
+        // Scan all complete JPEG frames (FFD8..FFD9), keeping ONLY the newest frame
+        let searchFrom = 0;
+        let lastFrameEnd = 0;
+        while (searchFrom < buf.length - 3) {
+          let soi = -1;
+          for (let i = searchFrom; i < buf.length - 1; i++) {
+            if (buf[i] === 0xFF && buf[i + 1] === 0xD8) { soi = i; break; }
+          }
+          if (soi < 0) {
+            buf = buf.slice(Math.max(0, buf.length - 2));
+            break;
+          }
+          let eoi = -1;
+          for (let i = soi + 2; i < buf.length - 1; i++) {
+            if (buf[i] === 0xFF && buf[i + 1] === 0xD9) { eoi = i + 2; break; }
+          }
+          if (eoi < 0) {
+            if (soi > 0) buf = buf.slice(soi);
+            break;
+          }
+          latestJpeg = buf.slice(soi, eoi);
+          lastFrameEnd = eoi;
+          searchFrom = eoi;
+        }
+        if (lastFrameEnd > 0) {
+          buf = buf.slice(lastFrameEnd);
+          clearTimeout(stallTimer);
+          drawLatest();
+        } else if (buf.length > 2 * 1024 * 1024) {
+          buf = new Uint8Array(0);
+        }
+      }
+      clearTimeout(stallTimer);
+      if (dispCanvasAbort === ctrl && dispRunning && !dispPaused && !document.hidden) {
+        setTimeout(() => { if (dispRunning && !dispPaused) restartActiveDisplay(); }, 400);
+      }
+    } catch (err) {
+      clearTimeout(stallTimer);
+      if (dispCanvasAbort === ctrl && dispRunning && !dispPaused) {
+        fallbackToMjpeg('自动切换 MJPEG 流...');
+      }
+    }
+  };
+
   const startMjpegStream = async () => {
+    stopCanvasStream();
     stopMjpegStream();
     if (!dispRunning || dispPaused || document.hidden) return;
     const base = getMjpegBaseUrl();
     const ticket = dispTicket || await fetchScreenTicket();
     if (!base || !ticket || !dispRunning || dispPaused) {
+      dispStreamMode = 'frame';
       dispUseMjpeg = false;
-      $('btnDispProto').textContent = '兼容逐帧';
-      $('btnDispProto').classList.remove('active');
+      syncDispModeButtons();
       pullDisplayFrame();
       return;
     }
     const mon = Number($('dispMonitorSel').value || 0);
-    const qParts = String($('dispQualitySel').value || '1280,58').split(',');
+    const qParts = String($('dispQualitySel').value || '1280,50').split(',');
     const w = Number(qParts[0]) || 1280;
-    const q = Number(qParts[1]) || 58;
-    const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 45)));
+    const q = Number(qParts[1]) || 50;
+    const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 30)));
     const streamUrl = `${base}/api/screen/stream?ticket=${encodeURIComponent(ticket)}&monitor=${mon}&width=${w}&quality=${q}&fps=${fpsCap}&cursor=1&_t=${Date.now()}`;
     const img = $('screenImg');
     let loadedOnce = false;
@@ -3127,23 +3319,24 @@
       $('dispEmpty').style.display = 'none';
       const rect = getActiveMonitorRect();
       const modeTag = (dispMonitors.length > 1 && mon > 0) ? '拓展屏' : '镜像屏';
-      $('dispHud').textContent = `${modeTag} · MJPEG 极速流 · ${fpsCap} FPS · ${rect.width}×${rect.height}`;
+      const linkTag = isUsbServerBase() ? 'USB' : 'Wi-Fi';
+      $('dispHud').textContent = `${modeTag} · MJPEG · ${linkTag} · ${fpsCap} FPS · ${rect.width}×${rect.height}`;
     };
     img.onerror = () => {
-      if (!dispRunning || !dispUseMjpeg) return;
+      if (!dispRunning || dispStreamMode !== 'mjpeg') return;
       stopMjpegStream();
+      dispStreamMode = 'frame';
       dispUseMjpeg = false;
-      $('btnDispProto').textContent = '兼容逐帧';
-      $('btnDispProto').classList.remove('active');
+      syncDispModeButtons();
       $('dispHud').textContent = '自动切换兼容模式...';
       pullDisplayFrame();
     };
     dispMjpegStallTimer = setTimeout(() => {
-      if (!loadedOnce && dispRunning && dispUseMjpeg) {
+      if (!loadedOnce && dispRunning && dispStreamMode === 'mjpeg') {
         stopMjpegStream();
+        dispStreamMode = 'frame';
         dispUseMjpeg = false;
-        $('btnDispProto').textContent = '兼容逐帧';
-        $('btnDispProto').classList.remove('active');
+        syncDispModeButtons();
         $('dispHud').textContent = '自动切换兼容模式...';
         pullDisplayFrame();
       }
@@ -3152,7 +3345,7 @@
   };
 
   const pullDisplayFrame = async () => {
-    if (!dispRunning || dispPaused || document.hidden || dispInFlight || dispUseMjpeg) return;
+    if (!dispRunning || dispPaused || document.hidden || dispInFlight || dispStreamMode !== 'frame') return;
     if (!authed || !token) {
       $('dispEmpty').style.display = 'flex';
       $('dispEmpty').textContent = '未连接电脑，请返回配对';
@@ -3162,10 +3355,10 @@
     const t0 = performance.now();
     try {
       const mon = Number($('dispMonitorSel').value || 0);
-      const qParts = String($('dispQualitySel').value || '1280,58').split(',');
+      const qParts = String($('dispQualitySel').value || '1280,50').split(',');
       const w = Number(qParts[0]) || 1280;
-      const q = Number(qParts[1]) || 58;
-      const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 45)));
+      const q = Number(qParts[1]) || 50;
+      const fpsCap = Math.max(5, Math.min(60, Number($('dispFpsSel').value || 30)));
       const url = apiUrl(`/api/screen/frame?monitor=${mon}&width=${w}&quality=${q}&cursor=1`);
       const res = await fetchBinaryLan(url, 'GET', { 'X-Tablet-Token': token }, '', 6000);
       const rtt = Math.round(performance.now() - t0);
@@ -3201,23 +3394,24 @@
   const restartActiveDisplay = () => {
     if (!dispRunning || dispPaused) return;
     if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+    stopCanvasStream();
     stopMjpegStream();
     syncDispModeButtons();
-    if (dispUseMjpeg) startMjpegStream();
+    if (dispStreamMode === 'canvas') startCanvasStream();
+    else if (dispStreamMode === 'mjpeg') startMjpegStream();
     else pullDisplayFrame();
   };
 
   function startDisplayStream() {
     dispRunning = true;
     dispPaused = false;
+    dispStreamMode = 'canvas';
     dispUseMjpeg = true;
     dispFrameTimes = [];
     $('btnDispPause').textContent = '暂停';
     $('btnDispPause').classList.remove('active');
-    $('btnDispProto').textContent = '极速流';
-    $('btnDispProto').classList.add('active');
     $('dispEmpty').style.display = 'flex';
-    $('dispEmpty').textContent = '正在建立低延迟画面直连...';
+    $('dispEmpty').textContent = '正在建立零缓冲低延迟画布直连...';
     syncDispModeButtons();
     Promise.all([loadDisplayMonitors(), fetchScreenTicket()]).then(() => {
       if (dispRunning) restartActiveDisplay();
@@ -3235,6 +3429,7 @@
     dispRunning = false;
     releaseDispDragLock();
     if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+    stopCanvasStream();
     stopMjpegStream();
   }
 
@@ -3292,7 +3487,28 @@
       showToast('请求失败，请检查电脑连接');
     }
   };
+  const callVddAction = async (action) => {
+    if (!authed || !token) { showToast('请先连接电脑'); return; }
+    try {
+      const r = await fetchWithTimeout(apiUrl('/api/screen/vdd'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Tablet-Token': token },
+        body: JSON.stringify({ action }),
+      }, 6000);
+      const j = await r.json().catch(() => ({}));
+      const msg = j.message || j.error || (r.ok ? '操作已发送至电脑' : '操作失败');
+      if ($('extendGuideStatus')) {
+        $('extendGuideStatus').innerHTML = `<span style="color:${j.ok ? 'var(--ok)' : 'var(--signal)'};font-weight:600;">${escHtml(msg)}</span>`;
+      }
+      showToast(msg);
+      setTimeout(() => { loadDisplayMonitors(); }, 1000);
+    } catch (_) {
+      showToast('请求失败，请检查电脑连接');
+    }
+  };
   $('btnExtendSwitch').addEventListener('click', () => { vib(10); callDisplayMode('extend'); });
+  if ($('btnExtendInstallVdd')) $('btnExtendInstallVdd').addEventListener('click', () => { vib(10); callVddAction('install'); });
+  if ($('btnExtendRestore')) $('btnExtendRestore').addEventListener('click', () => { vib(10); callVddAction('disable'); });
   $('btnExtendSettings').addEventListener('click', () => { vib(10); callDisplayMode('open_settings'); });
   $('btnExtendRefresh').addEventListener('click', async () => {
     vib(8);
@@ -3312,6 +3528,7 @@
     vib(8);
     dispFitCover = !dispFitCover;
     $('screenImg').classList.toggle('fit-cover', dispFitCover);
+    if ($('screenCanvas')) $('screenCanvas').classList.toggle('fit-cover', dispFitCover);
     $('btnDispFit').textContent = dispFitCover ? '铺满' : '自适应';
     $('btnDispFit').classList.toggle('active', dispFitCover);
   });
@@ -3356,11 +3573,47 @@
 
   $('btnDispProto').addEventListener('click', () => {
     vib(8);
-    dispUseMjpeg = !dispUseMjpeg;
-    $('btnDispProto').textContent = dispUseMjpeg ? '极速流' : '兼容逐帧';
-    $('btnDispProto').classList.toggle('active', dispUseMjpeg);
+    dispStreamMode = dispStreamMode === 'canvas' ? 'mjpeg' : (dispStreamMode === 'mjpeg' ? 'frame' : 'canvas');
+    dispUseMjpeg = dispStreamMode !== 'frame';
+    syncDispModeButtons();
     restartActiveDisplay();
   });
+  if ($('btnDispUsb')) {
+    $('btnDispUsb').addEventListener('click', async () => {
+      vib(10);
+      if (isUsbServerBase()) {
+        if (dispLanBackupBase) {
+          serverBase = dispLanBackupBase;
+          localStorage.setItem(KEY_URL, serverBase);
+          $('serverUrlIn').value = serverBase;
+          syncDispModeButtons();
+          dispTicket = '';
+          await fetchScreenTicket();
+          restartActiveDisplay();
+          showToast('已切回 Wi-Fi 局域网通道');
+        } else {
+          showToast('当前仅配置了 USB 通道');
+        }
+        return;
+      }
+      showToast('正在探测 USB 极速通道...');
+      const usbUrl = 'http://' + ['127', '0', '0', '1'].join('.') + ':' + String(19801);
+      const res = await probeOne(usbUrl);
+      if (res.reachable && res.authed) {
+        if (serverBase && !isUsbServerBase()) dispLanBackupBase = cleanBase(serverBase);
+        serverBase = usbUrl;
+        localStorage.setItem(KEY_URL, serverBase);
+        $('serverUrlIn').value = serverBase;
+        syncDispModeButtons();
+        dispTicket = '';
+        await fetchScreenTicket();
+        restartActiveDisplay();
+        showToast('已切换 USB 有线极速通道！');
+      } else {
+        showToast('未检测到 USB 通道：请插数据线并在电脑端开启「USB 极速通道」');
+      }
+    });
+  }
   ['dispMonitorSel', 'dispQualitySel', 'dispFpsSel'].forEach((id) => {
     $(id).addEventListener('change', () => {
       syncDispModeButtons();
@@ -3376,6 +3629,7 @@
     $('btnDispPause').classList.toggle('active', dispPaused);
     if (dispPaused) {
       if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+      stopCanvasStream();
       stopMjpegStream();
     } else if (dispRunning) {
       restartActiveDisplay();
@@ -3424,7 +3678,9 @@
     let twoFingerX = 0, twoFingerY = 0, twoFingerDist = 0;
 
     const mapClientToNorm = (clientX, clientY) => {
-      const r = img.getBoundingClientRect();
+      const cvs = $('screenCanvas');
+      const targetEl = (dispCanvasActive && cvs && cvs.width > 0) ? cvs : img;
+      const r = targetEl.getBoundingClientRect();
       if (!r || r.width < 2 || r.height < 2) return null;
       const rotated = document.body.classList.contains('force-landscape');
       const cw = rotated ? r.height : r.width;
@@ -3433,8 +3689,8 @@
       const ly = rotated ? (r.width - (clientX - r.left)) : (clientY - r.top);
       if (lx < 0 || lx > cw || ly < 0 || ly > ch) return null;
       let nx, ny;
-      const nw = img.naturalWidth || 0;
-      const nh = img.naturalHeight || 0;
+      const nw = (targetEl === cvs ? cvs.width : img.naturalWidth) || 0;
+      const nh = (targetEl === cvs ? cvs.height : img.naturalHeight) || 0;
       if (nw > 0 && nh > 0) {
         const scale = dispFitCover ? Math.max(cw / nw, ch / nh) : Math.min(cw / nw, ch / nh);
         const renderedW = nw * scale;
@@ -3928,6 +4184,34 @@
     if (!(typeof btSppConnected !== 'undefined' && btSppConnected)) {
       _connMissCount = 2;
       detectAndAuth(true);
+    }
+  });
+  window.addEventListener('online', async () => {
+    _connMissCount = 0;
+    const ok = await detectAndAuth(true);
+    pullTabletBgThemeDirect();
+    if (ok && dispRunning && !dispPaused && !document.hidden) {
+      dispTicket = '';
+      await fetchScreenTicket();
+      restartActiveDisplay();
+    }
+  });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) {
+      if (dispRunning && !dispPaused) {
+        if (dispTimer) { clearTimeout(dispTimer); dispTimer = null; }
+        stopCanvasStream();
+        stopMjpegStream();
+      }
+      return;
+    }
+    _connMissCount = 0;
+    const ok = await detectAndAuth(true);
+    pullTabletBgThemeDirect();
+    if (ok && dispRunning && !dispPaused) {
+      dispTicket = '';
+      await fetchScreenTicket();
+      restartActiveDisplay();
     }
   });
 })();
