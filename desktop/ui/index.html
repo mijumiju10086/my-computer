@@ -713,9 +713,13 @@
   }
   .geek-dev-popbtn:hover { background: var(--theme-accent); color: #fff; border-color: transparent; }
 
-  /* Per-Device Section Cards (Files / Clipboard / Photos) */
-  .dev-sections { display: flex; flex-direction: column; gap: 16px; }
+  /* Per-Device Side-by-Side Vertical Columns with Draggable Resizer Splitters */
+  .dev-sections {
+    display: flex; flex-direction: row; align-items: stretch; gap: 0;
+    width: 100%; min-height: 260px;
+  }
   .dev-section-card {
+    flex: 1 1 0; min-width: 240px; max-height: 70vh; overflow-y: auto;
     background: var(--surface);
     border: 1px solid var(--border-strong);
     border-radius: 14px;
@@ -723,9 +727,21 @@
     box-shadow: var(--shadow-xs), var(--specular);
     display: flex; flex-direction: column; gap: 12px;
   }
+  .dev-resizer {
+    width: 14px; flex: 0 0 14px; cursor: col-resize;
+    display: flex; align-items: center; justify-content: center;
+    user-select: none; touch-action: none; position: relative;
+  }
+  .dev-resizer::after {
+    content: ""; width: 4px; height: 48px; border-radius: 999px;
+    background: var(--border-strong); transition: background 0.14s, height 0.14s, width 0.14s;
+  }
+  .dev-resizer:hover::after, .dev-resizer.dragging::after {
+    background: var(--theme-accent); height: 76px; width: 5px;
+  }
   .dev-section-head {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    padding-bottom: 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
   }
   .dev-section-title {
     display: inline-flex; align-items: center; gap: 9px;
@@ -739,6 +755,22 @@
   .dev-section-tag.tablet { background: rgba(124,58,237,0.12); color: #7c3aed; border-color: rgba(124,58,237,0.32); }
   .dev-section-tag.pc { background: var(--accent-soft); color: var(--text); border-color: var(--border-strong); }
   .dev-section-count { font-size: 12px; color: var(--muted); font-weight: 500; }
+  .clip-oneway-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 11px; border-radius: 999px;
+    font-size: 12px; font-weight: 600;
+    background: rgba(245, 158, 11, 0.12); color: #b45309;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+  }
+  [data-theme="dark"] .clip-oneway-pill {
+    background: rgba(245, 158, 11, 0.16); color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.38);
+  }
+  @media (max-width: 860px) {
+    .dev-sections { flex-direction: column; gap: 14px; }
+    .dev-resizer { display: none; }
+    .dev-section-card { max-height: none; flex: none; width: 100% !important; }
+  }
 
   /* Wireless Debugging Guide Modal */
   .guide-steps { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 4px; }
@@ -888,7 +920,6 @@
         <span class="dot-ring"></span>
       </div>
       <h1>My Computer</h1>
-      <span>双端对位 · 局域网直连</span>
     </div>
     <button id="themeToggleBtn" class="theme-btn" title="切换浅色 / 深色模式" onclick="toggleTheme()">
       <svg id="themeIconSun" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
@@ -964,21 +995,21 @@
       <button id="btnClipPause" class="btn sm ghost" style="padding:2px 7px;font-size:11px;" onclick="toggleClipPause()">暂停 5 分钟</button>
     </div>
     <label class="toggle-row">
-      <span>自动同步剪贴板<small>Ctrl+C 无感互通</small></span>
+      <span>自动同步剪贴板</span>
       <span class="switch">
         <input id="autoClip" type="checkbox" onchange="updateSettings()" />
         <span class="slider"></span>
       </span>
     </label>
     <label class="toggle-row">
-      <span>复制文件自动秒传<small>Ctrl+C 文件直传</small></span>
+      <span>复制文件自动秒传</span>
       <span class="switch">
         <input id="autoFiles" type="checkbox" onchange="updateSettings()" />
         <span class="slider"></span>
       </span>
     </label>
     <label class="toggle-row">
-      <span>自动接收手机文件<small>自动保存照片与文件</small></span>
+      <span>自动接收手机文件</span>
       <span class="switch">
         <input id="autoRecv" type="checkbox" onchange="updateSettings()" />
         <span class="slider"></span>
@@ -1082,7 +1113,7 @@
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
             <div class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
-            <div id="uploadStatus" class="dropzone-sub">局域网直传，不经过云端</div>
+            <div id="uploadStatus" class="dropzone-sub"></div>
             <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
           </div>
         </div>
@@ -1109,7 +1140,7 @@
               <div style="font-size:11.5px;color:var(--muted);margin-bottom:4px;">一次性 6 位配对码</div>
               <div id="tabletPinVal" style="font-size:32px;font-weight:700;letter-spacing:5px;font-family:Consolas,monospace;color:var(--text);">------</div>
               <div id="tabletUrlVal" style="font-size:12px;color:var(--muted);margin-top:6px;word-break:break-all;">获取中...</div>
-              <div id="tlsStatusVal" style="font-size:11.5px;color:var(--green);margin-top:4px;display:none;"></div>
+              <div id="tlsStatusVal" style="display:none;"></div>
               <div class="row" style="margin-top:16px;flex-wrap:wrap;">
                 <button class="btn primary sm" onclick="copyPinText('tabletPinVal')">复制配对码</button>
                 <button class="btn ghost sm" onclick="rotateUnifiedPin()">刷新配对码</button>
@@ -1124,17 +1155,6 @@
                 <img id="qrApkImg" alt="扫码下载平板 App" />
                 <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">下载平板 App</div>
               </div>
-            </div>
-          </div>
-
-          <div class="conn-mode-grid">
-            <div class="conn-mode-box lan">
-              <span class="conn-mode-tag lan">Wi-Fi / USB</span>
-              <div>全功能直连（含<strong>投屏反控</strong>）</div>
-            </div>
-            <div class="conn-mode-box bt">
-              <span class="conn-mode-tag bt">蓝牙 SPP</span>
-              <div>仅键鼠与剪贴板</div>
             </div>
           </div>
 
@@ -1172,6 +1192,10 @@
     <div class="page-head">
       <div>
         <h2>剪贴板流</h2>
+      </div>
+      <div class="row" style="flex-wrap:wrap;gap:8px">
+        <span id="harmonyClipNotice" class="clip-oneway-pill" title="鸿蒙系统隐私机制限制后台自动读取手机剪贴板">鸿蒙单向：电脑直传手机 · 手机需点「粘贴」传回电脑</span>
+        <button class="btn sm" onclick="openOnboarding()">新手指引</button>
       </div>
     </div>
     <div class="card">
@@ -1441,6 +1465,20 @@
   </div>
 </div>
 
+<div id="onboardingModal" class="modal-backdrop" onclick="if(event.target===this)closeOnboarding()">
+  <div class="modal-box" style="max-width:480px">
+    <h3>快速上手指引</h3>
+    <div class="guide-steps">
+      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙手机剪贴板为单向自动</strong>：电脑复制后自动直传到鸿蒙手机；但受鸿蒙隐私机制限制，手机复制的内容需在手机 App 里点一下<strong>「粘贴」</strong>按钮才能传回电脑。</div></div>
+      <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册同步、文件中心、剪贴板均按设备竖向并排显示，拖动两栏中间的竖线可自由调节宽度。</div></div>
+      <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在手机/平板「开发者选项」打开<strong>无线调试</strong>后，保持与电脑同一 Wi-Fi，程序会自动连接，无需插线。</div></div>
+    </div>
+    <div class="modal-actions" style="justify-content:flex-end">
+      <button class="btn primary" onclick="closeOnboarding()">我知道了</button>
+    </div>
+  </div>
+</div>
+
 <div id="toasts" class="toasts"></div>
 <div id="lightbox" class="lightbox" onclick="if(event.target===this)this.classList.remove('open')">
   <img id="lightboxImg" src="" alt="原图预览" />
@@ -1520,13 +1558,67 @@ function switchWirelessGuideTab(tab) {
   const t = tab === 'android' ? 'android' : 'harmony';
   const th = document.getElementById('wgTabHarmony');
   const ta = document.getElementById('wgTabAndroid');
-  const bh = document.getElementById('wgBodyHarmony');
-  const ba = document.getElementById('wgBodyAndroid');
+  const bh = document.getElementById('wgStepsHarmony');
+  const ba = document.getElementById('wgStepsAndroid');
   if (th) th.classList.toggle('primary', t === 'harmony');
   if (ta) ta.classList.toggle('primary', t === 'android');
   if (bh) bh.style.display = t === 'harmony' ? '' : 'none';
   if (ba) ba.style.display = t === 'android' ? '' : 'none';
 }
+
+function openOnboarding() {
+  const m = document.getElementById('onboardingModal');
+  if (m) m.classList.add('open');
+}
+
+function closeOnboarding() {
+  const m = document.getElementById('onboardingModal');
+  if (m) m.classList.remove('open');
+  try { localStorage.setItem('mc_onboarding_v1', '1'); } catch (_) {}
+}
+
+function joinDeviceColumns(cardHtmls) {
+  if (!cardHtmls.length) return '';
+  return cardHtmls.join('<div class="dev-resizer" title="左右拖动调节栏宽"></div>');
+}
+
+// Delegated horizontal drag-resizer for adjacent vertical device columns
+(function initDevColumnResizer() {
+  let active = null;
+  document.addEventListener('pointerdown', e => {
+    const resizer = e.target.closest('.dev-resizer');
+    if (!resizer) return;
+    const left = resizer.previousElementSibling;
+    const right = resizer.nextElementSibling;
+    if (!left || !right || !left.classList.contains('dev-section-card') || !right.classList.contains('dev-section-card')) return;
+    e.preventDefault();
+    resizer.classList.add('dragging');
+    try { resizer.setPointerCapture(e.pointerId); } catch (_) {}
+    active = {
+      resizer, left, right,
+      startX: e.clientX,
+      leftW: left.getBoundingClientRect().width,
+      rightW: right.getBoundingClientRect().width
+    };
+  });
+  document.addEventListener('pointermove', e => {
+    if (!active) return;
+    const dx = e.clientX - active.startX;
+    const total = active.leftW + active.rightW;
+    const minW = 220;
+    const nextLeft = Math.max(minW, Math.min(total - minW, active.leftW + dx));
+    const nextRight = total - nextLeft;
+    active.left.style.flex = `0 0 ${nextLeft}px`;
+    active.right.style.flex = `0 0 ${nextRight}px`;
+  });
+  const endDrag = () => {
+    if (!active) return;
+    active.resizer.classList.remove('dragging');
+    active = null;
+  };
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+})();
 
 function clipDeviceKey(it) {
   const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
@@ -1608,23 +1700,25 @@ function renderClipCards(items, limit, filterKey) {
   }
   const orderRank = (k) => k.startsWith('phone:') ? 0 : (k.startsWith('tablet:') ? 1 : 2);
   const sortedKeys = Array.from(groups.keys()).sort((a, b) => orderRank(a) - orderRank(b));
-  return sortedKeys.map(k => {
+  const cards = sortedKeys.map(k => {
     const sep = k.indexOf(':');
     const dt = k.slice(0, sep);
     const dn = k.slice(sep + 1);
     const kind = dt === 'pc' ? '电脑' : (dt === 'tablet' ? '平板' : '手机');
     const list = groups.get(k);
+    const oneWayTag = dt === 'phone' ? '<span class="dev-section-count" style="color:#b45309">单向 · 需手机点粘贴</span>' : '';
     return `
       <div class="dev-section-card">
         <div class="dev-section-head">
-          <span class="dev-section-tag">${kind}</span>
-          <span>${escapeHtml(dn)}</span>
+          <span class="dev-section-title"><span class="dev-section-tag ${dt}">${kind}</span><span>${escapeHtml(dn)}</span></span>
           <span class="dev-section-count">${list.length} 条</span>
+          ${oneWayTag}
         </div>
         <div class="list">${list.map(({ it, origIdx }) => _buildSingleClipCard(it, origIdx)).join('')}</div>
       </div>
     `;
-  }).join('');
+  });
+  return joinDeviceColumns(cards);
 }
 
 let currentClipHistory = [];
@@ -1904,14 +1998,7 @@ async function refreshState() {
     if (pinEl) pinEl.textContent = d.tabletPin || '------';
     if (urlEl) urlEl.textContent = d.tabletUrl || '未获取到局域网地址';
     const tlsEl = document.getElementById('tlsStatusVal');
-    if (tlsEl) {
-      if (d.tlsEnabled && d.tabletHttpsUrl) {
-        tlsEl.style.display = '';
-        tlsEl.textContent = `HTTPS/TLS 加密已就绪 (${d.tabletHttpsUrl} · 指纹 ${String(d.tlsFingerprint || '').slice(0, 12)}…)`;
-      } else {
-        tlsEl.style.display = 'none';
-      }
-    }
+    if (tlsEl) tlsEl.style.display = 'none';
     const btBtn = document.getElementById('btToggleBtn');
     const offHint = document.getElementById('offlineBridgeHint');
     if (btBtn && d.btStatus) {
@@ -2263,11 +2350,12 @@ function renderFileList() {
   }
   const orderRank = (k) => k.startsWith('phone:') ? 0 : (k.startsWith('tablet:') ? 1 : 2);
   const sortedKeys = Array.from(groups.keys()).sort((a, b) => orderRank(a) - orderRank(b));
-  el.innerHTML = sortedKeys.map(k => {
+  const cards = sortedKeys.map(k => {
     const sep = k.indexOf(':');
     const st = k.slice(0, sep);
     const sd = k.slice(sep + 1);
     const kind = st === 'tablet' ? '平板' : (st === 'phone' ? '手机' : (st === 'pc_to_phone' ? '发往手机' : '电脑本地'));
+    const tagCls = st === 'tablet' ? 'tablet' : (st === 'phone' ? 'phone' : 'pc');
     const files = groups.get(k);
     const rows = files.map(f => {
       const loc = f.location || 'phone';
@@ -2286,14 +2374,14 @@ function renderFileList() {
     return `
       <div class="dev-section-card">
         <div class="dev-section-head">
-          <span class="dev-section-tag">${kind}</span>
-          <span>${escapeHtml(sd)}</span>
+          <span class="dev-section-title"><span class="dev-section-tag ${tagCls}">${kind}</span><span>${escapeHtml(sd)}</span></span>
           <span class="dev-section-count">${files.length} 个文件</span>
         </div>
         <div class="list">${rows}</div>
       </div>
     `;
-  }).join('');
+  });
+  el.innerHTML = joinDeviceColumns(cards);
 }
 
 async function refreshFiles() {
@@ -2526,8 +2614,9 @@ function renderPhotoGrid(photos) {
   }
   const orderRank = (g) => g.backend === 'hdc' ? 0 : 1;
   const entries = Array.from(groups.entries()).sort((a, b) => orderRank(a[1]) - orderRank(b[1]));
-  grid.innerHTML = entries.map(([dk, grp]) => {
+  const colHtmls = entries.map(([dk, grp]) => {
     const kind = grp.backend === 'adb' ? '平板' : '手机';
+    const tagCls = grp.backend === 'adb' ? 'tablet' : 'phone';
     const cards = grp.items.map(p => {
       const rel = p.relPath || p.name;
       const enc = encodeURIComponent(rel);
@@ -2545,14 +2634,14 @@ function renderPhotoGrid(photos) {
     return `
       <div class="dev-section-card">
         <div class="dev-section-head">
-          <span class="dev-section-tag">${kind}</span>
-          <span>${escapeHtml(formatFriendlyDeviceName(grp.label))}</span>
+          <span class="dev-section-title"><span class="dev-section-tag ${tagCls}">${kind}</span><span>${escapeHtml(formatFriendlyDeviceName(grp.label))}</span></span>
           <span class="dev-section-count">${grp.items.length} 张</span>
         </div>
         <div class="photo-grid">${cards}</div>
       </div>
     `;
-  }).join('');
+  });
+  grid.innerHTML = joinDeviceColumns(colHtmls);
 }
 
 let currentLightboxPhoto = '';
@@ -2962,22 +3051,26 @@ sw.addEventListener('pointerup', e => {
   dragStart = null;
 });
 sw.addEventListener('pointercancel', () => { dragStart = null; });
+// Gesture-level single-shot lock + Windows Precision Touchpad inertia suppression
 let _wheelAccumX = 0;
 let _wheelAccumY = 0;
-let _wheelLastFire = 0;
-let _wheelResetTimer = null;
+let _wheelGestureLocked = false;
+let _wheelIdleTimer = null;
 sw.addEventListener('wheel', e => {
   e.preventDefault();
+  if (_wheelIdleTimer) clearTimeout(_wheelIdleTimer);
+  _wheelIdleTimer = setTimeout(() => {
+    _wheelGestureLocked = false;
+    _wheelAccumX = 0;
+    _wheelAccumY = 0;
+  }, 380);
+  if (_wheelGestureLocked) return;
   _wheelAccumX += e.deltaX;
   _wheelAccumY += e.deltaY;
-  if (_wheelResetTimer) clearTimeout(_wheelResetTimer);
-  _wheelResetTimer = setTimeout(() => { _wheelAccumX = 0; _wheelAccumY = 0; }, 180);
-  const now = Date.now();
-  if (now - _wheelLastFire < 320) return;
   const absX = Math.abs(_wheelAccumX);
   const absY = Math.abs(_wheelAccumY);
-  if (Math.max(absX, absY) < 28) return;
-  _wheelLastFire = now;
+  if (Math.max(absX, absY) < 35) return;
+  _wheelGestureLocked = true;
   const cx = Math.round(geekScreenW * 0.5);
   const cy = Math.round(geekScreenH * 0.5);
   if (absY >= absX) {
@@ -3026,6 +3119,11 @@ sw.addEventListener('wheel', e => {
   if (initTab && document.getElementById('tab-' + initTab) && typeof switchTab === 'function') {
     setTimeout(() => switchTab(initTab), 80);
   }
+  try {
+    if (!qs.get('no_guide') && !localStorage.getItem('mc_onboarding_v1') && !initTab) {
+      setTimeout(() => openOnboarding(), 450);
+    }
+  } catch (_) {}
 })();
 
 // Drag & drop

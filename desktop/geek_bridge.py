@@ -88,6 +88,7 @@ class GeekBridge:
         self._cached_target_ts: float = 0.0
         self._selected_device_id: str = ""
         self._last_wireless_hdc_addr: str = ""
+        self._last_auto_hdc_probe_ts: float = 0.0
         self._shell_lock = threading.Lock()
         self._shell_proc: Optional[subprocess.Popen] = None
         self._shell_key: Tuple[str, str] = ("", "")
@@ -293,8 +294,55 @@ class GeekBridge:
         _, target = self.active_device(force_refresh=force_refresh)
         return target
 
-    def status(self) -> Dict[str, Any]:
+    def _tcp_port_open(self, host: str, port: int, timeout: float = 0.28) -> bool:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        try:
+            return s.connect_ex((host, port)) == 0
+        except Exception:
+            return False
+        finally:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+    def auto_connect_hdc_wireless(self, fallback_ip: str = "", force: bool = False) -> Optional[str]:
+        now = time.time()
+        if not force and (now - self._last_auto_hdc_probe_ts) < 6.0:
+            return None
+        self._last_auto_hdc_probe_ts = now
+        candidates: List[str] = []
+        if self._last_wireless_hdc_addr:
+            candidates.append(self._last_wireless_hdc_addr)
+        ip_clean = str(fallback_ip or "").strip()
+        if ip_clean and re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip_clean):
+            addr5555 = f"{ip_clean}:5555"
+            if addr5555 not in candidates:
+                candidates.append(addr5555)
+        for addr in candidates:
+            if ":" not in addr:
+                continue
+            h, p_str = addr.rsplit(":", 1)
+            try:
+                p_num = int(p_str)
+            except ValueError:
+                continue
+            if not self._tcp_port_open(h, p_num, timeout=0.28):
+                continue
+            rc, out, _ = self._run(["tconn", addr], timeout=6.0)
+            if rc == 0 and ("OK" in out or "already" in out.lower() or addr in self.list_targets()):
+                self._last_wireless_hdc_addr = addr
+                self.invalidate_target_cache()
+                return addr
+        return None
+
+    def status(self, fallback_ip: str = "") -> Dict[str, Any]:
         hdc_targets = self.list_targets()
+        if not hdc_targets and (fallback_ip or self._last_wireless_hdc_addr):
+            if self.auto_connect_hdc_wireless(fallback_ip):
+                hdc_targets = self.list_targets()
         adb_targets = self.list_adb_targets()
         devices = []
         for t in hdc_targets:
@@ -948,21 +996,7 @@ class GeekBridge:
         return items
 
     def _try_reconnect_hdc_wireless(self, fallback_ip: str = "") -> Optional[str]:
-        candidates: List[str] = []
-        if self._last_wireless_hdc_addr:
-            candidates.append(self._last_wireless_hdc_addr)
-        ip_clean = str(fallback_ip or "").strip()
-        if ip_clean and re.match(r"^\d{1,3}(\.\d{1,3}){3}$", ip_clean):
-            addr5555 = f"{ip_clean}:5555"
-            if addr5555 not in candidates:
-                candidates.append(addr5555)
-        for addr in candidates:
-            rc, out, _ = self._run(["tconn", addr], timeout=6.0)
-            if rc == 0 and ("OK" in out or "already" in out.lower() or addr in self.list_targets()):
-                self._last_wireless_hdc_addr = addr
-                self.invalidate_target_cache()
-                return addr
-        return None
+        return self.auto_connect_hdc_wireless(fallback_ip=fallback_ip, force=True)
 
     def sync_recent_photos(self, limit: int = 12, device_id: str = "", fallback_ip: str = "") -> Dict[str, Any]:
         req_dev = str(device_id or "").strip()

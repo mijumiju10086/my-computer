@@ -1506,7 +1506,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/status":
-            self._send_json(200, GEEK.status())
+            self._send_json(200, GEEK.status(fallback_ip=STATE.host))
             return
 
         if path == "/api/geek/photos":
