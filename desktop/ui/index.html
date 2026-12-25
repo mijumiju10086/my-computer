@@ -139,7 +139,12 @@
     border-color: var(--theme-accent-border) !important;
     box-shadow: 0 4px 14px var(--theme-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.26) !important;
   }
-  .btn.primary:hover { filter: brightness(1.07); }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.07); }
+  .btn.primary:disabled {
+    background: var(--inset) !important; color: var(--muted) !important;
+    border-color: var(--border) !important; box-shadow: none !important;
+    opacity: 0.72 !important; filter: none !important; cursor: not-allowed !important;
+  }
   .nav-btn.active {
     background: rgba(15, 23, 42, 0.065) !important;
     border-color: rgba(15, 23, 42, 0.16) !important;
@@ -303,13 +308,7 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px;
   }
   .brand-left { display: inline-flex; align-items: center; gap: 10px; }
-  .brand-motif { display: inline-flex; align-items: center; flex-shrink: 0; }
-  .brand-motif .dot-solid { width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
-  .brand-motif .line-link { width: 18px; height: 2px; background: var(--text); }
-  .brand-motif .dot-ring {
-    width: 7px; height: 7px; border-radius: 50%;
-    border: 1.8px solid var(--text); background: transparent;
-  }
+  .brand-logo-svg { width: 32px; height: 10px; color: var(--text); flex-shrink: 0; display: block; }
   .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1; }
   .brand span { font-size: 11px; color: var(--muted); display: block; }
   .theme-btn {
@@ -357,6 +356,8 @@
   .dev-sub { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
   .pulse.on { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .pulse.warn { background: #D97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18); }
+  html[data-theme="dark"] .pulse.warn { background: #FBBF24; box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.22); }
 
   /* Grouped Navigation */
   .nav {
@@ -530,11 +531,11 @@
   .pair-stage {
     flex: 1;
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 18px;
-    flex-wrap: wrap;
-    padding: 18px 20px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 22px;
+    padding: 20px 22px;
     background: var(--inset);
     border: 1px solid var(--border);
     border-radius: var(--r-md);
@@ -635,13 +636,19 @@
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.primary:hover:not(:disabled) { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
-  /* Tier 1.5: Ink Emphasis (Key Action Monochrome Solid, Refined Dark Elevation) */
+  /* Tier 1.5: Ink Emphasis (Key Action Monochrome Light / Accent Highlight Dark) */
   .btn.ink {
     background: var(--ink-btn-bg) !important; color: var(--ink-btn-fg) !important;
     border-color: var(--ink-btn-border, var(--ink-btn-bg)) !important; font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.ink:hover:not(:disabled) { background: var(--ink-btn-hover) !important; border-color: var(--ink-btn-border, var(--ink-btn-hover)) !important; }
+  html[data-theme="dark"] .btn.ink:not(:disabled) {
+    background: var(--theme-accent) !important; color: #FFFFFF !important;
+    border-color: rgba(165, 180, 252, 0.48) !important;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  }
+  html[data-theme="dark"] .btn.ink:hover:not(:disabled) { filter: brightness(1.08); }
   /* Tier 2: Secondary & Ghost unified */
   .btn.ghost {
     background: var(--btn-bg); color: var(--text); border: 1px solid var(--border-strong);
@@ -654,6 +661,13 @@
     box-shadow: none; font-weight: 600;
   }
   .btn.danger:hover:not(:disabled) { background: var(--signal); color: #FFFFFF; border-color: var(--signal); }
+  .btn.danger-solid {
+    background: #DC2626 !important; color: #FFFFFF !important; border: 1px solid #B91C1C !important;
+    box-shadow: 0 2px 8px rgba(220, 38, 38, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18); font-weight: 600;
+  }
+  .btn.danger-solid:hover:not(:disabled) { background: #B91C1C !important; border-color: #991B1B !important; }
+  html[data-theme="dark"] .btn.danger-solid { background: #EF4444 !important; border-color: #DC2626 !important; }
+  html[data-theme="dark"] .btn.danger-solid:hover:not(:disabled) { background: #DC2626 !important; }
   .btn.sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: var(--r-sm); }
   .btn.sm svg { width: 13px; height: 13px; }
   .btn.lg { height: 36px; padding: 0 16px; font-size: 13px; border-radius: var(--r-sm); }
@@ -699,7 +713,8 @@
   .clip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
   .clip-top > .row:first-child { min-width: 0; flex: 1; flex-wrap: nowrap; overflow: hidden; }
   .clip-top > .row:last-child { flex-shrink: 0; }
-  .clip-top .badge { min-width: 0; max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip-top .badge { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 68%; overflow: hidden; }
+  .clip-top .badge-txt { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clip-top .muted { white-space: nowrap; flex-shrink: 0; }
   .clip-body {
     font-size: 13px; color: var(--text); line-height: 1.5;
@@ -1027,7 +1042,7 @@
   .pair-qr-box { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; flex-shrink: 0; }
   .pair-qr-box img { width: 148px; height: 148px; max-width: 42vw; max-height: 42vw; object-fit: contain; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: #fff; display: block; padding: 6px; }
   .pair-qr-box .qr-secondary img { width: 104px; height: 104px; padding: 5px; opacity: 0.92; }
-  html[data-theme="dark"] .pair-qr-box img { background: #E2E8F0; filter: brightness(0.90) contrast(1.06); border-color: rgba(255, 255, 255, 0.22); }
+  html[data-theme="dark"] .pair-qr-box img { background: #B8C4D4; filter: brightness(0.84) contrast(1.14); border-color: rgba(255, 255, 255, 0.16); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45); }
 </style>
 </head>
 <body>
@@ -1035,11 +1050,7 @@
 <aside class="sidebar">
   <div class="brand">
     <div class="brand-left">
-      <div class="brand-motif" aria-hidden="true">
-        <span class="dot-solid"></span>
-        <span class="line-link"></span>
-        <span class="dot-ring"></span>
-      </div>
+      <svg class="brand-logo-svg" viewBox="0 0 32 10" aria-hidden="true"><circle cx="4" cy="5" r="3.5" fill="currentColor"/><rect x="7.5" y="4" width="17" height="2" fill="currentColor"/><circle cx="28" cy="5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
       <h1>My Computer</h1>
     </div>
   </div>
@@ -1595,7 +1606,7 @@
       <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在设备「开发者选项」开启<strong>无线调试</strong>并保持同一 Wi-Fi，程序将自动连接，无需插线。</div></div>
     </div>
     <div class="modal-actions" style="justify-content:space-between;align-items:center;">
-      <label class="dont-show-lbl"><input type="checkbox" id="onboardingDontShow" checked> 下次不再自动弹出</label>
+      <label class="dont-show-lbl"><input type="checkbox" id="onboardingDontShow"> 下次不再自动弹出</label>
       <button class="btn primary" onclick="closeOnboarding()">我知道了</button>
     </div>
   </div>
@@ -1610,7 +1621,7 @@
     <p id="confirmActionDesc"></p>
     <div class="modal-actions">
       <button type="button" class="btn" onclick="resolveConfirmModal(false)">取消</button>
-      <button type="button" id="confirmActionOkBtn" class="btn danger" onclick="resolveConfirmModal(true)">确认移除</button>
+      <button type="button" id="confirmActionOkBtn" class="btn danger-solid" onclick="resolveConfirmModal(true)">确认移除</button>
     </div>
   </div>
 </div>
@@ -1822,16 +1833,17 @@ function _buildSingleClipCard(it, origIdx) {
     ? '电脑 → 多端'
     : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
   const preview = it.preview !== undefined ? it.preview : (it.text || '');
+  const canRepush = (window.__onlineDeviceCount || 0) > 0;
   return `
     <div class="list-item clip-item">
       <div class="clip-top">
         <div class="row">
-          <span class="badge ${badgeCls}"${badgeStyle}>${escapeHtml(badgeTxt)}</span>
+          <span class="badge ${badgeCls}"${badgeStyle} title="${escapeHtml(badgeTxt)}"><span class="badge-txt">${escapeHtml(badgeTxt)}</span></span>
           <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
         </div>
         <div class="row">
           <button class="btn sm" onclick="copyHistory(${origIdx})">复制</button>
-          <button class="btn sm" onclick="repushHistory(${origIdx})">重发</button>
+          <button class="btn sm" data-repush="1"${canRepush ? '' : ' disabled title="当前无在线设备，暂不可重发"'} onclick="repushHistory(${origIdx})">重发</button>
         </div>
       </div>
       <div class="clip-body">${escapeHtml(preview)}</div>
@@ -2236,7 +2248,12 @@ async function refreshState() {
     const dropHintEl = document.getElementById('dropHintLabel');
     const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
     const onlineTotal = (d.paired && d.online ? 1 : 0) + tabs.filter(t => !!t.online).length;
-    if (connDot) connDot.className = onlineTotal > 0 ? 'pulse on' : 'pulse';
+    window.__onlineDeviceCount = onlineTotal;
+    document.querySelectorAll('button[data-repush="1"]').forEach(b => {
+      b.disabled = onlineTotal === 0;
+      b.title = onlineTotal === 0 ? '当前无在线设备，暂不可重发' : '重新推送到在线设备';
+    });
+    if (connDot) connDot.className = onlineTotal > 0 ? 'pulse on' : 'pulse warn';
     if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台设备在线` : '等待设备上线';
     if (cntEl) cntEl.textContent = '扫码或输入配对码';
     if (btnSendTop) {
@@ -2252,7 +2269,7 @@ async function refreshState() {
         : '拖入文件、点击选择，或直接粘贴截图';
     }
     if (dropHintEl) {
-      dropHintEl.textContent = onlineTotal === 0 ? '连接设备后可用' : '拖拽 / 点击 / Ctrl+V';
+      dropHintEl.textContent = onlineTotal === 0 ? '' : '拖拽 / 点击 / Ctrl+V';
     }
     const upSt = document.getElementById('uploadStatus');
     if (upSt && !upSt.dataset.busy) {

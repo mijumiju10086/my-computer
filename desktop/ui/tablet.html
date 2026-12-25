@@ -76,6 +76,11 @@
     border-color: var(--theme-accent-border) !important;
     box-shadow: 0 6px 18px var(--theme-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.28) !important;
   }
+  .btn.primary:disabled, .cta-primary:disabled {
+    background: var(--inset) !important; color: var(--muted) !important;
+    border-color: var(--line) !important; box-shadow: none !important;
+    opacity: 0.72 !important; filter: none !important;
+  }
   .bg-preset-chip.active {
     border-color: var(--theme-accent) !important;
     box-shadow: 0 0 0 2px var(--theme-accent-soft) !important;
@@ -159,10 +164,7 @@
   }
   .header-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; }
   .brand-inline { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
-  .motif { display: inline-flex; align-items: center; flex-shrink: 0; }
-  .motif .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
-  .motif .bar { width: 18px; height: 2px; background: var(--ink); }
-  .motif .ring { width: 7px; height: 7px; border-radius: 50%; border: 1.8px solid var(--ink); background: transparent; }
+  .brand-logo-svg { width: 32px; height: 10px; color: var(--ink); flex-shrink: 0; display: block; }
   .spacer { flex: 1; }
   .status-pill {
     display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
@@ -182,6 +184,8 @@
   .hdr-link:hover { color: var(--ink); text-decoration: underline; }
   .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
   .status-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+  .status-dot.warn { background: #D97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18); }
+  [data-theme="dark"] .status-dot.warn { background: #FBBF24; box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.22); }
   .icon-btn {
     width: 36px; height: 36px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
     background: var(--btn); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
@@ -270,14 +274,17 @@
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.ink:hover:not(:disabled) { filter: brightness(1.12); }
-  [data-theme="dark"] .btn.ink {
-    background: #2D3648 !important; color: #F8FAFC !important;
-    border-color: rgba(129, 140, 248, 0.55) !important;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  [data-theme="dark"] .btn.ink:not(:disabled) {
+    background: var(--theme-accent) !important; color: #FFFFFF !important;
+    border-color: rgba(165, 180, 252, 0.48) !important;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
   }
   [data-theme="dark"] .btn.ink:hover:not(:disabled) {
-    background: #364156 !important; border-color: rgba(129, 140, 248, 0.78) !important;
-    filter: none;
+    filter: brightness(1.08);
+  }
+  .btn.ink:disabled {
+    background: var(--inset) !important; color: var(--muted) !important;
+    border-color: var(--line) !important; box-shadow: none !important; opacity: 0.56 !important;
   }
   .btn.ghost {
     background: var(--btn); color: var(--ink); border: 1px solid var(--line-strong);
@@ -370,9 +377,10 @@
     width: 32px; height: 32px; border-radius: var(--r-sm);
     background: var(--inset); border: 1px solid var(--line);
     display: inline-flex; align-items: center; justify-content: center;
-    color: var(--sub); flex-shrink: 0;
+    color: var(--sub); flex-shrink: 0; overflow: hidden;
   }
   .file-ico svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .file-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
   .file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
   .file-name { font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .file-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -737,7 +745,7 @@
   <div class="home-header">
     <div class="header-row">
       <div class="brand-inline">
-        <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
+        <svg class="brand-logo-svg" viewBox="0 0 32 10" aria-hidden="true"><circle cx="4" cy="5" r="3.5" fill="currentColor"/><rect x="7.5" y="4" width="17" height="2" fill="currentColor"/><circle cx="28" cy="5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
         <div class="app-title">My Computer</div>
         <span class="hdr-sep"></span>
         <button type="button" id="adbDebugBadge" class="hdr-link" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试说明</button>
@@ -2696,8 +2704,13 @@
       }
       list.innerHTML = files.slice(0, 16).map((f) => {
         const dt = f.mtime ? new Date(f.mtime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        const isImg = /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(f.name || ''));
+        const thumbUrl = isImg ? apiUrl('/api/files/download?name=' + encodeURIComponent(f.name) + '&token=' + encodeURIComponent(token)) : '';
+        const icoHtml = isImg
+          ? ('<img class="file-thumb" src="' + escHtml(thumbUrl) + '" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'block\';"><span style="display:none;">' + getFileTypeSvg(f.name) + '</span>')
+          : getFileTypeSvg(f.name);
         return '<div class="file-row">' +
-          '<span class="file-ico">' + getFileTypeSvg(f.name) + '</span>' +
+          '<span class="file-ico">' + icoHtml + '</span>' +
           '<div class="file-meta">' +
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
