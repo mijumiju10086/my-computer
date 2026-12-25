@@ -628,7 +628,6 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         tok = (
             self.headers.get("X-MyComputer-Token")
             or self.headers.get("X-Tablet-Token")
-            or self.headers.get("X-Local-Token")
             or ""
         ).strip()
         pid = TABLET_PEERS.resolve_peer_id(tok)
@@ -660,7 +659,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         return pid
 
     def _is_extended_display_forbidden(self, peer_id: str) -> bool:
-        """Forbid virtual/extended display for harmony_phone and harmony_pc (2in1) clients."""
+        """Forbid virtual/extended display for harmony_phone and harmony_pc (2in1) clients (fail-closed)."""
         if not peer_id:
             return False
         if peer_id == "harmony_paired":
@@ -672,7 +671,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if peer_id.startswith("harmony:"):
                 return True
         except Exception:
-            pass
+            if peer_id.startswith("harmony:"):
+                return True
         return False
 
     def _authed(self, allow_screen_ticket: bool = False) -> bool:
@@ -758,6 +758,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "window.setMirrorMode=function(m){curMode=(m==='sharp'?'sharp':'fast');img.src='';setTimeout(()=>{img.src=buildStreamUrl(curMode);},20);showHint(curMode==='sharp'?'清晰模式':'流畅模式');};"
                 "img.onerror=function(){setTimeout(()=>{if(!document.hidden&&img.getAttribute('src'))img.src=buildStreamUrl(curMode);},900);};"
                 "document.addEventListener('visibilitychange',()=>{if(document.hidden){img.src='';}else{img.src=buildStreamUrl(curMode);}});"
+                "window.stopScreen=function(){img.src='';};"
                 "window.addEventListener('pagehide',()=>{img.src='';});"
                 "img.src=buildStreamUrl(curMode);"
                 "function sendCmd(payload){fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-Screen-Ticket':TICKET},body:JSON.stringify(payload)}).catch(()=>{});}"
@@ -891,7 +892,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/screen/stream":
             qs = urllib.parse.parse_qs(parsed.query)
-            ticket = (qs.get("ticket") or [""])[0].strip()
+            ticket = (qs.get("ticket") or [""])[0].strip() or (self.headers.get("X-Screen-Ticket") or "").strip()
             authed_peer = self._authed_peer_id(allow_screen_ticket=True)
             authed_by_header = bool(authed_peer)
             authed_by_ticket = bool(ticket and verify_screen_ticket(ticket))
@@ -979,7 +980,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                             if not verify_screen_ticket(ticket):
                                 break
                         else:
-                            if not self._authed():
+                            if not self._authed(allow_screen_ticket=True):
                                 break
                         was_dirty = dirty_ev.is_set()
                         if was_dirty:
@@ -1093,10 +1094,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/screen/virtual-displays":
+            if self._is_extended_display_forbidden(self._authed_peer_id()):
+                self._send_json(403, {"ok": False, "error": "virtual display is disabled for this device type"})
+                return
             self._send_json(200, {"ok": True, **detect_virtual_displays()})
             return
 
         if path == "/api/screen/vdd":
+            if self._is_extended_display_forbidden(self._authed_peer_id()):
+                self._send_json(403, {"ok": False, "error": "virtual display is disabled for this device type"})
+                return
             self._send_json(200, get_vdd_status())
             return
 

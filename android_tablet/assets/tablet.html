@@ -531,7 +531,7 @@
   /* MODALS & TOAST */
   .modal-bg { position: fixed; inset: 0; background: rgba(16,18,22,0.55); z-index: 50; display: none; align-items: center; justify-content: center; padding: 18px; }
   .modal-bg.show { display: flex; }
-  .modal { width: min(520px, 100%); max-height: 90dvh; overflow-y: auto; overflow-x: hidden; border-radius: 16px; padding: 20px; touch-action: pan-y; }
+  .modal { width: min(520px, 100%); max-height: 90vh; max-height: 90dvh; overflow-y: auto; overflow-x: hidden; border-radius: 16px; padding: 20px; touch-action: pan-y; }
   .peer-item { padding: 12px; border-radius: 10px; background: var(--inset); border: 1px solid var(--line); margin-bottom: 8px; }
   .peer-head { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
   .peer-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: none; font-size: 12.5px; color: var(--sub); }
@@ -1983,7 +1983,7 @@
         const txt = j.text || '';
         $('clipPreview').textContent = txt || '（电脑剪贴板为空）';
         const copied = txt ? await copyTextToDevice(txt) : false;
-        showToast(txt ? (copied ? '已拉取并写入平板剪贴板' : '已拉取电脑剪贴板') : '电脑剪贴板为空');
+        showToast(txt ? (copied ? '已拉取并写入本机剪贴板' : '已拉取电脑剪贴板') : '电脑剪贴板为空');
       }
     } catch (_) { showToast('拉取失败'); }
   });

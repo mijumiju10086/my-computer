@@ -13,6 +13,7 @@ export class KeepAliveManager {
   private active: boolean = false;
   private startPromise: Promise<boolean> | null = null;
   private stopRequested: boolean = false;
+  private generation: number = 0;
   private cancelHooked: boolean = false;
   private suspendDelayId: number = -1;
   private onStateChange: ((active: boolean) => void) | null = null;
@@ -36,14 +37,24 @@ export class KeepAliveManager {
   }
 
   public async start(context: common.UIAbilityContext): Promise<boolean> {
+    const myGen: number = ++this.generation;
     this.stopRequested = false;
     if (this.active) {
       return true;
     }
     if (this.startPromise) {
-      return await this.startPromise;
+      try {
+        await this.startPromise;
+      } catch (_e) {
+      }
+      if (this.stopRequested || myGen !== this.generation) {
+        return false;
+      }
+      if (this.active) {
+        return true;
+      }
     }
-    const task: Promise<boolean> = this.doStart(context);
+    const task: Promise<boolean> = this.doStart(context, myGen);
     this.startPromise = task;
     try {
       return await task;
@@ -54,7 +65,7 @@ export class KeepAliveManager {
     }
   }
 
-  private async doStart(context: common.UIAbilityContext): Promise<boolean> {
+  private async doStart(context: common.UIAbilityContext, myGen: number): Promise<boolean> {
     try {
       const info: wantAgent.WantAgentInfo = {
         wants: [
@@ -68,7 +79,7 @@ export class KeepAliveManager {
         actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       };
       const agent: WantAgent = await wantAgent.getWantAgent(info);
-      if (this.stopRequested) {
+      if (this.stopRequested || myGen !== this.generation) {
         return false;
       }
       let started: boolean = false;
@@ -85,7 +96,7 @@ export class KeepAliveManager {
         started = true;
       }
       if (started) {
-        if (this.stopRequested) {
+        if (this.stopRequested || myGen !== this.generation) {
           try {
             await backgroundTaskManager.stopBackgroundRunning(context);
           } catch (_se) {
@@ -153,6 +164,7 @@ export class KeepAliveManager {
   }
 
   public async stop(context: common.UIAbilityContext): Promise<void> {
+    this.generation++;
     this.stopRequested = true;
     this.cancelShortDelay();
     if (!this.active && !this.startPromise) {

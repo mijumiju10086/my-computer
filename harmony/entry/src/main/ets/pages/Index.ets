@@ -1421,8 +1421,7 @@ struct Index {
     try {
       const hdrs: Record<string, string> = {
         'Content-Type': 'application/json',
-        'X-MyComputer-Token': tok,
-        'X-Local-Token': tok
+        'X-MyComputer-Token': tok
       };
       const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/screen/ticket`, {
         method: http.RequestMethod.POST,

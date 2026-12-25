@@ -402,12 +402,16 @@ def _get_active_display_adapters() -> List[Dict[str, Any]]:
             })
         return out
     except Exception:
-        return []
+        return None
 
 
 def has_physical_external_monitor() -> bool:
-    """Return True if any non-primary active display is a physical (non-VDD) monitor."""
+    """Return True if any non-primary active display is a physical (non-VDD) monitor.
+    Fail-safe: if display adapter enumeration fails (returns None), conservatively return True
+    so auto-restore / exit hooks never risk turning off a physical external monitor."""
     adapters = _get_active_display_adapters()
+    if adapters is None:
+        return True
     return any((not a["primary"]) and (not a["isVdd"]) for a in adapters)
 
 
@@ -548,11 +552,18 @@ def notify_extended_stream_state(monitor_idx: int, connected: bool) -> None:
     global _ACTIVE_EXT_STREAMS, _DISCONNECT_TIMER, _LAST_EXT_ACTIVITY_TS, _EXTENDED_BY_APP
     if monitor_idx <= 0:
         return
+    mark_ext_by_app = False
+    if connected:
+        adapters = _get_active_display_adapters()
+        if adapters is not None:
+            has_vdd = any((not a["primary"]) and a["isVdd"] for a in adapters)
+            has_phys = any((not a["primary"]) and (not a["isVdd"]) for a in adapters)
+            mark_ext_by_app = has_vdd and not has_phys
     with _STATE_LOCK:
         _LAST_EXT_ACTIVITY_TS = time.monotonic()
         if connected:
             _ACTIVE_EXT_STREAMS += 1
-            if has_active_virtual_display() and not has_physical_external_monitor():
+            if mark_ext_by_app:
                 _EXTENDED_BY_APP = True
             if _DISCONNECT_TIMER is not None:
                 _DISCONNECT_TIMER.cancel()

@@ -778,12 +778,12 @@ export class LinkServer {
         clearTimeout(st.idleTimer);
         st.idleTimer = -1;
       }
-      if (st.closed || st.path === '/api/pc_wait') {
+      if (st.closed || st.path === '/api/pc_control/wait') {
         return;
       }
       st.idleTimer = setTimeout(() => {
         st.idleTimer = -1;
-        if (!st.closed && st.path !== '/api/pc_wait') {
+        if (!st.closed && st.path !== '/api/pc_control/wait') {
           st.closed = true;
           this.cleanupUpload(st, false);
           try {
@@ -1268,9 +1268,6 @@ export class LinkServer {
     const resp: string =
       `HTTP/1.1 ${status} ${reason}\r\n` +
       `Content-Type: application/json; charset=utf-8\r\n` +
-      `Access-Control-Allow-Origin: *\r\n` +
-      `Access-Control-Allow-Headers: *\r\n` +
-      `Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n` +
       `Content-Length: ${bodyBytes.length}\r\n` +
       `Connection: close\r\n\r\n` +
       body;

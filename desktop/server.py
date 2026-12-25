@@ -2094,8 +2094,7 @@ def main() -> None:
             STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
         tablet_server.HARMONY_TOKEN_VERIFIER = lambda tok: bool(
-            (STATE.token and hmac.compare_digest(tok, STATE.token))
-            or (LOCAL_TOKEN and hmac.compare_digest(tok, LOCAL_TOKEN))
+            STATE.token and hmac.compare_digest(tok, STATE.token)
         )
         def _on_tablet_clipboard(txt: str, peer_name: str = "") -> None:
             STATE.watcher.note_remote_text(txt)

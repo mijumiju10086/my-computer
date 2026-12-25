@@ -562,16 +562,21 @@ class TestV220Modules(unittest.TestCase):
 
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
-        # 1. P0-2: tablet.html must be free of ES2020 ?? / ?. and have vh/vw fallback + stopScreen
-        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), encoding="utf-8") as f:
-            ui_text = f.read()
-        self.assertNotIn("??", ui_text)
-        self.assertNotIn("?.", ui_text)
+        # 1. P0-2 / P2-5: tablet.html byte-identical, zero ES2020+ syntax, vh/vw fallbacks + stopScreen
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb") as f:
+            ui_bytes = f.read()
+        with open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb") as f:
+            apk_bytes = f.read()
+        self.assertEqual(ui_bytes, apk_bytes)
+        ui_text = ui_bytes.decode("utf-8")
+        for forbidden_es in ("??", "?.", ".replaceAll(", "Object.hasOwn", ".at("):
+            self.assertNotIn(forbidden_es, ui_text)
         self.assertIn("width: 100vh; height: 100vw;", ui_text)
+        self.assertIn("max-height: 90vh; max-height: 90dvh;", ui_text)
         self.assertIn("window.stopScreen = stopDisplayStream;", ui_text)
         self.assertIn("harmony_tablet", ui_text)
 
-        # 2. P0-3 / P1-2 / P1-4 / P2-1: HarmonyOS 2in1 & WebView teardown guards
+        # 2. P0-3 / P1-2 / P1-3 / P1-4 / P2-1 / P2-4: HarmonyOS guards
         with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "RingManager.ets"), encoding="utf-8") as f:
             ring_ets = f.read()
         self.assertIn("=== '2in1'", ring_ets)
@@ -579,11 +584,18 @@ class TestV220Modules(unittest.TestCase):
             ka_ets = f.read()
         self.assertIn("startPromise", ka_ets)
         self.assertIn("stopRequested", ka_ets)
+        self.assertIn("generation", ka_ets)
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "LinkServer.ets"), encoding="utf-8") as f:
+            ls_ets = f.read()
+        self.assertNotIn("Access-Control-Allow-Origin: *", ls_ets)
+        self.assertIn("'/api/pc_control/wait'", ls_ets)
+        self.assertNotIn("'/api/pc_wait'", ls_ets)
         with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), encoding="utf-8") as f:
             index_ets = f.read()
         self.assertIn("if (!this.isHarmonyPc())", index_ets)
         self.assertIn("loadUrl('about:blank')", index_ets)
         self.assertIn("/tablet?client=harmony_tablet", index_ets)
+        self.assertNotIn("'X-Local-Token': tok", index_ets)
 
         # 3. P0-1: vdd_manager distinguishes physical external monitors from active VDD adapters
         fake_phys_only = [
@@ -660,16 +672,36 @@ class TestV220Modules(unittest.TestCase):
 
             try:
                 tk = tablet_server.issue_screen_ticket()
-                # Ticket must NOT grant access to general /api/* routes
+                # 3c. Fail-safe when display adapter enumeration fails (returns None)
+                with mock.patch.object(vdd_manager, "_get_active_display_adapters", return_value=None):
+                    self.assertTrue(vdd_manager.has_physical_external_monitor())
+
+                # Ticket must NOT grant access to general /api/* routes, and X-Local-Token must NOT work on 19801
                 st, _, _ = req("GET", "/api/peers", {"X-Screen-Ticket": tk})
+                self.assertEqual(st, 401)
+                st, _, _ = req("GET", "/api/peers", {"X-Local-Token": tok_phone})
                 self.assertEqual(st, 401)
                 st, _, _ = req("POST", "/api/screen/vdd", {"X-Screen-Ticket": tk}, {"action": "enable"})
                 self.assertEqual(st, 401)
                 st, _, _ = req("POST", "/api/clipboard", {"X-Screen-Ticket": tk}, {"text": "hi"})
                 self.assertEqual(st, 401)
 
-                # harmony_phone & harmony_pc must be blocked (403) from all vdd/display_mode actions & monitor > 0
+                # P1-1: GET /api/screen/stream with header-only X-Screen-Ticket (no ?ticket=) must stream frame 1
+                with mock.patch.object(tablet_server, "capture_jpeg", return_value=(b"\xff\xd8\xff\xd9", {"reused": False})):
+                    conn_s = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    conn_s.request("GET", "/api/screen/stream?monitor=0", headers={"X-Screen-Ticket": tk})
+                    resp_s = conn_s.getresponse()
+                    self.assertEqual(resp_s.status, 200)
+                    chunk = resp_s.read(128)
+                    conn_s.close()
+                    self.assertIn(b"Content-Type: image/jpeg", chunk)
+
+                # P1-2: harmony_phone & harmony_pc blocked (403) on GET/POST vdd, virtual-displays, display_mode & monitor > 0
                 for tok in (tok_phone, tok_hpc):
+                    st, _, _ = req("GET", "/api/screen/vdd", {"X-Tablet-Token": tok})
+                    self.assertEqual(st, 403)
+                    st, _, _ = req("GET", "/api/screen/virtual-displays", {"X-Tablet-Token": tok})
+                    self.assertEqual(st, 403)
                     st, _, _ = req("POST", "/api/screen/vdd", {"X-Tablet-Token": tok}, {"action": "enable"})
                     self.assertEqual(st, 403)
                     st, _, _ = req("POST", "/api/screen/vdd", {"X-Tablet-Token": tok}, {"action": "disable"})
@@ -680,6 +712,11 @@ class TestV220Modules(unittest.TestCase):
                     self.assertEqual(st, 403)
                     st, _, _ = req("GET", "/api/screen/frame?monitor=1", {"X-Tablet-Token": tok})
                     self.assertEqual(st, 403)
+
+                # P1-2: fail-closed when DEVICE_MANAGER.list_devices() raises
+                dummy_h = tablet_server.TabletHandler.__new__(tablet_server.TabletHandler)
+                with mock.patch.object(test_dm, "list_devices", side_effect=RuntimeError("boom")):
+                    self.assertTrue(dummy_h._is_extended_display_forbidden("harmony:192.168.1.99"))
             finally:
                 srv.shutdown()
                 srv.server_close()

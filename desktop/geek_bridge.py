@@ -232,27 +232,22 @@ class GeekBridge:
             })
         return out
 
-    def _close_shell_locked(self) -> None:
+    def _detach_shell_locked(self) -> Optional[subprocess.Popen]:
         proc = self._shell_proc
         self._shell_proc = None
         self._shell_key = ("", "")
-        if proc is not None:
-            try:
-                if proc.stdin:
-                    proc.stdin.close()
-            except Exception:
-                pass
-            try:
-                proc.terminate()
-                proc.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-                except Exception:
-                    pass
-            except Exception:
-                pass
+        return proc
+
+    @classmethod
+    def _close_shell_proc(cls, proc: Optional[subprocess.Popen]) -> None:
+        if proc is None:
+            return
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+        cls._terminate_proc(proc)
 
     @staticmethod
     def _terminate_proc(proc: Optional[subprocess.Popen]) -> None:
@@ -296,7 +291,8 @@ class GeekBridge:
 
     def close(self) -> None:
         with self._shell_lock:
-            self._close_shell_locked()
+            proc = self._detach_shell_locked()
+        self._close_shell_proc(proc)
         self._stop_all_sessions()
 
     def _restore_device_size(self, backend: str, serial: Optional[str]) -> None:
@@ -316,7 +312,8 @@ class GeekBridge:
         self._cached_backend = ""
         self._cached_target_ts = 0.0
         with self._shell_lock:
-            self._close_shell_locked()
+            proc = self._detach_shell_locked()
+        self._close_shell_proc(proc)
         self._stop_all_sessions()
 
     def select_device(self, device_id: str) -> Dict[str, Any]:
@@ -513,36 +510,48 @@ class GeekBridge:
         if not exe:
             return False
         key = (backend, target)
-        with self._shell_lock:
-            for _attempt in range(2):
-                if (
-                    self._shell_proc is None
-                    or self._shell_proc.poll() is not None
-                    or self._shell_key != key
-                ):
-                    self._close_shell_locked()
-                    argv = [exe, "-s", target, "shell"] if backend == "adb" else [exe, "-t", target, "shell"]
+        stale_procs: List[subprocess.Popen] = []
+        ok = False
+        try:
+            with self._shell_lock:
+                for _attempt in range(2):
+                    if (
+                        self._shell_proc is None
+                        or self._shell_proc.poll() is not None
+                        or self._shell_key != key
+                    ):
+                        old_p = self._detach_shell_locked()
+                        if old_p is not None:
+                            stale_procs.append(old_p)
+                        argv = [exe, "-s", target, "shell"] if backend == "adb" else [exe, "-t", target, "shell"]
+                        try:
+                            self._shell_proc = subprocess.Popen(
+                                argv,
+                                stdin=subprocess.PIPE,
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                creationflags=_CREATE_NO_WINDOW,
+                            )
+                            self._shell_key = key
+                        except Exception:
+                            self._shell_proc = None
+                            self._shell_key = ("", "")
+                            ok = False
+                            break
                     try:
-                        self._shell_proc = subprocess.Popen(
-                            argv,
-                            stdin=subprocess.PIPE,
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                            creationflags=_CREATE_NO_WINDOW,
-                        )
-                        self._shell_key = key
+                        assert self._shell_proc.stdin is not None
+                        self._shell_proc.stdin.write((cmd_line + "\n").encode("utf-8"))
+                        self._shell_proc.stdin.flush()
+                        ok = True
+                        break
                     except Exception:
-                        self._shell_proc = None
-                        self._shell_key = ("", "")
-                        return False
-                try:
-                    assert self._shell_proc.stdin is not None
-                    self._shell_proc.stdin.write((cmd_line + "\n").encode("utf-8"))
-                    self._shell_proc.stdin.flush()
-                    return True
-                except Exception:
-                    self._close_shell_locked()
-        return False
+                        old_p = self._detach_shell_locked()
+                        if old_p is not None:
+                            stale_procs.append(old_p)
+        finally:
+            for sp in stale_procs:
+                self._close_shell_proc(sp)
+        return ok
 
     # --- Live Screen Preview & Remote Input ---
     def _dex_helper_path(self) -> str:
