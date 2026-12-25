@@ -14,8 +14,8 @@
     --surface-2: #F6F7F9;
     --inset: #EEF0F4;
     --hover: #E4E7EC;
-    --border: rgba(15, 23, 42, 0.13);
-    --border-strong: rgba(15, 23, 42, 0.20);
+    --border: rgba(15, 23, 42, 0.18);
+    --border-strong: rgba(15, 23, 42, 0.25);
     --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
     --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 14px -4px rgba(15, 23, 42, 0.06);
     --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 14px 32px -10px rgba(15, 23, 42, 0.10);
@@ -59,8 +59,8 @@
     --surface-2: #202633;
     --inset: #13171F;
     --hover: #262D3B;
-    --border: rgba(255, 255, 255, 0.14);
-    --border-strong: rgba(255, 255, 255, 0.22);
+    --border: rgba(255, 255, 255, 0.20);
+    --border-strong: rgba(255, 255, 255, 0.28);
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32), 0 10px 24px -8px rgba(0, 0, 0, 0.45);
     --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5), 0 20px 44px -12px rgba(0, 0, 0, 0.55);
@@ -94,18 +94,18 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
   :root {
-    --bg-c1: #2563eb;
+    --bg-c1: #4f46e5;
     --bg-c2: #6d28d9;
     --bg-c3: #0f172a;
     --bg-angle: 135deg;
-    --bg-orb1: rgba(37, 99, 235, 0.14);
+    --bg-orb1: rgba(79, 70, 229, 0.14);
     --bg-orb2: rgba(109, 40, 217, 0.10);
-    --bg-orb1-light: rgba(37, 99, 235, 0.08);
-    --bg-orb2-light: rgba(109, 40, 217, 0.06);
-    --theme-accent: #2563eb;
+    --bg-orb1-light: rgba(79, 70, 229, 0.07);
+    --bg-orb2-light: rgba(109, 40, 217, 0.05);
+    --theme-accent: #4f46e5;
     --theme-accent-2: #6d28d9;
-    --theme-accent-soft: rgba(37, 99, 235, 0.14);
-    --theme-accent-border: rgba(37, 99, 235, 0.36);
+    --theme-accent-soft: rgba(79, 70, 229, 0.12);
+    --theme-accent-border: rgba(79, 70, 229, 0.34);
   }
   /* Monochrome Liquid Glassmorphism: neutral black/white base + subtle edge glow + theme accent on controls */
   body {
@@ -138,11 +138,15 @@
   }
   .btn.primary:hover { filter: brightness(1.07); }
   .nav-btn.active {
-    background: var(--theme-accent-soft) !important;
-    border-color: var(--theme-accent-border) !important;
+    background: rgba(15, 23, 42, 0.065) !important;
+    border-color: rgba(15, 23, 42, 0.16) !important;
   }
-  .nav-btn.active::before { background: var(--theme-accent) !important; }
-  .nav-btn.active svg { color: var(--theme-accent) !important; opacity: 1; }
+  html[data-theme="dark"] .nav-btn.active {
+    background: rgba(255, 255, 255, 0.09) !important;
+    border-color: rgba(255, 255, 255, 0.18) !important;
+  }
+  .nav-btn.active::before { background: var(--text) !important; }
+  .nav-btn.active svg { color: var(--text) !important; opacity: 1; }
   .bg-preset-chip.active {
     border-color: var(--theme-accent) !important;
     box-shadow: 0 0 0 2px var(--theme-accent-soft) !important;
@@ -170,14 +174,14 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset -1px 0 0 rgba(255, 255, 255, 0.14), 10px 0 36px rgba(0, 0, 0, 0.38);
   }
   .card, .stat-card, .modal-box, .modal-card, details.fold-panel {
-    background: linear-gradient(145deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.72) 58%, rgba(255, 255, 255, 0.82) 100%) !important;
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.90) 0%, rgba(255, 255, 255, 0.76) 58%, rgba(255, 255, 255, 0.85) 100%) !important;
     backdrop-filter: blur(24px) saturate(185%);
     -webkit-backdrop-filter: blur(24px) saturate(185%);
-    border: 1px solid rgba(15, 23, 42, 0.13) !important;
+    border: 1px solid rgba(15, 23, 42, 0.18) !important;
     border-radius: var(--r-md);
     box-shadow:
       0 8px 24px -8px rgba(15, 23, 42, 0.10),
-      0 2px 5px rgba(15, 23, 42, 0.04),
+      0 2px 5px rgba(15, 23, 42, 0.05),
       inset 0 1px 0 rgba(255, 255, 255, 0.96) !important;
     min-width: 0;
     overflow: hidden;
@@ -188,8 +192,8 @@
   html[data-theme="dark"] .modal-box,
   html[data-theme="dark"] .modal-card,
   html[data-theme="dark"] details.fold-panel {
-    background: linear-gradient(145deg, rgba(26, 32, 44, 0.84) 0%, rgba(19, 24, 34, 0.76) 58%, rgba(22, 28, 39, 0.82) 100%) !important;
-    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+    background: linear-gradient(145deg, rgba(26, 32, 44, 0.86) 0%, rgba(19, 24, 34, 0.78) 58%, rgba(22, 28, 39, 0.84) 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.20) !important;
     box-shadow:
       0 14px 36px -8px rgba(0, 0, 0, 0.46),
       inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -221,14 +225,12 @@
     gap: 8px;
   }
   .modal-close {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border-radius: var(--r-sm);
-    border: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.82);
-    color: var(--text-2);
-    font-size: 17px;
-    line-height: 1;
+    border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.90);
+    color: var(--text);
     cursor: pointer;
     display: inline-flex;
     align-items: center;
@@ -236,6 +238,7 @@
     flex-shrink: 0;
     transition: background 0.14s, color 0.14s, border-color 0.14s;
   }
+  .modal-close svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
   .modal-close:hover { background: var(--hover); color: var(--text); border-color: var(--border-strong); }
   html[data-theme="dark"] .modal-close { background: rgba(255, 255, 255, 0.08); color: var(--text); }
   .phone-shell {
@@ -323,7 +326,7 @@
   }
   .dev-top { display: flex; align-items: center; gap: 10px; }
   .phone-icon {
-    width: 36px; height: 42px; border-radius: var(--r-sm);
+    width: 36px; height: 36px; border-radius: var(--r-sm);
     background: var(--inset); border: 1px solid var(--border-strong);
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     color: var(--text-2);
@@ -470,11 +473,11 @@
   }
   .metric-pill, .telemetry-bar .badge {
     display: inline-flex; align-items: center; gap: 5px;
-    height: 28px; padding: 0 10px; border-radius: var(--r-sm);
+    height: 30px; padding: 0 11px; border-radius: var(--r-sm);
     background: var(--inset); border: 1px solid var(--border);
     font-size: 12px; font-weight: 500; color: var(--text-2);
   }
-  .metric-pill strong { color: var(--text); font-weight: 600; }
+  .metric-pill strong { color: var(--text); font-weight: 500; }
 
   /* Two-Column Home Workspace */
   .home-grid {
@@ -580,37 +583,44 @@
   input[type="text"]:focus, textarea:focus { border-color: var(--theme-accent); box-shadow: 0 0 0 3px var(--theme-accent-soft); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    padding: 7px 14px; border-radius: var(--r-sm); font-size: 12.5px; font-weight: 500;
-    background: rgba(255, 255, 255, 0.86); color: var(--text); border: 1px solid var(--border-strong);
+    height: 38px; padding: 0 14px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500;
+    background: rgba(255, 255, 255, 0.90); color: var(--text); border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-xs), var(--specular);
     cursor: pointer; white-space: nowrap;
     transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.08s, box-shadow 0.14s;
   }
   .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
-  .btn:hover { background: var(--hover); border-color: rgba(15, 23, 42, 0.28); }
+  .btn:hover { background: var(--hover); border-color: rgba(15, 23, 42, 0.34); }
   .btn:active { transform: translateY(1px); }
-  /* Tier 1: Primary (Single Accent per Screen) */
+  /* Tier 1: Primary (Single Theme Accent per Screen) */
   .btn.primary {
     background: var(--ink-btn-bg); color: var(--ink-btn-fg); border-color: var(--ink-btn-bg);
     font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.primary:hover { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
+  /* Tier 1.5: Ink Emphasis (Key Action Monochrome Solid) */
+  .btn.ink {
+    background: var(--ink-btn-bg) !important; color: var(--ink-btn-fg) !important;
+    border-color: var(--ink-btn-bg) !important; font-weight: 600;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .btn.ink:hover { background: var(--ink-btn-hover) !important; border-color: var(--ink-btn-hover) !important; }
   /* Tier 2: Secondary & Ghost unified pill-outline */
   .btn.ghost {
-    background: rgba(255, 255, 255, 0.86); color: var(--text); border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.90); color: var(--text); border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-xs);
   }
-  .btn.ghost:hover { background: var(--hover); color: var(--text); border-color: rgba(15, 23, 42, 0.28); }
+  .btn.ghost:hover { background: var(--hover); color: var(--text); border-color: rgba(15, 23, 42, 0.34); }
   /* Tier 3: Danger (Neutral pill at rest, red on hover) */
   .btn.danger {
-    background: rgba(255, 255, 255, 0.86); color: var(--text-2); border: 1px solid var(--border-strong);
+    background: rgba(255, 255, 255, 0.90); color: var(--text-2); border: 1px solid var(--border-strong);
     box-shadow: none; font-weight: 500;
   }
   .btn.danger:hover { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
-  .btn.sm { padding: 5px 11px; font-size: 12px; border-radius: var(--r-sm); }
+  .btn.sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: var(--r-sm); }
   .btn.sm svg { width: 13px; height: 13px; }
-  .btn.lg { padding: 9px 18px; font-size: 13.5px; border-radius: var(--r-sm); }
+  .btn.lg { height: 38px; padding: 0 18px; font-size: 13.5px; border-radius: var(--r-sm); }
 
   /* Confirmation Modal */
   .modal-backdrop {
@@ -841,20 +851,19 @@
   }
 
   /* Wireless Debugging & Onboarding Guide Modal */
-  .guide-steps { display: grid; grid-template-rows: repeat(3, 1fr); gap: 10px; margin: 6px 0 4px; }
+  .guide-steps { display: flex; flex-direction: column; gap: 10px; margin: 4px 0 2px; }
   .guide-step {
-    display: flex; gap: 11px; align-items: center;
-    min-height: 70px;
-    padding: 12px 14px; border-radius: var(--r-sm);
+    display: flex; gap: 12px; align-items: flex-start;
+    padding: 14px 16px; border-radius: var(--r-sm);
     background: var(--inset); border: 1px solid var(--border);
-    font-size: 12.5px; line-height: 1.55; color: var(--text);
+    font-size: 13px; line-height: 1.6; color: var(--text);
   }
   .guide-num {
     width: 22px; height: 22px; border-radius: 50%; flex-shrink: 0;
     background: linear-gradient(var(--bg-angle), var(--theme-accent), var(--theme-accent-2));
     color: #fff;
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 11.5px; font-weight: 700;
+    font-size: 11.5px; font-weight: 700; margin-top: 1px;
   }
 
   /* Standalone Popout Mirror Window Mode (Sleek Device-Hugging Frame) */
@@ -1062,7 +1071,7 @@
   <div class="sidebar-footer">
     <div class="footer-section-title">
       <span>核心同步开关</span>
-      <button id="btnClipPause" class="btn sm ghost" style="padding:2px 7px;font-size:11px;" onclick="toggleClipPause()">暂停 5 分钟</button>
+      <button id="btnClipPause" class="btn sm" onclick="toggleClipPause()">暂停 5 分钟</button>
     </div>
     <label class="toggle-row">
       <span>自动同步剪贴板</span>
@@ -1212,7 +1221,7 @@
               <div id="tabletUrlVal" style="display:inline-block;font-size:12px;font-family:Consolas,monospace;color:var(--text-2);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);padding:3px 9px;margin-top:8px;word-break:break-all;">获取中...</div>
               <div id="tlsStatusVal" style="display:none;"></div>
               <div class="row" style="margin-top:14px;flex-wrap:wrap;">
-                <button class="btn sm" onclick="copyPinText('tabletPinVal')">复制配对码</button>
+                <button class="btn sm ink" onclick="copyPinText('tabletPinVal')">复制配对码</button>
                 <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
               </div>
             </div>
@@ -1540,13 +1549,13 @@
 </div>
 
 <div id="onboardingModal" class="modal-backdrop" onclick="if(event.target===this)closeOnboarding()">
-  <div class="modal-box" style="max-width:488px">
+  <div class="modal-box" style="max-width:500px">
     <div class="modal-head">
       <h3>快速上手指引</h3>
-      <button type="button" class="modal-close" onclick="closeOnboarding()" aria-label="关闭">×</button>
+      <button type="button" class="modal-close" onclick="closeOnboarding()" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
     <div class="guide-steps">
-      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙手机剪贴板为单向自动</strong>：电脑复制后自动直传到鸿蒙手机；但受鸿蒙隐私机制限制，手机复制的内容需在手机 App 里点一下<strong>「粘贴」</strong>按钮才能传回电脑。</div></div>
+      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙手机剪贴板为单向自动</strong>：电脑复制后自动直传到鸿蒙手机；受鸿蒙隐私机制限制，手机复制的内容需在手机 App 里点一下<strong style="white-space:nowrap;">「粘贴」</strong>按钮才能传回电脑。</div></div>
       <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册同步、文件中心、剪贴板均按设备竖向并排显示，拖动两栏中间的竖线可自由调节宽度。</div></div>
       <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在手机/平板「开发者选项」打开<strong>无线调试</strong>后，保持与电脑同一 Wi-Fi，程序会自动连接，无需插线。</div></div>
     </div>
@@ -2050,14 +2059,14 @@ async function refreshState() {
         sideTabListEl.innerHTML = displayTabs.slice(0, 4).map(t => {
           const isOn = !!t.online;
           const tName = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
-          return `<div style="display:flex;align-items:center;gap:9px;padding:4px 0;">`
-            + `<div style="width:28px;height:28px;border-radius:var(--r-sm);background:var(--inset);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--text-2);">`
-            + `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
+          return `<div style="display:flex;align-items:center;gap:10px;padding:4px 0;">`
+            + `<div style="width:36px;height:36px;border-radius:var(--r-sm);background:var(--inset);border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--text-2);">`
+            + `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
             + `</div>`
             + `<div style="min-width:0;flex:1;">`
-            + `<div style="font-size:12.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">平板 · ${escapeHtml(tName)}</div>`
-            + `<div style="display:flex;align-items:center;gap:5px;font-size:11px;color:${isOn ? 'var(--green)' : 'var(--muted)'};margin-top:1px;">`
-            + `<span style="width:6px;height:6px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
+            + `<div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">平板 · ${escapeHtml(tName)}</div>`
+            + `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:${isOn ? 'var(--green)' : 'var(--muted)'};margin-top:2px;">`
+            + `<span style="width:7px;height:7px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
             + `<span>${isOn ? '在线' : '离线'}</span>`
             + `</div></div></div>`;
         }).join('');
@@ -2143,14 +2152,14 @@ async function refreshState() {
       if (d.paired) {
         const isOn = !!d.online;
         if (isOn) onlineTotal++;
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 13px;border-radius:var(--r-sm);border:1px solid ${isOn ? 'rgba(30,122,70,0.40)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.08)' : 'var(--inset)'};font-size:13px;font-weight:600;color:var(--text);"><span style="width:8px;height:8px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>手机 · ${escapeHtml(d.deviceName || d.host || 'HarmonyOS 手机')}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span></div>`);
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 6px 0 13px;border-radius:var(--r-sm);border:1px solid ${isOn ? 'rgba(30,122,70,0.40)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.08)' : 'var(--inset)'};font-size:13px;font-weight:600;color:var(--text);"><span style="width:8px;height:8px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>手机 · ${escapeHtml(d.deviceName || d.host || 'HarmonyOS 手机')}</span><span style="font-size:12px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span><button type="button" class="btn sm danger" style="margin-left:2px;" onclick="unpairDevice()">移除</button></div>`);
       }
       const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
       for (const t of tabs) {
         const isOn = !!t.online;
         if (isOn) onlineTotal++;
         const tabLabel = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 10px 0 13px;border-radius:var(--r-sm);border:1px solid ${isOn ? 'rgba(30,122,70,0.40)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.08)' : 'var(--inset)'};font-size:13px;font-weight:600;color:var(--text);"><span style="width:8px;height:8px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(tabLabel)}</span><span style="font-size:11.5px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span><button type="button" class="btn sm danger" style="height:24px;padding:0 8px;font-size:11px;margin-left:2px;" data-revoke-tablet="${escapeHtml(t.id || '')}" data-tablet-name="${escapeHtml(tabLabel)}">移除</button></div>`);
+        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 6px 0 13px;border-radius:var(--r-sm);border:1px solid ${isOn ? 'rgba(30,122,70,0.40)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.08)' : 'var(--inset)'};font-size:13px;font-weight:600;color:var(--text);"><span style="width:8px;height:8px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(tabLabel)}</span><span style="font-size:12px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span><button type="button" class="btn sm danger" style="margin-left:2px;" data-revoke-tablet="${escapeHtml(t.id || '')}" data-tablet-name="${escapeHtml(tabLabel)}">移除</button></div>`);
       }
       if (!chips.length) {
         connRow.innerHTML = '<div class="muted" style="font-size:13px;">暂未配对手机或平板，请在手机/平板右上角点「+ 添加电脑」输入下方 6 位配对码。</div>';
