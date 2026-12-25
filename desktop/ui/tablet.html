@@ -631,6 +631,7 @@
       </button>
       <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
       <div class="spacer"></div>
+      <button class="btn" id="btnPhonePad" style="display:none;height:34px;padding:0 12px;border-radius:999px;font-size:12.5px;">手机控本板</button>
       <button class="btn primary" id="btnAddPc" style="height:34px;padding:0 14px;border-radius:999px;font-size:12.5px;">+ 添加电脑</button>
       <button class="icon-btn" id="btnTheme" title="切换深浅色"><svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
     </div>
@@ -980,6 +981,43 @@
 <div id="imgLightboxModal" class="img-lightbox" onclick="if(event.target===this)this.classList.remove('open')">
   <img id="imgLightboxSrc" alt="剪贴板大图预览">
   <button class="btn primary sm" onclick="document.getElementById('imgLightboxModal').classList.remove('open')">关闭预览</button>
+</div>
+<div class="modal-bg" id="phonePadModal">
+  <div class="modal">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px;">
+      <span style="font-size:17px;font-weight:700;">手机触控板直连控制本平板（免电脑）</span>
+      <button class="btn" id="btnClosePhonePad" style="height:32px;padding:0 12px;">关闭</button>
+    </div>
+    <div style="font-size:12.5px;color:var(--sub);line-height:1.6;margin-bottom:12px;">
+      无需电脑开机。手机与平板连同一 Wi-Fi（或手机开热点平板连上），打开手机端「横屏触控板」即可直接控制本平板悬浮光标。
+    </div>
+    <div class="card" style="margin-bottom:12px;padding:12px;">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:8px;">
+        <div>
+          <div style="font-size:13.5px;font-weight:600;">1. 无障碍悬浮光标权限</div>
+          <div id="phoneCursorSvcText" style="font-size:12px;color:var(--muted);margin-top:2px;">未开启（需开启「My Computer 触控光标」）</div>
+        </div>
+        <button class="btn primary sm" id="btnOpenA11y">去开启</button>
+      </div>
+    </div>
+    <div class="card" style="margin-bottom:12px;padding:12px;">
+      <div style="font-size:13.5px;font-weight:600;margin-bottom:8px;">2. 直连鸿蒙手机（端口 19810 / 19813）</div>
+      <div class="row" style="gap:8px;margin-bottom:8px;">
+        <input class="text-in" id="phoneHostIn" placeholder="手机 IP（热点通常为 192.168.43.1）" style="flex:1.4;">
+        <input class="text-in" id="phoneCodeIn" placeholder="6 位配对码（首次需填）" maxlength="8" style="flex:1;">
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;">
+        <button class="btn primary" id="btnPairPhonePad" style="flex:1;">配对并直连</button>
+        <button class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;">重连上次手机</button>
+        <button class="btn danger" id="btnDisconnectPhonePad" style="display:none;">断开</button>
+      </div>
+      <div id="phonePadStatusText" style="font-size:12.5px;color:var(--sub);margin-top:10px;line-height:1.5;">当前未连接手机</div>
+      <div id="phonePadErrText" style="display:none;font-size:12px;color:#f87171;margin-top:4px;"></div>
+    </div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.6;">
+      手势映射：单指移动光标 · 轻点左键 · 拖拽划屏 · 右键 = 系统返回 · 双指上下/左右滚轮 · Esc = 返回 · Win = 主页
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 
@@ -4365,6 +4403,121 @@
       restartActiveDisplay();
     }
   });
+
+  // Direct Phone-to-Tablet Trackpad (Zero PC, Android native bridge)
+  (function initPhoneTouchpadUi() {
+    var hasBridge = !!(window.AndroidBridge && typeof window.AndroidBridge.getPhoneTouchpadStatus === 'function');
+    var btnOpen = $('btnPhonePad');
+    if (!hasBridge || !btnOpen) return;
+    btnOpen.style.display = 'inline-flex';
+    var modal = $('phonePadModal');
+    var svcText = $('phoneCursorSvcText');
+    var btnA11y = $('btnOpenA11y');
+    var hostIn = $('phoneHostIn');
+    var codeIn = $('phoneCodeIn');
+    var btnPair = $('btnPairPhonePad');
+    var btnReconn = $('btnReconnectPhonePad');
+    var btnDisc = $('btnDisconnectPhonePad');
+    var statusText = $('phonePadStatusText');
+    var errText = $('phonePadErrText');
+
+    function renderPhonePadStatus(rawJson) {
+      var st = {};
+      try { st = JSON.parse(rawJson || '{}'); } catch (_e) { st = {}; }
+      var svcOn = !!st.serviceEnabled;
+      if (svcText) {
+        svcText.textContent = svcOn ? '已开启并就绪（收到手机滑动即显示光标）' : '未开启（点击右侧去系统无障碍开启「My Computer 触控光标」）';
+        svcText.style.color = svcOn ? '#34d399' : 'var(--muted)';
+      }
+      if (btnA11y) {
+        btnA11y.textContent = svcOn ? '已开启' : '去开启';
+      }
+      if (hostIn && !hostIn.value && (st.host || st.gatewayHint)) {
+        hostIn.value = st.host || st.gatewayHint;
+      }
+      var isConn = !!st.connected;
+      var isRun = !!st.running;
+      var trLabel = st.transport === 'wifi_udp' ? 'UDP 极速直连' : (st.transport === 'wifi_tcp' ? 'TCP 直连' : '未连接');
+      if (statusText) {
+        if (isConn) {
+          statusText.textContent = '已连接手机：' + (st.deviceName || st.host || '鸿蒙手机') + '（' + trLabel + '）';
+          statusText.style.color = '#34d399';
+        } else if (isRun) {
+          statusText.textContent = '正在连接手机 ' + (st.host || '') + ' ...';
+          statusText.style.color = 'var(--sub)';
+        } else {
+          statusText.textContent = st.paired ? ('已配对过：' + (st.deviceName || st.host) + '（当前未连接）') : '当前未连接手机';
+          statusText.style.color = 'var(--sub)';
+        }
+      }
+      if (errText) {
+        if (st.error) {
+          errText.textContent = st.error;
+          errText.style.display = 'block';
+        } else {
+          errText.textContent = '';
+          errText.style.display = 'none';
+        }
+      }
+      if (btnReconn) btnReconn.style.display = (st.paired && !isConn) ? 'inline-flex' : 'none';
+      if (btnDisc) btnDisc.style.display = (isConn || isRun) ? 'inline-flex' : 'none';
+      btnOpen.textContent = isConn ? '手机已控板' : '手机控本板';
+    }
+
+    function refreshPhonePadStatus() {
+      try {
+        renderPhonePadStatus(window.AndroidBridge.getPhoneTouchpadStatus());
+      } catch (_e) {}
+    }
+
+    window.__onPhoneTouchpadStatus = function(jsonStr) {
+      renderPhonePadStatus(jsonStr);
+    };
+
+    btnOpen.addEventListener('click', function() {
+      refreshPhonePadStatus();
+      if (modal) modal.classList.add('open');
+    });
+    if ($('btnClosePhonePad')) {
+      $('btnClosePhonePad').addEventListener('click', function() {
+        if (modal) modal.classList.remove('open');
+      });
+    }
+    if (modal) {
+      modal.addEventListener('click', function(ev) {
+        if (ev.target === modal) modal.classList.remove('open');
+      });
+    }
+    if (btnA11y) {
+      btnA11y.addEventListener('click', function() {
+        try { window.AndroidBridge.openAccessibilitySettings(); } catch (_e) {}
+      });
+    }
+    if (btnPair) {
+      btnPair.addEventListener('click', function() {
+        var h = hostIn ? String(hostIn.value || '').trim() : '';
+        var c = codeIn ? String(codeIn.value || '').trim() : '';
+        try { window.AndroidBridge.pairPhoneTouchpad(h, c); } catch (_e) {}
+      });
+    }
+    if (btnReconn) {
+      btnReconn.addEventListener('click', function() {
+        var h = hostIn ? String(hostIn.value || '').trim() : '';
+        try { window.AndroidBridge.connectPhoneTouchpad(h); } catch (_e) {}
+      });
+    }
+    if (btnDisc) {
+      btnDisc.addEventListener('click', function() {
+        try { window.AndroidBridge.disconnectPhoneTouchpad(); } catch (_e) {}
+      });
+    }
+    document.addEventListener('visibilitychange', function() {
+      if (!document.hidden && modal && modal.classList.contains('open')) {
+        refreshPhonePadStatus();
+      }
+    });
+    refreshPhonePadStatus();
+  })();
 })();
 </script>
 </body>

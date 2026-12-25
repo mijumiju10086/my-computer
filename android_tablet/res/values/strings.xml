@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">My Computer</string>
+    <string name="cursor_service_label">My Computer 触控光标</string>
+    <string name="cursor_service_desc">允许已配对的手机触控板在本平板上移动悬浮光标并执行点击、滚动与返回操作（纯本地局域网，不收集隐私数据）。</string>
 </resources>

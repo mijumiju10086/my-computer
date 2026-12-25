@@ -144,6 +144,30 @@ public class MainActivity extends Activity {
     private final ExecutorService nativeFetchPool = Executors.newCachedThreadPool();
     private volatile String cachedSslFp = null;
     private volatile SSLSocketFactory cachedSslSocketFactory = null;
+    private volatile TabletPointerReceiver phonePointerReceiver = null;
+
+    private void dispatchPhoneTouchpadStatusToWeb(final String statusJson) {
+        runOnUiThread(() -> {
+            if (webView != null) {
+                try {
+                    String b64 = Base64.encodeToString(
+                            statusJson.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                    webView.evaluateJavascript(
+                            "if(window.__onPhoneTouchpadStatus){try{window.__onPhoneTouchpadStatus(decodeURIComponent(escape(atob('"
+                                    + b64 + "'))));}catch(_e){}}",
+                            null);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    private synchronized TabletPointerReceiver getPhonePointerReceiver() {
+        if (phonePointerReceiver == null) {
+            phonePointerReceiver = new TabletPointerReceiver(this, this::dispatchPhoneTouchpadStatusToWeb);
+        }
+        return phonePointerReceiver;
+    }
 
     private static boolean isAllowedLanHttpUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isEmpty()) return false;
@@ -915,6 +939,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (phonePointerReceiver != null) {
+            try { phonePointerReceiver.disconnect(); } catch (Exception ignored) {}
+        }
         cmdWorkerRunning = false;
         synchronized (cmdQueueLock) {
             cmdQueue.clear();
@@ -2021,6 +2048,47 @@ public class MainActivity extends Activity {
                 if (webView != null) webView.setBackgroundColor(bg);
                 applyImmersiveMode();
             });
+        }
+
+        @JavascriptInterface
+        public boolean isPhoneCursorServiceEnabled() {
+            return TabletCursorService.isRunning();
+        }
+
+        @JavascriptInterface
+        public void openAccessibilitySettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(intent);
+                    } catch (Exception ignored) {
+                        Toast.makeText(MainActivity.this, "请在系统设置中开启「无障碍 → My Computer 触控光标」", Toast.LENGTH_LONG).show();
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String getPhoneTouchpadStatus() {
+            return getPhonePointerReceiver().getStatusJson();
+        }
+
+        @JavascriptInterface
+        public void pairPhoneTouchpad(final String host, final String code) {
+            getPhonePointerReceiver().pairAndConnect(host, code);
+        }
+
+        @JavascriptInterface
+        public void connectPhoneTouchpad(final String host) {
+            getPhonePointerReceiver().connectSaved(host);
+        }
+
+        @JavascriptInterface
+        public void disconnectPhoneTouchpad() {
+            getPhonePointerReceiver().disconnect();
         }
     }
 }
