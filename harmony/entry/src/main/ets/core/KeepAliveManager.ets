@@ -11,6 +11,7 @@ const TAG: string = 'PivotLinkBG';
  */
 export class KeepAliveManager {
   private active: boolean = false;
+  private starting: boolean = false;
   private cancelHooked: boolean = false;
   private suspendDelayId: number = -1;
   private onStateChange: ((active: boolean) => void) | null = null;
@@ -37,6 +38,10 @@ export class KeepAliveManager {
     if (this.active) {
       return true;
     }
+    if (this.starting) {
+      return false;
+    }
+    this.starting = true;
     try {
       const info: wantAgent.WantAgentInfo = {
         wants: [
@@ -82,6 +87,8 @@ export class KeepAliveManager {
       this.setActive(false);
       hilog.warn(DOMAIN, TAG, 'startBackgroundRunning failed: %{public}s', String(err));
       return false;
+    } finally {
+      this.starting = false;
     }
   }
 

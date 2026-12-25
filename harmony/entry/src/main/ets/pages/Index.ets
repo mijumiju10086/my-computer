@@ -139,6 +139,7 @@ struct Index {
   @State selectedPeerId: string = '';
   @State gamepadOpen: boolean = false;
   @State pcMirrorOpen: boolean = false;
+  @State pcMirrorIsTabletView: boolean = false;
   @State pcMirrorUrl: string = '';
   @State pcMirrorQuality: string = 'fast';
   @State pcMirrorLoading: boolean = false;
@@ -1372,10 +1373,11 @@ struct Index {
       this.showAddPcModal = false;
     } else {
       try {
-        this.pcMirrorWebCtrl.runJavaScript("try{var i=document.getElementById('scr');if(i)i.src='';}catch(e){}");
+        this.pcMirrorWebCtrl.runJavaScript("try{var i=document.getElementById('scr');if(i)i.src='';if(window.stopScreen)window.stopScreen();}catch(e){}");
       } catch (_e) {
       }
       this.pcMirrorUrl = '';
+      this.pcMirrorIsTabletView = false;
     }
     this.applyFullscreenWindowMode(enable);
     this.applyWindowTheme();
@@ -1391,6 +1393,7 @@ struct Index {
       return;
     }
     this.pcMirrorQuality = 'fast';
+    this.pcMirrorIsTabletView = true;
     this.pcMirrorUrl = `http://${host}:19801/tablet`;
     this.setPcMirrorMode(true);
   }
@@ -1430,6 +1433,7 @@ struct Index {
         const ticket: string = String(parsed['ticket'] ?? '').trim();
         if (ticket.length > 0) {
           this.pcMirrorQuality = 'fast';
+          this.pcMirrorIsTabletView = false;
           this.pcMirrorUrl = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=fast`;
           this.setPcMirrorMode(true);
           return;
@@ -4055,29 +4059,31 @@ struct Index {
       }
 
       Row({ space: 6 }) {
-        Button(this.pcMirrorQuality === 'fast' ? '流畅 ✓' : '流畅', { type: ButtonType.Normal })
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .fontSize(12)
-          .fontColor(this.pcMirrorQuality === 'fast' ? '#0f172a' : '#e2e8f0')
-          .backgroundColor(this.pcMirrorQuality === 'fast' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
-          .borderRadius(15)
-          .onClick(() => {
-            this.hapticBubble('key');
-            this.switchPcMirrorQuality('fast');
-          })
+        if (!this.pcMirrorIsTabletView) {
+          Button(this.pcMirrorQuality === 'fast' ? '流畅 ✓' : '流畅', { type: ButtonType.Normal })
+            .height(30)
+            .padding({ left: 10, right: 10 })
+            .fontSize(12)
+            .fontColor(this.pcMirrorQuality === 'fast' ? '#0f172a' : '#e2e8f0')
+            .backgroundColor(this.pcMirrorQuality === 'fast' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
+            .borderRadius(15)
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.switchPcMirrorQuality('fast');
+            })
 
-        Button(this.pcMirrorQuality === 'sharp' ? '清晰 ✓' : '清晰', { type: ButtonType.Normal })
-          .height(30)
-          .padding({ left: 10, right: 10 })
-          .fontSize(12)
-          .fontColor(this.pcMirrorQuality === 'sharp' ? '#0f172a' : '#e2e8f0')
-          .backgroundColor(this.pcMirrorQuality === 'sharp' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
-          .borderRadius(15)
-          .onClick(() => {
-            this.hapticBubble('key');
-            this.switchPcMirrorQuality('sharp');
-          })
+          Button(this.pcMirrorQuality === 'sharp' ? '清晰 ✓' : '清晰', { type: ButtonType.Normal })
+            .height(30)
+            .padding({ left: 10, right: 10 })
+            .fontSize(12)
+            .fontColor(this.pcMirrorQuality === 'sharp' ? '#0f172a' : '#e2e8f0')
+            .backgroundColor(this.pcMirrorQuality === 'sharp' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
+            .borderRadius(15)
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.switchPcMirrorQuality('sharp');
+            })
+        }
 
         Button('退出', { type: ButtonType.Normal })
           .height(30)
