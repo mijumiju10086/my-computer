@@ -13,8 +13,9 @@
   :root {
     --bg: #E8ECF1; --surface: #FFFFFF; --inset: #F2F4F8; --input: #FFFFFF; --btn: #FFFFFF;
     --btn-hover: #EEF1F5; --btn-active: #141820; --btn-active-fg: #FFFFFF;
-    --ink: #141820; --sub: #414954; --muted: #626B78;
-    --line: rgba(15, 23, 42, 0.09); --line-strong: rgba(15, 23, 42, 0.17);
+    --ink: #141820; --sub: #333B47; --muted: #5A6472;
+    --line: rgba(15, 23, 42, 0.13); --line-strong: rgba(15, 23, 42, 0.20);
+    --r-sm: 10px; --r-md: 16px; --r-lg: 20px;
     --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
     --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 6px 16px -6px rgba(15, 23, 42, 0.07);
     --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.09), 0 14px 30px -10px rgba(15, 23, 42, 0.11);
@@ -26,7 +27,7 @@
     --bg: #0D1015; --surface: #1A1F29; --inset: #13171F; --input: #13171F; --btn: #212734;
     --btn-hover: #2A3242; --btn-active: #F1F4F8; --btn-active-fg: #0D1015;
     --ink: #F1F4F8; --sub: #B3BCC9; --muted: #828C9C;
-    --line: rgba(255, 255, 255, 0.08); --line-strong: rgba(255, 255, 255, 0.16);
+    --line: rgba(255, 255, 255, 0.14); --line-strong: rgba(255, 255, 255, 0.22);
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
     --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.48);
     --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.52), 0 18px 40px -12px rgba(0, 0, 0, 0.56);
@@ -83,25 +84,25 @@
   .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: transparent; }
   .screen.active { display: flex; }
   /* True Liquid Glassmorphism Surfaces (Unified with PC Desktop Design System) */
-  .conn-hero, .card, details.fold-panel, .cta-secondary, .modal, .modal-card {
-    background: linear-gradient(145deg, rgba(255, 255, 255, 0.84) 0%, rgba(255, 255, 255, 0.66) 58%, rgba(255, 255, 255, 0.76) 100%) !important;
+  .conn-hero, .card, details.fold-panel, .cta-secondary, .cta-card, .modal, .modal-card {
+    background: linear-gradient(145deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.72) 58%, rgba(255, 255, 255, 0.82) 100%) !important;
     backdrop-filter: blur(24px) saturate(185%);
     -webkit-backdrop-filter: blur(24px) saturate(185%);
-    border: 1px solid rgba(255, 255, 255, 0.82) !important;
+    border: 1px solid rgba(15, 23, 42, 0.13) !important;
     box-shadow:
-      0 10px 30px -8px rgba(15, 23, 42, 0.12),
-      0 2px 6px rgba(15, 23, 42, 0.04),
-      inset 0 1px 0 rgba(255, 255, 255, 0.96),
-      inset 0 -1px 0 rgba(15, 23, 42, 0.03) !important;
+      0 8px 24px -8px rgba(15, 23, 42, 0.10),
+      0 2px 5px rgba(15, 23, 42, 0.04),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96) !important;
   }
   [data-theme="dark"] .conn-hero,
   [data-theme="dark"] .card,
   [data-theme="dark"] details.fold-panel,
   [data-theme="dark"] .cta-secondary,
+  [data-theme="dark"] .cta-card,
   [data-theme="dark"] .modal,
   [data-theme="dark"] .modal-card {
-    background: linear-gradient(145deg, rgba(26, 32, 44, 0.80) 0%, rgba(19, 24, 34, 0.72) 58%, rgba(22, 28, 39, 0.78) 100%) !important;
-    border: 1px solid rgba(255, 255, 255, 0.13) !important;
+    background: linear-gradient(145deg, rgba(26, 32, 44, 0.84) 0%, rgba(19, 24, 34, 0.76) 58%, rgba(22, 28, 39, 0.82) 100%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
     box-shadow:
       0 14px 36px -8px rgba(0, 0, 0, 0.46),
       inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -151,65 +152,75 @@
   }
 
   /* HOME SCREEN */
-  .home-header { padding: 18px 32px 12px; display: flex; flex-direction: column; gap: 10px; flex-shrink: 0; }
-  .header-row { display: flex; align-items: center; gap: 10px; width: 100%; }
-  .motif { display: inline-flex; align-items: center; }
-  .motif .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); }
-  .motif .bar { width: 18px; height: 2px; background: var(--signal); }
-  .motif .ring { width: 7px; height: 7px; border-radius: 50%; border: 1.8px solid var(--signal); background: var(--bg); }
+  .home-header {
+    padding: 16px 32px 10px;
+    display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+    max-width: 1180px; width: 100%; margin: 0 auto;
+  }
+  .header-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; }
+  .brand-inline { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+  .motif { display: inline-flex; align-items: center; flex-shrink: 0; }
+  .motif .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+  .motif .bar { width: 16px; height: 2px; background: var(--ink); }
+  .motif .ring { width: 7px; height: 7px; border-radius: 50%; border: 1.8px solid var(--ink); background: transparent; }
   .spacer { flex: 1; }
   .status-pill {
-    display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px;
-    background: var(--inset); border: 1px solid var(--line); border-radius: 999px;
-    font-size: 12.5px; font-weight: 500; color: var(--sub); cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+    background: var(--inset); border: 1px solid var(--line); border-radius: var(--r-sm);
+    font-size: 12px; font-weight: 500; color: var(--sub); cursor: pointer;
+  }
+  .hdr-badge {
+    display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
+    border-radius: var(--r-sm); font-size: 11.5px; font-weight: 600;
+    background: rgba(255, 255, 255, 0.72); color: var(--sub); border: 1px solid var(--line-strong);
+  }
+  [data-theme="dark"] .hdr-badge {
+    background: rgba(255, 255, 255, 0.08); color: var(--sub); border-color: rgba(255, 255, 255, 0.16);
   }
   .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
   .status-dot.ok { background: var(--ok); }
   .icon-btn {
-    width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line);
-    background: var(--inset); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
+    width: 34px; height: 34px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.86); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
     cursor: pointer; padding: 0; flex-shrink: 0;
+    box-shadow: var(--shadow-xs);
+    transition: background 0.14s, border-color 0.14s, transform 0.08s;
   }
-  .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-  .title-block { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  .app-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--ink); }
+  [data-theme="dark"] .icon-btn { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); }
+  .icon-btn:hover { background: var(--btn-hover); }
+  .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .app-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--ink); }
   .app-sub { font-size: 12.5px; color: var(--sub); }
   .home-scroll {
     flex: 1; min-height: 0; overflow-y: auto; padding: 6px 32px 24px; touch-action: pan-y;
-    display: flex; flex-direction: column; gap: 15px;
+    display: flex; flex-direction: column; gap: 14px;
     max-width: 1180px; width: 100%; margin: 0 auto;
   }
-  .cta-row { display: flex; gap: 12px; width: 100%; flex-shrink: 0; }
+  .cta-row {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px; width: 100%; flex-shrink: 0;
+  }
   .conn-hero {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    padding: 16px 20px; border-radius: 16px; flex-shrink: 0;
+    padding: 15px 20px; border-radius: var(--r-md); flex-shrink: 0;
     border: 1px solid var(--line-strong); background: var(--surface);
     box-shadow: var(--shadow-md), var(--specular);
   }
-  .cta-primary {
-    flex: 1.45; height: 62px; border-radius: 16px; border: 1px solid var(--btn-active);
-    background: var(--btn-active); color: var(--btn-active-fg);
-    box-shadow: 0 6px 18px rgba(37, 99, 235, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    font-size: 15.5px; font-weight: 600; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; gap: 9px;
-    transition: transform 0.12s ease, filter 0.16s ease, box-shadow 0.16s ease;
-  }
-  .cta-primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
-  .cta-primary:active, .cta-secondary:active { transform: translateY(1px); }
-  .cta-secondary {
-    flex: 1; height: 62px; border-radius: 16px; border: 1px solid var(--line-strong);
+  .cta-card, .cta-secondary {
+    height: 58px; border-radius: var(--r-md); border: 1px solid var(--line-strong);
     background: var(--surface); color: var(--ink);
     box-shadow: var(--shadow-sm), var(--specular);
-    font-size: 15px; font-weight: 600; cursor: pointer;
+    font-size: 14.5px; font-weight: 600; cursor: pointer;
     display: flex; align-items: center; justify-content: center; gap: 9px;
-    transition: transform 0.12s ease, background 0.16s ease, box-shadow 0.16s ease;
+    transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
   }
-  .cta-secondary:hover { transform: translateY(-1px); }
-  .cta-primary svg, .cta-secondary svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .cta-card:hover, .cta-secondary:hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.24) !important; }
+  .cta-card:active, .cta-secondary:active { transform: translateY(1px); }
+  .cta-card svg, .cta-secondary svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
   .quick-type-row { display: flex; gap: 10px; width: 100%; flex-shrink: 0; }
   .text-in {
-    flex: 1; height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line-strong);
-    background: rgba(255, 255, 255, 0.86); color: var(--ink); font-size: 14px; outline: none;
+    flex: 1; height: 44px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.88); color: var(--ink); font-size: 13.5px; outline: none;
     box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
     user-select: text; -webkit-user-select: text;
     transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
@@ -221,31 +232,33 @@
   }
   [data-theme="dark"] .text-in { background: rgba(15, 20, 30, 0.72); }
   .btn {
-    height: 44px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--line-strong);
-    background: var(--btn); color: var(--ink); font-size: 13px; font-weight: 500; cursor: pointer;
+    height: 44px; padding: 0 16px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
+    background: rgba(255, 255, 255, 0.86); color: var(--ink); font-size: 13px; font-weight: 500; cursor: pointer;
     box-shadow: var(--shadow-xs), var(--specular);
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
     transition: background 0.14s, border-color 0.14s, transform 0.08s, box-shadow 0.14s;
   }
-  .btn:hover { background: var(--btn-hover); }
+  [data-theme="dark"] .btn { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); color: var(--ink); }
+  .btn:hover { background: var(--btn-hover); border-color: rgba(15, 23, 42, 0.28); }
   .btn:active { transform: translateY(1px); }
   .btn.primary {
     background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
     font-weight: 600; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   }
   .btn.ghost {
-    background: rgba(15, 23, 42, 0.045); color: var(--sub); border-color: var(--line);
-    box-shadow: none; border-radius: 9px;
+    background: rgba(255, 255, 255, 0.86); color: var(--ink); border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-xs); border-radius: var(--r-sm);
   }
   [data-theme="dark"] .btn.ghost {
-    background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.18);
   }
-  .btn.ghost:hover { background: var(--btn-hover); color: var(--ink); border-color: var(--line-strong); }
+  .btn.ghost:hover { background: var(--btn-hover); color: var(--ink); border-color: rgba(15, 23, 42, 0.28); }
   .btn.danger {
-    background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border);
-    box-shadow: none; font-weight: 600;
+    background: rgba(255, 255, 255, 0.86); color: var(--sub); border: 1px solid var(--line-strong);
+    box-shadow: none; font-weight: 500;
   }
-  .btn.sm { height: 32px; padding: 0 12px; font-size: 12px; border-radius: 9px; }
+  .btn.danger:hover { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
+  .btn.sm { height: 32px; padding: 0 12px; font-size: 12px; border-radius: var(--r-sm); }
   .cards-grid {
     flex: 1; min-height: 260px;
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -254,13 +267,13 @@
   .card {
     background: var(--surface); border: 1px solid var(--line);
     box-shadow: var(--shadow-sm), var(--specular);
-    border-radius: 16px; padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;
+    border-radius: var(--r-md); padding: 18px 20px; display: flex; flex-direction: column; gap: 12px;
     min-height: 0; min-width: 0; overflow: hidden;
   }
   details.fold-panel {
     grid-column: 1 / -1; align-self: start;
     background: var(--surface); border: 1px solid var(--line);
-    box-shadow: var(--shadow-xs), var(--specular); border-radius: 16px; overflow: hidden;
+    box-shadow: var(--shadow-xs), var(--specular); border-radius: var(--r-md); overflow: hidden;
   }
   details.fold-panel > summary {
     list-style: none; cursor: pointer; padding: 13px 18px;
@@ -270,30 +283,37 @@
   details.fold-panel > summary::-webkit-details-marker { display: none; }
   details.fold-panel > summary::after {
     content: ""; width: 8px; height: 8px; flex-shrink: 0;
-    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
-    transform: rotate(-45deg); transition: transform 0.18s ease, border-color 0.18s ease;
-    margin-right: 4px;
+    border-right: 2px solid var(--sub); border-bottom: 2px solid var(--sub);
+    transform: rotate(45deg); margin-top: -3px; margin-right: 4px;
+    transition: transform 0.18s ease, border-color 0.18s ease, margin-top 0.18s ease;
   }
-  details.fold-panel[open] > summary::after { transform: rotate(45deg); border-color: var(--theme-accent); }
+  details.fold-panel[open] > summary::after {
+    transform: rotate(-135deg); margin-top: 3px; border-color: var(--theme-accent);
+  }
   .fold-body {
     padding: 12px 18px 16px; border-top: 1px solid var(--line);
     display: flex; flex-wrap: wrap; gap: 8px;
   }
   .card.full { grid-column: 1 / -1; }
-  .card-title { font-size: 15.5px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .card-sub { font-size: 12.5px; color: var(--muted); }
   .row { display: flex; gap: 8px; align-items: center; }
   .clip-box {
     flex: 1; min-height: 96px;
     padding: 13px 14px; background: var(--inset); border: 1px solid var(--line);
-    border-radius: 10px; font-size: 13px; color: var(--sub); white-space: pre-wrap; word-break: break-all;
+    border-radius: var(--r-sm); font-size: 13px; color: var(--sub); white-space: pre-wrap; word-break: break-all;
     overflow-y: auto; user-select: text; -webkit-user-select: text;
+  }
+  .clip-box.is-empty {
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    color: var(--muted); font-size: 12.5px;
+    border-style: dashed; border-color: var(--line-strong);
   }
   .files-tray {
     flex: 1; min-height: 96px; max-height: 220px; overflow-y: auto;
     display: flex; flex-direction: column; gap: 6px;
     padding: 12px 14px; background: var(--inset); border: 1px dashed var(--line-strong);
-    border-radius: 10px;
+    border-radius: var(--r-sm);
   }
   .files-tray:empty {
     align-items: center; justify-content: center;
@@ -414,8 +434,8 @@
   body.form-compact .home-scroll { padding: 4px 14px 20px; }
   body.form-compact .app-title { font-size: 22px; }
   body.form-compact .cards-grid { grid-template-columns: 1fr; grid-template-rows: auto; flex: none; min-height: 0; }
-  body.form-compact .cta-row { flex-direction: column; }
-  body.form-compact .cta-primary, body.form-compact .cta-secondary { height: 48px; }
+  body.form-compact .cta-row { grid-template-columns: 1fr; }
+  body.form-compact .cta-card, body.form-compact .cta-secondary { height: 48px; }
   body.form-compact .pad-deck { padding: 0 8px; gap: 6px; }
   body.form-compact .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
   body.form-compact .palm-rest.right { flex: 0 0 46px; justify-content: flex-start; gap: 8px; }
@@ -662,23 +682,21 @@
 <div class="screen active" id="screen-home">
   <div class="home-header">
     <div class="header-row">
-      <button class="icon-btn" id="btnSettings" title="设置">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-      </button>
-      <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
+      <div class="brand-inline">
+        <button class="icon-btn" id="btnSettings" title="设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        </button>
+        <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
+        <div class="app-title">My Computer</div>
+        <span id="connModeBadge" class="hdr-badge">未连接</span>
+        <span id="adbDebugBadge" class="hdr-badge" style="cursor:pointer;" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试</span>
+      </div>
       <div class="spacer"></div>
-      <button class="btn" id="btnPhonePad" style="display:none;height:34px;padding:0 12px;border-radius:999px;font-size:12.5px;">手机控本板</button>
-      <button class="btn primary" id="btnAddPc" style="height:34px;padding:0 14px;border-radius:999px;font-size:12.5px;">+ 添加电脑</button>
+      <button class="btn sm" id="btnPhonePad" style="display:none;height:34px;padding:0 12px;font-size:12.5px;">手机控本板</button>
+      <button class="btn primary sm" id="btnAddPc" style="height:34px;padding:0 14px;font-size:12.5px;">+ 添加电脑</button>
       <button class="icon-btn" id="btnTheme" title="切换深浅色"><svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
     </div>
-    <div class="title-block">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-        <div class="app-title">My Computer</div>
-        <span id="connModeBadge" style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(148,163,184,0.14);color:var(--sub);border:1px solid var(--line);">未连接</span>
-        <span id="adbDebugBadge" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')" style="cursor:pointer;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(14,165,233,0.12);color:#38bdf8;border:1px solid rgba(56,189,248,0.32);">无线调试</span>
-      </div>
-      <div class="app-sub" id="homeSub" style="display:none"></div>
-    </div>
+    <div class="app-sub" id="homeSub" style="display:none"></div>
   </div>
   <div class="home-scroll">
     <div id="connBanner" class="conn-hero">
@@ -690,28 +708,28 @@
         </div>
       </div>
       <div class="row" style="flex-shrink:0;gap:6px;">
-        <button class="btn ghost sm" id="btnHomeBt">蓝牙直连</button>
-        <button class="btn ghost sm" id="btnBannerRetry">重连</button>
-        <button class="btn primary sm" id="btnBannerSwitch">切换电脑</button>
+        <button class="btn sm" id="btnHomeBt">蓝牙直连</button>
+        <button class="btn sm" id="btnBannerRetry">重连</button>
+        <button class="btn sm" id="btnBannerSwitch">切换电脑</button>
       </div>
     </div>
-    <div class="cta-row" style="flex-wrap:wrap;">
-      <button class="cta-primary" id="btnOpenDeck">
+    <div class="cta-row">
+      <button class="cta-card" id="btnOpenDeck">
         <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
         <span>全屏键盘与触控板</span>
       </button>
-      <button class="cta-secondary" id="btnOpenScreen">
+      <button class="cta-card" id="btnOpenScreen">
         <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
         <span>无线副屏</span>
       </button>
-      <button class="cta-secondary" id="btnOpenGamepad">
+      <button class="cta-card" id="btnOpenGamepad">
         <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
         <span>手柄模式</span>
       </button>
     </div>
     <div class="quick-type-row">
       <input class="text-in" id="typeInput" placeholder="输入文字直接键入电脑...">
-      <button class="btn primary" id="btnTypeSend">发送</button>
+      <button class="btn" id="btnTypeSend">发送</button>
     </div>
     <div class="cards-grid">
       <div class="card">
@@ -719,14 +737,14 @@
           <span>剪贴板同步</span>
           <div class="row" style="gap:6px;">
             <button class="btn sm" id="btnPullClip">拉文本</button>
-            <button class="btn primary sm" id="btnPushClip">推文本</button>
+            <button class="btn sm" id="btnPushClip">推文本</button>
           </div>
         </div>
-        <div class="clip-box" id="clipPreview">暂无剪贴板记录</div>
-        <div class="row" style="gap:4px;flex-wrap:wrap;">
-          <button class="btn ghost sm" id="btnPullImgClip">拉图片</button>
-          <button class="btn ghost sm" id="btnPushImgClip">推图片</button>
-          <button class="btn ghost sm" id="btnClipHistory">历史记录</button>
+        <div class="clip-box is-empty" id="clipPreview">暂无剪贴板记录</div>
+        <div class="row" style="gap:6px;flex-wrap:wrap;">
+          <button class="btn sm" id="btnPullImgClip">拉图片</button>
+          <button class="btn sm" id="btnPushImgClip">推图片</button>
+          <button class="btn sm" id="btnClipHistory">历史记录</button>
           <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
         </div>
         <div id="clipHistoryList" style="display:none;flex-direction:column;gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;"></div>
@@ -737,12 +755,12 @@
       <div class="card">
         <div class="card-title">
           <span>照片与文件 (<span id="fileCountNum">0</span>)</span>
-          <button class="btn ghost sm" id="btnRefreshFiles">刷新</button>
+          <button class="btn sm" id="btnRefreshFiles">刷新</button>
         </div>
         <div class="row">
           <input type="file" id="filePicker" multiple style="display:none">
           <input type="file" id="photoPicker" accept="image/*,video/*" multiple style="display:none">
-          <button class="btn primary" id="btnPickPhoto" style="flex:1;">选择相册照片</button>
+          <button class="btn" id="btnPickPhoto" style="flex:1;">选择相册照片</button>
           <button class="btn" id="btnPickFile" style="flex:1;">选择任意文件</button>
         </div>
         <div id="uploadLog" style="font-size:12.5px;color:var(--muted);"></div>
@@ -1281,40 +1299,38 @@
     const badge = $('connModeBadge');
     const adbBadge = $('adbDebugBadge');
     if (!badge) return;
+    badge.style.background = '';
+    badge.style.borderColor = '';
+    badge.style.color = '';
+    if (adbBadge) {
+      adbBadge.style.background = '';
+      adbBadge.style.borderColor = '';
+      adbBadge.style.color = '';
+    }
     if (mode === 'bt') {
       badge.textContent = '蓝牙直连';
-      badge.style.background = 'rgba(99,102,241,0.18)';
-      badge.style.color = '#818cf8';
-      badge.style.borderColor = 'rgba(99,102,241,0.38)';
-      if (adbBadge) {
-        adbBadge.textContent = '无线调试 · 需连 Wi-Fi';
-        adbBadge.style.color = 'var(--sub)';
-        adbBadge.style.borderColor = 'var(--line)';
-        adbBadge.style.background = 'rgba(148,163,184,0.12)';
-      }
+      badge.style.color = 'var(--ink)';
+      if (adbBadge) adbBadge.textContent = '无线调试 · 需连 Wi-Fi';
     } else if (mode === 'lan') {
       badge.textContent = 'Wi-Fi 局域网';
-      badge.style.background = 'rgba(23,120,67,0.16)';
-      badge.style.color = '#4ade80';
-      badge.style.borderColor = 'rgba(74,222,128,0.34)';
-      if (adbBadge) {
-        adbBadge.textContent = '无线调试 · 可投屏反控';
-        adbBadge.style.color = '#38bdf8';
-        adbBadge.style.borderColor = 'rgba(56,189,248,0.34)';
-        adbBadge.style.background = 'rgba(14,165,233,0.12)';
-      }
+      badge.style.color = 'var(--ink)';
+      if (adbBadge) adbBadge.textContent = '无线调试 · 可投屏反控';
     } else if (mode === 'warn') {
       badge.textContent = '待配对';
-      badge.style.background = 'rgba(245,158,11,0.16)';
-      badge.style.color = '#fbbf24';
-      badge.style.borderColor = 'rgba(245,158,11,0.36)';
     } else {
       badge.textContent = '未连接';
-      badge.style.background = 'rgba(148,163,184,0.14)';
-      badge.style.color = 'var(--sub)';
-      badge.style.borderColor = 'var(--line)';
     }
   };
+  (function() {
+    var cp = $('clipPreview');
+    if (!cp || typeof MutationObserver === 'undefined') return;
+    var syncEmpty = function() {
+      var t = (cp.textContent || '').trim();
+      cp.classList.toggle('is-empty', !t || t === '暂无剪贴板记录' || t === '（电脑剪贴板为空）');
+    };
+    syncEmpty();
+    new MutationObserver(syncEmpty).observe(cp, { childList: true, characterData: true, subtree: true });
+  })();
 
   const setStatus = (state, text) => {
     const dot = $('statusDot');
