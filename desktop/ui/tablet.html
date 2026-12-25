@@ -417,6 +417,7 @@
   body.force-landscape #screen-gamepad.active,
   body.force-landscape #screen-display.active {
     position: fixed; top: 50%; left: 50%;
+    width: 100vh; height: 100vw;
     width: 100dvh; height: 100dvw;
     transform: translate(-50%, -50%) rotate(90deg);
     transform-origin: center center;
@@ -1636,16 +1637,33 @@
     }
   };
 
+  const getClientQueryHint = () => {
+    try {
+      const m = /[?&]client=([^&]+)/i.exec(window.location.search || '');
+      return m ? decodeURIComponent(m[1]).trim().toLowerCase() : '';
+    } catch (_) {
+      return '';
+    }
+  };
   const isAndroidPhoneClient = () => {
     try {
-      const minDim = Math.min(window.screen.width || window.innerWidth || 0, window.screen.height || window.innerHeight || 0);
+      if (getClientQueryHint() === 'harmony_tablet') return false;
+      const vw = window.innerWidth || (document.documentElement ? document.documentElement.clientWidth : 0) || 0;
+      const vh = window.innerHeight || (document.documentElement ? document.documentElement.clientHeight : 0) || 0;
+      const sw = window.screen ? (window.screen.width || 0) : 0;
+      const sh = window.screen ? (window.screen.height || 0) : 0;
+      const minDim = (vw > 0 && vh > 0) ? Math.min(vw, vh) : Math.min(sw, sh);
       return (minDim > 0 && minDim < 600) || document.body.classList.contains('form-compact');
     } catch (_) {
       return false;
     }
   };
-  const getClientDeviceType = () => (isAndroidPhoneClient() ? 'android_phone' : 'android_tablet');
+  const getClientDeviceType = () => {
+    if (getClientQueryHint() === 'harmony_tablet') return 'harmony_tablet';
+    return isAndroidPhoneClient() ? 'android_phone' : 'android_tablet';
+  };
   const getDefaultDeviceName = () => {
+    if (getClientQueryHint() === 'harmony_tablet') return '鸿蒙平板';
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.getDeviceModel === 'function') {
         const m = String(window.AndroidBridge.getDeviceModel() || '').trim();
@@ -3535,6 +3553,8 @@
     stopCanvasStream();
     stopMjpegStream();
   }
+  window.stopScreen = stopDisplayStream;
+  window.addEventListener('pagehide', stopDisplayStream);
 
   $('btnDispMirror').addEventListener('click', () => {
     vib(8);
@@ -4190,7 +4210,7 @@
     const c1 = t.color1;
     const c2 = t.color2 || '#6d28d9';
     const c3 = t.color3 || '#0f172a';
-    const rawAng = Number(t.angle ?? 135);
+    const rawAng = Number(t.angle !== undefined && t.angle !== null ? t.angle : 135);
     const normAng = Number.isFinite(rawAng) ? ((rawAng % 360) + 360) % 360 : 135;
     const r = document.documentElement.style;
     r.setProperty('--bg-c1', c1);
@@ -4205,7 +4225,7 @@
     r.setProperty('--bg-orb2', hexToRgba(c2, 0.10));
     r.setProperty('--bg-orb1-light', hexToRgba(c1, 0.08));
     r.setProperty('--bg-orb2-light', hexToRgba(c2, 0.06));
-    try { localStorage.setItem(KEY_BG_THEME, JSON.stringify({ ...t, angle: normAng })); } catch (_) {}
+    try { localStorage.setItem(KEY_BG_THEME, JSON.stringify(Object.assign({}, t, { angle: normAng }))); } catch (_) {}
   };
 
   const renderTabletBgPresets = () => {
@@ -4242,7 +4262,7 @@
     if (tabletBgDirty && ts <= Number(tabletBgTheme.updatedAt || 0)) return;
     if (ts !== Number(tabletBgTheme.updatedAt || 0) || t.color1 !== tabletBgTheme.color1 || t.color2 !== tabletBgTheme.color2 || t.color3 !== tabletBgTheme.color3 || nextAng !== curAng) {
       tabletBgDirty = false;
-      tabletBgTheme = { ...t, angle: nextAng };
+      tabletBgTheme = Object.assign({}, t, { angle: nextAng });
       applyTabletBgTheme(tabletBgTheme);
       renderTabletBgPresets();
     }
@@ -4281,7 +4301,7 @@
           color1: tabletBgTheme.color1,
           color2: tabletBgTheme.color2,
           color3: tabletBgTheme.color3,
-          angle: tabletBgTheme.angle ?? 135,
+          angle: (tabletBgTheme.angle !== undefined && tabletBgTheme.angle !== null) ? tabletBgTheme.angle : 135,
           customOverride: tabletBgTheme.preset === 'custom',
         });
         if (d && d.ok && d.theme) {

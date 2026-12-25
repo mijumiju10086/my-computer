@@ -624,7 +624,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.close_connection = True
 
-    def _authed_peer_id(self) -> str:
+    def _authed_peer_id(self, allow_screen_ticket: bool = False) -> str:
         tok = (
             self.headers.get("X-MyComputer-Token")
             or self.headers.get("X-Tablet-Token")
@@ -635,10 +635,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if not pid and tok and callable(HARMONY_TOKEN_VERIFIER):
             try:
                 if HARMONY_TOKEN_VERIFIER(tok):
-                    pid = "harmony_paired"
+                    cip = str(self.client_address[0] if self.client_address else "").strip()
+                    pid = f"harmony:{cip}" if cip else "harmony_paired"
             except Exception:
                 pass
-        if not pid:
+        if not pid and allow_screen_ticket:
             stik = (self.headers.get("X-Screen-Ticket") or "").strip()
             if stik and verify_screen_ticket(stik):
                 pid = resolve_screen_ticket_peer(stik) or "screen_ticket"
@@ -658,8 +659,24 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     pass
         return pid
 
-    def _authed(self) -> bool:
-        return bool(self._authed_peer_id())
+    def _is_extended_display_forbidden(self, peer_id: str) -> bool:
+        """Forbid virtual/extended display for harmony_phone and harmony_pc (2in1) clients."""
+        if not peer_id:
+            return False
+        if peer_id == "harmony_paired":
+            return True
+        try:
+            for d in DEVICE_MANAGER.list_devices():
+                if d.get("deviceId") == peer_id or d.get("id") == peer_id:
+                    return str(d.get("deviceType") or "").lower() in ("harmony_phone", "harmony_pc")
+            if peer_id.startswith("harmony:"):
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _authed(self, allow_screen_ticket: bool = False) -> bool:
+        return bool(self._authed_peer_id(allow_screen_ticket=allow_screen_ticket))
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -734,7 +751,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "const btnCtrlMode=document.getElementById('btnCtrlMode'),btnZoomReset=document.getElementById('btnZoomReset'),btnToggle=document.getElementById('btnToggle');"
                 "let hintTimer=null;"
                 "function showHint(t){hint.textContent=t;hint.style.opacity='1';clearTimeout(hintTimer);hintTimer=setTimeout(()=>{hint.style.opacity='0';},1400);}"
-                "function applyTransform(){if(zoom<=1.01){zoom=1;panX=0;panY=0;btnZoomReset.style.display='none';}else{btnZoomReset.style.display='inline-block';btnZoomReset.textContent=zoom.toFixed(1)+'×';}"
+                "function applyTransform(){if(zoom<=1.01){zoom=1;panX=0;panY=0;btnZoomReset.style.display='none';}else{const r=wrap.getBoundingClientRect();const maxX=r.width*(zoom-1)/2,maxY=r.height*(zoom-1)/2;panX=Math.max(-maxX,Math.min(maxX,panX));panY=Math.max(-maxY,Math.min(maxY,panY));btnZoomReset.style.display='inline-block';btnZoomReset.textContent=zoom.toFixed(1)+'×';}"
                 "img.style.transform='translate('+panX+'px,'+panY+'px) scale('+zoom+')';}"
                 "function buildStreamUrl(m){const w=m==='sharp'?1920:1280,q=m==='sharp'?76:54,f=m==='sharp'?24:30;"
                 "return '/api/screen/stream?ticket='+encodeURIComponent(TICKET)+'&monitor=0&width='+w+'&quality='+q+'&fps='+f+'&cursor=1&_t='+Date.now();}"
@@ -766,11 +783,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "document.getElementById('kbBksp').onclick=()=>{sendCmd({type:'key',vk:8,mods:[]});};"
                 "kbIn.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();document.getElementById('kbSend').click();}});"
                 "let downPt=null,lastPt=null,dragging=false,moved=false,longTimer=null,lastMoveTs=0,rightFired=false;"
-                "let pinchDist=null,pinchMid=null,twoStartTs=0,twoMoved=false,lastTapTs=0;"
+                "let pinchDist=null,pinchMid=null,twoStartTs=0,twoMoved=false,lastTapTs=0,scrollAcc=0;"
                 "wrap.addEventListener('touchstart',e=>{e.preventDefault();if(e.touches.length===2){clearTimeout(longTimer);"
                 "if(dragging){dragging=false;sendCmd({type:'mouse_btn',button:'left',state:'up'});}downPt=null;"
                 "const t0=e.touches[0],t1=e.touches[1];pinchDist=Math.hypot(t1.clientX-t0.clientX,t1.clientY-t0.clientY);"
-                "pinchMid={x:(t0.clientX+t1.clientX)/2,y:(t0.clientY+t1.clientY)/2};twoStartTs=Date.now();twoMoved=false;return;}"
+                "pinchMid={x:(t0.clientX+t1.clientX)/2,y:(t0.clientY+t1.clientY)/2};twoStartTs=Date.now();twoMoved=false;scrollAcc=0;return;}"
                 "if(e.touches.length!==1)return;const t=e.touches[0];downPt={x:t.clientX,y:t.clientY,ts:Date.now()};lastPt={x:t.clientX,y:t.clientY};"
                 "dragging=false;moved=false;rightFired=false;"
                 "if(ctrlMode==='direct'){const p=mapPoint(t.clientX,t.clientY);sendCmd({type:'mouse_abs',nx:p.nx,ny:p.ny});"
@@ -779,8 +796,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "const t0=e.touches[0],t1=e.touches[1];const d=Math.hypot(t1.clientX-t0.clientX,t1.clientY-t0.clientY);"
                 "const mx=(t0.clientX+t1.clientX)/2,my=(t0.clientY+t1.clientY)/2;const dd=d-pinchDist;const dy=my-pinchMid.y;const dx=mx-pinchMid.x;"
                 "if(Math.abs(dd)>14){twoMoved=true;zoom=Math.max(1,Math.min(3,zoom*(d/Math.max(1,pinchDist))));pinchDist=d;applyTransform();}"
-                "else if(zoom>1.05&&(Math.abs(dx)>3||Math.abs(dy)>3)){twoMoved=true;panX+=dx;panY+=dy;applyTransform();}"
-                "else if(Math.abs(dy)>=12){twoMoved=true;sendCmd({type:'scroll',delta:Math.round(dy*2.2)});}"
+                "else if(zoom>1.05&&(Math.abs(dx)>2||Math.abs(dy)>2)){twoMoved=true;panX+=dx;panY+=dy;applyTransform();}"
+                "else if(zoom<=1.05){scrollAcc+=dy;if(Math.abs(scrollAcc)>=12){twoMoved=true;sendCmd({type:'scroll',delta:Math.round(scrollAcc*2.2)});scrollAcc=0;}}"
                 "pinchMid={x:mx,y:my};return;}"
                 "if(e.touches.length!==1||!downPt||rightFired)return;const t=e.touches[0];const dist=Math.hypot(t.clientX-downPt.x,t.clientY-downPt.y);"
                 "if(dist>8)moved=true;"
@@ -802,6 +819,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_cors()
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Length", str(len(html_page)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -874,7 +892,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/stream":
             qs = urllib.parse.parse_qs(parsed.query)
             ticket = (qs.get("ticket") or [""])[0].strip()
-            authed_peer = self._authed_peer_id()
+            authed_peer = self._authed_peer_id(allow_screen_ticket=True)
             authed_by_header = bool(authed_peer)
             authed_by_ticket = bool(ticket and verify_screen_ticket(ticket))
             if not (authed_by_header or authed_by_ticket):
@@ -885,6 +903,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 or (resolve_screen_ticket_peer(ticket) if authed_by_ticket else "")
                 or str(self.client_address[0] if self.client_address else "unknown")
             )
+            try:
+                req_mon = int((qs.get("monitor") or ["0"])[0])
+            except (ValueError, TypeError):
+                req_mon = 0
+            if req_mon != 0 and self._is_extended_display_forbidden(owner_key):
+                self._send_json(403, {"ok": False, "error": "extended display is disabled for this device type"})
+                return
             stream_id = secrets.token_hex(8)
             stop_ev = threading.Event()
             dirty_ev = threading.Event()
@@ -1022,7 +1047,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "theme": load_bg_theme(), "presets": BG_PRESETS})
             return
 
-        if not self._authed():
+        if not self._authed(allow_screen_ticket=(path == "/api/screen/frame")):
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
 
@@ -1182,6 +1207,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 mon_idx = int((qs.get("monitor") or ["0"])[0])
             except (ValueError, TypeError):
                 mon_idx = 0
+            frame_peer = self._authed_peer_id(allow_screen_ticket=True)
+            if mon_idx != 0 and self._is_extended_display_forbidden(frame_peer):
+                self._send_json(403, {"ok": False, "error": "extended display is disabled for this device type"})
+                return
             if mon_idx > 0:
                 touch_extended_activity(mon_idx)
             try:
@@ -1314,7 +1343,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             )
             return
 
-        if not self._authed():
+        if not self._authed(allow_screen_ticket=(path == "/api/cmd")):
             self._drain_small_body()
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
@@ -1481,6 +1510,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             action = str(body.get("action", "")).strip().lower()
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
+            if action in ("enable", "install") and self._is_extended_display_forbidden(caller_id):
+                self._send_json(403, {"ok": False, "error": "virtual display is disabled for this device type"})
+                return
             _audit_action("screen.vdd", caller_id, cip, action)
             if action == "install":
                 self._send_json(200, install_vdd_uac())
@@ -1505,6 +1537,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 return
             try:
                 if mode == "extend":
+                    if self._is_extended_display_forbidden(caller_id):
+                        self._send_json(403, {"ok": False, "error": "extended display is disabled for this device type"})
+                        return
                     _audit_action("screen.display_mode", caller_id, cip, "extend")
                     res = enable_extend_display()
                     res["mode"] = "extend"

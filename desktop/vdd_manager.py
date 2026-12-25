@@ -359,6 +359,58 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
+def _get_active_display_adapters() -> List[Dict[str, Any]]:
+    """Enumerate active Windows display adapters attached to desktop via EnumDisplayDevicesW."""
+    if not IS_WINDOWS:
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DISPLAY_DEVICEW(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("DeviceName", wintypes.WCHAR * 32),
+                ("DeviceString", wintypes.WCHAR * 128),
+                ("StateFlags", wintypes.DWORD),
+                ("DeviceID", wintypes.WCHAR * 128),
+                ("DeviceKey", wintypes.WCHAR * 128),
+            ]
+
+        DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x00000001
+        DISPLAY_DEVICE_PRIMARY_DEVICE = 0x00000004
+        user32 = ctypes.windll.user32
+        out: List[Dict[str, Any]] = []
+        idx = 0
+        while idx < 32:
+            dd = DISPLAY_DEVICEW()
+            dd.cb = ctypes.sizeof(DISPLAY_DEVICEW)
+            if not user32.EnumDisplayDevicesW(None, idx, ctypes.byref(dd), 0):
+                break
+            idx += 1
+            flags = int(dd.StateFlags)
+            if not (flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP):
+                continue
+            name_str = f"{dd.DeviceString} {dd.DeviceID}".lower()
+            is_vdd = any(k in name_str for k in _OPEN_VDD_KEYWORDS)
+            out.append({
+                "deviceName": dd.DeviceName,
+                "deviceString": dd.DeviceString,
+                "deviceId": dd.DeviceID,
+                "primary": bool(flags & DISPLAY_DEVICE_PRIMARY_DEVICE),
+                "isVdd": is_vdd,
+            })
+        return out
+    except Exception:
+        return []
+
+
+def has_physical_external_monitor() -> bool:
+    """Return True if any non-primary active display is a physical (non-VDD) monitor."""
+    adapters = _get_active_display_adapters()
+    return any((not a["primary"]) and (not a["isVdd"]) for a in adapters)
+
+
 def enable_extend_display() -> Dict[str, Any]:
     """Enable extended display; on first use auto-installs bundled MIT VDD via 1 UAC prompt."""
     global _EXTENDED_BY_APP, _LAST_EXT_ACTIVITY_TS
@@ -369,10 +421,13 @@ def enable_extend_display() -> Dict[str, Any]:
         mons = list_monitors(force_refresh=True)
         if len(mons) >= 2:
             subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=CREATE_NO_WINDOW)
+            vdd_only = has_active_virtual_display() and not has_physical_external_monitor()
             with _STATE_LOCK:
-                _EXTENDED_BY_APP = True
+                if vdd_only:
+                    _EXTENDED_BY_APP = True
                 _LAST_EXT_ACTIVITY_TS = time.monotonic()
-            start_vdd_disconnect_watchdog()
+            if vdd_only:
+                start_vdd_disconnect_watchdog()
             return {
                 "ok": True,
                 "extended": True,
@@ -383,10 +438,13 @@ def enable_extend_display() -> Dict[str, Any]:
         time.sleep(0.5)
         mons = list_monitors(force_refresh=True)
         if len(mons) >= 2:
+            vdd_only = has_active_virtual_display() and not has_physical_external_monitor()
             with _STATE_LOCK:
-                _EXTENDED_BY_APP = True
+                if vdd_only:
+                    _EXTENDED_BY_APP = True
                 _LAST_EXT_ACTIVITY_TS = time.monotonic()
-            start_vdd_disconnect_watchdog()
+            if vdd_only:
+                start_vdd_disconnect_watchdog()
             return {
                 "ok": True,
                 "extended": True,
@@ -456,29 +514,13 @@ def restore_single_display() -> Dict[str, Any]:
 
 
 def has_active_virtual_display() -> bool:
-    """Return True iff 2+ monitors are active AND an open-source VDD adapter is currently OK."""
-    global _VDD_ACTIVE_CACHE
+    """Return True iff an active non-primary desktop monitor is backed by a virtual display adapter."""
     if not IS_WINDOWS:
         return False
-    try:
-        from screen_stream import list_monitors
-        mons = list_monitors(force_refresh=True)
-        if len(mons) < 2:
-            return False
-    except Exception:
-        return False
-    now = time.monotonic()
-    cached_ts, cached_val = _VDD_ACTIVE_CACHE
-    if (now - cached_ts) < 10.0:
-        return bool(cached_val)
-    devs = _query_pnp_display_devices()
-    open_ok = any(
-        d.get("status", "").lower() == "ok"
-        and any(k in f"{d.get('name', '')} {d.get('instanceId', '')}".lower() for k in _OPEN_VDD_KEYWORDS)
-        for d in devs
-    )
-    _VDD_ACTIVE_CACHE = (now, open_ok)
-    return open_ok
+    adapters = _get_active_display_adapters()
+    if adapters:
+        return any((not a["primary"]) and a["isVdd"] for a in adapters)
+    return False
 
 
 def touch_extended_activity(monitor_idx: int) -> None:
@@ -496,26 +538,28 @@ def _on_disconnect_grace_expired() -> None:
         no_streams = _ACTIVE_EXT_STREAMS <= 0
         ext_by_app = _EXTENDED_BY_APP
         recent_poll = (time.monotonic() - _LAST_EXT_ACTIVITY_TS) < 5.5
-    if auto_ok and no_streams and not recent_poll:
-        if ext_by_app or has_active_virtual_display():
+    if auto_ok and no_streams and not recent_poll and ext_by_app:
+        if has_active_virtual_display() and not has_physical_external_monitor():
             restore_single_display()
 
 
 def notify_extended_stream_state(monitor_idx: int, connected: bool) -> None:
     """Track active tablet streams on secondary monitors and auto-restore on disconnect."""
-    global _ACTIVE_EXT_STREAMS, _DISCONNECT_TIMER, _LAST_EXT_ACTIVITY_TS
+    global _ACTIVE_EXT_STREAMS, _DISCONNECT_TIMER, _LAST_EXT_ACTIVITY_TS, _EXTENDED_BY_APP
     if monitor_idx <= 0:
         return
     with _STATE_LOCK:
         _LAST_EXT_ACTIVITY_TS = time.monotonic()
         if connected:
             _ACTIVE_EXT_STREAMS += 1
+            if has_active_virtual_display() and not has_physical_external_monitor():
+                _EXTENDED_BY_APP = True
             if _DISCONNECT_TIMER is not None:
                 _DISCONNECT_TIMER.cancel()
                 _DISCONNECT_TIMER = None
         else:
             _ACTIVE_EXT_STREAMS = max(0, _ACTIVE_EXT_STREAMS - 1)
-            if _ACTIVE_EXT_STREAMS == 0 and _AUTO_RESTORE_ENABLED:
+            if _ACTIVE_EXT_STREAMS == 0 and _AUTO_RESTORE_ENABLED and _EXTENDED_BY_APP:
                 if _DISCONNECT_TIMER is not None:
                     _DISCONNECT_TIMER.cancel()
                 t = threading.Timer(6.0, _on_disconnect_grace_expired)
@@ -525,7 +569,7 @@ def notify_extended_stream_state(monitor_idx: int, connected: bool) -> None:
 
 
 def start_vdd_disconnect_watchdog() -> None:
-    """Background watchdog: auto-close virtual extended display when no device is connected/streaming."""
+    """Background watchdog: auto-close app-opened virtual extended display when idle/disconnected."""
     global _WATCHDOG_STARTED
     if not IS_WINDOWS:
         return
@@ -542,11 +586,12 @@ def start_vdd_disconnect_watchdog() -> None:
                     auto_ok = _AUTO_RESTORE_ENABLED
                     active_cnt = _ACTIVE_EXT_STREAMS
                     last_act = _LAST_EXT_ACTIVITY_TS
-                if not auto_ok or active_cnt > 0:
+                    ext_by_app = _EXTENDED_BY_APP
+                if not auto_ok or not ext_by_app or active_cnt > 0:
                     continue
                 if last_act > 0.0 and (time.monotonic() - last_act) < 12.0:
                     continue
-                if has_active_virtual_display():
+                if has_active_virtual_display() and not has_physical_external_monitor():
                     restore_single_display()
             except Exception:
                 pass

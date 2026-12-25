@@ -718,12 +718,14 @@ struct Index {
         const bg: string = this.bgSurface();
         const barFg: string = this.darkMode ? '#FFFFFF' : '#16191E';
         win.setWindowBackgroundColor(bg);
-        win.setWindowSystemBarProperties({
-          statusBarColor: '#00000000',
-          statusBarContentColor: barFg,
-          navigationBarColor: '#00000000',
-          navigationBarContentColor: barFg
-        });
+        if (!this.isHarmonyPc()) {
+          win.setWindowSystemBarProperties({
+            statusBarColor: '#00000000',
+            statusBarContentColor: barFg,
+            navigationBarColor: '#00000000',
+            navigationBarContentColor: barFg
+          }).catch(() => {});
+        }
       }
     } catch (_e) {
     }
@@ -795,8 +797,8 @@ struct Index {
         const exitOrient: window.Orientation = this.isHarmonyTablet()
           ? window.Orientation.AUTO_ROTATION_RESTRICTED
           : window.Orientation.PORTRAIT;
-        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : exitOrient);
-        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
+        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : exitOrient).catch(() => {});
+        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']).catch(() => {});
       }
     } catch (_e) {
     }
@@ -1365,8 +1367,8 @@ struct Index {
   }
 
   private setPcMirrorMode(enable: boolean): void {
-    this.pcMirrorOpen = enable;
     if (enable) {
+      this.pcMirrorOpen = true;
       this.landscapePadOpen = false;
       this.gamepadOpen = false;
       this.showSettings = false;
@@ -1374,8 +1376,10 @@ struct Index {
     } else {
       try {
         this.pcMirrorWebCtrl.runJavaScript("try{var i=document.getElementById('scr');if(i)i.src='';if(window.stopScreen)window.stopScreen();}catch(e){}");
+        this.pcMirrorWebCtrl.loadUrl('about:blank');
       } catch (_e) {
       }
+      this.pcMirrorOpen = false;
       this.pcMirrorUrl = '';
       this.pcMirrorIsTabletView = false;
     }
@@ -1394,7 +1398,7 @@ struct Index {
     }
     this.pcMirrorQuality = 'fast';
     this.pcMirrorIsTabletView = true;
-    this.pcMirrorUrl = `http://${host}:19801/tablet`;
+    this.pcMirrorUrl = `http://${host}:19801/tablet?client=harmony_tablet`;
     this.setPcMirrorMode(true);
   }
 
@@ -3799,21 +3803,23 @@ struct Index {
               .fontWeight(FontWeight.Bold)
               .fontColor(this.fgInk())
               .layoutWeight(1)
-            Button({ type: ButtonType.Normal }) {
-              Text('扫码配对电脑')
-                .fontSize(12.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.fgBtnActive())
+            if (!this.isHarmonyPc()) {
+              Button({ type: ButtonType.Normal }) {
+                Text('扫码配对电脑')
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgBtnActive())
+              }
+              .height(32)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor(this.bgBtnActive())
+              .borderRadius(9)
+              .enabled(!this.pcPairBusy)
+              .onClick(() => {
+                this.hapticBubble('click');
+                this.scanPcQrCode();
+              })
             }
-            .height(32)
-            .padding({ left: 14, right: 14 })
-            .backgroundColor(this.bgBtnActive())
-            .borderRadius(9)
-            .enabled(!this.pcPairBusy)
-            .onClick(() => {
-              this.hapticBubble('click');
-              this.scanPcQrCode();
-            })
           }
           .width('100%')
 
@@ -4525,7 +4531,11 @@ struct Index {
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                 }
-                Text('电脑复制自动实时同步到手机；手机同步到电脑请点右侧「粘贴」')
+                Text(this.isHarmonyPc()
+                  ? '电脑复制自动实时同步到本机；本机同步到电脑请点右侧「粘贴」'
+                  : (this.isHarmonyTablet()
+                    ? '电脑复制自动实时同步到平板；平板同步到电脑请点右侧「粘贴」'
+                    : '电脑复制自动实时同步到手机；手机同步到电脑请点右侧「粘贴」'))
                   .fontSize(12)
                   .fontColor(this.fgMuted())
                   .maxLines(2)

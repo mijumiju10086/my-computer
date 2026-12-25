@@ -98,13 +98,13 @@ export default class EntryAbility extends UIAbility {
         win.setWindowBackgroundColor('#FCFCFD');
         const isPc2in1: boolean = String(deviceInfo.deviceType ?? '').toLowerCase() === '2in1';
         if (!isPc2in1) {
-          win.setWindowLayoutFullScreen(true);
+          win.setWindowLayoutFullScreen(true).catch(() => {});
           win.setWindowSystemBarProperties({
             statusBarColor: '#00000000',
             statusBarContentColor: '#16191E',
             navigationBarColor: '#00000000',
             navigationBarContentColor: '#16191E'
-          });
+          }).catch(() => {});
           this.syncAvoidAreas(win);
           win.on('avoidAreaChange', () => {
             this.syncAvoidAreas(win);

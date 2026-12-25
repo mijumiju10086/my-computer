@@ -11,7 +11,8 @@ const TAG: string = 'PivotLinkBG';
  */
 export class KeepAliveManager {
   private active: boolean = false;
-  private starting: boolean = false;
+  private startPromise: Promise<boolean> | null = null;
+  private stopRequested: boolean = false;
   private cancelHooked: boolean = false;
   private suspendDelayId: number = -1;
   private onStateChange: ((active: boolean) => void) | null = null;
@@ -35,13 +36,25 @@ export class KeepAliveManager {
   }
 
   public async start(context: common.UIAbilityContext): Promise<boolean> {
+    this.stopRequested = false;
     if (this.active) {
       return true;
     }
-    if (this.starting) {
-      return false;
+    if (this.startPromise) {
+      return await this.startPromise;
     }
-    this.starting = true;
+    const task: Promise<boolean> = this.doStart(context);
+    this.startPromise = task;
+    try {
+      return await task;
+    } finally {
+      if (this.startPromise === task) {
+        this.startPromise = null;
+      }
+    }
+  }
+
+  private async doStart(context: common.UIAbilityContext): Promise<boolean> {
     try {
       const info: wantAgent.WantAgentInfo = {
         wants: [
@@ -69,14 +82,22 @@ export class KeepAliveManager {
         started = true;
       }
       if (started) {
+        if (this.stopRequested) {
+          try {
+            await backgroundTaskManager.stopBackgroundRunning(context);
+          } catch (_se) {
+          }
+          this.setActive(false);
+          return false;
+        }
         this.setActive(true);
         if (!this.cancelHooked) {
-          this.cancelHooked = true;
           try {
             backgroundTaskManager.on('continuousTaskCancel', () => {
               this.setActive(false);
               hilog.warn(DOMAIN, TAG, 'background continuous task cancelled by system');
             });
+            this.cancelHooked = true;
           } catch (_cbErr) {
           }
         }
@@ -87,8 +108,6 @@ export class KeepAliveManager {
       this.setActive(false);
       hilog.warn(DOMAIN, TAG, 'startBackgroundRunning failed: %{public}s', String(err));
       return false;
-    } finally {
-      this.starting = false;
     }
   }
 
@@ -131,8 +150,9 @@ export class KeepAliveManager {
   }
 
   public async stop(context: common.UIAbilityContext): Promise<void> {
+    this.stopRequested = true;
     this.cancelShortDelay();
-    if (!this.active) {
+    if (!this.active && !this.startPromise) {
       return;
     }
     try {

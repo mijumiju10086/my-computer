@@ -546,6 +546,140 @@ class TestV220Modules(unittest.TestCase):
         self.assertIn('"harmony_pc"', ts_py)
         self.assertIn('"harmony_tablet"', ts_py)
 
+    def test_security_and_static_audit_regressions(self):
+        import http.client
+        import json
+        import os
+        from pathlib import Path
+        import struct
+        import tempfile
+        import threading
+        from unittest import mock
+        from device_manager import DeviceManager
+        import geek_bridge
+        import tablet_server
+        import vdd_manager
+
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # 1. P0-2: tablet.html must be free of ES2020 ?? / ?. and have vh/vw fallback + stopScreen
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), encoding="utf-8") as f:
+            ui_text = f.read()
+        self.assertNotIn("??", ui_text)
+        self.assertNotIn("?.", ui_text)
+        self.assertIn("width: 100vh; height: 100vw;", ui_text)
+        self.assertIn("window.stopScreen = stopDisplayStream;", ui_text)
+        self.assertIn("harmony_tablet", ui_text)
+
+        # 2. P0-3 / P1-2 / P1-4 / P2-1: HarmonyOS 2in1 & WebView teardown guards
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "RingManager.ets"), encoding="utf-8") as f:
+            ring_ets = f.read()
+        self.assertIn("=== '2in1'", ring_ets)
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "core", "KeepAliveManager.ets"), encoding="utf-8") as f:
+            ka_ets = f.read()
+        self.assertIn("startPromise", ka_ets)
+        self.assertIn("stopRequested", ka_ets)
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), encoding="utf-8") as f:
+            index_ets = f.read()
+        self.assertIn("if (!this.isHarmonyPc())", index_ets)
+        self.assertIn("loadUrl('about:blank')", index_ets)
+        self.assertIn("/tablet?client=harmony_tablet", index_ets)
+
+        # 3. P0-1: vdd_manager distinguishes physical external monitors from active VDD adapters
+        fake_phys_only = [
+            {"name": r"\\.\DISPLAY1", "device_string": "Intel Iris Xe Graphics", "device_id": "PCI\\VEN_8086", "primary": True, "isVdd": False},
+            {"name": r"\\.\DISPLAY2", "device_string": "Intel Iris Xe Graphics", "device_id": "PCI\\VEN_8086", "primary": False, "isVdd": False},
+        ]
+        with mock.patch.object(vdd_manager, "_get_active_display_adapters", return_value=fake_phys_only):
+            self.assertTrue(vdd_manager.has_physical_external_monitor())
+            self.assertFalse(vdd_manager.has_active_virtual_display())
+
+        fake_vdd_only = [
+            {"name": r"\\.\DISPLAY1", "device_string": "Intel Iris Xe Graphics", "device_id": "PCI\\VEN_8086", "primary": True, "isVdd": False},
+            {"name": r"\\.\DISPLAY2", "device_string": "Virtual Display Driver", "device_id": "ROOT\\MTTVDD", "primary": False, "isVdd": True},
+        ]
+        with mock.patch.object(vdd_manager, "_get_active_display_adapters", return_value=fake_vdd_only):
+            self.assertFalse(vdd_manager.has_physical_external_monitor())
+            self.assertTrue(vdd_manager.has_active_virtual_display())
+
+        # 4. P0-4: X-Screen-Ticket scope restriction + harmony_phone/harmony_pc 403 on extended display
+        with tempfile.TemporaryDirectory() as td:
+            orig_peers = tablet_server.TABLET_PEERS
+            orig_dm = tablet_server.DEVICE_MANAGER
+            test_peers = tablet_server.TabletPeerStore(Path(td) / "peers.json")
+            test_dm = DeviceManager()
+            tablet_server.TABLET_PEERS = test_peers
+            tablet_server.DEVICE_MANAGER = test_dm
+            tok_phone, id_phone = test_peers.pair_with_id(test_peers.pin, "Mate 80", client_ip="127.0.0.1", client_id="cid_phone")
+            tok_hpc, id_hpc = test_peers.pair_with_id(test_peers.pin, "MateBook Fold", client_ip="127.0.0.1", client_id="cid_hpc")
+            test_dm.register_or_touch(device_id=id_phone, name="Mate 80", device_type="harmony_phone")
+            test_dm.register_or_touch(device_id=id_hpc, name="MateBook Fold", device_type="harmony_pc")
+            srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+
+            def req(method, path, headers=None, body=None):
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                h = dict(headers or {})
+                data = None
+                if body is not None:
+                    data = json.dumps(body).encode("utf-8")
+                    h["Content-Type"] = "application/json"
+                conn.request(method, path, body=data, headers=h)
+                resp = conn.getresponse()
+                raw = resp.read()
+                conn.close()
+                try:
+                    js = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    js = {}
+                return resp.status, dict(resp.getheaders()), js
+
+            try:
+                tk = tablet_server.issue_screen_ticket()
+                # Ticket must NOT grant access to general /api/* routes
+                st, _, _ = req("GET", "/api/peers", {"X-Screen-Ticket": tk})
+                self.assertEqual(st, 401)
+                st, _, _ = req("POST", "/api/screen/vdd", {"X-Screen-Ticket": tk}, {"action": "enable"})
+                self.assertEqual(st, 401)
+                st, _, _ = req("POST", "/api/clipboard", {"X-Screen-Ticket": tk}, {"text": "hi"})
+                self.assertEqual(st, 401)
+
+                # harmony_phone & harmony_pc must be blocked (403) from extended display / monitor > 0
+                for tok in (tok_phone, tok_hpc):
+                    st, _, _ = req("POST", "/api/screen/vdd", {"X-Tablet-Token": tok}, {"action": "enable"})
+                    self.assertEqual(st, 403)
+                    st, _, _ = req("POST", "/api/screen/display_mode", {"X-Tablet-Token": tok}, {"mode": "extend"})
+                    self.assertEqual(st, 403)
+                    st, _, _ = req("GET", "/api/screen/frame?monitor=1", {"X-Tablet-Token": tok})
+                    self.assertEqual(st, 403)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+                tablet_server.TABLET_PEERS = orig_peers
+                tablet_server.DEVICE_MANAGER = orig_dm
+
+        # 5. P1-1 & P2-5: geek_bridge SOS termination & thumbnail prune key consistency
+        # Fake JPEG with SOS (0xDA) immediately followed by fake 0xC0 bytes inside scan payload
+        sos_then_fake_sof = b"\xff\xd8\xff\xda\x00\x04\x00\x00\xff\xc0" + struct.pack(">HBHH", 11, 8, 999, 888) + (b"\x00" * 16)
+        self.assertIsNone(geek_bridge._parse_jpeg_size(sos_then_fake_sof))
+
+        with tempfile.TemporaryDirectory() as td:
+            gb = geek_bridge.GeekBridge.__new__(geek_bridge.GeekBridge)
+            gb.thumb_dir = os.path.join(td, "thumbs")
+            os.makedirs(gb.thumb_dir, exist_ok=True)
+            gb.list_local_photos = lambda: [{"relPath": "photos/pic1.jpg", "name": "pic1.jpg"}]
+            valid_thumb = os.path.join(gb.thumb_dir, "photos__pic1.jpg.jpg")
+            orphan_thumb = os.path.join(gb.thumb_dir, "photos__gone.jpg.jpg")
+            with open(valid_thumb, "wb") as f:
+                f.write(b"ok")
+            with open(orphan_thumb, "wb") as f:
+                f.write(b"stale")
+            gb._prune_thumbnails()
+            self.assertTrue(os.path.exists(valid_thumb))
+            self.assertFalse(os.path.exists(orphan_thumb))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

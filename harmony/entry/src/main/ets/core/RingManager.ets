@@ -1,4 +1,5 @@
 import { vibrator } from '@kit.SensorServiceKit';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0001;
@@ -54,10 +55,12 @@ export class RingManager {
     }
     if (this.ringing) {
       this.ringing = false;
-      try {
-        vibrator.stopVibrationSync();
-      } catch (err) {
-        hilog.warn(DOMAIN, TAG, 'stopVibrationSync ignored: %{public}s', String(err));
+      if (String(deviceInfo.deviceType ?? '').toLowerCase() !== '2in1') {
+        try {
+          vibrator.stopVibrationSync();
+        } catch (err) {
+          hilog.warn(DOMAIN, TAG, 'stopVibrationSync ignored: %{public}s', String(err));
+        }
       }
       if (this.onStateChange) {
         this.onStateChange(false, true);
@@ -66,6 +69,9 @@ export class RingManager {
   }
 
   private pulseVibration(): void {
+    if (String(deviceInfo.deviceType ?? '').toLowerCase() === '2in1') {
+      return;
+    }
     try {
       // Strictly use 'touch' usage so library mute mode NEVER triggers ringing or alarm-class fallback
       vibrator.startVibration(

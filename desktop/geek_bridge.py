@@ -83,6 +83,8 @@ def _parse_jpeg_size(data: bytes) -> Optional[Tuple[int, int]]:
         seg_len = (data[i] << 8) | data[i + 1]
         if seg_len < 2 or i + seg_len > n:
             break
+        if marker == 0xDA:
+            break
         if marker in (0xC0, 0xC1, 0xC2) and seg_len >= 7:
             h = (data[i + 3] << 8) | data[i + 4]
             w = (data[i + 5] << 8) | data[i + 6]
@@ -625,6 +627,7 @@ class GeekBridge:
         except Exception:
             return False
 
+        duplicate_proc = None
         with sess.lock:
             # Another caller may have already started a live process while we were unlocked
             if (
@@ -634,21 +637,23 @@ class GeekBridge:
                 and sess.proc is not None
                 and sess.proc.poll() is None
             ):
-                self._terminate_proc(proc)
-                return True
-            sess.stop_flag = False
-            sess.mode = mode
-            sess.proc = proc
-            sess.last_use = time.time()
-            t = threading.Thread(
-                target=self._stream_reader_worker,
-                args=(sess, proc),
-                name=f"ScreenStream-{backend}-{target[:12]}",
-                daemon=True,
-            )
-            sess.thread = t
-            t.start()
-            return True
+                duplicate_proc = proc
+            else:
+                sess.stop_flag = False
+                sess.mode = mode
+                sess.proc = proc
+                sess.last_use = time.time()
+                t = threading.Thread(
+                    target=self._stream_reader_worker,
+                    args=(sess, proc),
+                    name=f"ScreenStream-{backend}-{target[:12]}",
+                    daemon=True,
+                )
+                sess.thread = t
+                t.start()
+        if duplicate_proc is not None:
+            self._terminate_proc(duplicate_proc)
+        return True
 
     def _stream_reader_worker(self, sess: _StreamSession, proc: subprocess.Popen) -> None:
         stdout = proc.stdout
@@ -736,6 +741,10 @@ class GeekBridge:
         except Exception:
             pass
         finally:
+            try:
+                stdout.close()
+            except Exception:
+                pass
             self._terminate_proc(proc)
             with sess.lock:
                 if sess.proc is proc:
@@ -1257,7 +1266,8 @@ class GeekBridge:
             for p in self.list_local_photos():
                 rel = str(p.get("relPath") or p.get("name") or "")
                 if rel:
-                    valid_names.add(re.sub(r"[^A-Za-z0-9._-]+", "_", rel) + ".jpg")
+                    rel_key = rel.replace("\\", "/").replace("/", "__")
+                    valid_names.add(re.sub(r"[^A-Za-z0-9._-]+", "_", rel_key) + ".jpg")
                 nm = str(p.get("name") or "")
                 if nm:
                     valid_names.add(re.sub(r"[^A-Za-z0-9._-]+", "_", nm) + ".jpg")
