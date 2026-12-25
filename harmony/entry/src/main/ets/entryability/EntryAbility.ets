@@ -75,6 +75,11 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, TAG, 'My Computer EntryAbility onNewWant');
   }
 
+  onForeground(): void {
+    const prev: number = AppStorage.get<number>('fgResumeSeq') ?? 0;
+    AppStorage.setOrCreate('fgResumeSeq', prev + 1);
+  }
+
   onBackground(): void {
     const prev: number = AppStorage.get<number>('bgReleaseSeq') ?? 0;
     AppStorage.setOrCreate('bgReleaseSeq', prev + 1);

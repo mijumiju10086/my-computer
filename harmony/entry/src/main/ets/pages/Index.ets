@@ -165,6 +165,7 @@ struct Index {
   @State showManualIpInput: boolean = false;
   @StorageProp('incomingShareSeq') @Watch('onIncomingShare') incomingShareSeq: number = 0;
   @StorageProp('bgReleaseSeq') @Watch('onAppBackground') bgReleaseSeq: number = 0;
+  @StorageProp('fgResumeSeq') @Watch('onAppForeground') fgResumeSeq: number = 0;
   @StorageProp('statusBarHeightPx') statusBarHeightPx: number = 0;
   @StorageProp('navBarHeightPx') navBarHeightPx: number = 0;
 
@@ -323,6 +324,22 @@ struct Index {
 
   onAppBackground(): void {
     this.onPageHide();
+    this.keepAlive.requestShortDelay();
+    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    if (ctx && !this.keepAlive.isActive()) {
+      this.keepAlive.start(ctx).then((ok: boolean) => {
+        this.keepAliveOn = ok;
+      }).catch(() => {});
+    }
+  }
+
+  onAppForeground(): void {
+    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    if (ctx) {
+      this.keepAlive.ensureActive(ctx).then((ok: boolean) => {
+        this.keepAliveOn = ok;
+      }).catch(() => {});
+    }
   }
 
   aboutToDisappear(): void {
@@ -369,6 +386,9 @@ struct Index {
     });
     await this.discovery.start();
 
+    this.keepAlive.setOnStateChange((active: boolean) => {
+      this.keepAliveOn = active;
+    });
     if (ctx) {
       this.keepAliveOn = await this.keepAlive.start(ctx);
     }
@@ -4410,9 +4430,10 @@ struct Index {
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                 }
-                Text('点右侧按钮把手机剪贴板推送到电脑')
+                Text('电脑复制自动实时同步到手机；手机同步到电脑请点右侧「粘贴」')
                   .fontSize(12)
                   .fontColor(this.fgMuted())
+                  .maxLines(2)
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
 
               PasteButton({

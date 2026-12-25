@@ -483,6 +483,10 @@ class TestV220Modules(unittest.TestCase):
             self.assertIn("setMirrorMode", body)
             self.assertIn("visibilitychange", body)
             self.assertIn("state:'up'", body)
+            self.assertIn("btnCtrlMode", body)
+            self.assertIn("btnKb", body)
+            self.assertIn("btnRClick", body)
+            self.assertIn("btnAltTab", body)
             self.assertNotIn("Audio" + "Context", body)
             self.assertNotIn("<aud" + "io", body)
         finally:
