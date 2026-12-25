@@ -144,17 +144,15 @@ public class MainActivity extends Activity {
     private final ExecutorService nativeFetchPool = Executors.newCachedThreadPool();
     private volatile String cachedSslFp = null;
     private volatile SSLSocketFactory cachedSslSocketFactory = null;
-    private volatile TabletPointerReceiver phonePointerReceiver = null;
+    private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
 
     private void dispatchPhoneTouchpadStatusToWeb(final String statusJson) {
         runOnUiThread(() -> {
             if (webView != null) {
                 try {
-                    String b64 = Base64.encodeToString(
-                            statusJson.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
                     webView.evaluateJavascript(
-                            "if(window.__onPhoneTouchpadStatus){try{window.__onPhoneTouchpadStatus(decodeURIComponent(escape(atob('"
-                                    + b64 + "'))));}catch(_e){}}",
+                            "if(window.__onPhoneTouchpadStatus){try{window.__onPhoneTouchpadStatus("
+                                    + JSONObject.quote(statusJson) + ");}catch(_e){}}",
                             null);
                 } catch (Exception ignored) {
                 }
@@ -162,11 +160,10 @@ public class MainActivity extends Activity {
         });
     }
 
-    private synchronized TabletPointerReceiver getPhonePointerReceiver() {
-        if (phonePointerReceiver == null) {
-            phonePointerReceiver = new TabletPointerReceiver(this, this::dispatchPhoneTouchpadStatusToWeb);
-        }
-        return phonePointerReceiver;
+    private TabletPointerReceiver getPhonePointerReceiver() {
+        TabletPointerReceiver r = TabletPointerReceiver.getOrCreate(this);
+        r.setStatusListener(phoneStatusListener);
+        return r;
     }
 
     private static boolean isAllowedLanHttpUrl(String rawUrl) {
@@ -939,8 +936,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (phonePointerReceiver != null) {
-            try { phonePointerReceiver.disconnect(); } catch (Exception ignored) {}
+        TabletPointerReceiver r = TabletPointerReceiver.getInstanceOrNull();
+        if (r != null) {
+            r.clearStatusListener(phoneStatusListener);
         }
         cmdWorkerRunning = false;
         synchronized (cmdQueueLock) {

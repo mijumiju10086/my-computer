@@ -2,6 +2,7 @@ package com.pivotlink.tablet;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -40,9 +41,24 @@ public class TabletCursorService extends AccessibilityService {
     private float downY = 0f;
     private long downTs = 0L;
 
+    private static final long SCROLL_SWIPE_MS = 85L;
+    private static final long SCROLL_THROTTLE_MS = 115L;
+
     private int scrollAccY = 0;
     private int scrollAccX = 0;
     private long lastScrollDispatchMs = 0L;
+    private boolean scrollFlushScheduled = false;
+
+    private boolean gestureInFlight = false;
+    private GestureDescription pendingGesture = null;
+
+    private final Runnable flushScrollTask = new Runnable() {
+        @Override
+        public void run() {
+            scrollFlushScheduled = false;
+            flushAccumulatedScroll();
+        }
+    };
 
     private final Runnable hidePointerTask = new Runnable() {
         @Override
@@ -89,6 +105,19 @@ public class TabletCursorService extends AccessibilityService {
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        refreshScreenSize();
+        cursorX = clamp(cursorX, 2f, Math.max(2f, screenW - 3f));
+        cursorY = clamp(cursorY, 2f, Math.max(2f, screenH - 3f));
+        downX = clamp(downX, 2f, Math.max(2f, screenW - 3f));
+        downY = clamp(downY, 2f, Math.max(2f, screenH - 3f));
+        if (pointerVisible) {
+            updateOverlayPosition();
+        }
+    }
+
+    @Override
     public void onDestroy() {
         if (sInstance == this) {
             sInstance = null;
@@ -127,6 +156,10 @@ public class TabletCursorService extends AccessibilityService {
                     | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
             pointerParams = new WindowManager.LayoutParams(
                     64, 64, overlayType, flags, PixelFormat.TRANSLUCENT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pointerParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
             pointerParams.gravity = Gravity.TOP | Gravity.START;
             pointerParams.x = Math.round(cursorX);
             pointerParams.y = Math.round(cursorY);
@@ -258,6 +291,7 @@ public class TabletCursorService extends AccessibilityService {
         mainHandler.post(new Runnable() {
             @Override
             public void run() {
+                refreshScreenSize();
                 updateOverlayPosition();
                 if (horizontal) {
                     scrollAccX += delta;
@@ -265,34 +299,61 @@ public class TabletCursorService extends AccessibilityService {
                     scrollAccY += delta;
                 }
                 long now = System.currentTimeMillis();
-                if (now - lastScrollDispatchMs < 95L) {
+                long elapsed = now - lastScrollDispatchMs;
+                if (elapsed < SCROLL_THROTTLE_MS || gestureInFlight) {
+                    if (!scrollFlushScheduled) {
+                        scrollFlushScheduled = true;
+                        long delay = Math.max(30L, SCROLL_THROTTLE_MS - Math.max(0L, elapsed));
+                        mainHandler.postDelayed(flushScrollTask, delay);
+                    }
                     return;
                 }
-                lastScrollDispatchMs = now;
-                if (!horizontal && scrollAccY != 0) {
-                    int acc = scrollAccY;
-                    scrollAccY = 0;
-                    // Positive wheel delta = scroll up (finger swipes down)
-                    float dy = clamp(acc * 2.2f, -380f, 380f);
-                    if (Math.abs(dy) < 40f) {
-                        dy = dy > 0 ? 40f : -40f;
-                    }
-                    float y1 = clamp(cursorY, 80f, Math.max(80f, screenH - 80f));
-                    float y2 = clamp(y1 + dy, 20f, Math.max(20f, screenH - 20f));
-                    dispatchSwipe(cursorX, y1, cursorX, y2, 110L);
-                } else if (horizontal && scrollAccX != 0) {
-                    int acc = scrollAccX;
-                    scrollAccX = 0;
-                    float dx = clamp(acc * 2.2f, -380f, 380f);
-                    if (Math.abs(dx) < 40f) {
-                        dx = dx > 0 ? 40f : -40f;
-                    }
-                    float x1 = clamp(cursorX, 80f, Math.max(80f, screenW - 80f));
-                    float x2 = clamp(x1 + dx, 20f, Math.max(20f, screenW - 20f));
-                    dispatchSwipe(x1, cursorY, x2, cursorY, 110L);
-                }
+                flushAccumulatedScroll();
             }
         });
+    }
+
+    private void flushAccumulatedScroll() {
+        if (scrollAccY == 0 && scrollAccX == 0) {
+            return;
+        }
+        if (gestureInFlight) {
+            if (!scrollFlushScheduled) {
+                scrollFlushScheduled = true;
+                mainHandler.postDelayed(flushScrollTask, 45L);
+            }
+            return;
+        }
+        refreshScreenSize();
+        lastScrollDispatchMs = System.currentTimeMillis();
+        if (scrollAccY != 0) {
+            int acc = scrollAccY;
+            scrollAccY = 0;
+            // Positive wheel delta = scroll up (finger swipes down)
+            float dy = clamp(acc * 2.2f, -380f, 380f);
+            if (Math.abs(dy) < 40f) {
+                dy = dy > 0 ? 40f : -40f;
+            }
+            float cx = clamp(cursorX, 20f, Math.max(20f, screenW - 20f));
+            float y1 = clamp(cursorY, 80f, Math.max(80f, screenH - 80f));
+            float y2 = clamp(y1 + dy, 20f, Math.max(20f, screenH - 20f));
+            dispatchSwipe(cx, y1, cx, y2, SCROLL_SWIPE_MS);
+            if (scrollAccX != 0 && !scrollFlushScheduled) {
+                scrollFlushScheduled = true;
+                mainHandler.postDelayed(flushScrollTask, SCROLL_THROTTLE_MS);
+            }
+        } else if (scrollAccX != 0) {
+            int acc = scrollAccX;
+            scrollAccX = 0;
+            float dx = clamp(acc * 2.2f, -380f, 380f);
+            if (Math.abs(dx) < 40f) {
+                dx = dx > 0 ? 40f : -40f;
+            }
+            float cy = clamp(cursorY, 20f, Math.max(20f, screenH - 20f));
+            float x1 = clamp(cursorX, 80f, Math.max(80f, screenW - 80f));
+            float x2 = clamp(x1 + dx, 20f, Math.max(20f, screenW - 20f));
+            dispatchSwipe(x1, cy, x2, cy, SCROLL_SWIPE_MS);
+        }
     }
 
     public void handleGlobalNav(final String action) {
@@ -317,6 +378,9 @@ public class TabletCursorService extends AccessibilityService {
                 leftDown = false;
                 scrollAccX = 0;
                 scrollAccY = 0;
+                scrollFlushScheduled = false;
+                pendingGesture = null;
+                mainHandler.removeCallbacks(flushScrollTask);
                 if (pointerView != null) {
                     pointerView.setPressedVisual(false);
                 }
@@ -324,16 +388,59 @@ public class TabletCursorService extends AccessibilityService {
         });
     }
 
+    private void submitGesture(GestureDescription desc) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N || desc == null) {
+            return;
+        }
+        if (gestureInFlight) {
+            pendingGesture = desc;
+            return;
+        }
+        gestureInFlight = true;
+        try {
+            boolean ok = dispatchGesture(desc, new GestureResultCallback() {
+                @Override
+                public void onCompleted(GestureDescription gestureDescription) {
+                    onGestureFinished();
+                }
+
+                @Override
+                public void onCancelled(GestureDescription gestureDescription) {
+                    onGestureFinished();
+                }
+            }, mainHandler);
+            if (!ok) {
+                gestureInFlight = false;
+            }
+        } catch (Exception ignored) {
+            gestureInFlight = false;
+        }
+    }
+
+    private void onGestureFinished() {
+        gestureInFlight = false;
+        GestureDescription next = pendingGesture;
+        pendingGesture = null;
+        if (next != null) {
+            submitGesture(next);
+        } else if (scrollAccY != 0 || scrollAccX != 0) {
+            flushAccumulatedScroll();
+        }
+    }
+
     private void dispatchTap(float x, float y, long durationMs) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return;
         }
+        refreshScreenSize();
+        float cx = clamp(x, 1f, Math.max(1f, screenW - 2f));
+        float cy = clamp(y, 1f, Math.max(1f, screenH - 2f));
         try {
             Path p = new Path();
-            p.moveTo(x, y);
+            p.moveTo(cx, cy);
             GestureDescription.StrokeDescription stroke =
                     new GestureDescription.StrokeDescription(p, 0L, Math.max(20L, durationMs));
-            dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(), null, null);
+            submitGesture(new GestureDescription.Builder().addStroke(stroke).build());
         } catch (Exception ignored) {
         }
     }
@@ -342,13 +449,18 @@ public class TabletCursorService extends AccessibilityService {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             return;
         }
+        refreshScreenSize();
+        float sx1 = clamp(x1, 1f, Math.max(1f, screenW - 2f));
+        float sy1 = clamp(y1, 1f, Math.max(1f, screenH - 2f));
+        float sx2 = clamp(x2, 1f, Math.max(1f, screenW - 2f));
+        float sy2 = clamp(y2, 1f, Math.max(1f, screenH - 2f));
         try {
             Path p = new Path();
-            p.moveTo(x1, y1);
-            p.lineTo(x2, y2);
+            p.moveTo(sx1, sy1);
+            p.lineTo(sx2, sy2);
             GestureDescription.StrokeDescription stroke =
                     new GestureDescription.StrokeDescription(p, 0L, Math.max(60L, durationMs));
-            dispatchGesture(new GestureDescription.Builder().addStroke(stroke).build(), null, null);
+            submitGesture(new GestureDescription.Builder().addStroke(stroke).build());
         } catch (Exception ignored) {
         }
     }

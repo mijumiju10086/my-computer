@@ -16,12 +16,14 @@ import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Direct Phone-to-Tablet Trackpad Receiver (Zero PC, Zero Cloud, Zero Audio).
@@ -41,9 +43,12 @@ public class TabletPointerReceiver {
     private static final int PHONE_HTTP_PORT = 19810;
     private static final int PHONE_CTRL_PORT = 19813;
 
+    private static volatile TabletPointerReceiver sInstance = null;
+
     private final Context appCtx;
     private final SharedPreferences prefs;
-    private final StatusListener listener;
+    private volatile StatusListener listener;
+    private final AtomicBoolean pairingBusy = new AtomicBoolean(false);
 
     private volatile boolean wantRunning = false;
     private volatile boolean connected = false;
@@ -55,6 +60,34 @@ public class TabletPointerReceiver {
     private volatile DatagramSocket activeUdpSock = null;
     private volatile Thread workerThread = null;
     private volatile int connGen = 0;
+
+    public static TabletPointerReceiver getOrCreate(Context ctx) {
+        TabletPointerReceiver inst = sInstance;
+        if (inst == null) {
+            synchronized (TabletPointerReceiver.class) {
+                inst = sInstance;
+                if (inst == null) {
+                    inst = new TabletPointerReceiver(ctx, null);
+                    sInstance = inst;
+                }
+            }
+        }
+        return inst;
+    }
+
+    public static TabletPointerReceiver getInstanceOrNull() {
+        return sInstance;
+    }
+
+    public void setStatusListener(StatusListener listener) {
+        this.listener = listener;
+    }
+
+    public void clearStatusListener(StatusListener expected) {
+        if (this.listener == expected) {
+            this.listener = null;
+        }
+    }
 
     public TabletPointerReceiver(Context ctx, StatusListener listener) {
         this.appCtx = ctx.getApplicationContext();
@@ -85,9 +118,10 @@ public class TabletPointerReceiver {
     }
 
     private void emitStatus() {
-        if (listener != null) {
+        StatusListener l = listener;
+        if (l != null) {
             try {
-                listener.onStatusChanged(getStatusJson());
+                l.onStatusChanged(getStatusJson());
             } catch (Exception ignored) {
             }
         }
@@ -97,13 +131,21 @@ public class TabletPointerReceiver {
         final String host = sanitizeHost(rawHost);
         final String code = rawCode == null ? "" : rawCode.trim();
         if (host.isEmpty()) {
-            lastError = "请输入手机 IP（开热点通常为 192.168.43.1）";
+            lastError = "请输入手机局域网 IP（开热点通常为 192.168.43.1）";
+            emitStatus();
+            return;
+        }
+        if (!isAllowedLanIpv4(host)) {
+            lastError = "仅允许连接局域网私有 IP（192.168.x.x / 10.x.x.x / 172.16-31.x.x）";
             emitStatus();
             return;
         }
         if (code.length() < 4) {
-            lastError = "请输入手机首页显示的 6 位配对码";
+            lastError = "请在手机端点击右上角连接/添加弹窗查看 6 位配对码";
             emitStatus();
+            return;
+        }
+        if (!pairingBusy.compareAndSet(false, true)) {
             return;
         }
         lastError = "";
@@ -114,16 +156,20 @@ public class TabletPointerReceiver {
                 HttpURLConnection conn = null;
                 try {
                     URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/pair");
-                    conn = (HttpURLConnection) url.openConnection();
+                    conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                    conn.setInstanceFollowRedirects(false);
                     conn.setRequestMethod("POST");
                     conn.setConnectTimeout(3500);
                     conn.setReadTimeout(4500);
                     conn.setDoOutput(true);
                     conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                    String modelName = Build.MODEL != null && !Build.MODEL.trim().isEmpty()
+                            ? Build.MODEL.trim() : "Android Tablet";
                     JSONObject body = new JSONObject();
                     body.put("pin", code);
                     body.put("code", code);
-                    body.put("deviceName", Build.MODEL != null ? Build.MODEL : "Android Tablet");
+                    body.put("name", modelName);
+                    body.put("deviceName", modelName);
                     body.put("client", "android_tablet");
                     byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
                     OutputStream os = conn.getOutputStream();
@@ -137,7 +183,13 @@ public class TabletPointerReceiver {
                     JSONObject res = new JSONObject(respText.isEmpty() ? "{}" : respText);
                     if (sc == 200 && res.optBoolean("ok", false)) {
                         String tok = res.optString("token", "").trim();
-                        String devName = res.optString("deviceName", "鸿蒙手机").trim();
+                        String devName = res.optString("device", "").trim();
+                        if (devName.isEmpty()) {
+                            devName = res.optString("deviceName", "鸿蒙手机").trim();
+                        }
+                        if (devName.isEmpty()) {
+                            devName = "鸿蒙手机";
+                        }
                         if (tok.isEmpty()) {
                             lastError = "手机未返回有效令牌";
                             emitStatus();
@@ -161,6 +213,7 @@ public class TabletPointerReceiver {
                     lastError = "连不上手机 " + host + ":" + PHONE_HTTP_PORT + "，请确认同一 Wi-Fi/热点且手机 App 在运行";
                     emitStatus();
                 } finally {
+                    pairingBusy.set(false);
                     if (conn != null) {
                         conn.disconnect();
                     }
@@ -172,11 +225,16 @@ public class TabletPointerReceiver {
     public void connectSaved(final String rawHost) {
         String host = sanitizeHost(rawHost);
         if (host.isEmpty()) {
-            host = prefs.getString(KEY_HOST, "").trim();
+            host = sanitizeHost(prefs.getString(KEY_HOST, ""));
         }
         String tok = prefs.getString(KEY_TOKEN, "").trim();
         if (host.isEmpty() || tok.isEmpty()) {
-            lastError = "尚未配对手机，请先输入手机 IP 和 6 位配对码";
+            lastError = "尚未配对手机，请先输入手机局域网 IP 和 6 位配对码";
+            emitStatus();
+            return;
+        }
+        if (!isAllowedLanIpv4(host)) {
+            lastError = "仅允许连接局域网私有 IP（192.168.x.x / 10.x.x.x / 172.16-31.x.x）";
             emitStatus();
             return;
         }
@@ -226,6 +284,14 @@ public class TabletPointerReceiver {
     }
 
     private void runControlLoop(final int myGen, final String host, final String token) {
+        if (!isAllowedLanIpv4(host)) {
+            lastError = "仅允许连接局域网私有 IP（192.168.x.x / 10.x.x.x / 172.16-31.x.x）";
+            wantRunning = false;
+            connected = false;
+            transport = "offline";
+            emitStatus();
+            return;
+        }
         while (wantRunning && myGen == connGen) {
             Socket tcp = null;
             DatagramSocket udp = null;
@@ -423,6 +489,15 @@ public class TabletPointerReceiver {
                         svc.handleGlobalNav("home");
                     }
                 }
+            } else if ("action".equals(type)) {
+                String name = cmd.optString("name", "").trim().toLowerCase(Locale.ROOT);
+                if ("task_view".equals(name) || "alt_tab".equals(name) || "alt_shift_tab".equals(name)) {
+                    svc.handleGlobalNav("recents");
+                } else if ("desktop".equals(name)) {
+                    svc.handleGlobalNav("home");
+                } else if ("back".equals(name) || "browser_back".equals(name)) {
+                    svc.handleGlobalNav("back");
+                }
             } else if ("hotkey".equals(type)) {
                 JSONArray keys = cmd.optJSONArray("keys");
                 if (keys != null) {
@@ -442,11 +517,48 @@ public class TabletPointerReceiver {
         if (raw == null) return "";
         String s = raw.trim();
         s = s.replace("http://", "").replace("https://", "");
+        int at = s.lastIndexOf('@');
+        if (at >= 0) s = s.substring(at + 1);
         int slash = s.indexOf('/');
         if (slash >= 0) s = s.substring(0, slash);
         int colon = s.indexOf(':');
         if (colon >= 0) s = s.substring(0, colon);
         return s.trim();
+    }
+
+    private static boolean isAllowedLanIpv4(String host) {
+        if (host == null || host.isEmpty() || host.length() > 15) {
+            return false;
+        }
+        String[] parts = host.split("\\.", -1);
+        if (parts.length != 4) {
+            return false;
+        }
+        int[] oct = new int[4];
+        for (int i = 0; i < 4; i++) {
+            String p = parts[i];
+            if (p.isEmpty() || p.length() > 3) {
+                return false;
+            }
+            for (int j = 0; j < p.length(); j++) {
+                char ch = p.charAt(j);
+                if (ch < '0' || ch > '9') {
+                    return false;
+                }
+            }
+            int v = Integer.parseInt(p);
+            if (v < 0 || v > 255) {
+                return false;
+            }
+            oct[i] = v;
+        }
+        int a = oct[0];
+        int b = oct[1];
+        if (a == 10) return true;
+        if (a == 192 && b == 168) return true;
+        if (a == 172 && b >= 16 && b <= 31) return true;
+        if (a == 127 && b == 0 && oct[2] == 0 && oct[3] == 1) return true;
+        return false;
     }
 
     private static String readAll(InputStream is) {
