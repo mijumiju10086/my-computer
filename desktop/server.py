@@ -962,7 +962,7 @@ class AppState:
                     tok = self.token
                     nonce = self._udp_nonce
                     allowed_ip = self._udp_allowed_ip
-                    if not tok or not nonce or not allowed_ip or self.ctrl_mode != "wifi":
+                    if not tok or not nonce or not allowed_ip or self.ctrl_transport not in ("wifi_tcp", "wifi_udp"):
                         continue
                     if addr[0] != allowed_ip or len(data) < 12:
                         continue
