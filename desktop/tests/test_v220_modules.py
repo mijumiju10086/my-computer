@@ -595,7 +595,7 @@ class TestV220Modules(unittest.TestCase):
         self.assertIn("if (!this.isHarmonyPc())", index_ets)
         self.assertIn("loadUrl('about:blank')", index_ets)
         self.assertIn("/tablet?client=harmony_tablet", index_ets)
-        self.assertNotIn("'X-Local-Token': tok", index_ets)
+        self.assertNotIn("X-Local-Token", index_ets)
 
         # 3. P0-1: vdd_manager distinguishes physical external monitors from active VDD adapters
         fake_phys_only = [

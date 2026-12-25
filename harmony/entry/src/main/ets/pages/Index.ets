@@ -584,7 +584,6 @@ struct Index {
     const tok: string = this.resolvePcAuthToken();
     const hdrs: Record<string, string> = {};
     if (tok.length > 0) {
-      hdrs['X-Local-Token'] = tok;
       hdrs['X-MyComputer-Token'] = tok;
     }
     const req: http.HttpRequest = http.createHttp();
@@ -653,7 +652,6 @@ struct Index {
     const tok: string = this.resolvePcAuthToken();
     const hdrs: Record<string, string> = { 'Content-Type': 'application/json' };
     if (tok.length > 0) {
-      hdrs['X-Local-Token'] = tok;
       hdrs['X-MyComputer-Token'] = tok;
     }
     this.bgSaveBusy = true;

@@ -37,11 +37,14 @@ export class KeepAliveManager {
   }
 
   public async start(context: common.UIAbilityContext): Promise<boolean> {
-    const myGen: number = ++this.generation;
-    this.stopRequested = false;
-    if (this.active) {
+    if (this.active && !this.stopRequested) {
       return true;
     }
+    if (this.startPromise && !this.stopRequested) {
+      return await this.startPromise;
+    }
+    const myGen: number = ++this.generation;
+    this.stopRequested = false;
     if (this.startPromise) {
       try {
         await this.startPromise;

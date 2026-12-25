@@ -359,7 +359,7 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
 
-def _get_active_display_adapters() -> List[Dict[str, Any]]:
+def _get_active_display_adapters() -> Optional[List[Dict[str, Any]]]:
     """Enumerate active Windows display adapters attached to desktop via EnumDisplayDevicesW."""
     if not IS_WINDOWS:
         return []
