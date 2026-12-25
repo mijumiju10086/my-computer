@@ -26,7 +26,7 @@
   [data-theme="dark"] {
     --bg: #0B0E14; --surface: #181E29; --inset: #121721; --input: #121721; --btn: #232B3A;
     --btn-hover: #2C3648; --btn-active: #F1F5F9; --btn-active-fg: #0B0E14;
-    --ink: #F1F5F9; --sub: #CBD5E1; --muted: #94A3B8;
+    --ink: #F1F5F9; --sub: #DCE4EF; --muted: #A8B6C8;
     --line: rgba(255, 255, 255, 0.18); --line-strong: rgba(255, 255, 255, 0.26);
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.38);
     --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.48);
@@ -161,7 +161,7 @@
   .brand-inline { display: inline-flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
   .motif { display: inline-flex; align-items: center; flex-shrink: 0; }
   .motif .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
-  .motif .bar { width: 16px; height: 2px; background: var(--ink); }
+  .motif .bar { width: 18px; height: 2px; background: var(--ink); }
   .motif .ring { width: 7px; height: 7px; border-radius: 50%; border: 1.8px solid var(--ink); background: transparent; }
   .spacer { flex: 1; }
   .status-pill {
@@ -192,7 +192,7 @@
   [data-theme="dark"] .icon-btn { background: var(--btn); border-color: rgba(255, 255, 255, 0.22); }
   .icon-btn:hover { background: var(--btn-hover); }
   .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-  .app-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--ink); }
+  .app-title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--ink); }
   .app-sub { font-size: 12.5px; color: var(--sub); }
   .home-scroll {
     flex: 1; min-height: 0; overflow-y: auto; padding: 6px 32px 24px; touch-action: pan-y;
@@ -210,28 +210,30 @@
     box-shadow: var(--shadow-md), var(--specular);
   }
   .cta-card, .cta-secondary {
-    height: 58px; border-radius: var(--r-md); border: 1px solid var(--line-strong);
+    height: 64px; padding: 0 16px; border-radius: var(--r-md); border: 1px solid var(--line-strong);
     background: var(--surface); color: var(--ink);
     box-shadow: var(--shadow-sm), var(--specular);
-    font-size: 14.5px; font-weight: 600; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; gap: 9px;
+    font-size: 14px; font-weight: 600; cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    text-align: left;
     transition: transform 0.12s ease, background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
   }
-  .cta-card.is-active {
-    background: linear-gradient(145deg, rgba(79, 70, 229, 0.09) 0%, rgba(255, 255, 255, 0.92) 100%) !important;
-    border: 1.5px solid var(--theme-accent) !important;
+  .cta-card-main { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .cta-card-ico {
+    width: 34px; height: 34px; border-radius: var(--r-sm);
+    background: var(--inset); border: 1px solid var(--line);
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
     color: var(--ink);
-    box-shadow: 0 6px 18px -6px rgba(79, 70, 229, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
   }
-  [data-theme="dark"] .cta-card.is-active {
-    background: linear-gradient(145deg, rgba(79, 70, 229, 0.22) 0%, rgba(26, 32, 44, 0.90) 100%) !important;
-    border-color: var(--theme-accent) !important;
-  }
-  .cta-card.is-active svg { color: var(--theme-accent); }
-  .cta-card:hover:not(:disabled), .cta-secondary:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.30) !important; }
+  .cta-card-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .cta-card-title { font-size: 14px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cta-card-sub { font-size: 11.5px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cta-card-chev { color: var(--muted); font-size: 18px; line-height: 1; flex-shrink: 0; opacity: 0.72; }
+  .cta-card:hover:not(:disabled), .cta-secondary:hover:not(:disabled) { transform: translateY(-1px); border-color: var(--theme-accent-border) !important; }
+  .cta-card:hover:not(:disabled) .cta-card-chev { color: var(--theme-accent); opacity: 1; }
   .cta-card:active:not(:disabled), .cta-secondary:active:not(:disabled) { transform: translateY(1px); }
   .cta-card:disabled { opacity: 0.46; cursor: not-allowed; pointer-events: none; box-shadow: none !important; }
-  .cta-card svg, .cta-secondary svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .cta-card svg, .cta-secondary svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
   .quick-type-row { display: flex; gap: 10px; width: 100%; flex-shrink: 0; }
   .text-in {
     flex: 1; height: 36px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
@@ -268,6 +270,15 @@
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.ink:hover:not(:disabled) { filter: brightness(1.12); }
+  [data-theme="dark"] .btn.ink {
+    background: #2D3648 !important; color: #F8FAFC !important;
+    border-color: rgba(129, 140, 248, 0.55) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  [data-theme="dark"] .btn.ink:hover:not(:disabled) {
+    background: #364156 !important; border-color: rgba(129, 140, 248, 0.78) !important;
+    filter: none;
+  }
   .btn.ghost {
     background: var(--btn); color: var(--ink); border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-xs); border-radius: var(--r-sm);
@@ -285,8 +296,9 @@
   #uploadLog:empty { display: none; }
   .card-toolbar { display: flex; gap: 8px; align-items: center; min-height: 36px; flex-wrap: wrap; }
   .cards-grid {
+    flex: 1; min-height: 0;
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto; gap: 14px; align-items: stretch;
+    grid-template-rows: minmax(220px, 1fr) auto; gap: 14px; align-items: stretch;
   }
   .card {
     background: var(--surface); border: 1px solid var(--line);
@@ -320,33 +332,50 @@
   }
   .card.full { grid-column: 1 / -1; }
   .card-title { font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-title-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
   .card-sub { font-size: 12.5px; color: var(--muted); }
   .row { display: flex; gap: 8px; align-items: center; }
   .clip-box {
-    min-height: 126px; max-height: 168px;
-    padding: 13px 14px; background: var(--inset); border: 1px solid var(--line);
-    border-radius: var(--r-sm); font-size: 13px; color: var(--ink); white-space: pre-wrap; word-break: break-all;
+    flex: 1; min-height: 150px;
+    padding: 14px 15px; background: var(--inset); border: 1px solid var(--line);
+    border-radius: var(--r-sm); font-size: 13px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: break-word;
     overflow-y: auto; user-select: text; -webkit-user-select: text;
   }
   .clip-box.is-empty {
     display: flex; align-items: center; justify-content: center; text-align: center;
-    color: var(--muted); font-size: 12.5px; height: 126px;
+    color: var(--muted); font-size: 12.5px;
     border-style: dashed; border-color: var(--line-strong);
   }
   .files-tray {
-    min-height: 126px; max-height: 168px; overflow-y: auto;
-    display: flex; flex-direction: column; gap: 6px;
-    padding: 12px 14px; background: var(--inset); border: 1px solid var(--line);
+    flex: 1; min-height: 150px; overflow-y: auto;
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 12px; background: var(--inset); border: 1px solid var(--line);
     border-radius: var(--r-sm);
   }
   .files-tray:empty {
-    height: 126px; align-items: center; justify-content: center;
+    align-items: center; justify-content: center;
     border-style: dashed; border-color: var(--line-strong);
   }
   .files-tray:empty::before {
     content: attr(data-empty-text);
     font-size: 12.5px; color: var(--muted); text-align: center;
   }
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 11px; border-radius: var(--r-sm);
+    border: 1px solid var(--line); background: var(--surface);
+    flex-shrink: 0;
+  }
+  .file-ico {
+    width: 32px; height: 32px; border-radius: var(--r-sm);
+    background: var(--inset); border: 1px solid var(--line);
+    display: inline-flex; align-items: center; justify-content: center;
+    color: var(--sub); flex-shrink: 0;
+  }
+  .file-ico svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .file-name { font-size: 12.5px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* FULL-SCREEN KEYBOARD + TRACKPAD (Edge-to-Edge Full Width Keyboard) */
   #screen-deck { background: var(--bg); padding: 4px 0 8px; gap: 6px; }
@@ -711,8 +740,6 @@
         <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
         <div class="app-title">My Computer</div>
         <span class="hdr-sep"></span>
-        <span class="hdr-meta"><span id="hdrStatusDot" class="status-dot"></span><span id="connModeBadge">未连接</span></span>
-        <span class="hdr-sep"></span>
         <button type="button" id="adbDebugBadge" class="hdr-link" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试说明</button>
       </div>
       <div class="spacer"></div>
@@ -741,28 +768,49 @@
       </div>
     </div>
     <div class="cta-row">
-      <button class="cta-card is-active" id="btnOpenDeck">
-        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg>
-        <span>全屏键盘与触控板</span>
+      <button class="cta-card" id="btnOpenDeck">
+        <span class="cta-card-main">
+          <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg></span>
+          <span class="cta-card-txt">
+            <span class="cta-card-title">全屏键盘与触控板</span>
+            <span class="cta-card-sub">外接键鼠实时操控</span>
+          </span>
+        </span>
+        <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
       <button class="cta-card" id="btnOpenScreen">
-        <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
-        <span>无线副屏</span>
+        <span class="cta-card-main">
+          <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
+          <span class="cta-card-txt">
+            <span class="cta-card-title">无线副屏</span>
+            <span class="cta-card-sub">扩展或镜像电脑桌面</span>
+          </span>
+        </span>
+        <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
       <button class="cta-card" id="btnOpenGamepad">
-        <svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg>
-        <span>手柄模式</span>
+        <span class="cta-card-main">
+          <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></span>
+          <span class="cta-card-txt">
+            <span class="cta-card-title">手柄模式</span>
+            <span class="cta-card-sub">虚拟游戏手柄映射</span>
+          </span>
+        </span>
+        <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
     </div>
     <div class="quick-type-row">
       <input class="text-in" id="typeInput" placeholder="输入文字直接键入电脑...">
-      <button class="btn ink" id="btnTypeSend">发送</button>
+      <button class="btn ink" id="btnTypeSend" disabled>发送</button>
     </div>
     <div class="cards-grid">
       <div class="card">
         <div class="card-title">
           <span>剪贴板同步</span>
-          <button class="btn sm" id="btnClipHistory">历史记录</button>
+          <div class="card-title-actions">
+            <button class="btn sm" id="btnCopyClip" style="display:none;">复制</button>
+            <button class="btn sm" id="btnClipHistory">历史记录</button>
+          </div>
         </div>
         <div class="card-toolbar">
           <button class="btn" id="btnPullClip" style="flex:1;">拉文本</button>
@@ -1324,26 +1372,34 @@
     const badge = $('connModeBadge');
     const hdrDot = $('hdrStatusDot');
     const adbBadge = $('adbDebugBadge');
-    if (!badge) return;
     if (hdrDot) hdrDot.className = 'status-dot' + ((mode === 'lan' || mode === 'bt') ? ' ok' : '');
     if (mode === 'bt') {
-      badge.textContent = '蓝牙直连';
+      if (badge) badge.textContent = '蓝牙直连';
       if (adbBadge) adbBadge.textContent = '无线调试（需连 Wi-Fi）';
     } else if (mode === 'lan') {
-      badge.textContent = 'Wi-Fi 局域网';
+      if (badge) badge.textContent = 'Wi-Fi 局域网';
       if (adbBadge) adbBadge.textContent = '无线调试（可投屏反控）';
     } else if (mode === 'warn') {
-      badge.textContent = '待配对';
+      if (badge) badge.textContent = '待配对';
       if (adbBadge) adbBadge.textContent = '无线调试说明';
     } else {
-      badge.textContent = '未连接';
+      if (badge) badge.textContent = '未连接';
       if (adbBadge) adbBadge.textContent = '无线调试说明';
     }
   };
+  var __isPcConn = false;
+  const syncQuickSendBtn = () => {
+    var btn = $('btnTypeSend');
+    var ti = $('typeInput');
+    if (!btn) return;
+    var hasText = !!(ti && ti.value && ti.value.trim().length > 0);
+    btn.disabled = (!__isPcConn) || (!hasText);
+  };
   const syncOfflineLocks = (isConn, isWarn) => {
+    __isPcConn = !!isConn;
     var ctrlIds = [
       'btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad',
-      'typeInput', 'btnTypeSend',
+      'typeInput',
       'btnPullClip', 'btnPushClip', 'btnPullImgClip', 'btnPushImgClip', 'btnClipHistory',
       'btnPickPhoto', 'btnPickFile', 'btnRefreshFiles'
     ];
@@ -1351,17 +1407,9 @@
       var el = $(ctrlIds[i]);
       if (el) el.disabled = !isConn;
     }
+    syncQuickSendBtn();
     var foldBtns = document.querySelectorAll('#quickCtrlFold button');
     for (var j = 0; j < foldBtns.length; j++) foldBtns[j].disabled = !isConn;
-    var deckBtn = $('btnOpenDeck');
-    if (!isConn) {
-      ['btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad'].forEach(function(id) {
-        var b = $(id);
-        if (b) b.classList.remove('is-active');
-      });
-    } else if (deckBtn && !$('btnOpenScreen').classList.contains('is-active') && !$('btnOpenGamepad').classList.contains('is-active')) {
-      deckBtn.classList.add('is-active');
-    }
     var ti = $('typeInput');
     if (ti) ti.placeholder = isConn ? '输入文字直接键入电脑...' : '连接电脑后可直接键入文字...';
     var cp = $('clipPreview');
@@ -1381,23 +1429,26 @@
   };
   (function() {
     var cp = $('clipPreview');
+    var copyBtn = $('btnCopyClip');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function() {
+        var t = (cp && cp.textContent || '').trim();
+        if (!t || (cp && cp.classList.contains('is-empty'))) return;
+        vib(10);
+        copyTextToDevice(t).then(function(ok) {
+          showToast(ok ? '已复制到平板剪贴板' : '复制失败，请长按文本手动复制');
+        });
+      });
+    }
     if (!cp || typeof MutationObserver === 'undefined') return;
     var syncEmpty = function() {
       var t = (cp.textContent || '').trim();
-      cp.classList.toggle('is-empty', !t || t === '暂无剪贴板记录' || t === '连接电脑后即可同步剪贴板' || t === '（电脑剪贴板为空）');
+      var empty = !t || t === '暂无剪贴板记录' || t === '连接电脑后即可同步剪贴板' || t === '（电脑剪贴板为空）';
+      cp.classList.toggle('is-empty', empty);
+      if (copyBtn) copyBtn.style.display = empty ? 'none' : '';
     };
     syncEmpty();
     new MutationObserver(syncEmpty).observe(cp, { childList: true, characterData: true, subtree: true });
-    ['btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad'].forEach(function(id) {
-      var el = $(id);
-      if (!el) return;
-      el.addEventListener('click', function() {
-        ['btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad'].forEach(function(otherId) {
-          var oe = $(otherId);
-          if (oe) oe.classList.toggle('is-active', otherId === id);
-        });
-      });
-    });
   })();
 
   const setStatus = (state, text) => {
@@ -2108,14 +2159,16 @@
   // Quick text input
   const sendQuickText = () => {
     const v = $('typeInput').value;
-    if (!v) return;
+    if (!v || !v.trim()) return;
     if (!authed) { showToast('请先在下方配对电脑'); return; }
     vib(12);
     sendCmd({ type: 'text', text: v });
     $('typeInput').value = '';
+    syncQuickSendBtn();
     showToast('已键入电脑');
   };
   $('btnTypeSend').addEventListener('click', sendQuickText);
+  $('typeInput').addEventListener('input', syncQuickSendBtn);
   $('typeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendQuickText(); });
 
   // Clipboard (prefer native AndroidBridge on HTTP LAN, fallback to Web Clipboard + execCommand)
@@ -2608,6 +2661,19 @@
     return (n / 1048576).toFixed(1) + ' MB';
   };
   const escHtml = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const getFileTypeSvg = (name) => {
+    const ext = String(name || '').toLowerCase().split('.').pop();
+    if (/^(png|jpg|jpeg|webp|gif|bmp|heic|svg)$/.test(ext)) {
+      return '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+    }
+    if (/^(mp4|mov|mkv|avi|webm)$/.test(ext)) {
+      return '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>';
+    }
+    if (/^(zip|rar|7z|tar|gz)$/.test(ext)) {
+      return '<svg viewBox="0 0 24 24"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>';
+    }
+    return '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>';
+  };
   const loadFiles = async () => {
     const list = $('filesList');
     if (!authed) {
@@ -2625,12 +2691,19 @@
       const files = j.files || [];
       $('fileCountNum').textContent = String(files.length);
       if (!files.length) {
-        list.innerHTML = '<div style="font-size:12px;color:var(--muted);">暂无最近接收文件</div>';
+        list.innerHTML = '';
         return;
       }
       list.innerHTML = files.slice(0, 16).map((f) => {
         const dt = f.mtime ? new Date(f.mtime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;border:1px solid var(--line);background:var(--inset);font-size:12px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;">${escHtml(f.name)}</span><span style="color:var(--muted);flex-shrink:0;">${fmtBytes(f.size)} · ${dt}</span><button class="btn" data-dl="${escHtml(f.name)}" style="height:26px;padding:0 10px;font-size:11px;flex-shrink:0;">下载</button></div>`;
+        return '<div class="file-row">' +
+          '<span class="file-ico">' + getFileTypeSvg(f.name) + '</span>' +
+          '<div class="file-meta">' +
+            '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
+            '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
+          '</div>' +
+          '<button class="btn sm" data-dl="' + escHtml(f.name) + '">下载</button>' +
+        '</div>';
       }).join('');
       list.querySelectorAll('[data-dl]').forEach((b) => {
         b.addEventListener('click', async () => {

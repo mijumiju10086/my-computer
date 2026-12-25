@@ -81,11 +81,12 @@
     --red: #F87171;
     --red-soft: rgba(248, 113, 113, 0.14);
     --text: #F1F5F9;
-    --text-2: #CBD5E1;
-    --muted: #94A3B8;
-    --ink-btn-bg: #F1F5F9;
-    --ink-btn-fg: #0B0E14;
-    --ink-btn-hover: #FFFFFF;
+    --text-2: #DCE4EF;
+    --muted: #A8B6C8;
+    --ink-btn-bg: #2D3648;
+    --ink-btn-fg: #F8FAFC;
+    --ink-btn-hover: #384359;
+    --ink-btn-border: rgba(129, 140, 248, 0.55);
     --btn-bg: #232B3A;
     --input-bg: #121721;
     --log-bg: #11151C;
@@ -157,7 +158,7 @@
 
   /* Sidebar - Frosted Liquid Glass */
   .sidebar {
-    width: 264px;
+    width: 282px;
     flex-shrink: 0;
     background: linear-gradient(155deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.44) 100%);
     backdrop-filter: blur(28px) saturate(185%);
@@ -202,15 +203,20 @@
       inset 0 -1px 0 rgba(0, 0, 0, 0.28) !important;
   }
   .modal-box {
-    width: min(500px, 100%);
+    width: min(520px, 100%);
     max-height: 88vh;
     overflow-y: auto;
     border-radius: var(--r-lg) !important;
-    padding: 22px 24px;
+    padding: 18px 22px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
+  .dont-show-lbl {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12.5px; color: var(--muted); cursor: pointer; user-select: none;
+  }
+  .dont-show-lbl input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; }
   .modal-head {
     display: flex;
     align-items: center;
@@ -296,15 +302,15 @@
   .brand {
     display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px;
   }
-  .brand-left { display: flex; flex-direction: column; gap: 3px; }
-  .brand-motif { display: inline-flex; align-items: center; }
+  .brand-left { display: inline-flex; align-items: center; gap: 10px; }
+  .brand-motif { display: inline-flex; align-items: center; flex-shrink: 0; }
   .brand-motif .dot-solid { width: 7px; height: 7px; border-radius: 50%; background: var(--text); }
-  .brand-motif .line-link { width: 22px; height: 2px; background: var(--text); }
+  .brand-motif .line-link { width: 18px; height: 2px; background: var(--text); }
   .brand-motif .dot-ring {
     width: 7px; height: 7px; border-radius: 50%;
-    border: 1.8px solid var(--text); background: var(--sidebar);
+    border: 1.8px solid var(--text); background: transparent;
   }
-  .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1.15; }
+  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1; }
   .brand span { font-size: 11px; color: var(--muted); display: block; }
   .theme-btn {
     width: 36px; height: 36px; border-radius: var(--r-sm);
@@ -341,14 +347,14 @@
   }
   .dev-meta { min-width: 0; flex: 1; }
   .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .dev-name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .dev-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
   .bat-pill {
-    font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: var(--r-sm);
-    background: var(--inset); color: var(--text-2); border: 1px solid var(--border);
+    font-size: 11.5px; font-weight: 500; padding: 0; border-radius: 0;
+    background: transparent; color: var(--muted); border: none;
     flex-shrink: 0; display: none;
   }
-  .bat-pill.low { background: var(--inset); color: var(--text); border-color: var(--border-strong); }
-  .dev-sub { display: flex; align-items: center; gap: 6px; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
+  .bat-pill.low { background: transparent; color: var(--signal); border: none; font-weight: 600; }
+  .dev-sub { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
   .pulse.on { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
 
@@ -504,18 +510,20 @@
 
   /* Two-Column Home Workspace */
   .home-grid {
+    flex: 1;
+    min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.96fr);
     gap: 18px;
-    align-items: start;
+    align-items: stretch;
   }
-  .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
   .home-card-drop { flex: 0 0 auto; }
-  .home-card-clip { flex: 0 0 auto; }
-  .home-card-pair { flex: 0 0 auto; }
-  .home-card-clip .list { display: flex; flex-direction: column; }
+  .home-card-clip { flex: 1; min-height: 0; }
+  .home-card-pair { flex: 1; justify-content: space-between; }
+  .home-card-clip .list { flex: 1; display: flex; flex-direction: column; min-height: 124px; overflow-y: auto; }
   .home-card-clip .list > .empty {
-    min-height: 124px; max-height: 152px; display: flex; align-items: center; justify-content: center;
+    flex: 1; min-height: 124px; display: flex; align-items: center; justify-content: center;
     background: var(--inset); border: 1px dashed var(--border-strong); border-radius: var(--r-sm);
     padding: 20px; color: var(--muted); font-size: 12.5px;
   }
@@ -561,12 +569,15 @@
   .card-head h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
   .card-head h3 svg { width: 15px; height: 15px; color: var(--muted); }
   .badge {
-    display: inline-flex; align-items: center;
-    font-size: 11.5px; font-weight: 500; padding: 3px 9px; border-radius: var(--r-sm);
-    background: var(--inset); color: var(--text-2); border: 1px solid var(--border);
+    display: inline-flex; align-items: center; gap: 5px;
+    font-size: 11.5px; font-weight: 600; padding: 0; border-radius: 0;
+    background: transparent; color: var(--text-2); border: none;
   }
-  .badge.pc { background: var(--accent-soft); color: var(--text); border-color: var(--border-strong); }
-  .badge.phone { background: var(--inset); color: var(--text); border-color: var(--border-strong); }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .badge.pc::before { background: var(--theme-accent); }
+  .badge.phone::before { background: var(--green); }
+  .badge.pc { background: transparent; color: var(--text-2); border: none; }
+  .badge.phone { background: transparent; color: var(--text-2); border: none; }
 
   /* Dropzone */
   .dropzone {
@@ -624,13 +635,13 @@
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.primary:hover:not(:disabled) { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
-  /* Tier 1.5: Ink Emphasis (Key Action Monochrome Solid) */
+  /* Tier 1.5: Ink Emphasis (Key Action Monochrome Solid, Refined Dark Elevation) */
   .btn.ink {
     background: var(--ink-btn-bg) !important; color: var(--ink-btn-fg) !important;
-    border-color: var(--ink-btn-bg) !important; font-weight: 600;
+    border-color: var(--ink-btn-border, var(--ink-btn-bg)) !important; font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
-  .btn.ink:hover:not(:disabled) { background: var(--ink-btn-hover) !important; border-color: var(--ink-btn-hover) !important; }
+  .btn.ink:hover:not(:disabled) { background: var(--ink-btn-hover) !important; border-color: var(--ink-btn-border, var(--ink-btn-hover)) !important; }
   /* Tier 2: Secondary & Ghost unified */
   .btn.ghost {
     background: var(--btn-bg); color: var(--text); border: 1px solid var(--border-strong);
@@ -685,7 +696,11 @@
   .list-item:last-child { border-bottom: none; }
   .list-item:hover { background: var(--inset); }
   .clip-item { flex-direction: column; align-items: stretch; gap: 7px; }
-  .clip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .clip-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .clip-top > .row:first-child { min-width: 0; flex: 1; flex-wrap: nowrap; overflow: hidden; }
+  .clip-top > .row:last-child { flex-shrink: 0; }
+  .clip-top .badge { min-width: 0; max-width: 68%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip-top .muted { white-space: nowrap; flex-shrink: 0; }
   .clip-body {
     font-size: 13px; color: var(--text); line-height: 1.5;
     white-space: pre-wrap; word-break: break-word; max-height: 92px; overflow: hidden;
@@ -1009,8 +1024,10 @@
     .quick-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .extend-mode-grid { grid-template-columns: 1fr; }
   }
-  .pair-qr-box { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; flex-shrink: 0; }
+  .pair-qr-box { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; flex-shrink: 0; }
   .pair-qr-box img { width: 148px; height: 148px; max-width: 42vw; max-height: 42vw; object-fit: contain; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: #fff; display: block; padding: 6px; }
+  .pair-qr-box .qr-secondary img { width: 104px; height: 104px; padding: 5px; opacity: 0.92; }
+  html[data-theme="dark"] .pair-qr-box img { background: #E2E8F0; filter: brightness(0.90) contrast(1.06); border-color: rgba(255, 255, 255, 0.22); }
 </style>
 </head>
 <body>
@@ -1037,15 +1054,15 @@
       </div>
       <div class="dev-meta">
         <div class="dev-name-row">
-          <div id="sideDevName" class="dev-name">未连接设备</div>
-          <span id="sideBattery" class="bat-pill"></span>
+          <div id="sideDevName" class="dev-name" title="">未连接设备</div>
         </div>
         <div class="dev-sub">
           <span id="sideDot" class="pulse"></span>
           <span id="sideStatus">点击下方配对手机</span>
+          <span id="sideBattery" class="bat-pill"></span>
         </div>
       </div>
-      <button id="sidePhoneRemoveBtn" type="button" class="side-remove-btn" style="display:none;" onclick="unpairDevice()">移除</button>
+      <button id="sidePhoneRemoveBtn" type="button" class="btn sm danger" style="display:none;" onclick="unpairDevice()">移除</button>
     </div>
     <div id="sideTabletList" style="display:none;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid var(--border);"></div>
   </div>
@@ -1167,9 +1184,8 @@
         <div class="telemetry-bar">
           <span class="status-meta"><span id="connectedStatusDot" class="pulse"></span><strong id="connectedSummaryBadge">等待设备上线</strong></span>
           <span class="status-sep"></span>
-          <span class="status-meta">延迟 <strong id="statLatency">-- ms</strong></span>
-          <span class="status-sep"></span>
           <span class="status-meta">剪贴板 <strong id="statClipMode">自动</strong></span>
+          <span id="statLatency" style="display:none;">-- ms</span>
         </div>
       </div>
       <div class="row">
@@ -1237,7 +1253,7 @@
             <div style="flex:1;min-width:170px;">
               <div style="font-size:12px;color:var(--text-2);font-weight:500;margin-bottom:4px;">一次性 6 位配对码</div>
               <div id="tabletPinVal" style="font-size:32px;font-weight:700;letter-spacing:2px;font-family:Consolas,monospace;color:var(--text);">------</div>
-              <div id="tabletUrlVal" style="display:inline-block;font-size:12px;font-family:Consolas,monospace;color:var(--text-2);background:var(--surface);border:1px solid var(--border);border-radius:var(--r-sm);padding:3px 9px;margin-top:8px;word-break:break-all;">获取中...</div>
+              <div id="tabletUrlVal" style="font-size:12px;font-family:Consolas,monospace;color:var(--text-2);margin-top:6px;word-break:break-all;">获取中...</div>
               <div id="tlsStatusVal" style="display:none;"></div>
               <div class="row" style="margin-top:14px;flex-wrap:wrap;">
                 <button class="btn sm ink" onclick="copyPinText('tabletPinVal')">复制配对码</button>
@@ -1247,11 +1263,11 @@
             <div class="pair-qr-box">
               <div style="text-align:center;">
                 <img id="qrPairImg" alt="扫码连接" />
-                <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">扫码直连</div>
+                <div style="font-size:12px;font-weight:600;color:var(--text);margin-top:6px;">扫码直连（推荐）</div>
               </div>
-              <div id="qrApkWrap" style="text-align:center;display:none;">
+              <div id="qrApkWrap" class="qr-secondary" style="text-align:center;display:none;">
                 <img id="qrApkImg" alt="扫码下载平板 App" />
-                <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">下载平板 App</div>
+                <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">首次安装平板 App</div>
               </div>
             </div>
           </div>
@@ -1578,8 +1594,23 @@
       <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册同步、文件中心与剪贴板按设备并排展示，拖动中间竖线即可自由调节宽度。</div></div>
       <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在设备「开发者选项」开启<strong>无线调试</strong>并保持同一 Wi-Fi，程序将自动连接，无需插线。</div></div>
     </div>
-    <div class="modal-actions" style="justify-content:flex-end">
+    <div class="modal-actions" style="justify-content:space-between;align-items:center;">
+      <label class="dont-show-lbl"><input type="checkbox" id="onboardingDontShow" checked> 下次不再自动弹出</label>
       <button class="btn primary" onclick="closeOnboarding()">我知道了</button>
+    </div>
+  </div>
+</div>
+
+<div id="confirmActionModal" class="modal-backdrop" onclick="if(event.target===this)resolveConfirmModal(false)">
+  <div class="modal-dialog">
+    <div class="modal-head">
+      <h4 id="confirmActionTitle">确认操作</h4>
+      <button type="button" class="modal-close" onclick="resolveConfirmModal(false)" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+    </div>
+    <p id="confirmActionDesc"></p>
+    <div class="modal-actions">
+      <button type="button" class="btn" onclick="resolveConfirmModal(false)">取消</button>
+      <button type="button" id="confirmActionOkBtn" class="btn danger" onclick="resolveConfirmModal(true)">确认移除</button>
     </div>
   </div>
 </div>
@@ -1677,7 +1708,30 @@ function openOnboarding() {
 function closeOnboarding() {
   const m = document.getElementById('onboardingModal');
   if (m) m.classList.remove('open');
-  try { localStorage.setItem('mc_onboarding_v1', '1'); } catch (_) {}
+  const cb = document.getElementById('onboardingDontShow');
+  try {
+    if (!cb || cb.checked) localStorage.setItem('mc_onboarding_v1', '1');
+    else localStorage.removeItem('mc_onboarding_v1');
+  } catch (_) {}
+}
+let _confirmModalResolver = null;
+function showConfirmModal(title, desc, okText) {
+  const m = document.getElementById('confirmActionModal');
+  if (!m) return Promise.resolve(confirm(desc));
+  document.getElementById('confirmActionTitle').textContent = title || '确认操作';
+  document.getElementById('confirmActionDesc').textContent = desc || '';
+  document.getElementById('confirmActionOkBtn').textContent = okText || '确认移除';
+  m.classList.add('open');
+  return new Promise((resolve) => { _confirmModalResolver = resolve; });
+}
+function resolveConfirmModal(val) {
+  const m = document.getElementById('confirmActionModal');
+  if (m) m.classList.remove('open');
+  if (_confirmModalResolver) {
+    const fn = _confirmModalResolver;
+    _confirmModalResolver = null;
+    fn(!!val);
+  }
 }
 
 function joinDeviceColumns(cardHtmls) {
@@ -1763,7 +1817,7 @@ function _buildSingleClipCard(it, origIdx) {
   const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
   const dn = formatFriendlyDeviceName(it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机')));
   const badgeCls = dt === 'pc' ? 'pc' : 'phone';
-  const badgeStyle = dt === 'tablet' ? ' style="background:rgba(124,58,237,0.14);color:#7c3aed;border-color:rgba(124,58,237,0.35)"' : '';
+  const badgeStyle = dt === 'tablet' ? ' style="color:var(--theme-accent)"' : '';
   const badgeTxt = dt === 'pc'
     ? '电脑 → 多端'
     : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
@@ -2031,10 +2085,13 @@ async function refreshState() {
     const sideTabListEl = document.getElementById('sideTabletList');
 
     if (d.paired) {
-      devName.textContent = formatFriendlyDeviceName(d.deviceName || d.host);
+      const pName = formatFriendlyDeviceName(d.deviceName || d.host);
+      devName.textContent = pName;
+      devName.title = pName;
       dot.className = d.online ? 'pulse on' : 'pulse';
       if (d.online) {
-        status.textContent = `手机 · ${d.latencyMs != null ? d.latencyMs + ' ms' : '在线'}`;
+        const latStr = d.latencyMs != null ? `${Math.round(d.latencyMs)} ms` : '在线';
+        status.textContent = `${d.host || '局域网'} · ${latStr}`;
         status.style.color = '';
         status.onclick = null;
       } else if (d.authExpired) {
@@ -2043,13 +2100,13 @@ async function refreshState() {
         status.style.cursor = 'pointer';
         status.onclick = () => switchTab('pair', document.querySelector('[data-tab=pair]'));
       } else {
-        status.textContent = `${d.host} · 离线`;
+        status.textContent = `${d.host || '局域网'} · 离线`;
         status.style.color = '';
         status.onclick = null;
       }
       if (d.online && d.battery != null && d.battery >= 0) {
-        bat.style.display = 'inline-block';
-        bat.textContent = (d.charging ? '⚡' : '') + d.battery + '%';
+        bat.style.display = 'inline';
+        bat.textContent = '· ' + (d.charging ? '⚡' : '') + d.battery + '%';
         bat.className = 'bat-pill' + (d.battery <= 20 && !d.charging ? ' low' : '');
       } else {
         bat.style.display = 'none';
@@ -2080,17 +2137,18 @@ async function refreshState() {
         sideTabListEl.innerHTML = displayTabs.slice(0, 4).map(t => {
           const isOn = !!t.online;
           const tName = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
+          const tIp = t.ip || t.host || '局域网';
           return `<div style="display:flex;align-items:center;gap:10px;padding:4px 0;">`
             + `<div style="width:36px;height:36px;border-radius:var(--r-sm);background:var(--inset);border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--text-2);">`
             + `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
             + `</div>`
             + `<div style="min-width:0;flex:1;">`
-            + `<div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">平板 · ${escapeHtml(tName)}</div>`
-            + `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:${isOn ? 'var(--green)' : 'var(--muted)'};margin-top:2px;">`
+            + `<div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(tName)}">${escapeHtml(tName)}</div>`
+            + `<div style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:${isOn ? 'var(--green)' : 'var(--muted)'};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">`
             + `<span style="width:7px;height:7px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
-            + `<span>${isOn ? '在线' : '离线'}</span>`
+            + `<span>${escapeHtml(tIp)} · ${isOn ? '在线' : '离线'}</span>`
             + `</div></div>`
-            + `<button type="button" class="side-remove-btn" data-side-revoke="${escapeHtml(t.id || '')}" data-side-name="${escapeHtml(tName)}">移除</button>`
+            + `<button type="button" class="btn sm danger" data-side-revoke="${escapeHtml(t.id || '')}" data-side-name="${escapeHtml(tName)}">移除</button>`
             + `</div>`;
         }).join('');
         sideTabListEl.querySelectorAll('[data-side-revoke]').forEach((btn) => {
@@ -2305,7 +2363,8 @@ async function setCtrlMode(ctrlMode) {
 }
 
 async function unpairDevice() {
-  if (!confirm('确认断开当前手机配对？断开后需重新输入配对码连接。')) return;
+  const ok = await showConfirmModal('移除已配对手机', '确认断开当前手机配对？移除后该手机将立即断开，需重新扫码或输入 6 位配对码连接。', '确认移除');
+  if (!ok) return;
   await fetch('/api/unpair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
   toast('已断开手机配对');
   refreshState();
@@ -2313,7 +2372,8 @@ async function unpairDevice() {
 
 async function revokeTabletDevice(id, name) {
   if (!id) return;
-  if (!confirm(`确认从电脑端移除平板「${name}」的信任凭证？移除后该平板将立即断开并需重新配对。`)) return;
+  const ok = await showConfirmModal(`移除平板「${name}」`, `确认从电脑端移除平板「${name}」的信任凭证？移除后该平板将立即断开并需重新配对。`, '确认移除');
+  if (!ok) return;
   try {
     const r = await fetch('/api/tablet/revoke', {
       method: 'POST',
