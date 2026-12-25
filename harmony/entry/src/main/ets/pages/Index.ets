@@ -795,7 +795,7 @@ struct Index {
         const exitOrient: window.Orientation = this.isHarmonyTablet()
           ? window.Orientation.AUTO_ROTATION_RESTRICTED
           : window.Orientation.PORTRAIT;
-        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : exitOrient).catch(() => {});
+        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE_RESTRICTED : exitOrient).catch(() => {});
         win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']).catch(() => {});
       }
     } catch (_e) {
