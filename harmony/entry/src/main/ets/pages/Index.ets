@@ -1583,6 +1583,10 @@ struct Index {
       this.showSettings = false;
       return true;
     }
+    if (this.pcMirrorOpen) {
+      this.setPcMirrorMode(false);
+      return true;
+    }
     if (this.gamepadOpen) {
       this.setGamepadMode(false);
       return true;
