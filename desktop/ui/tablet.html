@@ -286,8 +286,8 @@
   .btn:hover:not(:disabled) { background: var(--btn-hover); border-color: rgba(15, 23, 42, 0.34); }
   .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn:disabled {
-    opacity: 1 !important; background: var(--inset) !important; color: var(--muted) !important;
-    border-color: var(--line) !important; cursor: not-allowed !important;
+    opacity: 0.72 !important; background: transparent !important; color: var(--muted) !important;
+    border: 1px dashed var(--line-strong) !important; cursor: not-allowed !important;
     pointer-events: none !important; box-shadow: none !important;
   }
   .btn.primary {
@@ -304,9 +304,21 @@
     border-color: var(--theme-accent-hover) !important;
   }
   .btn.ink:disabled {
-    background: var(--inset) !important; color: var(--muted) !important;
-    border: 1px dashed var(--line-strong) !important; box-shadow: none !important; opacity: 1 !important;
+    background: transparent !important; color: var(--muted) !important;
+    border: 1px dashed var(--line-strong) !important; box-shadow: none !important; opacity: 0.72 !important;
   }
+  .btn.soft-accent {
+    background: var(--theme-accent-soft); color: var(--theme-accent);
+    border-color: var(--theme-accent-border); font-weight: 600;
+  }
+  .btn.soft-accent:hover:not(:disabled) {
+    background: var(--theme-accent); color: #FFFFFF; border-color: var(--theme-accent);
+  }
+  .btn.subtle {
+    background: var(--inset); color: var(--sub); border-color: var(--line); box-shadow: none;
+  }
+  .btn.subtle:hover:not(:disabled) { background: var(--btn-hover); color: var(--ink); border-color: var(--line-strong); }
+  .clip-tb-sep { width: 1px; height: 20px; background: var(--line-strong); flex-shrink: 0; margin: 0 2px; }
   .btn.ghost {
     background: var(--btn); color: var(--ink); border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-xs); border-radius: var(--r-sm);
@@ -400,6 +412,14 @@
     display: inline-flex; align-items: center; justify-content: center;
     color: var(--sub); flex-shrink: 0; overflow: hidden;
   }
+  .file-ico.pdf { background: rgba(220, 38, 38, 0.10); border-color: rgba(220, 38, 38, 0.24); color: #DC2626; }
+  .file-ico.sheet { background: rgba(22, 163, 74, 0.10); border-color: rgba(22, 163, 74, 0.24); color: #16A34A; }
+  .file-ico.vid { background: rgba(79, 70, 229, 0.11); border-color: rgba(79, 70, 229, 0.25); color: #4F46E5; }
+  .file-ico.zip { background: rgba(217, 119, 6, 0.11); border-color: rgba(217, 119, 6, 0.25); color: #D97706; }
+  [data-theme="dark"] .file-ico.pdf { background: rgba(248, 113, 113, 0.14); border-color: rgba(248, 113, 113, 0.28); color: #F87171; }
+  [data-theme="dark"] .file-ico.sheet { background: rgba(74, 222, 128, 0.14); border-color: rgba(74, 222, 128, 0.28); color: #4ADE80; }
+  [data-theme="dark"] .file-ico.vid { background: rgba(129, 140, 248, 0.16); border-color: rgba(129, 140, 248, 0.30); color: #818CF8; }
+  [data-theme="dark"] .file-ico.zip { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.28); color: #FBBF24; }
   .file-ico svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .file-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
   .file-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -842,10 +862,11 @@
           </div>
         </div>
         <div class="card-toolbar">
-          <button class="btn" id="btnPullClip" style="flex:1;">获取文本</button>
-          <button class="btn" id="btnPushClip" style="flex:1;">发送文本</button>
-          <button class="btn" id="btnPullImgClip" style="flex:1;">获取图片</button>
-          <button class="btn" id="btnPushImgClip" style="flex:1;">发送图片</button>
+          <button class="btn soft-accent" id="btnPullClip" style="flex:1.15;">↓ 获取文本</button>
+          <button class="btn" id="btnPushClip" style="flex:1.15;">↑ 发送文本</button>
+          <span class="clip-tb-sep" aria-hidden="true"></span>
+          <button class="btn subtle" id="btnPullImgClip" style="flex:0.9;">获取图片</button>
+          <button class="btn subtle" id="btnPushImgClip" style="flex:0.9;">发送图片</button>
           <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
         </div>
         <div class="clip-box is-empty" id="clipPreview">连接电脑后即可同步剪贴板</div>
@@ -1488,8 +1509,8 @@
     dot.className = 'status-dot' + (state === 'ok' ? ' ok' : state === 'warn' ? ' warn' : '');
     const isBtText = typeof text === 'string' && text.includes('蓝牙');
     if (state === 'ok' && (isBtText || (typeof btSppConnected !== 'undefined' && btSppConnected && !cleanBase(serverBase)))) {
-      $('connTitle').textContent = '已连接：' + (btSppName || pcName || '我的电脑');
-      $('statusText').textContent = '蓝牙 SPP 无网直连 · 仅支持键鼠/剪贴板（不支持投屏反控）';
+      $('connTitle').textContent = btSppName || pcName || '我的电脑';
+      $('statusText').textContent = '已连接 · 蓝牙无网通道（仅支持键鼠/剪贴板）';
       banner.style.borderColor = '#818cf8';
       $('homeSub').textContent = (btSppName || pcName || '电脑') + ' · 蓝牙无网直连';
       syncConnModeBadge('bt');
@@ -1497,9 +1518,9 @@
     } else if (state === 'ok') {
       const cleanU = cleanBase(serverBase);
       const isTls = /^https:\/\//i.test(cleanU);
-      const linkLabel = isTls ? 'HTTPS 加密直连' : '局域网直连';
-      $('connTitle').textContent = '已连接：' + (pcName || '我的电脑');
-      $('statusText').textContent = cleanU.replace(/^https?:\/\//, '') + ' · ' + linkLabel;
+      const linkLabel = isTls ? 'HTTPS 加密' : '局域网';
+      $('connTitle').textContent = pcName || '我的电脑';
+      $('statusText').textContent = '已连接 · ' + cleanU.replace(/^https?:\/\//, '') + ' · ' + linkLabel;
       banner.style.borderColor = 'var(--ok)';
       $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · ' + linkLabel;
       syncConnModeBadge('lan');
@@ -2692,10 +2713,24 @@
     return (n / 1048576).toFixed(1) + ' MB';
   };
   const escHtml = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+  const getFileTypeClass = (name) => {
+    const ext = String(name || '').toLowerCase().split('.').pop();
+    if (ext === 'pdf') return ' pdf';
+    if (/^(xlsx|xls|csv|numbers)$/.test(ext)) return ' sheet';
+    if (/^(mp4|mov|mkv|avi|webm)$/.test(ext)) return ' vid';
+    if (/^(zip|rar|7z|tar|gz)$/.test(ext)) return ' zip';
+    return '';
+  };
   const getFileTypeSvg = (name) => {
     const ext = String(name || '').toLowerCase().split('.').pop();
     if (/^(png|jpg|jpeg|webp|gif|bmp|heic|svg)$/.test(ext)) {
       return '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+    }
+    if (ext === 'pdf') {
+      return '<svg viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 15h2a1.5 1.5 0 0 0 0-3H8v5"/><path d="M14 12v5h1.5a1.5 1.5 0 0 0 0-3H14"/></svg>';
+    }
+    if (/^(xlsx|xls|csv|numbers)$/.test(ext)) {
+      return '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>';
     }
     if (/^(mp4|mov|mkv|avi|webm)$/.test(ext)) {
       return '<svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>';
@@ -2733,7 +2768,7 @@
           ? ('<img class="file-thumb" src="' + escHtml(thumbUrl) + '" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'block\';"><span style="display:none;">' + getFileTypeSvg(f.name) + '</span>')
           : getFileTypeSvg(f.name);
         return '<div class="file-row">' +
-          '<span class="file-ico">' + icoHtml + '</span>' +
+          '<span class="file-ico' + (isImg ? '' : getFileTypeClass(f.name)) + '">' + icoHtml + '</span>' +
           '<div class="file-meta">' +
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
