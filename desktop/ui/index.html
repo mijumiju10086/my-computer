@@ -112,7 +112,7 @@
   }
   /* Monochrome Liquid Glassmorphism: neutral black/white base + subtle edge glow + theme accent on controls */
   body {
-    font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
     background:
       radial-gradient(42% 38% at 10% 8%, var(--bg-orb1-light), transparent 68%),
       radial-gradient(38% 36% at 92% 90%, var(--bg-orb2-light), transparent 68%),
@@ -231,7 +231,7 @@
   .modal-box h3 {
     font-size: 17px;
     font-weight: 700;
-    letter-spacing: -0.01em;
+    letter-spacing: 0.01em;
     color: var(--text);
     display: flex;
     align-items: center;
@@ -309,7 +309,7 @@
   }
   .brand-left { display: inline-flex; align-items: center; gap: 10px; }
   .brand-logo-svg { width: 32px; height: 10px; color: var(--text); flex-shrink: 0; display: block; }
-  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1; }
+  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0; color: var(--text); line-height: 1; }
   .brand span { font-size: 11px; color: var(--muted); display: block; }
   .theme-btn {
     width: 36px; height: 36px; border-radius: var(--r-sm);
@@ -345,8 +345,8 @@
     color: var(--text-2);
   }
   .dev-meta { min-width: 0; flex: 1; }
-  .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-  .dev-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+  .dev-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); min-width: 0; flex: 1; }
   .bat-pill {
     font-size: 11.5px; font-weight: 500; padding: 0; border-radius: 0;
     background: transparent; color: var(--muted); border: none;
@@ -482,12 +482,12 @@
     padding-bottom: 14px; border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
-  .page-head h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+  .page-head h2 { font-size: 20px; font-weight: 700; letter-spacing: 0.01em; color: var(--text); }
   .page-head p { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
 
   .tab { display: none; flex-direction: column; gap: 16px; max-width: 1180px; width: 100%; }
   .tab.active { display: flex; }
-  #tab-home.active { flex: 1; min-height: 100%; }
+  #tab-home.active { flex: 0 0 auto; }
 
   /* Borderless Inline Status Strip (Never looks like clickable buttons) */
   .telemetry-bar {
@@ -511,8 +511,7 @@
 
   /* Two-Column Home Workspace */
   .home-grid {
-    flex: 1;
-    min-height: 0;
+    flex: 0 0 auto;
     display: grid;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.96fr);
     gap: 18px;
@@ -521,7 +520,7 @@
   .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
   .home-card-drop { flex: 0 0 auto; }
   .home-card-clip { flex: 1; min-height: 0; }
-  .home-card-pair { flex: 1; justify-content: space-between; }
+  .home-card-pair { flex: 1; justify-content: space-between; gap: 16px; }
   .home-card-clip .list { flex: 1; display: flex; flex-direction: column; min-height: 124px; overflow-y: auto; }
   .home-card-clip .list > .empty {
     flex: 1; min-height: 124px; display: flex; align-items: center; justify-content: center;
@@ -532,14 +531,28 @@
     flex: 1;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    justify-content: center;
-    gap: 22px;
-    padding: 20px 22px;
-    background: var(--inset);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 16px;
+    padding: 2px 0 0;
   }
+  .pair-code-block { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .pair-url-btn {
+    display: inline-flex; align-items: center; gap: 7px; max-width: 100%;
+    padding: 5px 10px; border-radius: var(--r-sm);
+    background: var(--inset); border: 1px dashed var(--border-strong);
+    color: var(--text-2); font-size: 12px; font-family: Consolas, "Cascadia Mono", monospace;
+    cursor: pointer; text-align: left;
+    transition: background 0.14s, border-color 0.14s, color 0.14s;
+  }
+  .pair-url-btn:hover { background: var(--hover); border-color: var(--theme-accent); border-style: solid; color: var(--text); }
+  .pair-url-btn svg { width: 13px; height: 13px; color: var(--muted); flex-shrink: 0; transition: color 0.14s; }
+  .pair-url-btn:hover svg { color: var(--theme-accent); }
+  .pair-url-copy-tag { font-family: inherit; font-size: 11px; font-weight: 600; color: var(--muted); flex-shrink: 0; padding-left: 6px; border-left: 1px solid var(--border); }
+  .pair-url-btn:hover .pair-url-copy-tag { color: var(--theme-accent); }
+  .pair-divider { height: 1px; background: var(--border); width: 100%; }
+  .pair-qr-section { display: flex; flex-direction: column; gap: 10px; }
+  .pair-qr-note { font-size: 12px; color: var(--muted); line-height: 1.55; }
   .pair-meta-strip {
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
     padding: 10px 14px; border-radius: var(--r-sm);
@@ -567,7 +580,7 @@
   .card-head {
     display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
   }
-  .card-head h3 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
+  .card-head h3 { font-size: 14px; font-weight: 600; letter-spacing: 0.01em; color: var(--text); display: inline-flex; align-items: center; gap: 7px; }
   .card-head h3 svg { width: 15px; height: 15px; color: var(--muted); }
   .badge {
     display: inline-flex; align-items: center; gap: 5px;
@@ -579,6 +592,12 @@
   .badge.phone::before { background: var(--green); }
   .badge.pc { background: transparent; color: var(--text-2); border: none; }
   .badge.phone { background: transparent; color: var(--text-2); border: none; }
+  .clip-src {
+    display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 68%; overflow: hidden;
+    font-size: 12px; font-weight: 600; color: var(--text-2);
+  }
+  .clip-src svg { width: 13px; height: 13px; color: var(--muted); flex-shrink: 0; }
+  .clip-src-txt { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* Dropzone */
   .dropzone {
@@ -1261,25 +1280,33 @@
             <span id="tabletPeerBadge" class="card-hint">扫码或输入配对码</span>
           </div>
           <div class="pair-stage">
-            <div style="flex:1;min-width:170px;">
-              <div style="font-size:12px;color:var(--text-2);font-weight:500;margin-bottom:4px;">一次性 6 位配对码</div>
-              <div id="tabletPinVal" style="font-size:32px;font-weight:700;letter-spacing:2px;font-family:Consolas,monospace;color:var(--text);">------</div>
-              <div id="tabletUrlVal" style="font-size:12px;font-family:Consolas,monospace;color:var(--text-2);margin-top:6px;word-break:break-all;">获取中...</div>
+            <div class="pair-code-block">
+              <div style="font-size:12px;color:var(--muted);font-weight:500;">一次性 6 位配对码</div>
+              <div id="tabletPinVal" style="font-size:32px;font-weight:700;letter-spacing:3px;font-family:Consolas,monospace;color:var(--text);line-height:1.15;">------</div>
+              <button type="button" class="pair-url-btn" onclick="copyUrlText('tabletUrlVal')" title="点击复制局域网地址">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span id="tabletUrlVal" style="word-break:break-all;">获取中...</span>
+                <span class="pair-url-copy-tag">复制</span>
+              </button>
               <div id="tlsStatusVal" style="display:none;"></div>
-              <div class="row" style="margin-top:14px;flex-wrap:wrap;">
+              <div class="row" style="margin-top:8px;flex-wrap:wrap;">
                 <button class="btn sm ink" onclick="copyPinText('tabletPinVal')">复制配对码</button>
                 <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
               </div>
             </div>
-            <div class="pair-qr-box">
-              <div style="text-align:center;">
-                <img id="qrPairImg" alt="扫码连接" />
-                <div style="font-size:12px;font-weight:600;color:var(--text);margin-top:6px;">扫码直连（推荐）</div>
+            <div class="pair-divider"></div>
+            <div class="pair-qr-section">
+              <div class="pair-qr-box">
+                <div style="text-align:center;">
+                  <img id="qrPairImg" alt="扫码连接" />
+                  <div style="font-size:12px;font-weight:600;color:var(--text);margin-top:7px;">扫码直连（推荐）</div>
+                </div>
+                <div id="qrApkWrap" class="qr-secondary" style="text-align:center;display:none;">
+                  <img id="qrApkImg" alt="扫码下载平板 App" />
+                  <div style="font-size:11.5px;color:var(--muted);margin-top:7px;">首次安装平板 App</div>
+                </div>
               </div>
-              <div id="qrApkWrap" class="qr-secondary" style="text-align:center;display:none;">
-                <img id="qrApkImg" alt="扫码下载平板 App" />
-                <div style="font-size:11.5px;color:var(--muted);margin-top:6px;">首次安装平板 App</div>
-              </div>
+              <div class="pair-qr-note">打开手机或平板端「My Computer」扫码直连，或手动输入上方地址与 6 位配对码。</div>
             </div>
           </div>
 
@@ -1827,8 +1854,11 @@ function setClipDeviceFilter(key) {
 function _buildSingleClipCard(it, origIdx) {
   const dt = it.deviceType || (it.direction === 'pc_to_phone' ? 'pc' : (it.direction === 'tablet_to_pc' ? 'tablet' : 'phone'));
   const dn = formatFriendlyDeviceName(it.deviceName || (dt === 'pc' ? '本机电脑' : (dt === 'tablet' ? '平板' : '鸿蒙手机')));
-  const badgeCls = dt === 'pc' ? 'pc' : 'phone';
-  const badgeStyle = dt === 'tablet' ? ' style="color:var(--theme-accent)"' : '';
+  const srcIcon = dt === 'pc'
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>'
+    : (dt === 'tablet'
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M12 18h.01"/></svg>');
   const badgeTxt = dt === 'pc'
     ? '电脑 → 多端'
     : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
@@ -1838,7 +1868,7 @@ function _buildSingleClipCard(it, origIdx) {
     <div class="list-item clip-item">
       <div class="clip-top">
         <div class="row">
-          <span class="badge ${badgeCls}"${badgeStyle} title="${escapeHtml(badgeTxt)}"><span class="badge-txt">${escapeHtml(badgeTxt)}</span></span>
+          <span class="clip-src" title="${escapeHtml(badgeTxt)}">${srcIcon}<span class="clip-src-txt">${escapeHtml(badgeTxt)}</span></span>
           <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
         </div>
         <div class="row">
@@ -1898,6 +1928,16 @@ function copyPinText(elId) {
   if (!txt || txt === '------') { toast('配对码尚未就绪', true); return; }
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(txt).then(() => toast('已复制本机配对码')).catch(() => toast('复制失败，请手动选中复制', true));
+  } else {
+    toast('当前浏览器不支持自动复制', true);
+  }
+}
+
+function copyUrlText(elId) {
+  const txt = (document.getElementById(elId)?.textContent || '').trim();
+  if (!txt || txt.includes('获取中') || txt.includes('未获取')) { toast('局域网地址尚未就绪', true); return; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => toast('已复制局域网地址')).catch(() => toast('复制失败，请手动选中复制', true));
   } else {
     toast('当前浏览器不支持自动复制', true);
   }
