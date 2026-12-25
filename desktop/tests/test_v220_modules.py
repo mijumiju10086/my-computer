@@ -451,6 +451,64 @@ class TestV220Modules(unittest.TestCase):
                 tablet_server.TABLET_PEERS = orig_peers
                 tablet_server.DEVICE_MANAGER = orig_dm
 
+    def test_phone_mirror_vdd_watchdog_and_geek_helpers(self):
+        import http.client
+        import struct
+        import threading
+        import tablet_server
+        import vdd_manager
+        from geek_bridge import _parse_jpeg_size
+
+        # 1. /phone-mirror route requires valid screen ticket & enforces primary monitor + zero audio
+        srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", "/phone-mirror")
+            r_unauth = conn.getresponse()
+            r_unauth.read()
+            self.assertEqual(r_unauth.status, 401)
+            conn.close()
+
+            tk = tablet_server.issue_screen_ticket()
+            conn2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn2.request("GET", f"/phone-mirror?ticket={tk}&mode=fast")
+            r_ok = conn2.getresponse()
+            body = r_ok.read().decode("utf-8", errors="replace")
+            conn2.close()
+            self.assertEqual(r_ok.status, 200)
+            self.assertIn("monitor=0", body)
+            self.assertIn("setMirrorMode", body)
+            self.assertIn("visibilitychange", body)
+            self.assertIn("state:'up'", body)
+            self.assertNotIn("Audio" + "Context", body)
+            self.assertNotIn("<aud" + "io", body)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 2. vdd_manager ignores monitor=0 (primary mirror) so it never keeps extended VDD alive
+        orig_ts = vdd_manager._LAST_EXT_ACTIVITY_TS
+        orig_cnt = vdd_manager._ACTIVE_EXT_STREAMS
+        try:
+            vdd_manager._LAST_EXT_ACTIVITY_TS = 0.0
+            vdd_manager._ACTIVE_EXT_STREAMS = 0
+            vdd_manager.touch_extended_activity(0)
+            self.assertEqual(vdd_manager._LAST_EXT_ACTIVITY_TS, 0.0)
+            vdd_manager.notify_extended_stream_state(0, True)
+            self.assertEqual(vdd_manager._ACTIVE_EXT_STREAMS, 0)
+            vdd_manager.touch_extended_activity(1)
+            self.assertGreater(vdd_manager._LAST_EXT_ACTIVITY_TS, 0.0)
+        finally:
+            vdd_manager._LAST_EXT_ACTIVITY_TS = orig_ts
+            vdd_manager._ACTIVE_EXT_STREAMS = orig_cnt
+
+        # 3. geek_bridge JPEG SOF0 dimension parser (len >= 24 bytes)
+        fake_sof0 = b"\xff\xd8\xff\xc0" + struct.pack(">HBHH", 11, 8, 1280, 2832) + b"\x01\x01\x11\x00" + (b"\x00" * 10) + b"\xff\xd9"
+        self.assertEqual(_parse_jpeg_size(fake_sof0), (2832, 1280))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

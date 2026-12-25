@@ -1315,6 +1315,10 @@ struct Index {
       this.showSettings = false;
       this.showAddPcModal = false;
     } else {
+      try {
+        this.pcMirrorWebCtrl.runJavaScript("try{var i=document.getElementById('scr');if(i)i.src='';}catch(e){}");
+      } catch (_e) {
+      }
       this.pcMirrorUrl = '';
     }
     try {
