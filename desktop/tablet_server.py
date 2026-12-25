@@ -1510,7 +1510,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             action = str(body.get("action", "")).strip().lower()
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
-            if action in ("enable", "install") and self._is_extended_display_forbidden(caller_id):
+            if self._is_extended_display_forbidden(caller_id):
                 self._send_json(403, {"ok": False, "error": "virtual display is disabled for this device type"})
                 return
             _audit_action("screen.vdd", caller_id, cip, action)
@@ -1532,14 +1532,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             mode = str(body.get("mode", "")).strip().lower()
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
+            if self._is_extended_display_forbidden(caller_id):
+                self._send_json(403, {"ok": False, "error": "extended display is disabled for this device type"})
+                return
             if os.name != "nt":
                 self._send_json(400, {"ok": False, "error": "仅支持 Windows 系统"})
                 return
             try:
                 if mode == "extend":
-                    if self._is_extended_display_forbidden(caller_id):
-                        self._send_json(403, {"ok": False, "error": "extended display is disabled for this device type"})
-                        return
                     _audit_action("screen.display_mode", caller_id, cip, "extend")
                     res = enable_extend_display()
                     res["mode"] = "extend"

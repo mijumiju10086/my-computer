@@ -602,6 +602,28 @@ class TestV220Modules(unittest.TestCase):
             self.assertFalse(vdd_manager.has_physical_external_monitor())
             self.assertTrue(vdd_manager.has_active_virtual_display())
 
+        # 3b. Three-screen coexistence (internal + physical external + VDD): never auto-restore / internal on grace or exit
+        fake_phys_and_vdd = [
+            {"name": r"\\.\DISPLAY1", "device_string": "Intel Iris Xe Graphics", "device_id": "PCI\\VEN_8086", "primary": True, "isVdd": False},
+            {"name": r"\\.\DISPLAY2", "device_string": "Intel Iris Xe Graphics", "device_id": "PCI\\VEN_8086", "primary": False, "isVdd": False},
+            {"name": r"\\.\DISPLAY3", "device_string": "Virtual Display Driver", "device_id": "ROOT\\MTTVDD", "primary": False, "isVdd": True},
+        ]
+        orig_ext_by_app = vdd_manager._EXTENDED_BY_APP
+        orig_auto_restore = vdd_manager._AUTO_RESTORE_ENABLED
+        try:
+            vdd_manager._EXTENDED_BY_APP = True
+            vdd_manager._AUTO_RESTORE_ENABLED = True
+            with mock.patch.object(vdd_manager, "_get_active_display_adapters", return_value=fake_phys_and_vdd), \
+                 mock.patch.object(vdd_manager, "restore_single_display") as m_restore:
+                self.assertTrue(vdd_manager.has_physical_external_monitor())
+                self.assertTrue(vdd_manager.has_active_virtual_display())
+                vdd_manager._on_disconnect_grace_expired()
+                vdd_manager._restore_on_exit()
+                m_restore.assert_not_called()
+        finally:
+            vdd_manager._EXTENDED_BY_APP = orig_ext_by_app
+            vdd_manager._AUTO_RESTORE_ENABLED = orig_auto_restore
+
         # 4. P0-4: X-Screen-Ticket scope restriction + harmony_phone/harmony_pc 403 on extended display
         with tempfile.TemporaryDirectory() as td:
             orig_peers = tablet_server.TABLET_PEERS
@@ -646,11 +668,15 @@ class TestV220Modules(unittest.TestCase):
                 st, _, _ = req("POST", "/api/clipboard", {"X-Screen-Ticket": tk}, {"text": "hi"})
                 self.assertEqual(st, 401)
 
-                # harmony_phone & harmony_pc must be blocked (403) from extended display / monitor > 0
+                # harmony_phone & harmony_pc must be blocked (403) from all vdd/display_mode actions & monitor > 0
                 for tok in (tok_phone, tok_hpc):
                     st, _, _ = req("POST", "/api/screen/vdd", {"X-Tablet-Token": tok}, {"action": "enable"})
                     self.assertEqual(st, 403)
+                    st, _, _ = req("POST", "/api/screen/vdd", {"X-Tablet-Token": tok}, {"action": "disable"})
+                    self.assertEqual(st, 403)
                     st, _, _ = req("POST", "/api/screen/display_mode", {"X-Tablet-Token": tok}, {"mode": "extend"})
+                    self.assertEqual(st, 403)
+                    st, _, _ = req("POST", "/api/screen/display_mode", {"X-Tablet-Token": tok}, {"mode": "internal"})
                     self.assertEqual(st, 403)
                     st, _, _ = req("GET", "/api/screen/frame?monitor=1", {"X-Tablet-Token": tok})
                     self.assertEqual(st, 403)

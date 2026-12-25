@@ -605,7 +605,7 @@ def _restore_on_exit() -> None:
         with _STATE_LOCK:
             auto_ok = _AUTO_RESTORE_ENABLED
             ext_by_app = _EXTENDED_BY_APP
-        if auto_ok and (ext_by_app or has_active_virtual_display()):
+        if auto_ok and (ext_by_app or has_active_virtual_display()) and not has_physical_external_monitor():
             restore_single_display()
     except Exception:
         pass

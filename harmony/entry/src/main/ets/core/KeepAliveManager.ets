@@ -68,6 +68,9 @@ export class KeepAliveManager {
         actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
       };
       const agent: WantAgent = await wantAgent.getWantAgent(info);
+      if (this.stopRequested) {
+        return false;
+      }
       let started: boolean = false;
       try {
         const modes: string[] = ['dataTransfer', 'bluetoothInteraction'];
