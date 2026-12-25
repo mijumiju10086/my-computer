@@ -268,7 +268,18 @@
     user-select: text; -webkit-user-select: text;
     transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
   }
-  .text-in:disabled { opacity: 0.55; cursor: not-allowed; background: var(--inset); }
+  .text-in:disabled {
+    opacity: 0.85; cursor: not-allowed;
+    background: rgba(15, 23, 42, 0.03);
+    border: 1px dashed var(--line-strong);
+    color: var(--muted);
+  }
+  [data-theme="dark"] .text-in:disabled {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px dashed rgba(255, 255, 255, 0.24);
+    color: var(--muted);
+  }
+  .text-in:disabled::placeholder { color: var(--muted); opacity: 0.88; }
   .text-in:focus {
     border-color: var(--theme-accent);
     box-shadow: 0 0 0 3px var(--theme-accent-soft);
@@ -285,10 +296,18 @@
   [data-theme="dark"] .btn { background: var(--btn); border-color: rgba(255, 255, 255, 0.22); color: var(--ink); }
   .btn:hover:not(:disabled) { background: var(--btn-hover); border-color: rgba(15, 23, 42, 0.34); }
   .btn:active:not(:disabled) { transform: translateY(1px); }
-  .btn:disabled {
+  .btn:disabled,
+  [data-theme="dark"] .btn:disabled,
+  .btn.primary:disabled,
+  .btn.ink:disabled,
+  .btn.soft-accent:disabled,
+  .btn.subtle:disabled,
+  .btn.ghost:disabled,
+  [data-theme="dark"] .btn.ghost:disabled {
     opacity: 0.72 !important; background: transparent !important; color: var(--muted) !important;
     border: 1px dashed var(--line-strong) !important; cursor: not-allowed !important;
     pointer-events: none !important; box-shadow: none !important;
+    backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
   }
   .btn.primary {
     background: var(--theme-accent); color: #FFFFFF; border-color: var(--theme-accent);
@@ -315,9 +334,22 @@
     background: var(--theme-accent); color: #FFFFFF; border-color: var(--theme-accent);
   }
   .btn.subtle {
-    background: var(--inset); color: var(--sub); border-color: var(--line); box-shadow: none;
+    background: transparent; color: var(--muted); border-color: var(--line); box-shadow: none;
+  }
+  [data-theme="dark"] .btn.subtle {
+    background: transparent; color: var(--muted); border-color: rgba(255, 255, 255, 0.14);
   }
   .btn.subtle:hover:not(:disabled) { background: var(--btn-hover); color: var(--ink); border-color: var(--line-strong); }
+  .btn.row-act {
+    background: transparent; color: var(--theme-accent); border-color: transparent;
+    box-shadow: none; font-weight: 500; padding: 0 9px;
+  }
+  [data-theme="dark"] .btn.row-act {
+    background: transparent; color: #818CF8; border-color: transparent;
+  }
+  .btn.row-act:hover:not(:disabled) {
+    background: var(--theme-accent-soft); border-color: var(--theme-accent-border); color: var(--theme-accent);
+  }
   .clip-tb-sep { width: 1px; height: 20px; background: var(--line-strong); flex-shrink: 0; margin: 0 2px; }
   .btn.ghost {
     background: var(--btn); color: var(--ink); border: 1px solid var(--line-strong);
@@ -862,7 +894,7 @@
           </div>
         </div>
         <div class="card-toolbar">
-          <button class="btn soft-accent" id="btnPullClip" style="flex:1.15;">↓ 获取文本</button>
+          <button class="btn primary" id="btnPullClip" style="flex:1.15;">↓ 获取文本</button>
           <button class="btn" id="btnPushClip" style="flex:1.15;">↑ 发送文本</button>
           <span class="clip-tb-sep" aria-hidden="true"></span>
           <button class="btn subtle" id="btnPullImgClip" style="flex:0.9;">获取图片</button>
@@ -1472,11 +1504,18 @@
     if (addBtn) addBtn.className = isConn ? 'btn ghost' : 'btn primary';
     var retryBtn = $('btnBannerRetry');
     if (retryBtn) retryBtn.style.display = (isWarn || isConn) ? 'none' : '';
+    var hasSaved = false;
+    try { hasSaved = loadSavedPcs().length > 0; } catch (_) {}
     var switchBtn = $('btnBannerSwitch');
     if (switchBtn) {
-      var hasSaved = false;
-      try { hasSaved = loadSavedPcs().length > 0; } catch (_) {}
       switchBtn.style.display = (isWarn && !hasSaved) ? 'none' : '';
+      switchBtn.disabled = (!isConn) && (!hasSaved);
+    }
+    var homeBtBtn = $('btnHomeBt');
+    if (homeBtBtn) {
+      var hasBtBridge = !!(window.AndroidBridge && typeof window.AndroidBridge.listBluetoothDevices === 'function');
+      homeBtBtn.disabled = (!isConn) && (!hasBtBridge);
+      homeBtBtn.className = isConn ? 'btn sm' : 'btn sm subtle';
     }
   };
   (function() {
@@ -2773,7 +2812,7 @@
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
           '</div>' +
-          '<button class="btn sm" data-dl="' + escHtml(f.name) + '">下载</button>' +
+          '<button class="btn sm row-act" data-dl="' + escHtml(f.name) + '">下载</button>' +
         '</div>';
       }).join('');
       list.querySelectorAll('[data-dl]').forEach((b) => {

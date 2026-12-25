@@ -188,7 +188,7 @@
 
   /* Sidebar - Frosted Liquid Glass */
   .sidebar {
-    width: 282px;
+    width: 304px;
     flex-shrink: 0;
     background: linear-gradient(155deg, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0.44) 100%);
     backdrop-filter: blur(28px) saturate(185%);
@@ -358,23 +358,24 @@
     border: 1px solid var(--border);
     box-shadow: var(--shadow-sm), var(--specular);
     border-radius: var(--r-md);
-    padding: 12px;
+    padding: 10px 10px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     position: relative;
     flex-shrink: 0;
   }
-  .dev-top { display: flex; align-items: center; gap: 10px; }
-  .phone-icon {
-    width: 36px; height: 36px; border-radius: var(--r-sm);
+  .dev-top, .side-dev-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .side-dev-row { padding: 3px 0; }
+  .phone-icon, .side-dev-ico {
+    width: 32px; height: 32px; border-radius: var(--r-sm);
     background: var(--inset); border: 1px solid var(--border-strong);
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     color: var(--text-2);
   }
-  .dev-meta { min-width: 0; flex: 1; }
-  .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
-  .dev-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); min-width: 0; flex: 1; }
+  .dev-meta, .side-dev-meta { min-width: 0; flex: 1; }
+  .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
+  .dev-name, .side-dev-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); min-width: 0; flex: 1; }
   .bat-pill {
     font-size: 11.5px; font-weight: 500; padding: 0; border-radius: 0;
     background: transparent; color: var(--muted); border: none;
@@ -539,6 +540,7 @@
   .device-card .btn.danger {
     background: transparent !important; color: var(--muted) !important;
     border-color: transparent !important; box-shadow: none !important; font-weight: 500;
+    padding: 0 6px !important; height: 24px !important; font-size: 11.5px !important;
   }
   .device-card .btn.danger:hover:not(:disabled) {
     background: var(--signal-soft) !important; color: var(--signal) !important;
@@ -552,25 +554,26 @@
     display: grid;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.96fr);
     gap: 18px;
-    align-items: stretch;
+    align-items: start;
   }
   .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; min-height: 0; }
   .home-card-drop { flex: 0 0 auto; }
-  .home-card-clip { flex: 1; min-height: 0; }
-  .home-card-pair { flex: 1; justify-content: space-between; gap: 16px; }
-  .home-card-clip .list { flex: 1; display: flex; flex-direction: column; min-height: 124px; overflow-y: auto; }
+  .home-card-clip { flex: 0 0 auto; min-height: 0; }
+  .home-card-pair { flex: 0 0 auto; gap: 14px; }
+  .home-card-channels { flex: 0 0 auto; gap: 12px; }
+  .home-card-clip .list { flex: 1; display: flex; flex-direction: column; min-height: 124px; max-height: 440px; overflow-y: auto; }
   .home-card-clip .list > .empty {
     flex: 1; min-height: 124px; display: flex; align-items: center; justify-content: center;
     background: var(--inset); border: 1px dashed var(--border-strong); border-radius: var(--r-sm);
     padding: 20px; color: var(--muted); font-size: 12.5px;
   }
   .pair-stage {
-    flex: 1;
+    flex: 0 0 auto;
     display: flex;
     flex-direction: column;
     align-items: stretch;
     justify-content: flex-start;
-    gap: 16px;
+    gap: 14px;
     padding: 2px 0 0;
   }
   .pair-tips {
@@ -1107,19 +1110,29 @@
   .pair-qr-box { display: flex; align-items: stretch; gap: 16px; flex-wrap: wrap; flex-shrink: 0; }
   .pair-qr-item { display: flex; flex-direction: column; align-items: center; }
   .pair-qr-frame {
-    width: 148px; height: 148px; border-radius: var(--r-sm);
-    border: 1px solid var(--border-strong); background: #FFFFFF;
-    display: flex; align-items: center; justify-content: center; padding: 8px;
+    width: 144px; height: 144px; border-radius: var(--r-sm);
+    border: 1px solid var(--border); background: var(--inset);
+    display: flex; align-items: center; justify-content: center; padding: 10px;
   }
-  .pair-qr-item.qr-primary .pair-qr-frame { border-color: var(--theme-accent-border); }
-  .pair-qr-item.qr-secondary .pair-qr-frame { background: var(--inset); border-color: var(--border); }
+  .pair-qr-item.qr-primary .pair-qr-frame { border: 1.5px solid var(--theme-accent-border); }
+  .pair-qr-item.qr-secondary .pair-qr-frame { border-color: var(--border); opacity: 0.92; }
   .pair-qr-cap { font-size: 12px; line-height: 1.3; margin-top: 8px; color: var(--muted); font-weight: 500; }
   .pair-qr-cap.primary { color: var(--text); font-weight: 600; }
-  .pair-qr-box img { width: 132px; height: 132px; object-fit: contain; display: block; border-radius: 4px; background: #FFFFFF; padding: 2px; }
-  .pair-qr-box .qr-secondary img { width: 108px; height: 108px; padding: 4px; border: 1px solid var(--border); }
-  html[data-theme="dark"] .pair-qr-item.qr-primary .pair-qr-frame { background: #E2E8F0; border-color: rgba(129, 140, 248, 0.36); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42); }
-  html[data-theme="dark"] .pair-qr-item.qr-secondary .pair-qr-frame { background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.12); }
-  html[data-theme="dark"] .pair-qr-box img { background: #E2E8F0; filter: none; }
+  .pair-qr-box img {
+    width: 122px; height: 122px; object-fit: contain; display: block;
+    border-radius: 6px; background: #FFFFFF; padding: 5px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+  }
+  html[data-theme="dark"] .pair-qr-frame {
+    background: rgba(255, 255, 255, 0.04); border-color: rgba(255, 255, 255, 0.14);
+  }
+  html[data-theme="dark"] .pair-qr-item.qr-primary .pair-qr-frame {
+    background: rgba(99, 102, 241, 0.08); border-color: rgba(129, 140, 248, 0.42);
+  }
+  html[data-theme="dark"] .pair-qr-box img {
+    background: #CBD5E1; border-color: rgba(15, 23, 42, 0.16);
+    filter: brightness(0.90) contrast(1.06);
+  }
 </style>
 </head>
 <body>
@@ -1366,42 +1379,30 @@
               </div>
               <div class="pair-qr-note">打开手机或平板端扫码直连，或输入上方地址与配对码。</div>
             </div>
-            <div class="pair-tips">
-              <div class="pair-tip-item">
-                <span class="pair-tip-title">局域网高速直连</span>
-                <span class="pair-tip-sub">免账号传输文件、剪贴板与投屏</span>
-              </div>
-              <div class="pair-tip-item">
-                <span class="pair-tip-title">无网备选通道</span>
-                <span class="pair-tip-sub">下方可切换 USB 或蓝牙直连</span>
-              </div>
+          </div>
+        </div>
+
+        <div class="card home-card-channels">
+          <div class="card-head">
+            <h3>备用通道与排障</h3>
+            <span class="card-hint">无 Wi-Fi 或校园网受限时</span>
+          </div>
+          <div class="row" style="flex-wrap:wrap;">
+            <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
+            <button class="btn sm" onclick="setupUsbTunnel()">USB 直连（绕过校园网）</button>
+            <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
+          </div>
+          <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);display:none;"></div>
+          <div style="font-size:11.5px;color:var(--muted);background:var(--inset);border:1px solid var(--border);border-radius:var(--r-sm);padding:8px 10px;line-height:1.5;">
+            <strong style="color:var(--text);">通道说明：</strong>蓝牙无网通道仅支持键鼠与剪贴板同步，不支持投屏反控与文件传输；需投屏反控请优先使用局域网或 USB 直连。
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
+            <span style="font-size:12px;color:var(--text-2);">查找手机（默认仅静音震动）</span>
+            <div class="row">
+              <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
+              <button class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
             </div>
           </div>
-
-          <details class="fold-panel">
-            <summary>
-              <span>高级通道与查找设备（低频工具）</span>
-              <span class="fold-chevron">▸</span>
-            </summary>
-            <div class="fold-panel-body">
-              <div class="row" style="flex-wrap:wrap;">
-                <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
-                <button class="btn sm" onclick="setupUsbTunnel()">USB 直连（绕过校园网）</button>
-                <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
-              </div>
-              <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);"></div>
-              <div style="font-size:11.5px;color:#B45309;background:rgba(245,158,11,0.1);border:1px solid rgba(245,158,11,0.28);border-radius:8px;padding:7px 10px;line-height:1.5;">
-                <strong>蓝牙与局域网区别：</strong>蓝牙无网通道仅用于无 Wi-Fi 时的键鼠与剪贴板同步，<strong>不支持投屏反控与文件传输</strong>；如需投屏反控请使用局域网 Wi-Fi 或 USB 连接。
-              </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
-                <span style="font-size:12px;color:var(--text-2);">查找手机（默认仅静音震动，需二次确认）</span>
-                <div class="row">
-                  <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
-                  <button class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
-                </div>
-              </div>
-            </div>
-          </details>
         </div>
       </div>
     </div>
@@ -1690,15 +1691,15 @@
 </div>
 
 <div id="onboardingModal" class="modal-backdrop" onclick="if(event.target===this)closeOnboarding()">
-  <div class="modal-box" style="width:min(540px,100%);">
+  <div class="modal-box" style="width:min(560px,100%);">
     <div class="modal-head">
       <h3>快速上手指引</h3>
       <button type="button" class="modal-close" onclick="closeOnboarding()" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
     <div class="guide-steps">
-      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙剪贴板单向自动</strong>：电脑复制即直传手机；受系统限制，手机需在 App 内点<strong style="white-space:nowrap;">「粘贴」</strong>传回电脑。</div></div>
-      <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册、文件与剪贴板按设备并排展示，拖动中间竖线可自由调节栏宽。</div></div>
-      <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在「开发者选项」开启<strong>无线调试</strong>并连入同一 Wi-Fi，程序将自动连接。</div></div>
+      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙剪贴板单向自动</strong>：电脑复制即直传手机；<br>受系统限制，手机需在 App 内点<strong>「粘贴」</strong>传回电脑。</div></div>
+      <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册、文件与剪贴板按设备并排展示，<br>拖动中间竖线即可自由调节栏宽。</div></div>
+      <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在「开发者选项」开启<strong>无线调试</strong>，<br>连入同一 Wi-Fi 后程序将自动连接。</div></div>
     </div>
     <div class="modal-actions" style="justify-content:space-between;align-items:center;">
       <label class="dont-show-lbl"><input type="checkbox" id="onboardingDontShow"> 下次不再自动弹出</label>
@@ -2258,14 +2259,14 @@ async function refreshState() {
           const isOn = !!t.online;
           const tName = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
           const tIp = t.ip || t.host || '局域网';
-          return `<div style="display:flex;align-items:center;gap:10px;padding:4px 0;">`
-            + `<div style="width:36px;height:36px;border-radius:var(--r-sm);background:var(--inset);border:1px solid var(--border-strong);display:flex;align-items:center;justify-content:center;flex-shrink:0;color:var(--text-2);">`
-            + `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
+          return `<div class="side-dev-row">`
+            + `<div class="side-dev-ico">`
+            + `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
             + `</div>`
-            + `<div style="min-width:0;flex:1;">`
-            + `<div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(tName)}">${escapeHtml(tName)}</div>`
-            + `<div style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:${isOn ? 'var(--green)' : 'var(--muted)'};margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">`
-            + `<span style="width:7px;height:7px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
+            + `<div class="side-dev-meta">`
+            + `<div class="side-dev-name" title="${escapeHtml(tName)}">${escapeHtml(tName)}</div>`
+            + `<div class="dev-sub" style="color:${isOn ? 'var(--green)' : 'var(--muted)'};">`
+            + `<span class="pulse${isOn ? ' on' : ''}"></span>`
             + `<span>${escapeHtml(tIp)} · ${isOn ? '在线' : '离线'}</span>`
             + `</div></div>`
             + `<button type="button" class="btn sm danger" data-side-revoke="${escapeHtml(t.id || '')}" data-side-name="${escapeHtml(tName)}">移除</button>`
