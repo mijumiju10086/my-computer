@@ -8,88 +8,90 @@
 <link rel="shortcut icon" href="/favicon.ico?v=20261224">
 <style>
   :root {
-    --bg: #E6E9EE;
-    --sidebar: #F2F4F7;
+    --bg: #DDE3EE;
+    --sidebar: #EFF2F7;
     --surface: #FFFFFF;
-    --surface-2: #F6F7F9;
-    --inset: #EEF0F4;
-    --hover: #E4E7EC;
+    --surface-2: #F3F5F9;
+    --inset: #EDF0F6;
+    --hover: #E2E7F0;
     --border: rgba(15, 23, 42, 0.18);
-    --border-strong: rgba(15, 23, 42, 0.25);
-    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
-    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 14px -4px rgba(15, 23, 42, 0.06);
-    --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 14px 32px -10px rgba(15, 23, 42, 0.10);
-    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --border-strong: rgba(15, 23, 42, 0.24);
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07), 0 4px 14px -4px rgba(15, 23, 42, 0.07);
+    --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.09), 0 14px 32px -10px rgba(15, 23, 42, 0.11);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.88);
     --signal: #CF0A2C;
-    --signal-soft: #FDF1F3;
-    --signal-border: #F2C2CB;
+    --signal-soft: rgba(207, 10, 44, 0.07);
+    --signal-border: rgba(207, 10, 44, 0.34);
     --accent: #141820;
     --accent-2: #CF0A2C;
     --accent-soft: #E9ECF1;
-    --green: #177843;
+    --green: #15803D;
     --green-soft: #E9F6EE;
     --green-border: #BCE0CA;
     --amber: #B45309;
     --amber-soft: #FEF6E7;
     --amber-border: #F4D299;
     --red: #CF0A2C;
-    --red-soft: #FDF1F3;
-    --text: #141820;
-    --text-2: #333B47;
-    --muted: #5A6472;
+    --red-soft: rgba(207, 10, 44, 0.08);
+    --text: #0F172A;
+    --text-2: #2D3748;
+    --muted: #4A5568;
     --ink-btn-bg: #141820;
     --ink-btn-fg: #FFFFFF;
     --ink-btn-hover: #272E3B;
+    --btn-bg: #F1F4F9;
     --input-bg: #FFFFFF;
     --log-bg: #F3F5F8;
-    --log-fg: #414954;
+    --log-fg: #334155;
     --toast-bg: #141820;
     --toast-fg: #F8FAFC;
-    --r-sm: 10px;
-    --r-md: 16px;
-    --r-lg: 20px;
-    --radius: 16px;
-    --radius-ctrl: 10px;
-    --radius-modal: 20px;
+    --r-sm: 8px;
+    --r-md: 14px;
+    --r-lg: 18px;
+    --radius: 14px;
+    --radius-ctrl: 8px;
+    --radius-modal: 18px;
   }
   html[data-theme="dark"] {
-    --bg: #0D1015;
-    --sidebar: #13171F;
-    --surface: #1A1F29;
-    --surface-2: #202633;
-    --inset: #13171F;
-    --hover: #262D3B;
-    --border: rgba(255, 255, 255, 0.20);
-    --border-strong: rgba(255, 255, 255, 0.28);
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
-    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.32), 0 10px 24px -8px rgba(0, 0, 0, 0.45);
-    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5), 0 20px 44px -12px rgba(0, 0, 0, 0.55);
-    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --signal: #F0374F;
-    --signal-soft: rgba(240, 55, 79, 0.14);
-    --signal-border: rgba(240, 55, 79, 0.34);
-    --accent: #F1F4F8;
-    --accent-2: #F0374F;
+    --bg: #0B0E14;
+    --sidebar: #11161F;
+    --surface: #181E29;
+    --surface-2: #1F2634;
+    --inset: #121721;
+    --hover: #273041;
+    --border: rgba(255, 255, 255, 0.18);
+    --border-strong: rgba(255, 255, 255, 0.26);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.38);
+    --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.48);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.52), 0 20px 44px -12px rgba(0, 0, 0, 0.58);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --signal: #F87171;
+    --signal-soft: rgba(248, 113, 113, 0.13);
+    --signal-border: rgba(248, 113, 113, 0.36);
+    --accent: #F1F5F9;
+    --accent-2: #F87171;
     --accent-soft: rgba(255, 255, 255, 0.08);
-    --green: #42B874;
-    --green-soft: rgba(66, 184, 116, 0.14);
-    --green-border: rgba(66, 184, 116, 0.30);
-    --amber: #F59E0B;
-    --amber-soft: rgba(245, 158, 11, 0.12);
-    --amber-border: rgba(245, 158, 11, 0.32);
-    --red: #F0374F;
-    --red-soft: rgba(240, 55, 79, 0.14);
-    --text: #F1F4F8;
-    --text-2: #B3BCC9;
-    --muted: #828C9C;
-    --ink-btn-bg: #F1F4F8;
-    --ink-btn-fg: #0D1015;
+    --green: #4ADE80;
+    --green-soft: rgba(74, 222, 128, 0.14);
+    --green-border: rgba(74, 222, 128, 0.32);
+    --amber: #FBBF24;
+    --amber-soft: rgba(251, 191, 36, 0.12);
+    --amber-border: rgba(251, 191, 36, 0.34);
+    --red: #F87171;
+    --red-soft: rgba(248, 113, 113, 0.14);
+    --text: #F1F5F9;
+    --text-2: #CBD5E1;
+    --muted: #94A3B8;
+    --ink-btn-bg: #F1F5F9;
+    --ink-btn-fg: #0B0E14;
     --ink-btn-hover: #FFFFFF;
-    --input-bg: #13171F;
+    --btn-bg: #232B3A;
+    --input-bg: #121721;
     --log-bg: #11151C;
-    --log-fg: #A3ADBC;
-    --toast-bg: #232A37;
-    --toast-fg: #F1F4F8;
+    --log-fg: #CBD5E1;
+    --toast-bg: #232B3A;
+    --toast-fg: #F1F5F9;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; overflow: hidden; }
@@ -113,7 +115,7 @@
     background:
       radial-gradient(42% 38% at 10% 8%, var(--bg-orb1-light), transparent 68%),
       radial-gradient(38% 36% at 92% 90%, var(--bg-orb2-light), transparent 68%),
-      linear-gradient(var(--bg-angle), #F6F7FA 0%, #ECEFF4 54%, #E6E9F0 100%);
+      linear-gradient(var(--bg-angle), #E8EDF5 0%, #DFE6F0 54%, #D7DFEC 100%);
     background-attachment: fixed;
     color: var(--text);
     display: flex;
@@ -249,19 +251,25 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 22px 48px -12px rgba(0, 0, 0, 0.52) !important;
     max-width: 100%;
   }
-  /* Unified Secondary & Ghost Pill Outline Buttons (High Contrast Monochrome) */
-  .btn:not(.primary):not(.danger) {
-    background: rgba(255, 255, 255, 0.86);
+  /* Unified Secondary & Ghost Buttons (Clear Figure-Ground Separation on White Cards) */
+  .btn:not(.primary):not(.danger):not(.ink) {
+    background: var(--btn-bg);
     color: var(--text);
     border: 1px solid var(--border-strong);
     border-radius: var(--r-sm);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 3px rgba(15, 23, 42, 0.05);
+    box-shadow: var(--shadow-xs);
   }
-  html[data-theme="dark"] .btn:not(.primary):not(.danger) {
-    background: rgba(255, 255, 255, 0.08);
+  html[data-theme="dark"] .btn:not(.primary):not(.danger):not(.ink) {
+    background: var(--btn-bg);
     color: var(--text);
-    border-color: rgba(255, 255, 255, 0.18);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 2px 8px -4px rgba(0, 0, 0, 0.34);
+    border-color: rgba(255, 255, 255, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px -3px rgba(0, 0, 0, 0.34);
+  }
+  .btn:disabled, .btn.is-disabled {
+    opacity: 0.44 !important;
+    cursor: not-allowed !important;
+    pointer-events: none !important;
+    box-shadow: none !important;
   }
   .btn:hover:not(:disabled) { transform: translateY(-0.5px); }
   .btn:active:not(:disabled) { transform: translateY(0.5px); }
@@ -299,17 +307,17 @@
   .brand h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); line-height: 1.15; }
   .brand span { font-size: 11px; color: var(--muted); display: block; }
   .theme-btn {
-    width: 32px; height: 32px; border-radius: var(--r-sm);
-    background: var(--surface); border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-xs), var(--specular);
-    color: var(--text-2); cursor: pointer;
+    width: 36px; height: 36px; border-radius: var(--r-sm);
+    background: var(--btn-bg); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-xs);
+    color: var(--text); cursor: pointer;
     display: inline-flex; align-items: center; justify-content: center;
     transition: background 0.14s, color 0.14s, border-color 0.14s, transform 0.1s;
     flex-shrink: 0;
   }
   .theme-btn:hover { background: var(--hover); color: var(--text); }
   .theme-btn:active { transform: scale(0.96); }
-  .theme-btn svg { width: 15px; height: 15px; }
+  .theme-btn svg { width: 16px; height: 16px; }
 
   /* Device Hero Card */
   .device-card {
@@ -406,40 +414,47 @@
     content: ""; position: absolute; left: 2.5px; top: 2.5px; width: 14px; height: 14px;
     border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.22); transition: 0.18s;
   }
-  .switch input:checked + .slider { background: var(--theme-accent); }
+  .switch input:checked + .slider { background: linear-gradient(var(--bg-angle), var(--theme-accent), var(--theme-accent-2)); }
   .switch input:checked + .slider::before { transform: translateX(15px); background: #FFFFFF; }
 
-  /* Collapsible Fold Panels */
+  /* Collapsible Fold Panels (Unified Chevron with Tablet) */
   details.fold-card {
     border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px;
   }
   details.fold-card > summary {
-    list-style: none; cursor: pointer; font-size: 11.5px; font-weight: 600; color: var(--text-2);
+    list-style: none; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-2);
     display: flex; align-items: center; justify-content: space-between; user-select: none; padding: 2px 0;
   }
   details.fold-card > summary::-webkit-details-marker { display: none; }
   details.fold-card > summary::after {
-    content: "▸"; font-size: 11px; color: var(--muted); transition: transform 0.16s ease;
+    content: ""; width: 7px; height: 7px; flex-shrink: 0;
+    border-right: 1.8px solid var(--muted); border-bottom: 1.8px solid var(--muted);
+    transform: rotate(45deg); margin-top: -3px; margin-right: 2px;
+    transition: transform 0.16s ease, border-color 0.16s ease, margin-top 0.16s ease;
   }
-  details.fold-card[open] > summary::after { transform: rotate(90deg); }
+  details.fold-card[open] > summary::after { transform: rotate(-135deg); margin-top: 3px; border-color: var(--theme-accent); }
   .fold-card-body { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
 
   details.fold-panel {
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-sm);
     padding: 0; overflow: hidden;
   }
   details.fold-panel > summary {
-    list-style: none; cursor: pointer; padding: 10px 14px;
-    font-size: 12.5px; font-weight: 600; color: var(--text-2);
+    list-style: none; cursor: pointer; padding: 11px 14px;
+    font-size: 12.5px; font-weight: 600; color: var(--text);
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     user-select: none; transition: background 0.14s;
   }
   details.fold-panel > summary::-webkit-details-marker { display: none; }
   details.fold-panel > summary:hover { background: var(--hover); color: var(--text); }
-  details.fold-panel > summary .fold-chevron {
-    font-size: 11px; color: var(--muted); transition: transform 0.16s ease;
+  details.fold-panel > summary::after {
+    content: ""; width: 7px; height: 7px; flex-shrink: 0;
+    border-right: 1.8px solid var(--muted); border-bottom: 1.8px solid var(--muted);
+    transform: rotate(45deg); margin-top: -3px; margin-right: 2px;
+    transition: transform 0.16s ease, border-color 0.16s ease, margin-top 0.16s ease;
   }
-  details.fold-panel[open] > summary .fold-chevron { transform: rotate(90deg); }
+  details.fold-panel[open] > summary::after { transform: rotate(-135deg); margin-top: 3px; border-color: var(--theme-accent); }
+  details.fold-panel > summary .fold-chevron { display: none; }
   .fold-panel-body {
     padding: 12px 14px; border-top: 1px solid var(--border);
     background: var(--surface); display: flex; flex-direction: column; gap: 10px;
@@ -467,36 +482,42 @@
   .tab.active { display: flex; }
   #tab-home.active { flex: 1; min-height: 100%; }
 
-  /* Compact Telemetry Strip inside Hero */
+  /* Borderless Inline Status Strip (Never looks like clickable buttons) */
   .telemetry-bar {
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    font-size: 12.5px; color: var(--text-2);
   }
-  .metric-pill, .telemetry-bar .badge {
-    display: inline-flex; align-items: center; gap: 5px;
-    height: 30px; padding: 0 11px; border-radius: var(--r-sm);
-    background: var(--inset); border: 1px solid var(--border);
-    font-size: 12px; font-weight: 500; color: var(--text-2);
+  .status-meta {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; font-weight: 500; color: var(--text-2);
   }
-  .metric-pill strong { color: var(--text); font-weight: 500; }
+  .status-meta strong { color: var(--text); font-weight: 600; }
+  .status-sep { width: 1px; height: 12px; background: var(--border-strong); flex-shrink: 0; }
+  .card-hint { font-size: 12px; font-weight: 500; color: var(--muted); }
+  .side-remove-btn {
+    padding: 0 7px; height: 24px; border-radius: var(--r-sm);
+    border: 1px solid var(--signal-border); background: var(--signal-soft); color: var(--signal);
+    font-size: 11px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .side-remove-btn:hover { background: var(--signal); color: #FFFFFF; border-color: var(--signal); }
 
   /* Two-Column Home Workspace */
   .home-grid {
-    flex: 1;
-    min-height: 0;
     display: grid;
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.96fr);
     gap: 18px;
-    align-items: stretch;
+    align-items: start;
   }
-  .home-col { display: flex; flex-direction: column; gap: 18px; min-width: 0; min-height: 0; height: 100%; }
-  .home-card-drop { flex: 1.05; }
-  .home-card-clip { flex: 1; }
-  .home-card-pair { flex: 1; justify-content: space-between; }
-  .home-card-clip .list { flex: 1; display: flex; flex-direction: column; min-height: 150px; }
+  .home-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .home-card-drop { flex: 0 0 auto; }
+  .home-card-clip { flex: 0 0 auto; }
+  .home-card-pair { flex: 0 0 auto; }
+  .home-card-clip .list { display: flex; flex-direction: column; }
   .home-card-clip .list > .empty {
-    flex: 1; display: flex; align-items: center; justify-content: center;
+    min-height: 124px; max-height: 152px; display: flex; align-items: center; justify-content: center;
     background: var(--inset); border: 1px dashed var(--border-strong); border-radius: var(--r-sm);
-    padding: 28px 20px;
+    padding: 20px; color: var(--muted); font-size: 12.5px;
   }
   .pair-stage {
     flex: 1;
@@ -549,8 +570,7 @@
 
   /* Dropzone */
   .dropzone {
-    flex: 1;
-    min-height: 176px;
+    min-height: 142px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -558,20 +578,25 @@
     border: 1.5px dashed var(--border-strong);
     background: var(--inset);
     border-radius: var(--r-sm);
-    padding: 32px 22px;
+    padding: 22px 20px;
     text-align: center;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s, transform 0.12s;
+    transition: border-color 0.15s, background 0.15s, transform 0.12s, opacity 0.15s;
+  }
+  .dropzone.is-disabled {
+    opacity: 0.56;
+    cursor: not-allowed;
+    pointer-events: none;
   }
   .dropzone:hover, .dropzone.over {
     border-color: var(--theme-accent);
     background: var(--theme-accent-soft);
   }
   .dropzone svg { color: var(--text-2); }
-  .dropzone-title { font-size: 14.5px; font-weight: 600; color: var(--text); margin-top: 10px; }
-  .dropzone-sub { font-size: 12.5px; color: var(--muted); margin-top: 5px; }
+  .dropzone-title { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 8px; }
+  .dropzone-sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 
-  /* Inputs & Unified Button Hierarchy */
+  /* Inputs & Unified 2-Tier Button Hierarchy */
   .row { display: flex; gap: 8px; align-items: center; }
   input[type="text"], textarea {
     width: 100%; background: var(--input-bg); color: var(--text);
@@ -583,44 +608,44 @@
   input[type="text"]:focus, textarea:focus { border-color: var(--theme-accent); box-shadow: 0 0 0 3px var(--theme-accent-soft); }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-    height: 38px; padding: 0 14px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500;
-    background: rgba(255, 255, 255, 0.90); color: var(--text); border: 1px solid var(--border-strong);
-    box-shadow: var(--shadow-xs), var(--specular);
+    height: 36px; padding: 0 14px; border-radius: var(--r-sm); font-size: 13px; font-weight: 500;
+    background: var(--btn-bg); color: var(--text); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-xs);
     cursor: pointer; white-space: nowrap;
     transition: background 0.14s, border-color 0.14s, color 0.14s, transform 0.08s, box-shadow 0.14s;
   }
   .btn svg { width: 14px; height: 14px; flex-shrink: 0; }
-  .btn:hover { background: var(--hover); border-color: rgba(15, 23, 42, 0.34); }
-  .btn:active { transform: translateY(1px); }
+  .btn:hover:not(:disabled) { background: var(--hover); border-color: rgba(15, 23, 42, 0.34); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
   /* Tier 1: Primary (Single Theme Accent per Screen) */
   .btn.primary {
     background: var(--ink-btn-bg); color: var(--ink-btn-fg); border-color: var(--ink-btn-bg);
     font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
-  .btn.primary:hover { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
+  .btn.primary:hover:not(:disabled) { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
   /* Tier 1.5: Ink Emphasis (Key Action Monochrome Solid) */
   .btn.ink {
     background: var(--ink-btn-bg) !important; color: var(--ink-btn-fg) !important;
     border-color: var(--ink-btn-bg) !important; font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
-  .btn.ink:hover { background: var(--ink-btn-hover) !important; border-color: var(--ink-btn-hover) !important; }
-  /* Tier 2: Secondary & Ghost unified pill-outline */
+  .btn.ink:hover:not(:disabled) { background: var(--ink-btn-hover) !important; border-color: var(--ink-btn-hover) !important; }
+  /* Tier 2: Secondary & Ghost unified */
   .btn.ghost {
-    background: rgba(255, 255, 255, 0.90); color: var(--text); border: 1px solid var(--border-strong);
+    background: var(--btn-bg); color: var(--text); border: 1px solid var(--border-strong);
     box-shadow: var(--shadow-xs);
   }
-  .btn.ghost:hover { background: var(--hover); color: var(--text); border-color: rgba(15, 23, 42, 0.34); }
-  /* Tier 3: Danger (Neutral pill at rest, red on hover) */
+  .btn.ghost:hover:not(:disabled) { background: var(--hover); color: var(--text); border-color: rgba(15, 23, 42, 0.34); }
+  /* Tier 3: Danger (Explicit Red Semantic Warning) */
   .btn.danger {
-    background: rgba(255, 255, 255, 0.90); color: var(--text-2); border: 1px solid var(--border-strong);
-    box-shadow: none; font-weight: 500;
+    background: var(--signal-soft); color: var(--signal); border: 1px solid var(--signal-border);
+    box-shadow: none; font-weight: 600;
   }
-  .btn.danger:hover { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
+  .btn.danger:hover:not(:disabled) { background: var(--signal); color: #FFFFFF; border-color: var(--signal); }
   .btn.sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: var(--r-sm); }
   .btn.sm svg { width: 13px; height: 13px; }
-  .btn.lg { height: 38px; padding: 0 18px; font-size: 13.5px; border-radius: var(--r-sm); }
+  .btn.lg { height: 36px; padding: 0 16px; font-size: 13px; border-radius: var(--r-sm); }
 
   /* Confirmation Modal */
   .modal-backdrop {
@@ -985,7 +1010,7 @@
     .extend-mode-grid { grid-template-columns: 1fr; }
   }
   .pair-qr-box { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; flex-shrink: 0; }
-  .pair-qr-box img { width: 148px; height: 148px; max-width: 42vw; max-height: 42vw; object-fit: contain; border-radius: 11px; border: 1px solid var(--border-strong); background: #fff; display: block; padding: 6px; }
+  .pair-qr-box img { width: 148px; height: 148px; max-width: 42vw; max-height: 42vw; object-fit: contain; border-radius: var(--r-sm); border: 1px solid var(--border-strong); background: #fff; display: block; padding: 6px; }
 </style>
 </head>
 <body>
@@ -1000,10 +1025,6 @@
       </div>
       <h1>My Computer</h1>
     </div>
-    <button id="themeToggleBtn" class="theme-btn" title="切换浅色 / 深色模式" onclick="toggleTheme()">
-      <svg id="themeIconSun" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
-      <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-    </button>
   </div>
 
   <div class="device-card">
@@ -1024,6 +1045,7 @@
           <span id="sideStatus">点击下方配对手机</span>
         </div>
       </div>
+      <button id="sidePhoneRemoveBtn" type="button" class="side-remove-btn" style="display:none;" onclick="unpairDevice()">移除</button>
     </div>
     <div id="sideTabletList" style="display:none;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid var(--border);"></div>
   </div>
@@ -1140,13 +1162,24 @@
   <!-- TAB 1: HOME -->
   <section id="tab-home" class="tab active">
     <div class="page-head">
-      <div>
+      <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;min-width:0;">
         <h2>概览</h2>
+        <div class="telemetry-bar">
+          <span class="status-meta"><span id="connectedStatusDot" class="pulse"></span><strong id="connectedSummaryBadge">等待设备上线</strong></span>
+          <span class="status-sep"></span>
+          <span class="status-meta">延迟 <strong id="statLatency">-- ms</strong></span>
+          <span class="status-sep"></span>
+          <span class="status-meta">剪贴板 <strong id="statClipMode">自动</strong></span>
+        </div>
       </div>
       <div class="row">
-        <button class="btn primary lg" onclick="document.getElementById('filePicker').click()">
+        <button id="btnSendTop" class="btn primary" onclick="document.getElementById('filePicker').click()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           发送文件
+        </button>
+        <button id="themeToggleBtn" class="theme-btn" title="切换浅色 / 深色模式" onclick="toggleTheme()">
+          <svg id="themeIconSun" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
       </div>
     </div>
@@ -1161,20 +1194,6 @@
       </div>
     </div>
 
-    <div class="card hero-card">
-      <div class="card-head">
-        <h3 id="connectedHeroTitle">已配对设备</h3>
-        <div class="telemetry-bar">
-          <span class="metric-pill">延迟 <strong id="statLatency">-- ms</strong></span>
-          <span class="metric-pill">剪贴板 <strong id="statClipMode">自动</strong></span>
-          <span id="connectedSummaryBadge" class="badge">检测中...</span>
-        </div>
-      </div>
-      <div id="connectedDevicesRow" style="display:flex;flex-wrap:wrap;gap:10px;padding:2px 0;">
-        <div class="muted" style="font-size:13px;">正在检测已配对的手机与平板...</div>
-      </div>
-    </div>
-
     <div class="home-grid">
       <div class="home-col">
         <div class="card home-card-drop">
@@ -1183,15 +1202,15 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
               发送文件到设备
             </h3>
-            <span class="badge">拖拽 / 点击 / Ctrl+V</span>
+            <span id="dropHintLabel" class="card-hint">拖拽 / 点击 / Ctrl+V</span>
           </div>
           <div id="dropzone" class="dropzone" onclick="document.getElementById('filePicker').click()">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="17 8 12 3 7 8"/>
               <line x1="12" y1="3" x2="12" y2="15"/>
             </svg>
-            <div class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
+            <div id="dropzoneTitle" class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
             <div id="uploadStatus" class="dropzone-sub"></div>
             <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
           </div>
@@ -1212,7 +1231,7 @@
         <div class="card home-card-pair">
           <div class="card-head">
             <h3>连接手机 / 平板</h3>
-            <span id="tabletPeerBadge" class="badge">打开 App 自动发现</span>
+            <span id="tabletPeerBadge" class="card-hint">扫码或输入配对码</span>
           </div>
           <div class="pair-stage">
             <div style="flex:1;min-width:170px;">
@@ -1549,15 +1568,15 @@
 </div>
 
 <div id="onboardingModal" class="modal-backdrop" onclick="if(event.target===this)closeOnboarding()">
-  <div class="modal-box" style="max-width:500px">
+  <div class="modal-box" style="width:min(540px,100%);">
     <div class="modal-head">
       <h3>快速上手指引</h3>
       <button type="button" class="modal-close" onclick="closeOnboarding()" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
     <div class="guide-steps">
-      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙手机剪贴板为单向自动</strong>：电脑复制后自动直传到鸿蒙手机；受鸿蒙隐私机制限制，手机复制的内容需在手机 App 里点一下<strong style="white-space:nowrap;">「粘贴」</strong>按钮才能传回电脑。</div></div>
-      <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册同步、文件中心、剪贴板均按设备竖向并排显示，拖动两栏中间的竖线可自由调节宽度。</div></div>
-      <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在手机/平板「开发者选项」打开<strong>无线调试</strong>后，保持与电脑同一 Wi-Fi，程序会自动连接，无需插线。</div></div>
+      <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙剪贴板单向自动</strong>：电脑复制即直传手机；手机复制受系统隐私限制，需在 App 内点<strong style="white-space:nowrap;">「粘贴」</strong>传回电脑。</div></div>
+      <div class="guide-step"><span class="guide-num">2</span><div><strong>多设备并排分栏</strong>：相册同步、文件中心与剪贴板按设备并排展示，拖动中间竖线即可自由调节宽度。</div></div>
+      <div class="guide-step"><span class="guide-num">3</span><div><strong>无线相册与投屏反控</strong>：在设备「开发者选项」开启<strong>无线调试</strong>并保持同一 Wi-Fi，程序将自动连接，无需插线。</div></div>
     </div>
     <div class="modal-actions" style="justify-content:flex-end">
       <button class="btn primary" onclick="closeOnboarding()">我知道了</button>
@@ -2052,8 +2071,10 @@ async function refreshState() {
       bat.style.display = 'none';
     }
 
+    const sidePhoneRemoveBtn = document.getElementById('sidePhoneRemoveBtn');
+    if (sidePhoneRemoveBtn) sidePhoneRemoveBtn.style.display = d.paired ? 'inline-flex' : 'none';
     if (sideTabListEl) {
-      const displayTabs = onlineTabs.length > 0 ? onlineTabs : sideTabs.slice(0, 1);
+      const displayTabs = sideTabs;
       if (d.paired && displayTabs.length > 0) {
         sideTabListEl.style.display = 'flex';
         sideTabListEl.innerHTML = displayTabs.slice(0, 4).map(t => {
@@ -2068,8 +2089,15 @@ async function refreshState() {
             + `<div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:${isOn ? 'var(--green)' : 'var(--muted)'};margin-top:2px;">`
             + `<span style="width:7px;height:7px;border-radius:50%;background:${isOn ? 'var(--green)' : 'var(--muted)'};flex-shrink:0;"></span>`
             + `<span>${isOn ? '在线' : '离线'}</span>`
-            + `</div></div></div>`;
+            + `</div></div>`
+            + `<button type="button" class="side-remove-btn" data-side-revoke="${escapeHtml(t.id || '')}" data-side-name="${escapeHtml(tName)}">移除</button>`
+            + `</div>`;
         }).join('');
+        sideTabListEl.querySelectorAll('[data-side-revoke]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            revokeTabletDevice(btn.getAttribute('data-side-revoke') || '', btn.getAttribute('data-side-name') || 'Android 平板');
+          });
+        });
       } else {
         sideTabListEl.style.display = 'none';
         sideTabListEl.innerHTML = '';
@@ -2142,40 +2170,35 @@ async function refreshState() {
         qrApkWrap.style.display = 'none';
       }
     }
-    const connRow = document.getElementById('connectedDevicesRow');
     const connBadge = document.getElementById('connectedSummaryBadge');
-    const heroTitleEl = document.getElementById('connectedHeroTitle');
-    if (connRow) {
-      const chips = [];
-      let onlineTotal = 0;
-      const pairedTotal = (d.paired ? 1 : 0) + (Array.isArray(d.connectedTablets) ? d.connectedTablets.length : 0);
-      if (d.paired) {
-        const isOn = !!d.online;
-        if (isOn) onlineTotal++;
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 6px 0 13px;border-radius:var(--r-sm);border:1px solid ${isOn ? 'rgba(30,122,70,0.40)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.08)' : 'var(--inset)'};font-size:13px;font-weight:600;color:var(--text);"><span style="width:8px;height:8px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>手机 · ${escapeHtml(d.deviceName || d.host || 'HarmonyOS 手机')}</span><span style="font-size:12px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span><button type="button" class="btn sm danger" style="margin-left:2px;" onclick="unpairDevice()">移除</button></div>`);
-      }
-      const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
-      for (const t of tabs) {
-        const isOn = !!t.online;
-        if (isOn) onlineTotal++;
-        const tabLabel = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
-        chips.push(`<div style="display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 6px 0 13px;border-radius:var(--r-sm);border:1px solid ${isOn ? 'rgba(30,122,70,0.40)' : 'var(--border)'};background:${isOn ? 'rgba(30,122,70,0.08)' : 'var(--inset)'};font-size:13px;font-weight:600;color:var(--text);"><span style="width:8px;height:8px;border-radius:50%;background:${isOn ? '#22c55e' : '#94a3b8'};display:inline-block;"></span><span>平板 · ${escapeHtml(tabLabel)}</span><span style="font-size:12px;font-weight:500;color:${isOn ? '#16a34a' : 'var(--muted)'};">${isOn ? '在线' : '离线'}</span><button type="button" class="btn sm danger" style="margin-left:2px;" data-revoke-tablet="${escapeHtml(t.id || '')}" data-tablet-name="${escapeHtml(tabLabel)}">移除</button></div>`);
-      }
-      if (!chips.length) {
-        connRow.innerHTML = '<div class="muted" style="font-size:13px;">暂未配对手机或平板，请在手机/平板右上角点「+ 添加电脑」输入下方 6 位配对码。</div>';
-      } else {
-        connRow.innerHTML = chips.join('');
-        connRow.querySelectorAll('[data-revoke-tablet]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            const tid = btn.getAttribute('data-revoke-tablet') || '';
-            const tname = btn.getAttribute('data-tablet-name') || 'Android 平板';
-            revokeTabletDevice(tid, tname);
-          });
-        });
-      }
-      if (heroTitleEl) heroTitleEl.textContent = onlineTotal > 0 ? '已连接设备' : '已配对设备';
-      if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台在线` : '等待设备上线';
-      if (cntEl) cntEl.textContent = `在线 ${onlineTotal} · 已配对 ${pairedTotal}`;
+    const connDot = document.getElementById('connectedStatusDot');
+    const btnSendTop = document.getElementById('btnSendTop');
+    const dropzoneEl = document.getElementById('dropzone');
+    const dropTitleEl = document.getElementById('dropzoneTitle');
+    const dropHintEl = document.getElementById('dropHintLabel');
+    const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
+    const onlineTotal = (d.paired && d.online ? 1 : 0) + tabs.filter(t => !!t.online).length;
+    if (connDot) connDot.className = onlineTotal > 0 ? 'pulse on' : 'pulse';
+    if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台设备在线` : '等待设备上线';
+    if (cntEl) cntEl.textContent = '扫码或输入配对码';
+    if (btnSendTop) {
+      btnSendTop.disabled = onlineTotal === 0;
+      btnSendTop.title = onlineTotal === 0 ? '当前无在线设备，请先在右侧配对连接' : '选择文件发送到在线设备';
+    }
+    if (dropzoneEl) {
+      dropzoneEl.classList.toggle('is-disabled', onlineTotal === 0);
+    }
+    if (dropTitleEl) {
+      dropTitleEl.textContent = onlineTotal === 0
+        ? '当前无在线设备，暂不可发送文件'
+        : '拖入文件、点击选择，或直接粘贴截图';
+    }
+    if (dropHintEl) {
+      dropHintEl.textContent = onlineTotal === 0 ? '连接设备后可用' : '拖拽 / 点击 / Ctrl+V';
+    }
+    const upSt = document.getElementById('uploadStatus');
+    if (upSt && !upSt.dataset.busy) {
+      upSt.textContent = onlineTotal === 0 ? '请先在右侧扫码或输入 6 位配对码连接手机/平板' : '';
     }
     const clipPaused = !!d.clipboardPaused;
     const clipRem = Number(d.clipboardPausedRemainingSec || 0);
@@ -3368,7 +3391,8 @@ function hexToRgba(hex, alpha) {
 
 function applyBgThemeVars(t) {
   if (!t) return;
-  const c1 = t.color1 || '#2563eb';
+  let c1 = t.color1 || '#4f46e5';
+  if (c1.toLowerCase() === '#1e3a8a' || c1.toLowerCase() === '#2563eb') c1 = '#4f46e5';
   const c2 = t.color2 || '#6d28d9';
   const c3 = t.color3 || '#0f172a';
   const rawAng = Number(t.angle ?? 135);

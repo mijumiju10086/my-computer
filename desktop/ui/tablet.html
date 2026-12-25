@@ -11,29 +11,29 @@
 <title>My Computer</title>
 <style>
   :root {
-    --bg: #E8ECF1; --surface: #FFFFFF; --inset: #F2F4F8; --input: #FFFFFF; --btn: #FFFFFF;
-    --btn-hover: #EEF1F5; --btn-active: #141820; --btn-active-fg: #FFFFFF;
-    --ink: #141820; --sub: #333B47; --muted: #5A6472;
-    --line: rgba(15, 23, 42, 0.18); --line-strong: rgba(15, 23, 42, 0.25);
-    --r-sm: 10px; --r-md: 16px; --r-lg: 20px;
-    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
-    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 6px 16px -6px rgba(15, 23, 42, 0.07);
+    --bg: #DDE3EE; --surface: #FFFFFF; --inset: #EDF0F6; --input: #FFFFFF; --btn: #F1F4F9;
+    --btn-hover: #E2E7F0; --btn-active: #141820; --btn-active-fg: #FFFFFF;
+    --ink: #0F172A; --sub: #2D3748; --muted: #4A5568;
+    --line: rgba(15, 23, 42, 0.18); --line-strong: rgba(15, 23, 42, 0.24);
+    --r-sm: 8px; --r-md: 14px; --r-lg: 18px;
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07), 0 6px 16px -6px rgba(15, 23, 42, 0.08);
     --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.09), 0 14px 30px -10px rgba(15, 23, 42, 0.11);
-    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-    --signal: #CF0A2C; --signal-soft: #FDF1F3; --signal-border: #F2C2CB;
-    --ok: #177843; --ok-soft: #E9F6EE; --accent: #141820;
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    --signal: #CF0A2C; --signal-soft: rgba(207, 10, 44, 0.07); --signal-border: rgba(207, 10, 44, 0.34);
+    --ok: #15803D; --ok-soft: #E9F6EE; --accent: #141820;
   }
   [data-theme="dark"] {
-    --bg: #0D1015; --surface: #1A1F29; --inset: #13171F; --input: #13171F; --btn: #212734;
-    --btn-hover: #2A3242; --btn-active: #F1F4F8; --btn-active-fg: #0D1015;
-    --ink: #F1F4F8; --sub: #B3BCC9; --muted: #828C9C;
-    --line: rgba(255, 255, 255, 0.20); --line-strong: rgba(255, 255, 255, 0.28);
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --bg: #0B0E14; --surface: #181E29; --inset: #121721; --input: #121721; --btn: #232B3A;
+    --btn-hover: #2C3648; --btn-active: #F1F5F9; --btn-active-fg: #0B0E14;
+    --ink: #F1F5F9; --sub: #CBD5E1; --muted: #94A3B8;
+    --line: rgba(255, 255, 255, 0.18); --line-strong: rgba(255, 255, 255, 0.26);
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.38);
     --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.48);
-    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.52), 0 18px 40px -12px rgba(0, 0, 0, 0.56);
-    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-    --signal: #F0374F; --signal-soft: rgba(240, 55, 79, 0.15); --signal-border: rgba(240, 55, 79, 0.35);
-    --ok: #42B874; --ok-soft: rgba(66, 184, 116, 0.15); --accent: #F1F4F8;
+    --shadow-md: 0 8px 22px rgba(0, 0, 0, 0.52), 0 18px 40px -12px rgba(0, 0, 0, 0.58);
+    --specular: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --signal: #F87171; --signal-soft: rgba(248, 113, 113, 0.14); --signal-border: rgba(248, 113, 113, 0.36);
+    --ok: #4ADE80; --ok-soft: rgba(74, 222, 128, 0.15); --accent: #F1F5F9;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none; }
   :root {
@@ -55,7 +55,7 @@
     background:
       radial-gradient(42% 38% at 10% 8%, var(--bg-orb1-light), transparent 68%),
       radial-gradient(38% 36% at 92% 90%, var(--bg-orb2-light), transparent 68%),
-      linear-gradient(var(--bg-angle), #F6F7FA 0%, #ECEFF4 54%, #E6E9F0 100%);
+      linear-gradient(var(--bg-angle), #E8EDF5 0%, #DFE6F0 54%, #D7DFEC 100%);
     background-attachment: fixed;
     color: var(--ink);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "HarmonyOS Sans", "PingFang SC", sans-serif;
@@ -169,24 +169,27 @@
     background: var(--inset); border: 1px solid var(--line); border-radius: var(--r-sm);
     font-size: 12px; font-weight: 500; color: var(--sub); cursor: pointer;
   }
-  .hdr-badge {
-    display: inline-flex; align-items: center; height: 24px; padding: 0 9px;
-    border-radius: var(--r-sm); font-size: 11.5px; font-weight: 600;
-    background: rgba(255, 255, 255, 0.72); color: var(--sub); border: 1px solid var(--line-strong);
+  .hdr-meta {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; font-weight: 500; color: var(--sub);
   }
-  [data-theme="dark"] .hdr-badge {
-    background: rgba(255, 255, 255, 0.08); color: var(--sub); border-color: rgba(255, 255, 255, 0.16);
+  .hdr-sep { width: 1px; height: 12px; background: var(--line-strong); flex-shrink: 0; }
+  .hdr-link {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 12.5px; font-weight: 500; color: var(--muted);
+    background: transparent; border: none; padding: 2px 4px; cursor: pointer;
   }
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-  .status-dot.ok { background: var(--ok); }
+  .hdr-link:hover { color: var(--ink); text-decoration: underline; }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+  .status-dot.ok { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
   .icon-btn {
-    width: 38px; height: 38px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
-    background: rgba(255, 255, 255, 0.90); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
+    width: 36px; height: 36px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink); display: inline-flex; align-items: center; justify-content: center;
     cursor: pointer; padding: 0; flex-shrink: 0;
     box-shadow: var(--shadow-xs);
     transition: background 0.14s, border-color 0.14s, transform 0.08s;
   }
-  [data-theme="dark"] .icon-btn { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); }
+  [data-theme="dark"] .icon-btn { background: var(--btn); border-color: rgba(255, 255, 255, 0.22); }
   .icon-btn:hover { background: var(--btn-hover); }
   .icon-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .app-title { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1; color: var(--ink); }
@@ -225,33 +228,36 @@
     border-color: var(--theme-accent) !important;
   }
   .cta-card.is-active svg { color: var(--theme-accent); }
-  .cta-card:hover, .cta-secondary:hover { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.30) !important; }
-  .cta-card:active, .cta-secondary:active { transform: translateY(1px); }
+  .cta-card:hover:not(:disabled), .cta-secondary:hover:not(:disabled) { transform: translateY(-1px); border-color: rgba(15, 23, 42, 0.30) !important; }
+  .cta-card:active:not(:disabled), .cta-secondary:active:not(:disabled) { transform: translateY(1px); }
+  .cta-card:disabled { opacity: 0.46; cursor: not-allowed; pointer-events: none; box-shadow: none !important; }
   .cta-card svg, .cta-secondary svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
   .quick-type-row { display: flex; gap: 10px; width: 100%; flex-shrink: 0; }
   .text-in {
-    flex: 1; height: 38px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
-    background: rgba(255, 255, 255, 0.92); color: var(--ink); font-size: 13px; outline: none;
+    flex: 1; height: 36px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
+    background: var(--input); color: var(--ink); font-size: 13px; outline: none;
     box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
     user-select: text; -webkit-user-select: text;
     transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
   }
+  .text-in:disabled { opacity: 0.55; cursor: not-allowed; background: var(--inset); }
   .text-in:focus {
     border-color: var(--theme-accent);
     box-shadow: 0 0 0 3px var(--theme-accent-soft);
     background: var(--input);
   }
-  [data-theme="dark"] .text-in { background: rgba(15, 20, 30, 0.72); }
+  [data-theme="dark"] .text-in { background: var(--input); }
   .btn {
-    height: 38px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
-    background: rgba(255, 255, 255, 0.90); color: var(--ink); font-size: 13px; font-weight: 500; cursor: pointer;
-    box-shadow: var(--shadow-xs), var(--specular);
+    height: 36px; padding: 0 14px; border-radius: var(--r-sm); border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink); font-size: 13px; font-weight: 500; cursor: pointer;
+    box-shadow: var(--shadow-xs);
     display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
     transition: background 0.14s, border-color 0.14s, transform 0.08s, box-shadow 0.14s;
   }
-  [data-theme="dark"] .btn { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.20); color: var(--ink); }
-  .btn:hover { background: var(--btn-hover); border-color: rgba(15, 23, 42, 0.34); }
-  .btn:active { transform: translateY(1px); }
+  [data-theme="dark"] .btn { background: var(--btn); border-color: rgba(255, 255, 255, 0.22); color: var(--ink); }
+  .btn:hover:not(:disabled) { background: var(--btn-hover); border-color: rgba(15, 23, 42, 0.34); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
+  .btn:disabled { opacity: 0.44 !important; cursor: not-allowed !important; pointer-events: none !important; box-shadow: none !important; }
   .btn.primary {
     background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
     font-weight: 600; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.12);
@@ -261,27 +267,26 @@
     border-color: var(--btn-active) !important; font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
-  .btn.ink:hover { filter: brightness(1.12); }
+  .btn.ink:hover:not(:disabled) { filter: brightness(1.12); }
   .btn.ghost {
-    background: rgba(255, 255, 255, 0.90); color: var(--ink); border: 1px solid var(--line-strong);
+    background: var(--btn); color: var(--ink); border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-xs); border-radius: var(--r-sm);
   }
   [data-theme="dark"] .btn.ghost {
-    background: rgba(255, 255, 255, 0.08); color: var(--ink); border-color: rgba(255, 255, 255, 0.20);
+    background: var(--btn); color: var(--ink); border-color: rgba(255, 255, 255, 0.22);
   }
-  .btn.ghost:hover { background: var(--btn-hover); color: var(--ink); border-color: rgba(15, 23, 42, 0.34); }
+  .btn.ghost:hover:not(:disabled) { background: var(--btn-hover); color: var(--ink); border-color: rgba(15, 23, 42, 0.34); }
   .btn.danger {
-    background: rgba(255, 255, 255, 0.90); color: var(--sub); border: 1px solid var(--line-strong);
-    box-shadow: none; font-weight: 500;
+    background: var(--signal-soft); color: var(--signal); border: 1px solid var(--signal-border);
+    box-shadow: none; font-weight: 600;
   }
-  .btn.danger:hover { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); }
+  .btn.danger:hover:not(:disabled) { background: var(--signal); color: #FFFFFF; border-color: var(--signal); }
   .btn.sm { height: 30px; padding: 0 11px; font-size: 12px; border-radius: var(--r-sm); }
   #uploadLog:empty { display: none; }
-  .card-toolbar { display: flex; gap: 8px; align-items: center; min-height: 38px; flex-wrap: wrap; }
+  .card-toolbar { display: flex; gap: 8px; align-items: center; min-height: 36px; flex-wrap: wrap; }
   .cards-grid {
-    flex: 1; min-height: 260px;
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(260px, 1fr) auto; gap: 14px; align-items: stretch;
+    grid-template-rows: auto auto; gap: 14px; align-items: stretch;
   }
   .card {
     background: var(--surface); border: 1px solid var(--line);
@@ -301,10 +306,10 @@
   }
   details.fold-panel > summary::-webkit-details-marker { display: none; }
   details.fold-panel > summary::after {
-    content: ""; width: 8px; height: 8px; flex-shrink: 0;
-    border-right: 2px solid var(--sub); border-bottom: 2px solid var(--sub);
+    content: ""; width: 7px; height: 7px; flex-shrink: 0;
+    border-right: 1.8px solid var(--muted); border-bottom: 1.8px solid var(--muted);
     transform: rotate(45deg); margin-top: -3px; margin-right: 4px;
-    transition: transform 0.18s ease, border-color 0.18s ease, margin-top 0.18s ease;
+    transition: transform 0.16s ease, border-color 0.16s ease, margin-top 0.16s ease;
   }
   details.fold-panel[open] > summary::after {
     transform: rotate(-135deg); margin-top: 3px; border-color: var(--theme-accent);
@@ -318,27 +323,28 @@
   .card-sub { font-size: 12.5px; color: var(--muted); }
   .row { display: flex; gap: 8px; align-items: center; }
   .clip-box {
-    flex: 1; min-height: 96px;
+    min-height: 126px; max-height: 168px;
     padding: 13px 14px; background: var(--inset); border: 1px solid var(--line);
-    border-radius: var(--r-sm); font-size: 13px; color: var(--sub); white-space: pre-wrap; word-break: break-all;
+    border-radius: var(--r-sm); font-size: 13px; color: var(--ink); white-space: pre-wrap; word-break: break-all;
     overflow-y: auto; user-select: text; -webkit-user-select: text;
   }
   .clip-box.is-empty {
     display: flex; align-items: center; justify-content: center; text-align: center;
-    color: var(--muted); font-size: 12.5px;
+    color: var(--muted); font-size: 12.5px; height: 126px;
     border-style: dashed; border-color: var(--line-strong);
   }
   .files-tray {
-    flex: 1; min-height: 96px; overflow-y: auto;
+    min-height: 126px; max-height: 168px; overflow-y: auto;
     display: flex; flex-direction: column; gap: 6px;
-    padding: 12px 14px; background: var(--inset); border: 1px dashed var(--line-strong);
+    padding: 12px 14px; background: var(--inset); border: 1px solid var(--line);
     border-radius: var(--r-sm);
   }
   .files-tray:empty {
-    align-items: center; justify-content: center;
+    height: 126px; align-items: center; justify-content: center;
+    border-style: dashed; border-color: var(--line-strong);
   }
   .files-tray:empty::before {
-    content: "暂无传输记录，上传照片或文件后将显示在此处";
+    content: attr(data-empty-text);
     font-size: 12.5px; color: var(--muted); text-align: center;
   }
 
@@ -702,17 +708,19 @@
   <div class="home-header">
     <div class="header-row">
       <div class="brand-inline">
-        <button class="icon-btn" id="btnSettings" title="设置">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-        </button>
         <span class="motif"><span class="dot"></span><span class="bar"></span><span class="ring"></span></span>
         <div class="app-title">My Computer</div>
-        <span id="connModeBadge" class="hdr-badge">未连接</span>
-        <span id="adbDebugBadge" class="hdr-badge" style="cursor:pointer;" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试</span>
+        <span class="hdr-sep"></span>
+        <span class="hdr-meta"><span id="hdrStatusDot" class="status-dot"></span><span id="connModeBadge">未连接</span></span>
+        <span class="hdr-sep"></span>
+        <button type="button" id="adbDebugBadge" class="hdr-link" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试说明</button>
       </div>
       <div class="spacer"></div>
       <button class="btn" id="btnPhonePad" style="display:none;">手机控本板</button>
       <button class="btn primary" id="btnAddPc">+ 添加电脑</button>
+      <button class="icon-btn" id="btnSettings" title="设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
       <button class="icon-btn" id="btnTheme" title="切换深浅色"><svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
     </div>
     <div class="app-sub" id="homeSub" style="display:none"></div>
@@ -754,18 +762,16 @@
       <div class="card">
         <div class="card-title">
           <span>剪贴板同步</span>
-          <div class="row" style="gap:6px;">
-            <button class="btn sm" id="btnPullClip">拉文本</button>
-            <button class="btn sm" id="btnPushClip">推文本</button>
-          </div>
+          <button class="btn sm" id="btnClipHistory">历史记录</button>
         </div>
         <div class="card-toolbar">
+          <button class="btn" id="btnPullClip" style="flex:1;">拉文本</button>
+          <button class="btn" id="btnPushClip" style="flex:1;">推文本</button>
           <button class="btn" id="btnPullImgClip" style="flex:1;">拉图片</button>
           <button class="btn" id="btnPushImgClip" style="flex:1;">推图片</button>
-          <button class="btn" id="btnClipHistory" style="flex:1;">历史记录</button>
           <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
         </div>
-        <div class="clip-box is-empty" id="clipPreview">暂无剪贴板记录</div>
+        <div class="clip-box is-empty" id="clipPreview">连接电脑后即可同步剪贴板</div>
         <div id="clipHistoryList" style="display:none;flex-direction:column;gap:6px;margin-top:4px;max-height:150px;overflow-y:auto;"></div>
         <div id="clipImgWrap" class="clip-img-wrap" title="点击查看大图">
           <img id="clipImgPreview" alt="剪贴板图片预览">
@@ -783,7 +789,7 @@
           <button class="btn" id="btnPickFile" style="flex:1;">选择任意文件</button>
         </div>
         <div id="uploadLog" style="font-size:12.5px;color:var(--muted);"></div>
-        <div id="filesList" class="files-tray"></div>
+        <div id="filesList" class="files-tray" data-empty-text="连接电脑后可互传照片与文件"></div>
       </div>
       <details class="fold-panel" id="quickCtrlFold">
         <summary>更多电脑快捷控制（媒体 / 演示 / 锁屏）</summary>
@@ -1316,28 +1322,61 @@
 
   const syncConnModeBadge = (mode) => {
     const badge = $('connModeBadge');
+    const hdrDot = $('hdrStatusDot');
     const adbBadge = $('adbDebugBadge');
     if (!badge) return;
-    badge.style.background = '';
-    badge.style.borderColor = '';
-    badge.style.color = '';
-    if (adbBadge) {
-      adbBadge.style.background = '';
-      adbBadge.style.borderColor = '';
-      adbBadge.style.color = '';
-    }
+    if (hdrDot) hdrDot.className = 'status-dot' + ((mode === 'lan' || mode === 'bt') ? ' ok' : '');
     if (mode === 'bt') {
       badge.textContent = '蓝牙直连';
-      badge.style.color = 'var(--ink)';
-      if (adbBadge) adbBadge.textContent = '无线调试 · 需连 Wi-Fi';
+      if (adbBadge) adbBadge.textContent = '无线调试（需连 Wi-Fi）';
     } else if (mode === 'lan') {
       badge.textContent = 'Wi-Fi 局域网';
-      badge.style.color = 'var(--ink)';
-      if (adbBadge) adbBadge.textContent = '无线调试 · 可投屏反控';
+      if (adbBadge) adbBadge.textContent = '无线调试（可投屏反控）';
     } else if (mode === 'warn') {
       badge.textContent = '待配对';
+      if (adbBadge) adbBadge.textContent = '无线调试说明';
     } else {
       badge.textContent = '未连接';
+      if (adbBadge) adbBadge.textContent = '无线调试说明';
+    }
+  };
+  const syncOfflineLocks = (isConn, isWarn) => {
+    var ctrlIds = [
+      'btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad',
+      'typeInput', 'btnTypeSend',
+      'btnPullClip', 'btnPushClip', 'btnPullImgClip', 'btnPushImgClip', 'btnClipHistory',
+      'btnPickPhoto', 'btnPickFile', 'btnRefreshFiles'
+    ];
+    for (var i = 0; i < ctrlIds.length; i++) {
+      var el = $(ctrlIds[i]);
+      if (el) el.disabled = !isConn;
+    }
+    var foldBtns = document.querySelectorAll('#quickCtrlFold button');
+    for (var j = 0; j < foldBtns.length; j++) foldBtns[j].disabled = !isConn;
+    var deckBtn = $('btnOpenDeck');
+    if (!isConn) {
+      ['btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad'].forEach(function(id) {
+        var b = $(id);
+        if (b) b.classList.remove('is-active');
+      });
+    } else if (deckBtn && !$('btnOpenScreen').classList.contains('is-active') && !$('btnOpenGamepad').classList.contains('is-active')) {
+      deckBtn.classList.add('is-active');
+    }
+    var ti = $('typeInput');
+    if (ti) ti.placeholder = isConn ? '输入文字直接键入电脑...' : '连接电脑后可直接键入文字...';
+    var cp = $('clipPreview');
+    if (cp && cp.classList.contains('is-empty')) {
+      cp.textContent = isConn ? '暂无剪贴板记录' : '连接电脑后即可同步剪贴板';
+    }
+    var fl = $('filesList');
+    if (fl) fl.setAttribute('data-empty-text', isConn ? '暂无传输记录，上传照片或文件后将显示在此处' : '连接电脑后可互传照片与文件');
+    var retryBtn = $('btnBannerRetry');
+    if (retryBtn) retryBtn.style.display = (isWarn || isConn) ? 'none' : '';
+    var switchBtn = $('btnBannerSwitch');
+    if (switchBtn) {
+      var hasSaved = false;
+      try { hasSaved = loadSavedPcs().length > 0; } catch (_) {}
+      switchBtn.style.display = (isWarn && !hasSaved) ? 'none' : '';
     }
   };
   (function() {
@@ -1345,7 +1384,7 @@
     if (!cp || typeof MutationObserver === 'undefined') return;
     var syncEmpty = function() {
       var t = (cp.textContent || '').trim();
-      cp.classList.toggle('is-empty', !t || t === '暂无剪贴板记录' || t === '（电脑剪贴板为空）');
+      cp.classList.toggle('is-empty', !t || t === '暂无剪贴板记录' || t === '连接电脑后即可同步剪贴板' || t === '（电脑剪贴板为空）');
     };
     syncEmpty();
     new MutationObserver(syncEmpty).observe(cp, { childList: true, characterData: true, subtree: true });
@@ -1372,6 +1411,7 @@
       banner.style.borderColor = '#818cf8';
       $('homeSub').textContent = (btSppName || pcName || '电脑') + ' · 蓝牙无网直连';
       syncConnModeBadge('bt');
+      syncOfflineLocks(true, false);
     } else if (state === 'ok') {
       const cleanU = cleanBase(serverBase);
       const isTls = /^https:\/\//i.test(cleanU);
@@ -1381,24 +1421,28 @@
       banner.style.borderColor = 'var(--ok)';
       $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · ' + linkLabel;
       syncConnModeBadge('lan');
+      syncOfflineLocks(true, false);
     } else if (state === 'warn') {
       $('connTitle').textContent = '已发现电脑（待配对）';
-      $('statusText').textContent = text || '点击右上角「+ 添加电脑」输入 6 位配对码';
-      banner.style.borderColor = 'var(--signal)';
+      $('statusText').textContent = text || '点击右上角「+ 添加电脑」输入 6 位配对码后解锁全部功能';
+      banner.style.borderColor = 'var(--line-strong)';
       $('homeSub').textContent = '已发现电脑 · 点击右上角「+ 添加电脑」配对';
       syncConnModeBadge('warn');
+      syncOfflineLocks(false, true);
     } else if (typeof btSppConnected !== 'undefined' && btSppConnected) {
       $('connTitle').textContent = '已连接：' + (btSppName || '电脑');
       $('statusText').textContent = '蓝牙 SPP 无网直连 · 仅支持键鼠/剪贴板（不支持投屏反控）';
       banner.style.borderColor = '#818cf8';
       $('homeSub').textContent = (btSppName || '电脑') + ' · 蓝牙无网直连';
       syncConnModeBadge('bt');
+      syncOfflineLocks(true, false);
     } else {
       $('connTitle').textContent = text || (pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
-      $('statusText').textContent = '确认电脑端已启动后点「重连」或「切换电脑」';
+      $('statusText').textContent = '确认电脑端已启动后点「重连」或「+ 添加电脑」';
       banner.style.borderColor = 'var(--line-strong)';
       $('homeSub').textContent = '离线浏览模式 · 连接电脑后即可控制';
       syncConnModeBadge('offline');
+      syncOfflineLocks(false, false);
     }
   };
 
