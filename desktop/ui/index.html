@@ -1387,20 +1387,20 @@
             <h3>备用通道与排障</h3>
             <span class="card-hint">无 Wi-Fi 或校园网受限时</span>
           </div>
-          <div class="row" style="flex-wrap:wrap;">
+          <div class="row" style="flex-wrap:wrap;gap:8px;">
             <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
-            <button class="btn sm" onclick="setupUsbTunnel()">USB 直连（绕过校园网）</button>
-            <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙无网通道</button>
+            <button class="btn sm" onclick="setupUsbTunnel()">USB 直连</button>
+            <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙通道</button>
           </div>
-          <div id="offlineBridgeHint" style="font-size:11.5px;color:var(--muted);display:none;"></div>
-          <div style="font-size:11.5px;color:var(--muted);background:var(--inset);border:1px solid var(--border);border-radius:var(--r-sm);padding:8px 10px;line-height:1.5;">
-            <strong style="color:var(--text);">通道说明：</strong>蓝牙无网通道仅支持键鼠与剪贴板同步，不支持投屏反控与文件传输；需投屏反控请优先使用局域网或 USB 直连。
+          <div id="offlineBridgeHint" style="font-size:12.5px;color:var(--muted);display:none;"></div>
+          <div style="font-size:12.5px;color:var(--muted);background:var(--inset);border:1px solid var(--border);border-radius:var(--r-sm);padding:9px 12px;line-height:1.55;">
+            <strong style="color:var(--text);">通道说明：</strong>蓝牙仅支持键鼠与剪贴板；投屏与传文件请用局域网或 USB。
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
-            <span style="font-size:12px;color:var(--text-2);">查找手机（默认仅静音震动）</span>
-            <div class="row">
-              <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
-              <button class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap;">
+            <span style="font-size:12.5px;color:var(--text-2);">查找手机（无声震动提醒）</span>
+            <div class="row" style="gap:8px;">
+              <button id="btnHomeRingStart" class="btn sm" onclick="openRingConfirm()">震动查找</button>
+              <button id="btnHomeRingStop" class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
             </div>
           </div>
         </div>
@@ -1592,7 +1592,7 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div>
           <div style="font-size:13px;font-weight:600;color:var(--text);">查找已配对手机</div>
-          <div style="font-size:12px;color:var(--muted);margin-top:2px;">默认仅静音震动（usage: touch），点击后需二次确认，防止误触扰民。</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">仅通过触觉通道震动提醒（无声），点击后需二次确认，防止误触。</div>
         </div>
         <div class="row">
           <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
@@ -1658,7 +1658,7 @@
 <div id="ringConfirmModal" class="modal-backdrop" onclick="if(event.target===this)closeRingConfirm()">
   <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ringConfirmTitle">
     <h4 id="ringConfirmTitle">确认查找手机？</h4>
-    <p>将向已配对的手机发送<strong>静音震动提示</strong>（默认不发声，震动通道为 touch），适用于图书馆或安静办公场景。请确认是否立即触发。</p>
+    <p>将向已配对的手机发送<strong>无声震动提醒</strong>（仅触觉震动，不发出声音），适用于图书馆或安静办公场景。请确认是否立即触发。</p>
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeRingConfirm()">取消</button>
       <button class="btn primary" onclick="confirmRingStart()">确认发送震动</button>
@@ -1709,12 +1709,12 @@
 </div>
 
 <div id="confirmActionModal" class="modal-backdrop" onclick="if(event.target===this)resolveConfirmModal(false)">
-  <div class="modal-dialog">
+  <div class="modal-dialog" style="max-width:480px;">
     <div class="modal-head">
       <h4 id="confirmActionTitle">确认操作</h4>
       <button type="button" class="modal-close" onclick="resolveConfirmModal(false)" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
-    <p id="confirmActionDesc"></p>
+    <p id="confirmActionDesc" style="white-space:pre-line;line-height:1.65;"></p>
     <div class="modal-actions">
       <button type="button" class="btn" onclick="resolveConfirmModal(false)">取消</button>
       <button type="button" id="confirmActionOkBtn" class="btn danger-solid" onclick="resolveConfirmModal(true)">确认移除</button>
@@ -2369,6 +2369,17 @@ async function refreshState() {
       btnSendTop.disabled = onlineTotal === 0;
       btnSendTop.title = onlineTotal === 0 ? '当前无在线设备，请先在右侧配对连接' : '选择文件发送到在线设备';
     }
+    const phoneOnline = !!(d.paired && d.online);
+    const btnRingStart = document.getElementById('btnHomeRingStart');
+    const btnRingStop = document.getElementById('btnHomeRingStop');
+    if (btnRingStart) {
+      btnRingStart.disabled = !phoneOnline;
+      btnRingStart.title = phoneOnline ? '向已配对手机发送无声震动提醒' : '手机未在线，暂不可查找';
+    }
+    if (btnRingStop) {
+      btnRingStop.disabled = !phoneOnline;
+      btnRingStop.title = phoneOnline ? '停止手机震动提醒' : '手机未在线';
+    }
     if (dropzoneEl) {
       dropzoneEl.classList.toggle('is-disabled', onlineTotal === 0);
     }
@@ -2489,7 +2500,7 @@ async function setCtrlMode(ctrlMode) {
 }
 
 async function unpairDevice() {
-  const ok = await showConfirmModal('移除已配对手机', '确认断开当前手机配对？移除后该手机将立即断开，需重新扫码或输入 6 位配对码连接。', '确认移除');
+  const ok = await showConfirmModal('移除已配对手机', '确认断开当前手机的配对连接？\n移除后该手机将立即断开，需重新扫码或输入 6 位配对码连接。', '确认移除');
   if (!ok) return;
   await fetch('/api/unpair', { method: 'POST', headers: {'Content-Type':'application/json'}, body: '{}' });
   toast('已断开手机配对');
@@ -2498,7 +2509,7 @@ async function unpairDevice() {
 
 async function revokeTabletDevice(id, name) {
   if (!id) return;
-  const ok = await showConfirmModal(`移除平板「${name}」`, `确认从电脑端移除平板「${name}」的信任凭证？移除后该平板将立即断开并需重新配对。`, '确认移除');
+  const ok = await showConfirmModal('移除已配对平板', `确认移除「${name}」的信任凭证？\n移除后该平板将立即断开，需重新扫码或输入配对码连接。`, '确认移除');
   if (!ok) return;
   try {
     const r = await fetch('/api/tablet/revoke', {
@@ -2564,7 +2575,7 @@ async function triggerRing(action) {
   });
   const d = await r.json();
   if (d.ok) {
-    if (action === 'start') toast('已触发手机仅震动查找（静音）');
+    if (action === 'start') toast('已向手机发送无声震动提醒');
     else toast('已停止查找提示');
   } else {
     toast(d.error || '触发失败，请先配对', true);

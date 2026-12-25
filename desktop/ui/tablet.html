@@ -341,14 +341,17 @@
   }
   .btn.subtle:hover:not(:disabled) { background: var(--btn-hover); color: var(--ink); border-color: var(--line-strong); }
   .btn.row-act {
-    background: transparent; color: var(--theme-accent); border-color: transparent;
-    box-shadow: none; font-weight: 500; padding: 0 9px;
+    height: 28px; padding: 0 10px; margin-left: 8px; flex-shrink: 0;
+    background: var(--theme-accent-soft); color: var(--theme-accent);
+    border: 1px solid var(--theme-accent-border);
+    box-shadow: none; font-weight: 500;
   }
   [data-theme="dark"] .btn.row-act {
-    background: transparent; color: #818CF8; border-color: transparent;
+    background: rgba(99, 102, 241, 0.14); color: #A5B4FC;
+    border: 1px solid rgba(129, 140, 248, 0.30);
   }
   .btn.row-act:hover:not(:disabled) {
-    background: var(--theme-accent-soft); border-color: var(--theme-accent-border); color: var(--theme-accent);
+    background: var(--theme-accent); border-color: var(--theme-accent); color: #FFFFFF;
   }
   .clip-tb-sep { width: 1px; height: 20px; background: var(--line-strong); flex-shrink: 0; margin: 0 2px; }
   .btn.ghost {
@@ -368,9 +371,9 @@
   #uploadLog:empty { display: none; }
   .card-toolbar { display: flex; gap: 8px; align-items: center; min-height: 36px; flex-wrap: wrap; }
   .cards-grid {
-    flex: 1; min-height: 0;
+    flex: 0 1 auto; min-height: 0;
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: minmax(220px, 1fr) auto; gap: 14px; align-items: stretch;
+    grid-template-rows: auto auto; gap: 14px; align-items: start;
   }
   .card {
     background: var(--surface); border: 1px solid var(--line);
@@ -408,18 +411,18 @@
   .card-sub { font-size: 12.5px; color: var(--muted); }
   .row { display: flex; gap: 8px; align-items: center; }
   .clip-box {
-    flex: 1; min-height: 150px;
-    padding: 14px 15px; background: var(--inset); border: 1px solid var(--line);
+    flex: 0 0 auto; min-height: 82px; max-height: 132px;
+    padding: 13px 15px; background: var(--inset); border: 1px solid var(--line);
     border-radius: var(--r-sm); font-size: 13px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; word-break: break-word;
     overflow-y: auto; user-select: text; -webkit-user-select: text;
   }
   .clip-box.is-empty {
     display: flex; align-items: center; justify-content: center; text-align: center;
-    color: var(--muted); font-size: 12.5px;
+    color: var(--muted); font-size: 12.5px; min-height: 108px;
     border-style: dashed; border-color: var(--line-strong);
   }
   .files-tray {
-    flex: 1; min-height: 150px; overflow-y: auto;
+    flex: 0 0 auto; min-height: 108px; max-height: 332px; overflow-y: auto;
     display: flex; flex-direction: column; gap: 6px;
     padding: 8px; background: var(--inset); border: 1px solid var(--line);
     border-radius: var(--r-sm);
@@ -728,9 +731,10 @@
   .peer-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: none; font-size: 12.5px; color: var(--sub); }
   .peer-item.open .peer-detail { display: block; }
   .toast {
-    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
     background: var(--btn-active); color: var(--btn-active-fg);
-    padding: 8px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+    padding: 7px 16px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
     z-index: 99; opacity: 0; pointer-events: none; transition: opacity 0.2s;
   }
   .toast.show { opacity: 1; }
@@ -1498,6 +1502,8 @@
     if (cp && cp.classList.contains('is-empty')) {
       cp.textContent = isConn ? '暂无剪贴板记录' : '连接电脑后即可同步剪贴板';
     }
+    var hl = $('clipHistoryList');
+    if (hl && !isConn) { hl.style.display = 'none'; hl.innerHTML = ''; }
     var fl = $('filesList');
     if (fl) fl.setAttribute('data-empty-text', isConn ? '暂无传输记录，上传照片或文件后将显示在此处' : '连接电脑后可互传照片与文件');
     var addBtn = $('btnAddPc');
@@ -1556,10 +1562,12 @@
       syncOfflineLocks(true, false);
     } else if (state === 'ok') {
       const cleanU = cleanBase(serverBase);
+      const hostPart = cleanU.replace(/^https?:\/\//, '');
+      const isLoopback = /^(127\.0\.0\.1|localhost|\[::1\])(?::|$)/i.test(hostPart);
       const isTls = /^https:\/\//i.test(cleanU);
-      const linkLabel = isTls ? 'HTTPS 加密' : '局域网';
+      const linkLabel = isLoopback ? '本机回环 / USB 隧道' : (isTls ? 'HTTPS 加密' : '局域网');
       $('connTitle').textContent = pcName || '我的电脑';
-      $('statusText').textContent = '已连接 · ' + cleanU.replace(/^https?:\/\//, '') + ' · ' + linkLabel;
+      $('statusText').textContent = '已连接 · ' + hostPart + ' · ' + linkLabel;
       banner.style.borderColor = 'var(--ok)';
       $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · ' + linkLabel;
       syncConnModeBadge('lan');
@@ -1924,7 +1932,7 @@
             savePcRecord(pcName, serverBase, token);
             setStatus('ok', '已连接 ' + pcName);
             $('pairErr').textContent = '';
-            if (!filesLoadedOnce) { filesLoadedOnce = true; loadFiles(); }
+            if (!filesLoadedOnce) { filesLoadedOnce = true; loadFiles(); if (typeof window.__loadClipHistoryInline === 'function') window.__loadClipHistoryInline(); }
             return true;
           }
           if (!firstReachable) firstReachable = res;
@@ -2804,7 +2812,7 @@
         const isImg = /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(f.name || ''));
         const thumbUrl = isImg ? apiUrl('/api/files/download?name=' + encodeURIComponent(f.name) + '&token=' + encodeURIComponent(token)) : '';
         const icoHtml = isImg
-          ? ('<img class="file-thumb" src="' + escHtml(thumbUrl) + '" alt="" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'block\';"><span style="display:none;">' + getFileTypeSvg(f.name) + '</span>')
+          ? ('<img class="file-thumb" src="' + escHtml(thumbUrl) + '" alt="" onerror="this.style.display=\'none\';if(this.parentElement)this.parentElement.classList.add(\'is-img\');this.nextElementSibling.style.display=\'block\';"><span style="display:none;">' + getFileTypeSvg(f.name) + '</span>')
           : getFileTypeSvg(f.name);
         return '<div class="file-row">' +
           '<span class="file-ico' + (isImg ? '' : getFileTypeClass(f.name)) + '">' + icoHtml + '</span>' +
@@ -4380,16 +4388,56 @@
   (() => {
     const histBtn = $('btnClipHistory');
     const histBox = $('clipHistoryList');
+    const renderClipHistItems = (items, limit) => {
+      if (!histBox) return;
+      const list = limit ? items.slice(0, limit) : items;
+      if (!list.length) {
+        histBox.style.display = 'none';
+        histBox.innerHTML = '';
+        return;
+      }
+      histBox.style.display = 'flex';
+      histBox.innerHTML = '';
+      const cap = document.createElement('div');
+      cap.style.cssText = 'font-size:11.5px;color:var(--muted);padding:2px 2px 0;font-weight:500;';
+      cap.textContent = '最近同步记录（点按回填电脑）';
+      histBox.appendChild(cap);
+      list.forEach((it) => {
+        const row = document.createElement('button');
+        row.className = 'btn';
+        row.style.cssText = 'justify-content:space-between;text-align:left;height:auto;padding:7px 10px;font-size:12px;width:100%;';
+        const label = it.kind === 'image'
+          ? `[图片 ${it.width || 0}×${it.height || 0}] ${it.filename || ''}`
+          : String(it.preview || '').replace(/\s+/g, ' ').slice(0, 64);
+        row.textContent = label || '(空)';
+        row.addEventListener('click', async () => {
+          vib(8);
+          const res = await api('/api/clipboard/apply', 'POST', { id: it.id });
+          showToast(res && res.ok ? '已回填到电脑剪贴板，可直接 Ctrl+V' : ((res && res.error) || '回填失败'));
+        });
+        histBox.appendChild(row);
+      });
+    };
+    window.__loadClipHistoryInline = async () => {
+      if (!authed || !histBox) return;
+      try {
+        const r = await api('/api/clipboard/history', 'GET');
+        const items = (r && Array.isArray(r.items)) ? r.items : [];
+        if (items.length) renderClipHistItems(items, 3);
+      } catch (_) {}
+    };
     if (histBtn && histBox) {
       histBtn.addEventListener('click', async () => {
         vib(8);
-        if (histBox.style.display === 'flex') {
+        if (histBox.style.display === 'flex' && histBox.dataset.expanded === '1') {
+          histBox.dataset.expanded = '0';
           histBox.style.display = 'none';
           const prevEl = $('clipPreview');
           if (prevEl) prevEl.style.display = '';
           return;
         }
         if (!authed) { showToast('请先连接电脑'); return; }
+        histBox.dataset.expanded = '1';
         histBox.style.display = 'flex';
         histBox.innerHTML = '<div style="font-size:12px;color:var(--muted);">正在加载内存剪贴板历史...</div>';
         try {
@@ -4404,22 +4452,7 @@
           if (prevEl && prevEl.textContent.trim() === '暂无剪贴板记录') {
             prevEl.style.display = 'none';
           }
-          histBox.innerHTML = '';
-          items.forEach((it) => {
-            const row = document.createElement('button');
-            row.className = 'btn';
-            row.style.cssText = 'justify-content:space-between;text-align:left;height:auto;padding:8px 10px;font-size:12px;';
-            const label = it.kind === 'image'
-              ? `[图片 ${it.width || 0}×${it.height || 0}] ${it.filename || ''}`
-              : String(it.preview || '').replace(/\s+/g, ' ').slice(0, 64);
-            row.textContent = label || '(空)';
-            row.addEventListener('click', async () => {
-              vib(8);
-              const res = await api('/api/clipboard/apply', 'POST', { id: it.id });
-              showToast(res && res.ok ? '已回填到电脑剪贴板，可直接 Ctrl+V' : ((res && res.error) || '回填失败'));
-            });
-            histBox.appendChild(row);
-          });
+          renderClipHistItems(items, 0);
         } catch (_) {
           histBox.innerHTML = '<div style="font-size:12px;color:var(--signal);">加载失败</div>';
         }
