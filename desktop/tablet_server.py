@@ -1259,7 +1259,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             body = self._read_json()
             pin = str(body.get("pin", "")).strip()
             token = str(body.get("token", "")).strip()
-            device_name = str(body.get("deviceName", "")).strip() or "HarmonyOS 手机"
+            raw_dtype = str(body.get("deviceType", "")).strip().lower()
+            if raw_dtype not in ("harmony_phone", "harmony_tablet", "harmony_pc"):
+                raw_dtype = "harmony_phone"
+            default_label = (
+                "HarmonyOS 电脑" if raw_dtype == "harmony_pc"
+                else ("HarmonyOS 平板" if raw_dtype == "harmony_tablet" else "HarmonyOS 手机")
+            )
+            device_name = str(body.get("deviceName", "")).strip() or default_label
             raw_ip = str(body.get("phoneIp", "")).strip()
             client_ip = str(self.client_address[0] if self.client_address else "").strip()
             if raw_ip and raw_ip not in ("0.0.0.0", "127.0.0.1") and _is_private_or_loopback_ip(raw_ip):
@@ -1280,6 +1287,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not TABLET_PEERS.verify_and_consume_pin(pin, client_ip=client_ip or "global"):
                 self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
                 return
+            try:
+                DEVICE_MANAGER.register_or_touch(
+                    device_id=f"harmony:{phone_ip}",
+                    name=device_name,
+                    device_type=raw_dtype,
+                    remote_ip=phone_ip,
+                )
+            except Exception:
+                pass
             if callable(ON_HARMONY_PAIRED):
                 try:
                     ON_HARMONY_PAIRED(phone_ip, phone_port, token, device_name)

@@ -365,7 +365,7 @@ struct Index {
   private async bootServices(): Promise<void> {
     const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
     const filesDir: string = ctx ? ctx.filesDir : '/data/storage/el2/base/haps/entry/files';
-    const devName: string = deviceInfo.marketName || 'HarmonyOS Phone';
+    const devName: string = deviceInfo.marketName || this.defaultHarmonyDeviceName();
 
     const ok: boolean = await this.server.start(filesDir, devName, DEFAULT_HTTP_PORT);
     this.serverRunning = ok;
@@ -752,20 +752,62 @@ struct Index {
   private okSoft(): string { return this.darkMode ? '#17261D' : '#F2F8F4'; }
   private okBorder(): string { return this.darkMode ? '#284D37' : '#CBE5D4'; }
 
+  private isHarmonyPc(): boolean {
+    return String(deviceInfo.deviceType ?? '').toLowerCase() === '2in1';
+  }
+
+  private isHarmonyTablet(): boolean {
+    return String(deviceInfo.deviceType ?? '').toLowerCase() === 'tablet';
+  }
+
+  private isWideFormFactor(): boolean {
+    return this.isHarmonyTablet() || this.isHarmonyPc();
+  }
+
+  private defaultHarmonyDeviceName(): string {
+    if (this.isHarmonyPc()) {
+      return 'HarmonyOS 电脑';
+    }
+    if (this.isHarmonyTablet()) {
+      return 'HarmonyOS 平板';
+    }
+    return 'HarmonyOS 手机';
+  }
+
+  private currentHarmonyDeviceType(): string {
+    if (this.isHarmonyPc()) {
+      return 'harmony_pc';
+    }
+    if (this.isHarmonyTablet()) {
+      return 'harmony_tablet';
+    }
+    return 'harmony_phone';
+  }
+
+  private applyFullscreenWindowMode(enable: boolean): void {
+    if (this.isHarmonyPc()) {
+      return;
+    }
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        const exitOrient: window.Orientation = this.isHarmonyTablet()
+          ? window.Orientation.AUTO_ROTATION_RESTRICTED
+          : window.Orientation.PORTRAIT;
+        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : exitOrient);
+        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
+      }
+    } catch (_e) {
+    }
+  }
+
   private setLandscapeMode(enable: boolean): void {
     this.landscapePadOpen = enable;
     if (!enable) {
       this.showKbBar = false;
       this.releaseAllTouchpadInputs();
     }
-    try {
-      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
-      if (win) {
-        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.PORTRAIT);
-        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
-      }
-    } catch (_e) {
-    }
+    this.applyFullscreenWindowMode(enable);
     this.applyWindowTheme();
   }
 
@@ -1179,11 +1221,12 @@ struct Index {
       const peer: PairedPeer = this.pairing.createPendingPcPeer('Windows PC');
       const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
         ? deviceInfo.marketName
-        : 'HarmonyOS 手机';
+        : this.defaultHarmonyDeviceName();
       const payload: string = JSON.stringify({
         pin: pin,
         token: peer.token,
         deviceName: devName,
+        deviceType: this.currentHarmonyDeviceType(),
         phoneIp: validIp,
         phonePort: DEFAULT_HTTP_PORT
       });
@@ -1316,14 +1359,7 @@ struct Index {
       this.gpActiveBtns = '';
       this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
     }
-    try {
-      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
-      if (win) {
-        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.PORTRAIT);
-        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
-      }
-    } catch (_e) {
-    }
+    this.applyFullscreenWindowMode(enable);
     this.applyWindowTheme();
   }
 
@@ -1341,15 +1377,22 @@ struct Index {
       }
       this.pcMirrorUrl = '';
     }
-    try {
-      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
-      if (win) {
-        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.PORTRAIT);
-        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
-      }
-    } catch (_e) {
-    }
+    this.applyFullscreenWindowMode(enable);
     this.applyWindowTheme();
+  }
+
+  private openHarmonyTabletExtendView(): void {
+    if (!this.isHarmonyTablet()) {
+      return;
+    }
+    const host: string = this.resolvePcThemeHost();
+    if (host.length === 0) {
+      this.showBgToast('请先连接或配对同一局域网下的电脑');
+      return;
+    }
+    this.pcMirrorQuality = 'fast';
+    this.pcMirrorUrl = `http://${host}:19801/tablet`;
+    this.setPcMirrorMode(true);
   }
 
   private async openPcMirror(): Promise<void> {
@@ -1640,6 +1683,9 @@ struct Index {
         effectId = 'haptic.effect.hard';
         intensity = 100;
         fallbackMs = 28;
+      }
+      if (this.isHarmonyPc()) {
+        return;
       }
       vibrator.startVibration(
         { type: 'preset', effectId: effectId, count: 1, intensity: intensity },
@@ -4256,7 +4302,28 @@ struct Index {
 
       Scroll() {
         Column({ space: 0 }) {
-          // Primary CTA Row: Landscape Touchpad + PC Primary Screen Mirror + Xbox 360 Gamepad Mode
+          // Primary CTA Row: Form-factor aware (Phone / Tablet / HarmonyOS PC 2in1 without virtual display)
+          if (this.isHarmonyPc()) {
+            Row({ space: 8 }) {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 6 }) {
+                  Text(this.pcMirrorLoading ? '连接中...' : '远程查看电脑主屏（无虚拟屏）')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgBtnActive())
+                    .maxLines(1)
+                }
+              }
+              .layoutWeight(1)
+              .height(48)
+              .backgroundColor(this.bgBtnActive())
+              .borderRadius(10)
+              .onClick(() => {
+                this.openPcMirror();
+              })
+            }
+            .width('100%')
+          } else {
           Row({ space: 8 }) {
             Button({ type: ButtonType.Normal }) {
               Row({ space: 6 }) {
@@ -4295,29 +4362,51 @@ struct Index {
               this.openPcMirror();
             })
 
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 5 }) {
-                Image(this.darkMode ? $r('app.media.ic_gamepad_dark') : $r('app.media.ic_gamepad'))
-                  .width(15)
-                  .height(15)
-                Text('手柄模式')
-                  .fontSize(13.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.fgInk())
-                  .maxLines(1)
+            if (this.isHarmonyTablet()) {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 5 }) {
+                  Text('扩展副屏')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                    .maxLines(1)
+                }
               }
+              .layoutWeight(1)
+              .height(50)
+              .backgroundColor(this.bgBtn())
+              .borderRadius(10)
+              .border({ width: 1, color: this.lineStrong() })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.openHarmonyTabletExtendView();
+              })
+            } else {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 5 }) {
+                  Image(this.darkMode ? $r('app.media.ic_gamepad_dark') : $r('app.media.ic_gamepad'))
+                    .width(15)
+                    .height(15)
+                  Text('手柄模式')
+                    .fontSize(13.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                    .maxLines(1)
+                }
+              }
+              .layoutWeight(1)
+              .height(50)
+              .backgroundColor(this.bgBtn())
+              .borderRadius(10)
+              .border({ width: 1, color: this.lineStrong() })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.setGamepadMode(true);
+              })
             }
-            .layoutWeight(1)
-            .height(50)
-            .backgroundColor(this.bgBtn())
-            .borderRadius(10)
-            .border({ width: 1, color: this.lineStrong() })
-            .onClick(() => {
-              this.hapticBubble('key');
-              this.setGamepadMode(true);
-            })
           }
           .width('100%')
+          }
 
           // Quick Type-to-PC Row
           Row({ space: 8 }) {
@@ -4649,7 +4738,7 @@ struct Index {
                 .onChange((isOn: boolean) => {
                   this.geekMode = isOn;
                   this.server.setGeekMode(isOn);
-                  this.discovery.configure(deviceInfo.marketName || 'HarmonyOS Phone', DEFAULT_HTTP_PORT, isOn);
+                  this.discovery.configure(deviceInfo.marketName || this.defaultHarmonyDeviceName(), DEFAULT_HTTP_PORT, isOn);
                   this.statusMsg = isOn ? '已开启无线调试增强' : '已切回标准模式';
                 })
             }

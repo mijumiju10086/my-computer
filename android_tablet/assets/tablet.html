@@ -409,6 +409,8 @@
   body.form-compact .abxy { grid-template-columns: repeat(3, 42px); grid-template-rows: repeat(3, 42px); }
   body.form-compact .dpad { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); }
   body.form-compact .gp-trig { width: 68px; height: 34px; font-size: 11.5px; }
+  body.form-compact .disp-bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 6px; padding: 6px 8px; }
+  body.form-compact .disp-pill, body.form-compact .disp-sel { flex-shrink: 0; font-size: 11.5px; padding: 5px 8px; }
 
   /* Auto-rotate Deck / Gamepad / Wireless Display to horizontal on portrait phones (mobile browser & orientation-locked devices) */
   body.force-landscape #screen-deck.active,
@@ -1634,6 +1636,15 @@
     }
   };
 
+  const isAndroidPhoneClient = () => {
+    try {
+      const minDim = Math.min(window.screen.width || window.innerWidth || 0, window.screen.height || window.innerHeight || 0);
+      return (minDim > 0 && minDim < 600) || document.body.classList.contains('form-compact');
+    } catch (_) {
+      return false;
+    }
+  };
+  const getClientDeviceType = () => (isAndroidPhoneClient() ? 'android_phone' : 'android_tablet');
   const getDefaultDeviceName = () => {
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.getDeviceModel === 'function') {
@@ -1641,7 +1652,7 @@
         if (m) return m;
       }
     } catch (_) {}
-    return 'Android 平板';
+    return isAndroidPhoneClient() ? 'Android 手机' : 'Android 平板';
   };
   $('serverUrlIn').value = serverBase;
   $('deviceNameIn').value = localStorage.getItem(KEY_DEVNAME) || getDefaultDeviceName();
@@ -1714,6 +1725,7 @@
         body: JSON.stringify({
           pin,
           deviceName: $('deviceNameIn').value.trim() || getDefaultDeviceName(),
+          deviceType: getClientDeviceType(),
           clientId: getOrCreateClientId()
         })
       }, 4000);

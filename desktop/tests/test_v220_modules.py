@@ -513,6 +513,39 @@ class TestV220Modules(unittest.TestCase):
         fake_sof0 = b"\xff\xd8\xff\xc0" + struct.pack(">HBHH", 11, 8, 1280, 2832) + b"\x01\x01\x11\x00" + (b"\x00" * 10) + b"\xff\xd9"
         self.assertEqual(_parse_jpeg_size(fake_sof0), (2832, 1280))
 
+    def test_multi_platform_harmony_and_android_phone_support(self):
+        import os
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+        mod_json = open(os.path.join(repo_root, "harmony", "entry", "src", "main", "module.json5"), encoding="utf-8").read()
+        self.assertIn('"phone"', mod_json)
+        self.assertIn('"tablet"', mod_json)
+        self.assertIn('"2in1"', mod_json)
+
+        ability_ets = open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "entryability", "EntryAbility.ets"), encoding="utf-8").read()
+        self.assertIn("isPc2in1", ability_ets)
+        self.assertIn("if (!isPc2in1)", ability_ets)
+
+        index_ets = open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), encoding="utf-8").read()
+        self.assertIn("isHarmonyPc()", index_ets)
+        self.assertIn("isHarmonyTablet()", index_ets)
+        self.assertIn("currentHarmonyDeviceType()", index_ets)
+        self.assertIn("applyFullscreenWindowMode(", index_ets)
+        self.assertIn("openHarmonyTabletExtendView()", index_ets)
+        self.assertIn("if (!this.isHarmonyTablet())", index_ets)
+        self.assertIn("无虚拟屏", index_ets)
+
+        ui_tablet = open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb").read()
+        apk_tablet = open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb").read()
+        self.assertEqual(ui_tablet, apk_tablet)
+        ui_text = ui_tablet.decode("utf-8", errors="replace")
+        self.assertIn("isAndroidPhoneClient", ui_text)
+        self.assertIn("android_phone", ui_text)
+        self.assertIn("android_tablet", ui_text)
+
+        ts_py = open(os.path.join(repo_root, "desktop", "tablet_server.py"), encoding="utf-8").read()
+        self.assertIn('"harmony_pc"', ts_py)
+        self.assertIn('"harmony_tablet"', ts_py)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

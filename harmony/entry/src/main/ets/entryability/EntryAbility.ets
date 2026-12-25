@@ -1,5 +1,6 @@
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0001;
@@ -94,18 +95,21 @@ export default class EntryAbility extends UIAbility {
       try {
         const win: window.Window = windowStage.getMainWindowSync();
         AppStorage.setOrCreate('mainWindow', win);
-        win.setWindowLayoutFullScreen(true);
         win.setWindowBackgroundColor('#FCFCFD');
-        win.setWindowSystemBarProperties({
-          statusBarColor: '#00000000',
-          statusBarContentColor: '#16191E',
-          navigationBarColor: '#00000000',
-          navigationBarContentColor: '#16191E'
-        });
-        this.syncAvoidAreas(win);
-        win.on('avoidAreaChange', () => {
+        const isPc2in1: boolean = String(deviceInfo.deviceType ?? '').toLowerCase() === '2in1';
+        if (!isPc2in1) {
+          win.setWindowLayoutFullScreen(true);
+          win.setWindowSystemBarProperties({
+            statusBarColor: '#00000000',
+            statusBarContentColor: '#16191E',
+            navigationBarColor: '#00000000',
+            navigationBarContentColor: '#16191E'
+          });
           this.syncAvoidAreas(win);
-        });
+          win.on('avoidAreaChange', () => {
+            this.syncAvoidAreas(win);
+          });
+        }
       } catch (_e) {
       }
     });
