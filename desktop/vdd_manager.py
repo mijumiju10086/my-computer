@@ -9,6 +9,7 @@ when the tablet secondary display disconnects (preventing lost cursors).
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import pathlib
@@ -43,6 +44,9 @@ _AUTO_RESTORE_ENABLED: bool = True
 _EXTENDED_BY_APP: bool = False
 _DISCONNECT_TIMER: Optional[threading.Timer] = None
 _ACTIVE_EXT_STREAMS: int = 0
+_LAST_EXT_ACTIVITY_TS: float = 0.0
+_WATCHDOG_STARTED: bool = False
+_VDD_ACTIVE_CACHE: tuple = (0.0, False)
 
 
 def _config_path() -> pathlib.Path:
@@ -357,7 +361,7 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
 
 def enable_extend_display() -> Dict[str, Any]:
     """Enable extended display; on first use auto-installs bundled MIT VDD via 1 UAC prompt."""
-    global _EXTENDED_BY_APP
+    global _EXTENDED_BY_APP, _LAST_EXT_ACTIVITY_TS
     if not IS_WINDOWS:
         return {"ok": False, "extended": False, "error": "仅支持 Windows 系统"}
     try:
@@ -367,6 +371,8 @@ def enable_extend_display() -> Dict[str, Any]:
             subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=CREATE_NO_WINDOW)
             with _STATE_LOCK:
                 _EXTENDED_BY_APP = True
+                _LAST_EXT_ACTIVITY_TS = time.monotonic()
+            start_vdd_disconnect_watchdog()
             return {
                 "ok": True,
                 "extended": True,
@@ -379,6 +385,8 @@ def enable_extend_display() -> Dict[str, Any]:
         if len(mons) >= 2:
             with _STATE_LOCK:
                 _EXTENDED_BY_APP = True
+                _LAST_EXT_ACTIVITY_TS = time.monotonic()
+            start_vdd_disconnect_watchdog()
             return {
                 "ok": True,
                 "extended": True,
@@ -432,31 +440,74 @@ def enable_extend_display() -> Dict[str, Any]:
 
 def restore_single_display() -> Dict[str, Any]:
     """Restore Windows to single primary display (/internal) so cursor is never lost."""
-    global _EXTENDED_BY_APP
+    global _EXTENDED_BY_APP, _DISCONNECT_TIMER
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
     try:
         subprocess.Popen(["DisplaySwitch.exe", "/internal"], creationflags=CREATE_NO_WINDOW)
         with _STATE_LOCK:
             _EXTENDED_BY_APP = False
+            if _DISCONNECT_TIMER is not None:
+                _DISCONNECT_TIMER.cancel()
+                _DISCONNECT_TIMER = None
         return {"ok": True, "message": "已恢复电脑单屏显示（仅主屏），避免鼠标移出屏幕"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
 
 
+def has_active_virtual_display() -> bool:
+    """Return True iff 2+ monitors are active AND an open-source VDD adapter is currently OK."""
+    global _VDD_ACTIVE_CACHE
+    if not IS_WINDOWS:
+        return False
+    try:
+        from screen_stream import list_monitors
+        mons = list_monitors(force_refresh=True)
+        if len(mons) < 2:
+            return False
+    except Exception:
+        return False
+    now = time.monotonic()
+    cached_ts, cached_val = _VDD_ACTIVE_CACHE
+    if (now - cached_ts) < 10.0:
+        return bool(cached_val)
+    devs = _query_pnp_display_devices()
+    open_ok = any(
+        d.get("status", "").lower() == "ok"
+        and any(k in f"{d.get('name', '')} {d.get('instanceId', '')}".lower() for k in _OPEN_VDD_KEYWORDS)
+        for d in devs
+    )
+    _VDD_ACTIVE_CACHE = (now, open_ok)
+    return open_ok
+
+
+def touch_extended_activity(monitor_idx: int) -> None:
+    """Record live client activity on a secondary monitor (e.g. /api/screen/frame polling)."""
+    global _LAST_EXT_ACTIVITY_TS
+    if monitor_idx <= 0:
+        return
+    with _STATE_LOCK:
+        _LAST_EXT_ACTIVITY_TS = time.monotonic()
+
+
 def _on_disconnect_grace_expired() -> None:
     with _STATE_LOCK:
-        should_restore = _AUTO_RESTORE_ENABLED and _EXTENDED_BY_APP and _ACTIVE_EXT_STREAMS <= 0
-    if should_restore:
-        restore_single_display()
+        auto_ok = _AUTO_RESTORE_ENABLED
+        no_streams = _ACTIVE_EXT_STREAMS <= 0
+        ext_by_app = _EXTENDED_BY_APP
+        recent_poll = (time.monotonic() - _LAST_EXT_ACTIVITY_TS) < 5.5
+    if auto_ok and no_streams and not recent_poll:
+        if ext_by_app or has_active_virtual_display():
+            restore_single_display()
 
 
 def notify_extended_stream_state(monitor_idx: int, connected: bool) -> None:
     """Track active tablet streams on secondary monitors and auto-restore on disconnect."""
-    global _ACTIVE_EXT_STREAMS, _DISCONNECT_TIMER
+    global _ACTIVE_EXT_STREAMS, _DISCONNECT_TIMER, _LAST_EXT_ACTIVITY_TS
     if monitor_idx <= 0:
         return
     with _STATE_LOCK:
+        _LAST_EXT_ACTIVITY_TS = time.monotonic()
         if connected:
             _ACTIVE_EXT_STREAMS += 1
             if _DISCONNECT_TIMER is not None:
@@ -464,10 +515,55 @@ def notify_extended_stream_state(monitor_idx: int, connected: bool) -> None:
                 _DISCONNECT_TIMER = None
         else:
             _ACTIVE_EXT_STREAMS = max(0, _ACTIVE_EXT_STREAMS - 1)
-            if _ACTIVE_EXT_STREAMS == 0 and _AUTO_RESTORE_ENABLED and _EXTENDED_BY_APP:
+            if _ACTIVE_EXT_STREAMS == 0 and _AUTO_RESTORE_ENABLED:
                 if _DISCONNECT_TIMER is not None:
                     _DISCONNECT_TIMER.cancel()
-                t = threading.Timer(12.0, _on_disconnect_grace_expired)
+                t = threading.Timer(6.0, _on_disconnect_grace_expired)
                 t.daemon = True
                 _DISCONNECT_TIMER = t
                 t.start()
+
+
+def start_vdd_disconnect_watchdog() -> None:
+    """Background watchdog: auto-close virtual extended display when no device is connected/streaming."""
+    global _WATCHDOG_STARTED
+    if not IS_WINDOWS:
+        return
+    with _STATE_LOCK:
+        if _WATCHDOG_STARTED:
+            return
+        _WATCHDOG_STARTED = True
+
+    def _loop() -> None:
+        while True:
+            time.sleep(5.0)
+            try:
+                with _STATE_LOCK:
+                    auto_ok = _AUTO_RESTORE_ENABLED
+                    active_cnt = _ACTIVE_EXT_STREAMS
+                    last_act = _LAST_EXT_ACTIVITY_TS
+                if not auto_ok or active_cnt > 0:
+                    continue
+                if last_act > 0.0 and (time.monotonic() - last_act) < 12.0:
+                    continue
+                if has_active_virtual_display():
+                    restore_single_display()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_loop, name="VddDisconnectWatchdog", daemon=True)
+    t.start()
+
+
+def _restore_on_exit() -> None:
+    try:
+        with _STATE_LOCK:
+            auto_ok = _AUTO_RESTORE_ENABLED
+            ext_by_app = _EXTENDED_BY_APP
+        if auto_ok and (ext_by_app or has_active_virtual_display()):
+            restore_single_display()
+    except Exception:
+        pass
+
+
+atexit.register(_restore_on_exit)

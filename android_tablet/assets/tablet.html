@@ -3251,45 +3251,124 @@
         return;
       }
       const reader = resp.body.getReader();
-      let buf = new Uint8Array(0);
+      const chunks = [];
+      let totalLen = 0;
+      let expectedBodyLen = -1;
+      let headerParsed = false;
+
+      const flattenQueue = () => {
+        if (chunks.length === 0) return new Uint8Array(0);
+        if (chunks.length === 1) return chunks[0];
+        const merged = new Uint8Array(totalLen);
+        let off = 0;
+        for (let i = 0; i < chunks.length; i++) {
+          merged.set(chunks[i], off);
+          off += chunks[i].length;
+        }
+        chunks.length = 0;
+        chunks.push(merged);
+        return merged;
+      };
+
+      const consumeBytes = (n) => {
+        if (n <= 0) return;
+        const flat = flattenQueue();
+        if (n >= flat.length) {
+          chunks.length = 0;
+          totalLen = 0;
+        } else {
+          chunks[0] = flat.subarray(n);
+          totalLen = chunks[0].length;
+        }
+      };
+
+      const findHeaderEnd = (u8) => {
+        const limit = Math.min(u8.length - 3, 2048);
+        for (let i = 0; i < limit; i++) {
+          if (u8[i] === 13 && u8[i + 1] === 10 && u8[i + 2] === 13 && u8[i + 3] === 10) {
+            return i;
+          }
+        }
+        return -1;
+      };
+
+      const hdrDecoder = new TextDecoder('ascii');
       while (dispCanvasAbort === ctrl && dispRunning && !dispPaused) {
         const { value, done } = await reader.read();
         if (done) break;
         if (!value || value.length === 0) continue;
-        const merged = new Uint8Array(buf.length + value.length);
-        merged.set(buf, 0);
-        merged.set(value, buf.length);
-        buf = merged;
-        // Scan all complete JPEG frames (FFD8..FFD9), keeping ONLY the newest frame
-        let searchFrom = 0;
-        let lastFrameEnd = 0;
-        while (searchFrom < buf.length - 3) {
-          let soi = -1;
-          for (let i = searchFrom; i < buf.length - 1; i++) {
-            if (buf[i] === 0xFF && buf[i + 1] === 0xD8) { soi = i; break; }
+        chunks.push(value);
+        totalLen += value.length;
+
+        let gotFrame = false;
+        while (totalLen > 0) {
+          if (!headerParsed) {
+            if (totalLen < 20) break;
+            const flat = flattenQueue();
+            const hdrEnd = findHeaderEnd(flat);
+            if (hdrEnd < 0) {
+              if (totalLen > 4096) {
+                chunks.length = 0;
+                totalLen = 0;
+              }
+              break;
+            }
+            const hdrStr = hdrDecoder.decode(flat.subarray(0, hdrEnd));
+            const m = /content-length:\s*(\d+)/i.exec(hdrStr);
+            consumeBytes(hdrEnd + 4);
+            if (m) {
+              expectedBodyLen = parseInt(m[1], 10);
+              if (expectedBodyLen > 0 && expectedBodyLen <= 8 * 1024 * 1024) {
+                headerParsed = true;
+              } else {
+                expectedBodyLen = -1;
+              }
+            } else {
+              expectedBodyLen = -1;
+            }
           }
-          if (soi < 0) {
-            buf = buf.slice(Math.max(0, buf.length - 2));
-            break;
+          if (headerParsed && expectedBodyLen > 0) {
+            if (totalLen < expectedBodyLen) break;
+            const flat = flattenQueue();
+            if (flat[0] === 0xFF && flat[1] === 0xD8) {
+              latestJpeg = flat.slice(0, expectedBodyLen);
+              gotFrame = true;
+            }
+            consumeBytes(expectedBodyLen);
+            headerParsed = false;
+            expectedBodyLen = -1;
+          } else {
+            // Fallback: find next JPEG frame boundary if header had no Content-Length
+            const flat = flattenQueue();
+            let soi = -1;
+            for (let i = 0; i < flat.length - 1; i++) {
+              if (flat[i] === 0xFF && flat[i + 1] === 0xD8) { soi = i; break; }
+            }
+            if (soi < 0) {
+              if (totalLen > 2) consumeBytes(totalLen - 2);
+              break;
+            }
+            let eoi = -1;
+            for (let i = soi + 2; i < flat.length - 1; i++) {
+              if (flat[i] === 0xFF && flat[i + 1] === 0xD9) { eoi = i + 2; break; }
+            }
+            if (eoi < 0) {
+              if (soi > 0) consumeBytes(soi);
+              break;
+            }
+            latestJpeg = flat.slice(soi, eoi);
+            gotFrame = true;
+            consumeBytes(eoi);
           }
-          let eoi = -1;
-          for (let i = soi + 2; i < buf.length - 1; i++) {
-            if (buf[i] === 0xFF && buf[i + 1] === 0xD9) { eoi = i + 2; break; }
-          }
-          if (eoi < 0) {
-            if (soi > 0) buf = buf.slice(soi);
-            break;
-          }
-          latestJpeg = buf.slice(soi, eoi);
-          lastFrameEnd = eoi;
-          searchFrom = eoi;
         }
-        if (lastFrameEnd > 0) {
-          buf = buf.slice(lastFrameEnd);
+        if (gotFrame) {
           clearTimeout(stallTimer);
           drawLatest();
-        } else if (buf.length > 2 * 1024 * 1024) {
-          buf = new Uint8Array(0);
+        } else if (totalLen > 2 * 1024 * 1024) {
+          chunks.length = 0;
+          totalLen = 0;
+          headerParsed = false;
+          expectedBodyLen = -1;
         }
       }
       clearTimeout(stallTimer);

@@ -31,11 +31,10 @@ _mon_cache_ts: float = 0.0
 _mon_cache_list: List[Dict[str, Any]] = []
 _MON_CACHE_TTL_SEC = 3.0
 
-_gdi_cache_w: int = 0
-_gdi_cache_h: int = 0
 _gdi_hdc_screen: Any = None
 _gdi_hdc_mem: Any = None
-_gdi_hbmp: Any = None
+_gdi_hbmp_cache: Dict[Tuple[int, int], Any] = {}
+_GDI_HBMP_CACHE_MAX = 3
 
 _ticket_lock = threading.Lock()
 _screen_tickets: Dict[str, Tuple[float, str]] = {}
@@ -95,23 +94,22 @@ def revoke_screen_tickets_for_peer(peer_id: str) -> int:
 
 
 def _release_gdi_cache() -> None:
-    global _gdi_cache_w, _gdi_cache_h, _gdi_hdc_screen, _gdi_hdc_mem, _gdi_hbmp
+    global _gdi_hdc_screen, _gdi_hdc_mem
     if not IS_WINDOWS:
         return
     try:
-        if _gdi_hbmp:
-            gdi32.DeleteObject(_gdi_hbmp)
+        for hbmp in list(_gdi_hbmp_cache.values()):
+            if hbmp:
+                gdi32.DeleteObject(hbmp)
+        _gdi_hbmp_cache.clear()
         if _gdi_hdc_mem:
             gdi32.DeleteDC(_gdi_hdc_mem)
         if _gdi_hdc_screen:
             user32.ReleaseDC(None, _gdi_hdc_screen)
     except Exception:
         pass
-    _gdi_cache_w = 0
-    _gdi_cache_h = 0
     _gdi_hdc_screen = None
     _gdi_hdc_mem = None
-    _gdi_hbmp = None
 
 
 atexit.register(_release_gdi_cache)
@@ -514,20 +512,14 @@ def capture_jpeg(
             out_w = src_w
             out_h = src_h
 
-        global _gdi_cache_w, _gdi_cache_h, _gdi_hdc_screen, _gdi_hdc_mem, _gdi_hbmp
+        global _gdi_hdc_screen, _gdi_hdc_mem
         old_bmp = None
         gp_bmp = ctypes.c_void_p(0)
         istream = ctypes.c_void_p(0)
         jpeg_bytes: Optional[bytes] = None
         err = ""
         try:
-            if (
-                not _gdi_hdc_screen
-                or not _gdi_hdc_mem
-                or not _gdi_hbmp
-                or _gdi_cache_w != out_w
-                or _gdi_cache_h != out_h
-            ):
+            if not _gdi_hdc_screen or not _gdi_hdc_mem:
                 _release_gdi_cache()
                 _gdi_hdc_screen = user32.GetDC(None)
                 if not _gdi_hdc_screen:
@@ -536,16 +528,25 @@ def capture_jpeg(
                 if not _gdi_hdc_mem:
                     _release_gdi_cache()
                     return None, {"error": "create_dc_failed"}
-                _gdi_hbmp = gdi32.CreateCompatibleBitmap(_gdi_hdc_screen, out_w, out_h)
-                if not _gdi_hbmp:
-                    _release_gdi_cache()
+
+            size_key = (out_w, out_h)
+            hbmp = _gdi_hbmp_cache.get(size_key)
+            if not hbmp:
+                while len(_gdi_hbmp_cache) >= _GDI_HBMP_CACHE_MAX:
+                    oldest_key = next(iter(_gdi_hbmp_cache))
+                    old_cached = _gdi_hbmp_cache.pop(oldest_key, None)
+                    if old_cached:
+                        try:
+                            gdi32.DeleteObject(old_cached)
+                        except Exception:
+                            pass
+                hbmp = gdi32.CreateCompatibleBitmap(_gdi_hdc_screen, out_w, out_h)
+                if not hbmp:
                     return None, {"error": "create_bitmap_failed"}
-                _gdi_cache_w = out_w
-                _gdi_cache_h = out_h
+                _gdi_hbmp_cache[size_key] = hbmp
 
             hdc_screen = _gdi_hdc_screen
             hdc_mem = _gdi_hdc_mem
-            hbmp = _gdi_hbmp
             old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
 
             if out_w == src_w and out_h == src_h:

@@ -58,6 +58,8 @@ from vdd_manager import (
     notify_extended_stream_state,
     restore_single_display,
     set_auto_restore,
+    start_vdd_disconnect_watchdog,
+    touch_extended_activity,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -636,6 +638,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     pid = "harmony_paired"
             except Exception:
                 pass
+        if not pid:
+            stik = (self.headers.get("X-Screen-Ticket") or "").strip()
+            if stik and verify_screen_ticket(stik):
+                pid = resolve_screen_ticket_peer(stik) or "screen_ticket"
         if pid:
             now_m = time.monotonic()
             should_touch = False
@@ -674,6 +680,65 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(data)
+            return
+
+        if path == "/phone-mirror":
+            qs = urllib.parse.parse_qs(parsed.query)
+            ticket = (qs.get("ticket") or [""])[0].strip()
+            mode = "sharp" if (qs.get("mode") or ["fast"])[0].strip().lower() == "sharp" else "fast"
+            if not (ticket and verify_screen_ticket(ticket)):
+                self._send_json(401, {"ok": False, "error": "unauthorized"})
+                return
+            html_page = (
+                "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
+                "<title>电脑镜像</title><style>"
+                "*{box-sizing:border-box;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;}"
+                "html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;}"
+                "#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;}"
+                "#scr{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none;}"
+                "#hint{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);padding:5px 12px;border-radius:999px;"
+                "background:rgba(15,23,42,.72);color:#e2e8f0;font:12px/1.2 -apple-system,sans-serif;opacity:0;transition:opacity .25s;pointer-events:none;}"
+                "</style></head><body><div id='wrap'><img id='scr' alt='PC Mirror'></div><div id='hint'></div>"
+                "<script>"
+                f"const TICKET={json.dumps(ticket)};"
+                f"let curMode={json.dumps(mode)};"
+                "const img=document.getElementById('scr'),wrap=document.getElementById('wrap'),hint=document.getElementById('hint');"
+                "let hintTimer=null;"
+                "function showHint(t){hint.textContent=t;hint.style.opacity='1';clearTimeout(hintTimer);hintTimer=setTimeout(()=>{hint.style.opacity='0';},1400);}"
+                "function buildStreamUrl(m){const w=m==='sharp'?1920:1280,q=m==='sharp'?76:54,f=m==='sharp'?24:30;"
+                "return '/api/screen/stream?ticket='+encodeURIComponent(TICKET)+'&monitor=0&width='+w+'&quality='+q+'&fps='+f+'&cursor=1&_t='+Date.now();}"
+                "window.setMirrorMode=function(m){curMode=(m==='sharp'?'sharp':'fast');img.src=buildStreamUrl(curMode);showHint(curMode==='sharp'?'清晰模式':'流畅模式');};"
+                "img.onerror=function(){setTimeout(()=>{if(!document.hidden)img.src=buildStreamUrl(curMode);},900);};"
+                "img.src=buildStreamUrl(curMode);"
+                "function sendCmd(payload){fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-Screen-Ticket':TICKET},body:JSON.stringify(payload)}).catch(()=>{});}"
+                "function mapPoint(cx,cy){const r=wrap.getBoundingClientRect();const nw=img.naturalWidth||1920,nh=img.naturalHeight||1080;"
+                "const scale=Math.min(r.width/nw,r.height/nh);const dw=nw*scale,dh=nh*scale;"
+                "const ox=r.left+(r.width-dw)/2,oy=r.top+(r.height-dh)/2;"
+                "const nx=Math.max(0,Math.min(1,(cx-ox)/Math.max(1,dw)));const ny=Math.max(0,Math.min(1,(cy-oy)/Math.max(1,dh)));return {nx,ny};}"
+                "let downPt=null,dragging=false,longTimer=null,lastMoveTs=0,twoFingerY=null,rightFired=false;"
+                "wrap.addEventListener('touchstart',e=>{e.preventDefault();if(e.touches.length===2){clearTimeout(longTimer);dragging=false;twoFingerY=(e.touches[0].clientY+e.touches[1].clientY)/2;return;}"
+                "if(e.touches.length!==1)return;const t=e.touches[0];downPt={x:t.clientX,y:t.clientY,ts:Date.now()};dragging=false;rightFired=false;"
+                "const p=mapPoint(t.clientX,t.clientY);sendCmd({type:'mouse_abs',nx:p.nx,ny:p.ny});"
+                "clearTimeout(longTimer);longTimer=setTimeout(()=>{if(downPt&&!dragging){rightFired=true;sendCmd({type:'click',button:'right'});showHint('右键点击');}},430);},{passive:false});"
+                "wrap.addEventListener('touchmove',e=>{e.preventDefault();if(e.touches.length===2&&twoFingerY!==null){const cy=(e.touches[0].clientY+e.touches[1].clientY)/2;const dy=cy-twoFingerY;if(Math.abs(dy)>=12){sendCmd({type:'scroll',delta:Math.round(dy*2.2)});twoFingerY=cy;}return;}"
+                "if(e.touches.length!==1||!downPt||rightFired)return;const t=e.touches[0];const dist=Math.hypot(t.clientX-downPt.x,t.clientY-downPt.y);"
+                "if(!dragging&&dist>10){clearTimeout(longTimer);dragging=true;sendCmd({type:'mouse_btn',button:'left',state:'down'});}"
+                "if(dragging){const now=Date.now();if(now-lastMoveTs>=28){lastMoveTs=now;const p=mapPoint(t.clientX,t.clientY);sendCmd({type:'mouse_abs',nx:p.nx,ny:p.ny});}}},{passive:false});"
+                "wrap.addEventListener('touchend',e=>{e.preventDefault();clearTimeout(longTimer);if(e.touches.length===0){twoFingerY=null;"
+                "if(dragging){dragging=false;sendCmd({type:'mouse_btn',button:'left',state:'up'});}else if(downPt&&!rightFired){const p=mapPoint(downPt.x,downPt.y);sendCmd({cmds:[{type:'mouse_abs',nx:p.nx,ny:p.ny},{type:'click',button:'left'}]});}"
+                "downPt=null;}},{passive:false});"
+                "wrap.addEventListener('touchcancel',()=>{clearTimeout(longTimer);if(dragging){dragging=false;sendCmd({type:'mouse_btn',button:'left',state:'up'});}downPt=null;twoFingerY=null;});"
+                "</script></body></html>"
+            ).encode("utf-8")
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(html_page)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(html_page)
             return
 
         if path == "/api/info":
@@ -1050,6 +1115,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 mon_idx = int((qs.get("monitor") or ["0"])[0])
             except (ValueError, TypeError):
                 mon_idx = 0
+            if mon_idx > 0:
+                touch_extended_activity(mon_idx)
             try:
                 max_w = int((qs.get("width") or ["1280"])[0])
             except (ValueError, TypeError):
@@ -1488,6 +1555,10 @@ def start_tablet_server() -> Dict[str, Any]:
         srv = _ThreadedLANServer(("0.0.0.0", TABLET_PORT), TabletHandler)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
+        try:
+            start_vdd_disconnect_watchdog()
+        except Exception:
+            pass
         try:
             cert_path, key_path, fp = ensure_lan_tls_cert(DATA_DIR, [lan_ip])
             if cert_path and key_path and fp:

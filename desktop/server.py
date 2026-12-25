@@ -62,8 +62,28 @@ def _probe_network_profile_sync() -> str:
     if os.name != "nt":
         return "Private"
     prof = "Unknown"
+    has_public_adapter: Optional[bool] = None
     try:
-        # Fast check (<120ms): require BOTH HTTP 19801 and HTTPS 19802 firewall allow rules
+        r = subprocess.run(
+            [
+                "powershell", "-NoProfile", "-Command",
+                "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public' "
+                "-and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Hyper-V|TAP|TUN|WireGuard|Tailscale|ZeroTier|Clash|Mihomo|Loopback'} "
+                "| Measure-Object).Count",
+            ],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        out = (r.stdout or "").strip()
+        if out.isdigit():
+            has_public_adapter = int(out) > 0
+    except Exception:
+        has_public_adapter = None
+
+    both_rules_ok = False
+    both_rules_cover_public = False
+    try:
+        # Check BOTH HTTP 19801 and HTTPS 19802 firewall allow rules and whether they cover Public profile
         r_fw = subprocess.run(
             ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
@@ -74,30 +94,27 @@ def _probe_network_profile_sync() -> str:
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        if (
-            r_fw.returncode == 0 and "19801" in (r_fw.stdout or "")
-            and r_fw2.returncode == 0 and "19802" in (r_fw2.stdout or "")
-        ):
-            prof = "Allowed"
+        out1 = r_fw.stdout or ""
+        out2 = r_fw2.stdout or ""
+        both_rules_ok = (
+            r_fw.returncode == 0 and "19801" in out1
+            and r_fw2.returncode == 0 and "19802" in out2
+        )
+        if both_rules_ok:
+            def _covers_public(txt: str) -> bool:
+                low = txt.lower()
+                return any(k in low for k in ("public", "any", "公用", "任何"))
+            both_rules_cover_public = _covers_public(out1) and _covers_public(out2)
     except Exception:
         pass
-    if prof == "Unknown":
-        try:
-            r = subprocess.run(
-                [
-                    "powershell", "-NoProfile", "-Command",
-                    "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public' "
-                    "-and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Hyper-V|TAP|TUN|WireGuard|Tailscale|ZeroTier|Clash|Mihomo|Loopback'} "
-                    "| Measure-Object).Count",
-                ],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            out = (r.stdout or "").strip()
-            if out.isdigit():
-                prof = "Public" if int(out) > 0 else "Private"
-        except Exception:
-            pass
+
+    if has_public_adapter is True:
+        prof = "Allowed" if both_rules_cover_public else "Public"
+    elif has_public_adapter is False:
+        prof = "Allowed" if both_rules_ok else "Private"
+    else:
+        prof = "Allowed" if both_rules_cover_public else "Unknown"
+
     with _net_profile_lock:
         _net_profile_cache["ts"] = time.monotonic()
         _net_profile_cache["profile"] = prof
@@ -1553,11 +1570,6 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/geek/stream":
             req_dev = (qs.get("device") or qs.get("deviceId") or qs.get("device_id") or [""])[0].strip()
-            if req_dev:
-                cur_b, cur_t = GEEK.active_device()
-                cur_id = f"{cur_b}:{cur_t}" if cur_t else ""
-                if req_dev != cur_id and req_dev != (cur_t or ""):
-                    GEEK.select_device(req_dev)
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
             self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
@@ -1568,7 +1580,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             last_seq = 0
             try:
                 while True:
-                    data, last_seq, _err = GEEK.wait_next_frame(last_seq, timeout=4.0)
+                    data, last_seq, _err = GEEK.wait_next_frame(last_seq, timeout=4.0, device_id=req_dev)
                     if data is None:
                         fail_streak += 1
                         if fail_streak >= 4:

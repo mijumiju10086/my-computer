@@ -283,6 +283,12 @@ class DxgiDuplicator:
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
             ]
             self._gdi32.StretchDIBits.restype = ctypes.c_int
+            self._gdi32.BitBlt.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_uint32,
+            ]
+            self._gdi32.BitBlt.restype = ctypes.c_int
 
             self._gdiplus.GdiplusStartup.argtypes = [
                 ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(GdiplusStartupInput), ctypes.c_void_p
@@ -350,6 +356,12 @@ class DxgiDuplicator:
         if not self._dlls_loaded:
             return
         try:
+            if getattr(self, "_hbmp_clean", None):
+                self._gdi32.DeleteObject(self._hbmp_clean)
+                self._hbmp_clean = None
+            if getattr(self, "_hdc_clean", None):
+                self._gdi32.DeleteDC(self._hdc_clean)
+                self._hdc_clean = None
             if self._hbmp:
                 self._gdi32.DeleteObject(self._hbmp)
                 self._hbmp = None
@@ -360,6 +372,7 @@ class DxgiDuplicator:
                 self._user32.ReleaseDC(None, self._hdc_screen)
                 self._hdc_screen = None
             self._hbmp_size = (0, 0)
+            self._has_clean_frame = False
         except Exception:
             pass
 
@@ -521,12 +534,43 @@ class DxgiDuplicator:
             self._hdc_screen = self._user32.GetDC(None)
         if self._hdc_mem is None:
             self._hdc_mem = self._gdi32.CreateCompatibleDC(self._hdc_screen)
-        if self._hbmp is None or self._hbmp_size != (dst_w, dst_h):
+        if getattr(self, "_hdc_clean", None) is None:
+            self._hdc_clean = self._gdi32.CreateCompatibleDC(self._hdc_screen)
+        if self._hbmp is None or getattr(self, "_hbmp_clean", None) is None or self._hbmp_size != (dst_w, dst_h):
             if self._hbmp:
                 self._gdi32.DeleteObject(self._hbmp)
+            if getattr(self, "_hbmp_clean", None):
+                self._gdi32.DeleteObject(self._hbmp_clean)
             self._hbmp = self._gdi32.CreateCompatibleBitmap(self._hdc_screen, dst_w, dst_h)
+            self._hbmp_clean = self._gdi32.CreateCompatibleBitmap(self._hdc_screen, dst_w, dst_h)
             self._hbmp_size = (dst_w, dst_h)
-        return bool(self._hdc_mem and self._hbmp)
+            self._has_clean_frame = False
+        return bool(self._hdc_mem and self._hbmp and self._hdc_clean and self._hbmp_clean)
+
+    def _compose_cursor_and_encode_unlocked(
+        self, dst_w: int, dst_h: int, quality: int, show_cursor: bool, cursor_drawer: Any
+    ) -> Optional[bytes]:
+        old_dst = self._gdi32.SelectObject(self._hdc_mem, self._hbmp)
+        old_src = self._gdi32.SelectObject(self._hdc_clean, self._hbmp_clean)
+        try:
+            self._gdi32.BitBlt(
+                self._hdc_mem, 0, 0, dst_w, dst_h,
+                self._hdc_clean, 0, 0, SRCCOPY,
+            )
+            if show_cursor and callable(cursor_drawer):
+                try:
+                    ml, mt, mw, mh = self._mon_rect
+                    if mw <= 0 or mh <= 0:
+                        ml, mt, mw, mh = 0, 0, self._src_w, self._src_h
+                    cursor_drawer(self._hdc_mem, ml, mt, mw, mh, dst_w, dst_h)
+                except Exception:
+                    pass
+        finally:
+            if old_src:
+                self._gdi32.SelectObject(self._hdc_clean, old_src)
+            if old_dst:
+                self._gdi32.SelectObject(self._hdc_mem, old_dst)
+        return self._encode_hbmp_jpeg_unlocked(quality)
 
     def _encode_hbmp_jpeg_unlocked(self, quality: int) -> Optional[bytes]:
         gp_bmp = ctypes.c_void_p()
@@ -593,7 +637,35 @@ class DxgiDuplicator:
             scale = min(1.0, float(max_width) / float(max(1, self._src_w)))
             dst_w = max(160, int(round(self._src_w * scale)))
             dst_h = max(90, int(round(self._src_h * scale)))
-            cache_key = (int(monitor_idx), dst_w, int(quality), bool(show_cursor))
+            cache_key = (int(monitor_idx), target_rect, dst_w, int(quality), bool(show_cursor))
+
+            def _reuse_static_frame() -> Optional[Tuple[bytes, Dict[str, Any]]]:
+                if self._last_key != cache_key:
+                    return None
+                if (
+                    show_cursor
+                    and callable(cursor_drawer)
+                    and getattr(self, "_has_clean_frame", False)
+                    and self._hbmp_size == (dst_w, dst_h)
+                ):
+                    jpg_cur = self._compose_cursor_and_encode_unlocked(
+                        dst_w, dst_h, quality, True, cursor_drawer
+                    )
+                    if jpg_cur:
+                        meta = dict(self._last_meta)
+                        meta["bytes"] = len(jpg_cur)
+                        meta["reused"] = True
+                        meta["cursorRedrawn"] = True
+                        meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                        self._last_jpeg = jpg_cur
+                        self._last_meta = meta
+                        return jpg_cur, meta
+                if self._last_jpeg is not None:
+                    meta = dict(self._last_meta)
+                    meta["reused"] = True
+                    meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                    return self._last_jpeg, meta
+                return None
 
             finfo = DXGI_OUTDUPL_FRAME_INFO()
             res = ctypes.c_void_p()
@@ -605,11 +677,9 @@ class DxgiDuplicator:
             u32 = _hr_u32(hr)
 
             if u32 == DXGI_ERROR_WAIT_TIMEOUT:
-                if self._last_jpeg is not None and self._last_key == cache_key:
-                    meta = dict(self._last_meta)
-                    meta["reused"] = True
-                    meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
-                    return self._last_jpeg, meta
+                reused = _reuse_static_frame()
+                if reused is not None:
+                    return reused
                 return None, {"backend": "dxgi", "error": "wait_timeout_no_cache"}
 
             if u32 in (DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET):
@@ -627,19 +697,16 @@ class DxgiDuplicator:
                 self._last_error = f"AcquireNextFrame hr=0x{u32:08X}"
                 return None, {"backend": "dxgi", "error": self._last_error}
 
-            # Cursor-only update (LastPresentTime == 0): do NOT overwrite the buffer with an uninitialized
-            # black surface or stamp a second cursor on top of a stale frame.
+            # Cursor-only update (LastPresentTime == 0): redraw latest live cursor onto clean desktop cache
             if int(finfo.LastPresentTime) == 0:
                 _com_release(res)
                 try:
                     _com_vcall(self._dupl, 14, ctypes.c_long)(self._dupl)
                 except Exception:
                     pass
-                if self._last_jpeg is not None and self._last_key == cache_key:
-                    meta = dict(self._last_meta)
-                    meta["reused"] = True
-                    meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
-                    return self._last_jpeg, meta
+                reused = _reuse_static_frame()
+                if reused is not None:
+                    return reused
                 return None, {"backend": "dxgi", "error": "no_present_yet"}
 
             tex = ctypes.c_void_p()
@@ -676,27 +743,23 @@ class DxgiDuplicator:
                 bmi.biBitCount = 32
                 bmi.biCompression = 0
 
-                old_bmp = self._gdi32.SelectObject(self._hdc_mem, self._hbmp)
+                old_clean = self._gdi32.SelectObject(self._hdc_clean, self._hbmp_clean)
                 try:
-                    self._gdi32.SetStretchBltMode(self._hdc_mem, HALFTONE if quality >= 75 else 3)
+                    self._gdi32.SetStretchBltMode(self._hdc_clean, HALFTONE if quality >= 75 else 3)
                     self._gdi32.StretchDIBits(
-                        self._hdc_mem,
+                        self._hdc_clean,
                         0, 0, dst_w, dst_h,
                         0, 0, self._src_w, self._src_h,
                         mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
                     )
-                    if show_cursor and callable(cursor_drawer):
-                        try:
-                            ml, mt, mw, mh = self._mon_rect
-                            if mw <= 0 or mh <= 0:
-                                ml, mt, mw, mh = 0, 0, self._src_w, self._src_h
-                            cursor_drawer(self._hdc_mem, ml, mt, mw, mh, dst_w, dst_h)
-                        except Exception:
-                            pass
+                    self._has_clean_frame = True
                 finally:
-                    if old_bmp:
-                        self._gdi32.SelectObject(self._hdc_mem, old_bmp)
-                jpg = self._encode_hbmp_jpeg_unlocked(quality)
+                    if old_clean:
+                        self._gdi32.SelectObject(self._hdc_clean, old_clean)
+
+                jpg = self._compose_cursor_and_encode_unlocked(
+                    dst_w, dst_h, quality, show_cursor, cursor_drawer
+                )
                 if not jpg:
                     return None, {"backend": "dxgi", "error": "jpeg_encode_failed"}
 

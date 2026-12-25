@@ -406,6 +406,14 @@ export class LinkServer {
     return this.baseDir;
   }
 
+  public getActiveCtrlToken(): string {
+    return this.activeCtrlToken;
+  }
+
+  public getActiveCtrlHost(): string {
+    return this.udpTargetHost;
+  }
+
   public listFiles(): SharedFileItem[] {
     const items: SharedFileItem[] = [];
     if (this.baseDir.length === 0) {

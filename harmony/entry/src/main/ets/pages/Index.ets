@@ -8,6 +8,7 @@ import { vibrator } from '@kit.SensorServiceKit';
 import { preferences } from '@kit.ArkData';
 import { http } from '@kit.NetworkKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
+import { webview } from '@kit.ArkWeb';
 import { PairingManager, PairedPeer } from '../core/PairingManager';
 import { RingManager } from '../core/RingManager';
 import { KeepAliveManager } from '../core/KeepAliveManager';
@@ -137,6 +138,11 @@ struct Index {
   @State pairedPeers: PairedPeer[] = [];
   @State selectedPeerId: string = '';
   @State gamepadOpen: boolean = false;
+  @State pcMirrorOpen: boolean = false;
+  @State pcMirrorUrl: string = '';
+  @State pcMirrorQuality: string = 'fast';
+  @State pcMirrorLoading: boolean = false;
+  private pcMirrorWebCtrl: webview.WebviewController = new webview.WebviewController();
   @State gpLeftKnobX: number = 0;
   @State gpLeftKnobY: number = 0;
   @State gpRightKnobX: number = 0;
@@ -513,6 +519,18 @@ struct Index {
     if (this.pcOutboundToken.length > 0) {
       return this.pcOutboundToken;
     }
+    const liveTok: string = this.server.getActiveCtrlToken();
+    if (liveTok.length > 0) {
+      this.pcOutboundToken = liveTok;
+      try {
+        if (this.themePrefs) {
+          this.themePrefs.putSync('pcOutboundToken', liveTok);
+          this.themePrefs.flush();
+        }
+      } catch (_e) {
+      }
+      return liveTok;
+    }
     return '';
   }
 
@@ -523,6 +541,16 @@ struct Index {
     }
     if (this.discoveredPcs.length > 0 && this.discoveredPcs[0].host.length > 0) {
       return this.discoveredPcs[0].host;
+    }
+    const liveHost: string = this.server.getActiveCtrlHost().trim();
+    if (liveHost.length > 0 && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(liveHost)) {
+      return liveHost;
+    }
+    for (let i = this.pairedPeers.length - 1; i >= 0; i--) {
+      const ph: string = (this.pairedPeers[i].host || '').trim();
+      if (ph.length > 0 && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1)/.test(ph)) {
+        return ph;
+      }
     }
     return '';
   }
@@ -1277,6 +1305,88 @@ struct Index {
     } catch (_e) {
     }
     this.applyWindowTheme();
+  }
+
+  private setPcMirrorMode(enable: boolean): void {
+    this.pcMirrorOpen = enable;
+    if (enable) {
+      this.landscapePadOpen = false;
+      this.gamepadOpen = false;
+      this.showSettings = false;
+      this.showAddPcModal = false;
+    } else {
+      this.pcMirrorUrl = '';
+    }
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        win.setPreferredOrientation(enable ? window.Orientation.AUTO_ROTATION_LANDSCAPE : window.Orientation.PORTRAIT);
+        win.setWindowSystemBarEnable(enable ? [] : ['status', 'navigation']);
+      }
+    } catch (_e) {
+    }
+    this.applyWindowTheme();
+  }
+
+  private async openPcMirror(): Promise<void> {
+    if (this.pcMirrorLoading) {
+      return;
+    }
+    const host: string = this.resolvePcThemeHost();
+    if (host.length === 0) {
+      this.showBgToast('请先连接或配对同一局域网下的电脑');
+      return;
+    }
+    const tok: string = this.resolvePcAuthToken();
+    if (tok.length === 0) {
+      this.showBgToast('请先通过 Wi-Fi 配对电脑一次以建立安全凭证');
+      return;
+    }
+    this.pcMirrorLoading = true;
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const hdrs: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-MyComputer-Token': tok,
+        'X-Local-Token': tok
+      };
+      const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/screen/ticket`, {
+        method: http.RequestMethod.POST,
+        header: hdrs,
+        extraData: '{}',
+        usingProxy: false,
+        connectTimeout: 2500,
+        readTimeout: 3500
+      });
+      if (resp.responseCode === 200 && typeof resp.result === 'string') {
+        const parsed: Record<string, Object> = JSON.parse(resp.result) as Record<string, Object>;
+        const ticket: string = String(parsed['ticket'] ?? '').trim();
+        if (ticket.length > 0) {
+          this.pcMirrorQuality = 'fast';
+          this.pcMirrorUrl = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=fast`;
+          this.setPcMirrorMode(true);
+          return;
+        }
+      }
+      this.showBgToast(`无法启动电脑镜像 (HTTP ${resp.responseCode})，请确认电脑端已启动`);
+    } catch (_e) {
+      this.showBgToast('连接电脑镜像失败，请检查电脑与手机是否在同一 Wi-Fi');
+    } finally {
+      this.pcMirrorLoading = false;
+      try {
+        req.destroy();
+      } catch (_e2) {
+      }
+    }
+  }
+
+  private switchPcMirrorQuality(mode: string): void {
+    const nextMode: string = mode === 'sharp' ? 'sharp' : 'fast';
+    this.pcMirrorQuality = nextMode;
+    try {
+      this.pcMirrorWebCtrl.runJavaScript(`window.setMirrorMode && window.setMirrorMode('${nextMode}')`);
+    } catch (_e) {
+    }
   }
 
   private isGpActive(name: string): boolean {
@@ -3857,8 +3967,67 @@ struct Index {
     .backgroundColor(this.bgSurface())
   }
 
+  @Builder
+  buildPcMirrorView() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      if (this.pcMirrorUrl.length > 0) {
+        Web({ src: this.pcMirrorUrl, controller: this.pcMirrorWebCtrl })
+          .width('100%')
+          .height('100%')
+          .backgroundColor('#000000')
+          .javaScriptAccess(true)
+          .domStorageAccess(true)
+          .zoomAccess(false)
+      }
+
+      Row({ space: 6 }) {
+        Button(this.pcMirrorQuality === 'fast' ? '流畅 ✓' : '流畅', { type: ButtonType.Normal })
+          .height(30)
+          .padding({ left: 10, right: 10 })
+          .fontSize(12)
+          .fontColor(this.pcMirrorQuality === 'fast' ? '#0f172a' : '#e2e8f0')
+          .backgroundColor(this.pcMirrorQuality === 'fast' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
+          .borderRadius(15)
+          .onClick(() => {
+            this.hapticBubble('key');
+            this.switchPcMirrorQuality('fast');
+          })
+
+        Button(this.pcMirrorQuality === 'sharp' ? '清晰 ✓' : '清晰', { type: ButtonType.Normal })
+          .height(30)
+          .padding({ left: 10, right: 10 })
+          .fontSize(12)
+          .fontColor(this.pcMirrorQuality === 'sharp' ? '#0f172a' : '#e2e8f0')
+          .backgroundColor(this.pcMirrorQuality === 'sharp' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
+          .borderRadius(15)
+          .onClick(() => {
+            this.hapticBubble('key');
+            this.switchPcMirrorQuality('sharp');
+          })
+
+        Button('退出', { type: ButtonType.Normal })
+          .height(30)
+          .padding({ left: 12, right: 12 })
+          .fontSize(12)
+          .fontColor('#ffffff')
+          .backgroundColor('rgba(220, 38, 38, 0.85)')
+          .borderRadius(15)
+          .onClick(() => {
+            this.hapticBubble('key');
+            this.setPcMirrorMode(false);
+          })
+      }
+      .padding({ top: 10, right: 14 })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#000000')
+  }
+
   build() {
-    if (this.gamepadOpen) {
+    if (this.pcMirrorOpen) {
+      this.buildPcMirrorView()
+    } else if (this.gamepadOpen) {
       this.buildGamepadView()
     } else if (this.landscapePadOpen) {
       this.buildLandscapeTouchpad()
@@ -4059,34 +4228,55 @@ struct Index {
 
       Scroll() {
         Column({ space: 0 }) {
-          // Primary CTA Row: Landscape Touchpad + Xbox 360 Gamepad Mode
+          // Primary CTA Row: Landscape Touchpad + PC Primary Screen Mirror + Xbox 360 Gamepad Mode
           Row({ space: 8 }) {
             Button({ type: ButtonType.Normal }) {
-              Row({ space: 8 }) {
+              Row({ space: 6 }) {
                 Image($r('app.media.ic_touchpad_on_ink'))
-                  .width(18)
-                  .height(18)
+                  .width(16)
+                  .height(16)
                 Text('横屏触控板')
-                  .fontSize(15)
+                  .fontSize(13.5)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.fgBtnActive())
+                  .maxLines(1)
               }
             }
-            .layoutWeight(1.45)
+            .layoutWeight(1.2)
             .height(50)
             .backgroundColor(this.bgBtnActive())
             .borderRadius(10)
             .onClick(() => this.setLandscapeMode(true))
 
             Button({ type: ButtonType.Normal }) {
-              Row({ space: 6 }) {
-                Image(this.darkMode ? $r('app.media.ic_gamepad_dark') : $r('app.media.ic_gamepad'))
-                  .width(17)
-                  .height(17)
-                Text('手柄模式')
-                  .fontSize(14)
+              Row({ space: 5 }) {
+                Text(this.pcMirrorLoading ? '连接中...' : '电脑镜像')
+                  .fontSize(13.5)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.fgInk())
+                  .maxLines(1)
+              }
+            }
+            .layoutWeight(1)
+            .height(50)
+            .backgroundColor(this.bgBtn())
+            .borderRadius(10)
+            .border({ width: 1, color: this.lineStrong() })
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.openPcMirror();
+            })
+
+            Button({ type: ButtonType.Normal }) {
+              Row({ space: 5 }) {
+                Image(this.darkMode ? $r('app.media.ic_gamepad_dark') : $r('app.media.ic_gamepad'))
+                  .width(15)
+                  .height(15)
+                Text('手柄模式')
+                  .fontSize(13.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+                  .maxLines(1)
               }
             }
             .layoutWeight(1)

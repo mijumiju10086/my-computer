@@ -60,6 +60,57 @@ def find_hdc() -> str:
     return found or ""
 
 
+def _parse_jpeg_size(data: bytes) -> Optional[Tuple[int, int]]:
+    """Parse width and height from JPEG SOF0/SOF1/SOF2 markers without external deps."""
+    n = len(data)
+    if n < 24 or data[0] != 0xFF or data[1] != 0xD8:
+        return None
+    i = 2
+    while i + 8 < n:
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        while i < n and data[i] == 0xFF:
+            i += 1
+        if i >= n:
+            break
+        marker = data[i]
+        i += 1
+        if marker in (0xD8, 0xD9, 0x01) or (0xD0 <= marker <= 0xD7):
+            continue
+        if i + 2 > n:
+            break
+        seg_len = (data[i] << 8) | data[i + 1]
+        if seg_len < 2 or i + seg_len > n:
+            break
+        if marker in (0xC0, 0xC1, 0xC2) and seg_len >= 7:
+            h = (data[i + 3] << 8) | data[i + 4]
+            w = (data[i + 5] << 8) | data[i + 6]
+            if 64 <= w <= 8192 and 64 <= h <= 8192:
+                return w, h
+            return None
+        i += seg_len
+    return None
+
+
+class _StreamSession:
+    """Per-device independent screen stream session (allows concurrent multi-device popout windows)."""
+    def __init__(self, backend: str, target: str) -> None:
+        self.backend = backend
+        self.target = target
+        self.dev_key = f"{backend}:{target}"
+        self.lock = threading.Lock()
+        self.frame_cond = threading.Condition(self.lock)
+        self.proc: Optional[subprocess.Popen] = None
+        self.thread: Optional[threading.Thread] = None
+        self.mode: str = ""
+        self.seq: int = 0
+        self.last_frame: Optional[bytes] = None
+        self.last_frame_ts: float = 0.0
+        self.last_use: float = time.time()
+        self.stop_flag: bool = False
+
+
 class GeekBridge:
     def __init__(self, synced_photos_dir: str) -> None:
         self.hdc_path: str = find_hdc()
@@ -92,17 +143,12 @@ class GeekBridge:
         self._shell_lock = threading.Lock()
         self._shell_proc: Optional[subprocess.Popen] = None
         self._shell_key: Tuple[str, str] = ("", "")
-        # Single-producer background screen streamer (eliminates multi-window lock contention & per-frame spawn overhead)
-        self._stream_lock = threading.Lock()
-        self._frame_cond = threading.Condition(self._stream_lock)
-        self._stream_proc: Optional[subprocess.Popen] = None
-        self._stream_thread: Optional[threading.Thread] = None
-        self._stream_key: Tuple[str, str, str] = ("", "", "")
+        # Per-device screen stream sessions (allows concurrent phone + tablet windows without killing each other)
+        self._sessions_lock = threading.Lock()
+        self._sessions: Dict[str, _StreamSession] = {}
         self._quality_mode: str = "fast"
-        self._stream_seq: int = 0
-        self._stream_last_use: float = 0.0
-        self._stream_stop_flag: bool = False
         self._pushed_dex_targets: set = set()
+        self._dex_push_lock = threading.Lock()
         atexit.register(self.close)
 
     def _run(self, args: List[str], timeout: float = 15.0) -> Tuple[int, str, str]:
@@ -206,32 +252,50 @@ class GeekBridge:
             except Exception:
                 pass
 
-    def _stop_stream_locked(self) -> None:
-        self._stream_stop_flag = True
-        proc = self._stream_proc
-        self._stream_proc = None
-        self._stream_key = ("", "", "")
-        self._last_frame = None
-        self._last_frame_ts = 0.0
-        if proc is not None:
+    @staticmethod
+    def _terminate_proc(proc: Optional[subprocess.Popen]) -> None:
+        if proc is None:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
             try:
-                proc.terminate()
+                proc.kill()
                 proc.wait(timeout=1.0)
-            except subprocess.TimeoutExpired:
-                try:
-                    proc.kill()
-                    proc.wait(timeout=1.0)
-                except Exception:
-                    pass
             except Exception:
                 pass
-        self._frame_cond.notify_all()
+        except Exception:
+            pass
+
+    def _get_session(self, backend: str, target: str) -> _StreamSession:
+        dev_key = f"{backend}:{target}"
+        with self._sessions_lock:
+            sess = self._sessions.get(dev_key)
+            if sess is None:
+                sess = _StreamSession(backend, target)
+                self._sessions[dev_key] = sess
+            return sess
+
+    def _stop_session(self, sess: _StreamSession) -> None:
+        with sess.lock:
+            sess.stop_flag = True
+            proc = sess.proc
+            sess.proc = None
+            sess.mode = ""
+            sess.frame_cond.notify_all()
+        self._terminate_proc(proc)
+
+    def _stop_all_sessions(self) -> None:
+        with self._sessions_lock:
+            sessions = list(self._sessions.values())
+        for sess in sessions:
+            self._stop_session(sess)
 
     def close(self) -> None:
         with self._shell_lock:
             self._close_shell_locked()
-        with self._stream_lock:
-            self._stop_stream_locked()
+        self._stop_all_sessions()
 
     def _restore_device_size(self, backend: str, serial: Optional[str]) -> None:
         if not serial:
@@ -251,8 +315,7 @@ class GeekBridge:
         self._cached_target_ts = 0.0
         with self._shell_lock:
             self._close_shell_locked()
-        with self._stream_lock:
-            self._stop_stream_locked()
+        self._stop_all_sessions()
 
     def select_device(self, device_id: str) -> Dict[str, Any]:
         self._selected_device_id = str(device_id or "").strip()
@@ -341,10 +404,13 @@ class GeekBridge:
 
     def set_quality_mode(self, mode: str) -> Dict[str, Any]:
         normalized = "sharp" if str(mode or "").strip().lower() == "sharp" else "fast"
-        with self._stream_lock:
+        changed = False
+        with self._sessions_lock:
             if self._quality_mode != normalized:
                 self._quality_mode = normalized
-                self._stop_stream_locked()
+                changed = True
+        if changed:
+            self._stop_all_sessions()
         return {"ok": True, "qualityMode": self._quality_mode}
 
     def status(self, fallback_ip: str = "") -> Dict[str, Any]:
@@ -482,21 +548,28 @@ class GeekBridge:
         cand = os.path.join(here, "mc_adb_grab.dex")
         return cand if os.path.isfile(cand) else ""
 
-    def _ensure_stream_locked(self, backend: str, target: str) -> bool:
+    def _ensure_stream(self, sess: _StreamSession) -> bool:
         mode = self._quality_mode
-        key = (backend, target, mode)
-        self._stream_last_use = time.time()
-        if (
-            self._stream_key == key
-            and self._stream_thread is not None
-            and self._stream_thread.is_alive()
-            and self._stream_proc is not None
-            and self._stream_proc.poll() is None
-        ):
-            return True
-        self._stop_stream_locked()
-        self._stream_stop_flag = False
-        self._stream_key = key
+        backend = sess.backend
+        target = sess.target
+
+        with sess.lock:
+            sess.last_use = time.time()
+            if (
+                sess.mode == mode
+                and sess.thread is not None
+                and sess.thread.is_alive()
+                and sess.proc is not None
+                and sess.proc.poll() is None
+            ):
+                return True
+            old_proc = sess.proc
+            sess.stop_flag = True
+            sess.proc = None
+            sess.mode = ""
+
+        # Terminate old process and push ADB dex helper OUTSIDE session lock (no lock-held blocking I/O)
+        self._terminate_proc(old_proc)
 
         if backend == "adb":
             dex = self._dex_helper_path()
@@ -507,10 +580,15 @@ class GeekBridge:
             if not self.adb_path:
                 return False
             if target not in self._pushed_dex_targets:
-                rc, _, _ = self._run_adb(["-s", target, "push", dex, "/data/local/tmp/mc_adb_grab.dex"], timeout=8.0)
-                if rc != 0:
-                    return False
-                self._pushed_dex_targets.add(target)
+                with self._dex_push_lock:
+                    if target not in self._pushed_dex_targets:
+                        rc, _, _ = self._run_adb(
+                            ["-s", target, "push", dex, "/data/local/tmp/mc_adb_grab.dex"],
+                            timeout=8.0,
+                        )
+                        if rc != 0:
+                            return False
+                        self._pushed_dex_targets.add(target)
             adb_w, adb_q = ("960", "76") if mode == "sharp" else ("540", "48")
             argv = [
                 self.adb_path, "-s", target, "exec-out",
@@ -523,11 +601,17 @@ class GeekBridge:
             if not self.hdc_path:
                 return False
             sw = 640 if mode == "sharp" else 384
-            ratio = (self.screen_height / float(self.screen_width)) if self.screen_width > 0 else (2832.0 / 1280.0)
+            dev_sz = self._device_sizes.get(sess.dev_key)
+            dw = dev_sz[0] if dev_sz else self.screen_width
+            dh = dev_sz[1] if dev_sz else self.screen_height
+            ratio = (dh / float(dw)) if dw > 0 else (2832.0 / 1280.0)
             sh = max(320, int(round(sw * ratio / 2.0) * 2))
+            # Bounded 120-frame batch with || break prevents orphan battery-draining loops on disconnect
             shell_cmd = (
-                f"while true; do snapshot_display -w {sw} -h {sh} -f /data/local/tmp/pl_s.jpeg >/dev/null 2>&1 "
-                f"&& echo __MCF_S__ && base64 /data/local/tmp/pl_s.jpeg && echo __MCF_E__; done"
+                f"i=0; while [ $i -lt 120 ]; do "
+                f"snapshot_display -w {sw} -h {sh} -f /data/local/tmp/pl_s.jpeg >/dev/null 2>&1 || break; "
+                f"echo __MCF_S__ && base64 /data/local/tmp/pl_s.jpeg && echo __MCF_E__ || break; "
+                f"i=$((i+1)); done"
             )
             argv = [self.hdc_path, "-t", target, "shell", shell_cmd]
 
@@ -539,24 +623,40 @@ class GeekBridge:
                 creationflags=_CREATE_NO_WINDOW,
             )
         except Exception:
-            self._stream_key = ("", "", "")
             return False
 
-        self._stream_proc = proc
-        t = threading.Thread(
-            target=self._stream_reader_worker,
-            args=(backend, target, proc),
-            name=f"ScreenStream-{backend}",
-            daemon=True,
-        )
-        self._stream_thread = t
-        t.start()
-        return True
+        with sess.lock:
+            # Another caller may have already started a live process while we were unlocked
+            if (
+                sess.mode == mode
+                and sess.thread is not None
+                and sess.thread.is_alive()
+                and sess.proc is not None
+                and sess.proc.poll() is None
+            ):
+                self._terminate_proc(proc)
+                return True
+            sess.stop_flag = False
+            sess.mode = mode
+            sess.proc = proc
+            sess.last_use = time.time()
+            t = threading.Thread(
+                target=self._stream_reader_worker,
+                args=(sess, proc),
+                name=f"ScreenStream-{backend}-{target[:12]}",
+                daemon=True,
+            )
+            sess.thread = t
+            t.start()
+            return True
 
-    def _stream_reader_worker(self, backend: str, target: str, proc: subprocess.Popen) -> None:
+    def _stream_reader_worker(self, sess: _StreamSession, proc: subprocess.Popen) -> None:
         stdout = proc.stdout
         if stdout is None:
             return
+        backend = sess.backend
+        target = sess.target
+        dev_key = sess.dev_key
         try:
             if backend == "adb":
                 def _read_exact(n: int) -> Optional[bytes]:
@@ -569,7 +669,7 @@ class GeekBridge:
                     return bytes(buf)
 
                 while True:
-                    if self._stream_stop_flag or (time.time() - self._stream_last_use > 10.0):
+                    if sess.stop_flag or (time.time() - sess.last_use > 10.0):
                         break
                     hdr = _read_exact(16)
                     if not hdr or hdr[:4] != b"MCJG":
@@ -580,22 +680,25 @@ class GeekBridge:
                     jb = _read_exact(jlen)
                     if not jb:
                         break
-                    with self._stream_lock:
-                        if self._stream_proc is not proc:
+                    with sess.lock:
+                        if sess.proc is not proc:
                             break
                         if 100 <= w <= 8192 and 100 <= h <= 8192:
-                            self.screen_width = w
-                            self.screen_height = h
-                            self._device_sizes[f"adb:{target}"] = (w, h)
+                            self._device_sizes[dev_key] = (w, h)
+                            if self._cached_target == target and self._cached_backend == backend:
+                                self.screen_width = w
+                                self.screen_height = h
+                        sess.last_frame = jb
+                        sess.last_frame_ts = time.time()
+                        sess.seq += 1
                         self._last_frame = jb
-                        self._last_frame_ts = time.time()
-                        self._stream_seq += 1
-                        self._frame_cond.notify_all()
+                        self._last_frame_ts = sess.last_frame_ts
+                        sess.frame_cond.notify_all()
             else:
                 in_frame = False
                 chunks: List[bytes] = []
                 for raw_line in stdout:
-                    if self._stream_stop_flag or (time.time() - self._stream_last_use > 10.0):
+                    if sess.stop_flag or (time.time() - sess.last_use > 10.0):
                         break
                     line = raw_line.strip()
                     if line == b"__MCF_S__":
@@ -606,13 +709,24 @@ class GeekBridge:
                             try:
                                 jb = base64.b64decode(b"".join(chunks), validate=False)
                                 if len(jb) > 512 and jb[:2] == b"\xff\xd8":
-                                    with self._stream_lock:
-                                        if self._stream_proc is not proc:
+                                    sz = _parse_jpeg_size(jb)
+                                    with sess.lock:
+                                        if sess.proc is not proc:
                                             break
+                                        if sz:
+                                            jw, jh = sz
+                                            # Keep physical orientation consistent if screen rotated (portrait <-> landscape)
+                                            prev_sz = self._device_sizes.get(dev_key)
+                                            if prev_sz and ((jw > jh) != (prev_sz[0] > prev_sz[1])):
+                                                self._device_sizes[dev_key] = (prev_sz[1], prev_sz[0])
+                                                if self._cached_target == target and self._cached_backend == backend:
+                                                    self.screen_width, self.screen_height = prev_sz[1], prev_sz[0]
+                                        sess.last_frame = jb
+                                        sess.last_frame_ts = time.time()
+                                        sess.seq += 1
                                         self._last_frame = jb
-                                        self._last_frame_ts = time.time()
-                                        self._stream_seq += 1
-                                        self._frame_cond.notify_all()
+                                        self._last_frame_ts = sess.last_frame_ts
+                                        sess.frame_cond.notify_all()
                             except Exception:
                                 pass
                         in_frame = False
@@ -622,61 +736,66 @@ class GeekBridge:
         except Exception:
             pass
         finally:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
-            with self._stream_lock:
-                if self._stream_proc is proc:
-                    self._stream_proc = None
-                    self._stream_key = ("", "", "")
-                    self._frame_cond.notify_all()
+            self._terminate_proc(proc)
+            with sess.lock:
+                if sess.proc is proc:
+                    sess.proc = None
+                    sess.mode = ""
+                    sess.frame_cond.notify_all()
 
-    def wait_next_frame(self, last_seq: int = 0, timeout: float = 4.0) -> Tuple[Optional[bytes], int, Optional[str]]:
-        backend, target = self.active_device()
+    def wait_next_frame(
+        self, last_seq: int = 0, timeout: float = 4.0, device_id: str = ""
+    ) -> Tuple[Optional[bytes], int, Optional[str]]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return None, last_seq, "未检测到 HDC 或 ADB 设备（请插 USB 或连接无线调试）"
-        with self._stream_lock:
-            started = self._ensure_stream_locked(backend, target)
-            if started:
+        sess = self._get_session(backend, target)
+        started = self._ensure_stream(sess)
+        if started:
+            with sess.lock:
                 deadline = time.time() + timeout
-                while self._stream_seq == last_seq:
+                while sess.seq == last_seq:
                     rem = deadline - time.time()
-                    if rem <= 0 or self._stream_proc is None:
+                    if rem <= 0 or sess.proc is None:
                         break
-                    self._frame_cond.wait(timeout=min(0.5, rem))
-                self._stream_last_use = time.time()
-                if self._stream_seq != last_seq and self._last_frame is not None:
-                    return self._last_frame, self._stream_seq, None
-        # Fallback to one-shot capture if streaming helper unavailable
-        data, err = self._capture_oneshot(max_width=640, quality=82)
-        return data, last_seq + (1 if data else 0), err
+                    sess.frame_cond.wait(timeout=min(0.5, rem))
+                sess.last_use = time.time()
+                if sess.seq != last_seq and sess.last_frame is not None:
+                    return sess.last_frame, sess.seq, None
+        # Fallback to one-shot capture without desyncing session seq
+        data, err = self._capture_oneshot(max_width=640, quality=82, device_id=f"{backend}:{target}")
+        return data, last_seq, err
 
-    def capture_screen(self, max_width: int = 640, quality: int = 82) -> Tuple[Optional[bytes], Optional[str]]:
-        backend, target = self.active_device()
+    def capture_screen(
+        self, max_width: int = 640, quality: int = 82, device_id: str = ""
+    ) -> Tuple[Optional[bytes], Optional[str]]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return None, "未检测到 HDC 或 ADB 设备（请插 USB 或连接无线调试）"
-        with self._stream_lock:
-            started = self._ensure_stream_locked(backend, target)
-            if started:
+        sess = self._get_session(backend, target)
+        started = self._ensure_stream(sess)
+        if started:
+            with sess.lock:
                 now = time.time()
-                if self._last_frame is not None and (now - self._last_frame_ts) < 0.12:
-                    self._stream_last_use = now
-                    return self._last_frame, None
-                cur_seq = self._stream_seq
+                if sess.last_frame is not None and (now - sess.last_frame_ts) < 0.12:
+                    sess.last_use = now
+                    return sess.last_frame, None
+                cur_seq = sess.seq
                 deadline = now + 4.5
-                while self._stream_seq == cur_seq:
+                while sess.seq == cur_seq:
                     rem = deadline - time.time()
-                    if rem <= 0 or self._stream_proc is None:
+                    if rem <= 0 or sess.proc is None:
                         break
-                    self._frame_cond.wait(timeout=min(0.5, rem))
-                self._stream_last_use = time.time()
-                if self._last_frame is not None and self._stream_seq != cur_seq:
-                    return self._last_frame, None
-        return self._capture_oneshot(max_width=max_width, quality=quality)
+                    sess.frame_cond.wait(timeout=min(0.5, rem))
+                sess.last_use = time.time()
+                if sess.last_frame is not None and sess.seq != cur_seq:
+                    return sess.last_frame, None
+        return self._capture_oneshot(max_width=max_width, quality=quality, device_id=f"{backend}:{target}")
 
-    def _capture_oneshot(self, max_width: int = 640, quality: int = 82) -> Tuple[Optional[bytes], Optional[str]]:
-        backend, target = self.active_device()
+    def _capture_oneshot(
+        self, max_width: int = 640, quality: int = 82, device_id: str = ""
+    ) -> Tuple[Optional[bytes], Optional[str]]:
+        backend, target = self._resolve_target(device_id)
         if not target:
             return None, "未检测到 HDC 或 ADB 设备（请插 USB 或连接无线调试）"
 
@@ -804,6 +923,8 @@ class GeekBridge:
         cx = max(0, min(4096, int(x)))
         cy = max(0, min(4096, int(y)))
         cmd = f"input tap {cx} {cy}" if backend == "adb" else f"uinput -T -c {cx} {cy}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "fast": True, "output": "", "x": cx, "y": cy, "backend": backend, "deviceId": f"{backend}:{target}"}
         if backend == "adb":
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=4.0)
             if rc != 0 and not device_id:
@@ -824,6 +945,8 @@ class GeekBridge:
         cy2 = max(0, min(4096, int(y2)))
         dur = max(80, min(2000, int(duration_ms)))
         cmd = f"input swipe {cx1} {cy1} {cx2} {cy2} {dur}" if backend == "adb" else f"uinput -T -m {cx1} {cy1} {cx2} {cy2} {dur}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "fast": True, "output": "", "x1": cx1, "y1": cy1, "x2": cx2, "y2": cy2, "duration": dur, "backend": backend, "deviceId": f"{backend}:{target}"}
         if backend == "adb":
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=5.0)
             if rc != 0 and not device_id:
@@ -842,6 +965,8 @@ class GeekBridge:
         if backend == "adb":
             ak = _HARMONY_TO_ANDROID_KEY.get(k, k)
             cmd = f"input keyevent {ak}"
+            if self._send_shell_fast(backend, target, cmd):
+                return {"ok": True, "fast": True, "output": "", "keycode": k, "backend": backend, "deviceId": f"{backend}:{target}"}
             rc, out, err = self._run_adb(["-s", target, "shell", cmd], timeout=4.0)
             if rc != 0 and not device_id:
                 self.invalidate_target_cache()
@@ -858,6 +983,8 @@ class GeekBridge:
             cmd = f"uinput -T -m {cx} {sy} {cx} {ey} 550"
         else:
             cmd = f"uinput -K -d {k} -u {k}"
+        if self._send_shell_fast(backend, target, cmd):
+            return {"ok": True, "fast": True, "output": "", "keycode": k, "backend": backend, "deviceId": f"{backend}:{target}"}
         rc, out, err = self._run(["-t", target, "shell", cmd], timeout=4.0)
         if rc != 0 and not device_id:
             self.invalidate_target_cache()
@@ -1108,6 +1235,7 @@ class GeekBridge:
                     pass
                 errors.append(f"{fname}: {err_p or out_p}")
 
+        self._prune_thumbnails(max_thumbs=500)
         return {
             "ok": True,
             "backend": backend,
@@ -1120,6 +1248,43 @@ class GeekBridge:
             "errors": errors[:5],
             "localPhotos": self.list_local_photos(),
         }
+
+    def _prune_thumbnails(self, max_thumbs: int = 500) -> None:
+        if not os.path.isdir(self.thumb_dir):
+            return
+        try:
+            valid_names = set()
+            for p in self.list_local_photos():
+                rel = str(p.get("relPath") or p.get("name") or "")
+                if rel:
+                    valid_names.add(re.sub(r"[^A-Za-z0-9._-]+", "_", rel) + ".jpg")
+                nm = str(p.get("name") or "")
+                if nm:
+                    valid_names.add(re.sub(r"[^A-Za-z0-9._-]+", "_", nm) + ".jpg")
+            survivors: List[Tuple[float, str]] = []
+            for fname in os.listdir(self.thumb_dir):
+                fpath = os.path.join(self.thumb_dir, fname)
+                if not os.path.isfile(fpath):
+                    continue
+                if valid_names and fname not in valid_names:
+                    try:
+                        os.unlink(fpath)
+                    except OSError:
+                        pass
+                    continue
+                try:
+                    survivors.append((os.path.getmtime(fpath), fpath))
+                except OSError:
+                    pass
+            if len(survivors) > max_thumbs:
+                survivors.sort(key=lambda x: x[0])
+                for _, fpath in survivors[: len(survivors) - max_thumbs]:
+                    try:
+                        os.unlink(fpath)
+                    except OSError:
+                        pass
+        except Exception:
+            pass
 
     def _ensure_thumbnail(self, img_path: str, thumb_key: str = "") -> Optional[str]:
         if Image is None:
