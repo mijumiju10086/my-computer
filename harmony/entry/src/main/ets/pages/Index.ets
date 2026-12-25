@@ -217,6 +217,7 @@ struct Index {
   private discovery: LanDiscovery = new LanDiscovery();
   private server: LinkServer = new LinkServer(this.pairing, this.ring);
   private themePrefs: preferences.Preferences | undefined = undefined;
+  private pcOutboundToken: string = '';
   private gpLeftFinger: number = -1;
   private gpRightFinger: number = -1;
   private gpLastLeftStickTs: number = 0;
@@ -429,11 +430,15 @@ struct Index {
         this.darkMode = Boolean(saved);
         const savedHost: string = String(this.themePrefs.getSync('lastPcHost', '') ?? '');
         const savedName: string = String(this.themePrefs.getSync('lastPcName', '') ?? '');
+        const savedOutTok: string = String(this.themePrefs.getSync('pcOutboundToken', '') ?? '');
         if (savedHost.length > 0) {
           this.pcHostInput = savedHost;
         }
         if (savedName.length > 0) {
           this.connectedPcName = savedName;
+        }
+        if (savedOutTok.length > 0) {
+          this.pcOutboundToken = savedOutTok;
         }
         const savedPreset: string = String(this.themePrefs.getSync('bgPreset', 'aurora') ?? 'aurora');
         const savedC1: string = String(this.themePrefs.getSync('bgColor1', '#1e3a8a') ?? '#1e3a8a');
@@ -504,6 +509,9 @@ struct Index {
       if (p.token && p.token.length > 0) {
         return p.token;
       }
+    }
+    if (this.pcOutboundToken.length > 0) {
+      return this.pcOutboundToken;
     }
     return '';
   }
@@ -1156,6 +1164,7 @@ struct Index {
         this.pcHostInput = matchedHost.length > 0 ? matchedHost : this.pcHostInput.trim();
         this.pcTlsActive = usedHttps;
         this.pairing.commitPcPeer(peer, okPc, this.pcHostInput);
+        this.pcOutboundToken = peer.token;
         this.connectedPcName = okPc;
         this.pairedPeers = this.pairing.getPeers();
         this.peerCount = this.pairedPeers.length;
@@ -1165,6 +1174,7 @@ struct Index {
           if (this.themePrefs) {
             this.themePrefs.putSync('lastPcHost', this.pcHostInput);
             this.themePrefs.putSync('lastPcName', okPc);
+            this.themePrefs.putSync('pcOutboundToken', peer.token);
             this.themePrefs.flush();
           }
         } catch (_pe) {
@@ -1189,8 +1199,7 @@ struct Index {
     if (this.btBusy) {
       return;
     }
-    const peers: PairedPeer[] = this.pairing.getPeers();
-    const tok: string = peers.length > 0 ? peers[0].token : '';
+    const tok: string = this.resolvePcAuthToken();
     if (tok.length === 0) {
       this.statusMsg = '请先通过 Wi-Fi 配对电脑一次以生成安全凭证';
       return;
@@ -3276,6 +3285,16 @@ struct Index {
                           .border({ width: 0.5, color: this.signalBorder() })
                           .onClick(() => {
                             this.pairing.revokePeer(peer.id);
+                            if (this.pairing.getPeers().length === 0) {
+                              this.pcOutboundToken = '';
+                              try {
+                                if (this.themePrefs) {
+                                  this.themePrefs.putSync('pcOutboundToken', '');
+                                  this.themePrefs.flush();
+                                }
+                              } catch (_pe) {
+                              }
+                            }
                             this.selectedPeerId = '';
                             this.refreshPeers();
                             this.statusMsg = `已移除设备信任：${peer.name}`;

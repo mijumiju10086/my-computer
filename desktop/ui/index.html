@@ -1541,9 +1541,7 @@ let activeClipDeviceFilter = 'all';
 
 function formatFriendlyDeviceName(name) {
   const s = String(name || '').trim();
-  if (!s) return '未知设备';
-  if (/^22081281AC$/i.test(s)) return '小米平板 5 Pro';
-  return s;
+  return s || '未知设备';
 }
 
 function openWirelessGuide(tab) {
@@ -2745,7 +2743,9 @@ async function syncPhotos(limit) {
     if (d.ok) {
       toast(`同步完成（${d.deviceLabel || d.target || ''}）：新增 ${d.syncedCount} 张，跳过 ${d.skippedCount} 张`);
       allLocalPhotos = d.localPhotos || [];
-      if (d.deviceKey) activePhotoDeviceFilter = d.deviceKey;
+      if (d.deviceKey || d.backend) {
+        activePhotoDeviceFilter = photoLogicalGroup({ backend: d.backend, deviceKey: d.deviceKey });
+      }
       renderPhotoDevicePills();
       renderPhotoGrid(allLocalPhotos);
     } else {

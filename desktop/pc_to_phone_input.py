@@ -86,10 +86,22 @@ for _i in range(26):
 if IS_WINDOWS:
     user32 = ctypes.windll.user32
     try:
-        # Ensure physical pixels match WH_MOUSE_LL MSLLHOOKSTRUCT.pt on 125%/150%/200% DPI screens
-        user32.SetProcessDPIAware()
+        # Prefer Per-Monitor DPI V2 so mixed-DPI primary + extended monitors stay pixel-accurate
+        user32.SetProcessDpiAwarenessContext.argtypes = [ctypes.c_void_p]
+        user32.SetProcessDpiAwarenessContext.restype = ctypes.c_bool
+        if not user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                user32.SetProcessDPIAware()
     except Exception:
-        pass
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            try:
+                user32.SetProcessDPIAware()
+            except Exception:
+                pass
 
     WH_KEYBOARD_LL = 13
     WH_MOUSE_LL = 14
@@ -235,6 +247,20 @@ class PcToPhoneInputShare:
             if w > 0 and h > 0:
                 self._screen_w = w
                 self._screen_h = h
+            vx = int(user32.GetSystemMetrics(76))
+            vy = int(user32.GetSystemMetrics(77))
+            vw = int(user32.GetSystemMetrics(78))
+            vh = int(user32.GetSystemMetrics(79))
+            if vw > 0 and vh > 0:
+                self._virt_x = vx
+                self._virt_y = vy
+                self._virt_w = vw
+                self._virt_h = vh
+            else:
+                self._virt_x = 0
+                self._virt_y = 0
+                self._virt_w = self._screen_w
+                self._virt_h = self._screen_h
         except Exception:
             pass
 
@@ -669,15 +695,19 @@ class PcToPhoneInputShare:
                             and self._is_any_target_ready()
                             and (now - self._last_switch_ts) > 0.6
                         ):
+                            vx = getattr(self, "_virt_x", 0)
+                            vy = getattr(self, "_virt_y", 0)
+                            vw = getattr(self, "_virt_w", self._screen_w)
+                            vh = getattr(self, "_virt_h", self._screen_h)
                             hit_edge = (
-                                (self.edge_side == "right" and ms.pt.x >= self._screen_w - 2)
-                                or (self.edge_side == "left" and ms.pt.x <= 1)
+                                (self.edge_side == "right" and ms.pt.x >= vx + vw - 2)
+                                or (self.edge_side == "left" and ms.pt.x <= vx + 1)
                             )
                             if hit_edge:
                                 self._edge_hits = (self._edge_hits + 1) if (now - self._last_edge_ts <= 0.25) else 1
                                 self._last_edge_ts = now
                                 if self._edge_hits >= 5:
-                                    ratio = max(0.05, min(0.95, ms.pt.y / max(1, self._screen_h)))
+                                    ratio = max(0.05, min(0.95, (ms.pt.y - vy) / max(1, vh)))
                                     self.set_active(True, via_edge=True, entry_y_ratio=ratio)
                                     return 1
                             else:

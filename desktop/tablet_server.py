@@ -806,8 +806,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     self.connection.settimeout(10.0)
                     try:
                         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                        # Tight send buffer prevents TCP bufferbloat queuing stale frames on Wi-Fi hotspots
-                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 49152)
+                        # 256KB buffer fits 1-2 hi-res JPEG frames cleanly without false hotspot backpressure
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
                     except OSError:
                         pass
                     b_sep = f"--{boundary}\r\n".encode("ascii")
@@ -816,6 +816,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     last_sent_ref: Any = None
                     last_send_ts = 0.0
                     dyn_qual = qual
+                    slow_streak = 0
                     while not stop_ev.is_set():
                         if authed_by_ticket:
                             if not verify_screen_ticket(ticket):
@@ -854,11 +855,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                                 write_ms = (time.monotonic() - tw0) * 1000.0
                                 last_sent_ref = jpeg_bytes
                                 last_send_ts = time.monotonic()
-                                # Adaptive quality backpressure to prevent hotspot TCP bufferbloat
-                                if write_ms > 22.0:
-                                    dyn_qual = max(36, dyn_qual - 6)
-                                elif write_ms < 9.0 and dyn_qual < qual:
-                                    dyn_qual = min(qual, dyn_qual + 2)
+                                # Adaptive quality backpressure only on sustained congestion (3+ slow frames)
+                                if write_ms > 35.0:
+                                    slow_streak += 1
+                                    if slow_streak >= 3:
+                                        dyn_qual = max(36, dyn_qual - 6)
+                                        slow_streak = 0
+                                else:
+                                    slow_streak = 0
+                                    if write_ms < 14.0 and dyn_qual < qual:
+                                        dyn_qual = min(qual, dyn_qual + 2)
                         elapsed = time.monotonic() - t0
                         wait = min_interval - elapsed
                         if wait > 0.002 and not dirty_ev.is_set():
@@ -1023,7 +1029,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/monitors":
             qs = urllib.parse.parse_qs(parsed.query)
             force_refresh = str((qs.get("refresh") or ["0"])[0]).strip().lower() in ("1", "true", "yes")
-            mons = list_monitors()
+            mons = list_monitors(force_refresh=force_refresh)
             virt = get_virtual_desktop_rect()
             vdd_info = _get_cached_virtual_displays(force_refresh=force_refresh)
             self._send_json(

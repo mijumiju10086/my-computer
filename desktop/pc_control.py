@@ -291,9 +291,8 @@ def release_all_inputs() -> bool:
         ok = True
         if ups:
             ok = _send_inputs(ups)
-            if ok:
-                _held_mouse_buttons.clear()
-                _held_keys.clear()
+        _held_mouse_buttons.clear()
+        _held_keys.clear()
     _reset_gamepad_state()
     return ok
 

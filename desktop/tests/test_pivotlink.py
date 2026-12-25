@@ -477,7 +477,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             self.assertEqual(sorted(missing_set), [], f"Undefined global symbol(s) in desktop/{fn}: {sorted(missing_set)}")
 
         # 2. UI personal device / third-party app name lint
-        forbidden_ui_terms = ("Mate 80", "Xiaomi Pad 5 Pro", "微信", "WeChat", "Word")
+        forbidden_ui_terms = ("Mate 80", "Xiaomi Pad 5 Pro", "22081281AC", "小米平板 5 Pro", "微信", "WeChat", "Word")
         for rel in (
             os.path.join("desktop", "ui", "index.html"),
             os.path.join("desktop", "ui", "tablet.html"),

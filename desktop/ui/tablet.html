@@ -4185,19 +4185,14 @@
         return;
       }
       try {
-        const r = await api('/api/bg-theme', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            preset: tabletBgTheme.preset,
-            color1: tabletBgTheme.color1,
-            color2: tabletBgTheme.color2,
-            color3: tabletBgTheme.color3,
-            angle: tabletBgTheme.angle ?? 135,
-            customOverride: tabletBgTheme.preset === 'custom',
-          }),
+        const d = await api('/api/bg-theme', 'POST', {
+          preset: tabletBgTheme.preset,
+          color1: tabletBgTheme.color1,
+          color2: tabletBgTheme.color2,
+          color3: tabletBgTheme.color3,
+          angle: tabletBgTheme.angle ?? 135,
+          customOverride: tabletBgTheme.preset === 'custom',
         });
-        const d = await r.json();
         if (d && d.ok && d.theme) {
           tabletBgDirty = false;
           tabletBgTheme = d.theme;
