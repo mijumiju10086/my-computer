@@ -17,17 +17,15 @@ export interface ImuMouseTelemetry {
 }
 
 /**
- * Mode 1: Flat-on-desk Linear Accelerometer Mouse.
- * Physics-correct push-and-stop velocity integrator:
- * 1) Stationary zero-bias calibration (~0.6s / 60 samples).
- * 2) Pure velocity integration (v += a * dt) during push (NO heavy mid-push damping).
- * 3) Zero-Crossing Clamp + 130ms Anti-Rebound Brake on each axis: when braking
- *    deceleration brings velocity back to 0, hard-clamp v=0 so stopping NEVER springs
- *    the cursor back to the starting point!
- * 4) ZUPT (Zero-Velocity Update) + slow thermal bias tracking when physically still.
+ * Mode 1: Gravity Tilt-Velocity Joystick Mouse (倾角加速飞鼠).
+ * NOT desk-displacement double integration!
+ * 1) Quick 0.45s neutral-pose calibration records unit gravity vector g0 (works flat OR handheld).
+ * 2) Tilting the phone away from g0 in any direction drives cursor velocity smoothly
+ *    like a ThinkPad TrackPoint / analog joystick (non-linear fine-to-fast curve).
+ * 3) Returning inside the 3.7° deadzone halts instantly with zero drift & zero spring-back.
  */
 export class AccelMouseTracker {
-  private readonly CALIB_SAMPLES: number = 60;
+  private readonly CALIB_SAMPLES: number = 45;
   private running: boolean = false;
   private paused: boolean = false;
   private dpiScale: number = 1.25;
@@ -35,28 +33,30 @@ export class AccelMouseTracker {
 
   private calibrating: boolean = true;
   private calibCount: number = 0;
-  private calibSumX: number = 0;
-  private calibSumY: number = 0;
-  private calibMinX: number = 999;
-  private calibMaxX: number = -999;
-  private calibMinY: number = 999;
-  private calibMaxY: number = -999;
+  private sumGx: number = 0;
+  private sumGy: number = 0;
+  private sumGz: number = 0;
 
-  private biasX: number = 0;
-  private biasY: number = 0;
-  private noiseFloor: number = 0.08;
+  // Orthonormal basis at calibrated neutral pose:
+  // g0 = neutral unit gravity (up), ex = horizontal right, ey = forward/top along phone plane
+  private g0x: number = 0;
+  private g0y: number = 0;
+  private g0z: number = 1;
+  private exX: number = 1;
+  private exY: number = 0;
+  private exZ: number = 0;
+  private eyX: number = 0;
+  private eyY: number = 1;
+  private eyZ: number = 0;
 
-  private vx: number = 0;
-  private vy: number = 0;
-  // Anti-rebound lock: after axis brakes to 0, block opposite-sign tail deceleration for 130ms
-  private brakeLockUntilX: number = 0;
-  private brakeBlockSignX: number = 0;
-  private brakeLockUntilY: number = 0;
-  private brakeBlockSignY: number = 0;
+  // Low-pass filtered gravity vector
+  private filtGx: number = 0;
+  private filtGy: number = 0;
+  private filtGz: number = 9.8;
+  private hasFilt: boolean = false;
 
   private accDx: number = 0;
   private accDy: number = 0;
-  private stillFrames: number = 0;
   private lastTsNs: number = 0;
 
   private sampleCount: number = 0;
@@ -66,7 +66,7 @@ export class AccelMouseTracker {
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: ImuMouseTelemetry) => void) | null = null;
-  private boundCallback: ((data: sensor.LinearAccelerometerResponse) => void) | null = null;
+  private boundCallback: ((data: sensor.AccelerometerResponse) => void) | null = null;
 
   public setCallbacks(
     onDelta: (dx: number, dy: number) => void,
@@ -87,8 +87,6 @@ export class AccelMouseTracker {
   public setPaused(p: boolean): void {
     this.paused = p;
     if (p) {
-      this.vx = 0;
-      this.vy = 0;
       this.accDx = 0;
       this.accDy = 0;
     }
@@ -97,22 +95,13 @@ export class AccelMouseTracker {
   public recalibrate(): void {
     this.calibrating = true;
     this.calibCount = 0;
-    this.calibSumX = 0;
-    this.calibSumY = 0;
-    this.calibMinX = 999;
-    this.calibMaxX = -999;
-    this.calibMinY = 999;
-    this.calibMaxY = -999;
-    this.vx = 0;
-    this.vy = 0;
-    this.brakeLockUntilX = 0;
-    this.brakeBlockSignX = 0;
-    this.brakeLockUntilY = 0;
-    this.brakeBlockSignY = 0;
+    this.sumGx = 0;
+    this.sumGy = 0;
+    this.sumGz = 0;
+    this.hasFilt = false;
     this.accDx = 0;
     this.accDy = 0;
-    this.stillFrames = 0;
-    this.emitTelemetry('请静放桌面 1 秒校准零偏...', '校准 0%', false, 0, 0, true);
+    this.emitTelemetry('保持舒适握姿 0.5 秒标定零点...', '校准 0%', false, 0, 0, true);
   }
 
   public start(): string {
@@ -125,19 +114,19 @@ export class AccelMouseTracker {
     this.hzWindowStart = Date.now();
     this.currentHz = 0;
 
-    this.boundCallback = (data: sensor.LinearAccelerometerResponse) => {
+    this.boundCallback = (data: sensor.AccelerometerResponse) => {
       this.onSample(data);
     };
 
     try {
-      sensor.on(sensor.SensorId.LINEAR_ACCELEROMETER, this.boundCallback, { interval: 10000000 });
+      sensor.on(sensor.SensorId.ACCELEROMETER, this.boundCallback, { interval: 10000000 });
       this.running = true;
-      hilog.info(DOMAIN, TAG, 'AccelMouseTracker started (LINEAR_ACCELEROMETER 100Hz)');
+      hilog.info(DOMAIN, TAG, 'AccelMouseTracker started (ACCELEROMETER tilt-velocity 100Hz)');
       return '';
     } catch (e) {
       this.boundCallback = null;
       hilog.error(DOMAIN, TAG, 'AccelMouseTracker failed: %{public}s', JSON.stringify(e));
-      return `线性加速度传感器启动失败: ${JSON.stringify(e)}`;
+      return `加速度传感器启动失败: ${JSON.stringify(e)}`;
     }
   }
 
@@ -148,56 +137,50 @@ export class AccelMouseTracker {
     this.running = false;
     try {
       if (this.boundCallback) {
-        sensor.off(sensor.SensorId.LINEAR_ACCELEROMETER, this.boundCallback);
+        sensor.off(sensor.SensorId.ACCELEROMETER, this.boundCallback);
       } else {
-        sensor.off(sensor.SensorId.LINEAR_ACCELEROMETER);
+        sensor.off(sensor.SensorId.ACCELEROMETER);
       }
     } catch (_e) {
     }
     this.boundCallback = null;
-    this.vx = 0;
-    this.vy = 0;
+    this.accDx = 0;
+    this.accDy = 0;
   }
 
-  private integrateAxis(
-    v: number,
-    a: number,
-    dt: number,
-    nowMs: number,
-    lockUntil: number,
-    blockSign: number
-  ): number[] {
-    // Returns [newV, newLockUntil, newBlockSign]
-    let nextLock: number = lockUntil;
-    let nextBlock: number = blockSign;
+  private buildNeutralBasis(ux: number, uy: number, uz: number): void {
+    this.g0x = ux;
+    this.g0y = uy;
+    this.g0z = uz;
 
-    // During anti-rebound window, ignore residual braking tail in the blocked direction
-    if (nowMs < lockUntil && blockSign !== 0 && a * blockSign > 0) {
-      return [0, nextLock, nextBlock];
-    }
-    if (nowMs >= lockUntil) {
-      nextBlock = 0;
-    }
-
-    if (Math.abs(v) > 0.004 && a * v < 0) {
-      // Braking phase: acceleration opposes current velocity
-      const prevSign: number = v > 0 ? 1 : -1;
-      const cand: number = v + a * dt;
-      if (cand * prevSign <= 0 || Math.abs(cand) < 0.012) {
-        // Crossed zero -> hard stop and block opposite-direction rebound tail for 130ms!
-        return [0, nowMs + 130, -prevSign];
-      }
-      return [cand, nextLock, nextBlock];
+    // Project phone +X (1, 0, 0) onto plane perpendicular to g0
+    let rx: number = 1 - ux * ux;
+    let ry: number = -ux * uy;
+    let rz: number = -ux * uz;
+    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    if (rLen > 0.25) {
+      this.exX = rx / rLen;
+      this.exY = ry / rLen;
+      this.exZ = rz / rLen;
+    } else {
+      this.exX = 1;
+      this.exY = 0;
+      this.exZ = 0;
     }
 
-    // Acceleration / cruise phase: tiny natural decay (0.992) so velocity stays true until braking
-    let nextV: number = v * 0.992 + a * dt;
-    if (nextV > 1.5) nextV = 1.5;
-    if (nextV < -1.5) nextV = -1.5;
-    return [nextV, nextLock, nextBlock];
+    // ey = g0 x ex (when flat g0=(0,0,1), ex=(1,0,0) => ey=(0,1,0) = phone top/+Y)
+    this.eyX = this.g0y * this.exZ - this.g0z * this.exY;
+    this.eyY = this.g0z * this.exX - this.g0x * this.exZ;
+    this.eyZ = this.g0x * this.exY - this.g0y * this.exX;
+    const yLen: number = Math.sqrt(this.eyX * this.eyX + this.eyY * this.eyY + this.eyZ * this.eyZ);
+    if (yLen > 1e-4) {
+      this.eyX /= yLen;
+      this.eyY /= yLen;
+      this.eyZ /= yLen;
+    }
   }
 
-  private onSample(data: sensor.LinearAccelerometerResponse): void {
+  private onSample(data: sensor.AccelerometerResponse): void {
     if (!this.running) {
       return;
     }
@@ -208,9 +191,6 @@ export class AccelMouseTracker {
       this.sampleCount = 0;
       this.hzWindowStart = now;
     }
-
-    const rawX: number = data.x;
-    const rawY: number = data.y;
 
     let dt: number = 0.01;
     if (this.lastTsNs > 0 && data.timestamp > this.lastTsNs) {
@@ -223,101 +203,85 @@ export class AccelMouseTracker {
 
     if (this.calibrating) {
       this.calibCount++;
-      this.calibSumX += rawX;
-      this.calibSumY += rawY;
-      if (rawX < this.calibMinX) this.calibMinX = rawX;
-      if (rawX > this.calibMaxX) this.calibMaxX = rawX;
-      if (rawY < this.calibMinY) this.calibMinY = rawY;
-      if (rawY > this.calibMaxY) this.calibMaxY = rawY;
-
-      const spread: number = Math.max(this.calibMaxX - this.calibMinX, this.calibMaxY - this.calibMinY);
-      if (spread > 0.65) {
-        this.calibCount = 0;
-        this.calibSumX = 0;
-        this.calibSumY = 0;
-        this.calibMinX = 999;
-        this.calibMaxX = -999;
-        this.calibMinY = 999;
-        this.calibMaxY = -999;
-        this.emitTelemetry('检测到晃动，请保持手机静止...', '等待静止', false, 0, 0, false);
-        return;
-      }
-
+      this.sumGx += data.x;
+      this.sumGy += data.y;
+      this.sumGz += data.z;
       const pct: number = Math.min(100, Math.round((this.calibCount * 100) / this.CALIB_SAMPLES));
       if (this.calibCount >= this.CALIB_SAMPLES) {
-        this.biasX = this.calibSumX / this.calibCount;
-        this.biasY = this.calibSumY / this.calibCount;
-        this.noiseFloor = Math.max(0.06, spread * 0.65);
+        const mx: number = this.sumGx / this.calibCount;
+        const my: number = this.sumGy / this.calibCount;
+        const mz: number = this.sumGz / this.calibCount;
+        const mag: number = Math.sqrt(mx * mx + my * my + mz * mz);
+        if (mag > 2.0) {
+          this.buildNeutralBasis(mx / mag, my / mag, mz / mag);
+          this.filtGx = mx;
+          this.filtGy = my;
+          this.filtGz = mz;
+          this.hasFilt = true;
+        }
         this.calibrating = false;
-        this.vx = 0;
-        this.vy = 0;
-        this.stillFrames = 0;
-        hilog.info(DOMAIN, TAG, 'Accel calibrated: bias=(%{public}s,%{public}s) noise=%{public}s',
-          this.biasX.toFixed(4), this.biasY.toFixed(4), this.noiseFloor.toFixed(4));
-        this.emitTelemetry('校准完成 · 推动手机即可移动', `噪底 ${this.noiseFloor.toFixed(2)} · ${this.currentHz}Hz`, true, 0, 0, true);
+        hilog.info(DOMAIN, TAG, 'Accel tilt neutral calibrated: g0=(%{public}s,%{public}s,%{public}s)',
+          this.g0x.toFixed(3), this.g0y.toFixed(3), this.g0z.toFixed(3));
+        this.emitTelemetry('零点已定 · 倾斜手机控速，回平即停', `倾角摇杆 · ${this.currentHz}Hz`, true, 0, 0, true);
       } else {
-        this.emitTelemetry(`静放校准中 ${pct}%...`, `请勿触碰手机`, false, 0, 0, false);
+        this.emitTelemetry(`标定基准握姿 ${pct}%...`, '请保持静止', false, 0, 0, false);
       }
       return;
     }
 
     if (this.paused) {
-      this.vx = 0;
-      this.vy = 0;
-      this.emitTelemetry('已暂停', `a=(${rawX.toFixed(2)}, ${rawY.toFixed(2)}) · ${this.currentHz}Hz`, false, 0, 0, false);
+      this.accDx = 0;
+      this.accDy = 0;
+      this.emitTelemetry('已暂停', `倾角摇杆 · ${this.currentHz}Hz`, false, 0, 0, false);
       return;
     }
 
-    let ax: number = rawX - this.biasX;
-    let ay: number = rawY - this.biasY;
-    const deadzone: number = Math.max(0.10, this.noiseFloor * 1.7);
-    const aMag: number = Math.sqrt(ax * ax + ay * ay);
+    // Smooth gravity vector (alpha=0.25 at 100Hz => ~40ms crisp response, filters hand tremor)
+    if (!this.hasFilt) {
+      this.filtGx = data.x;
+      this.filtGy = data.y;
+      this.filtGz = data.z;
+      this.hasFilt = true;
+    } else {
+      this.filtGx = this.filtGx * 0.75 + data.x * 0.25;
+      this.filtGy = this.filtGy * 0.75 + data.y * 0.25;
+      this.filtGz = this.filtGz * 0.75 + data.z * 0.25;
+    }
 
+    const gMag: number = Math.sqrt(
+      this.filtGx * this.filtGx + this.filtGy * this.filtGy + this.filtGz * this.filtGz
+    );
+    if (gMag < 2.0) {
+      return;
+    }
+    const gx: number = this.filtGx / gMag;
+    const gy: number = this.filtGy / gMag;
+    const gz: number = this.filtGz / gMag;
+
+    // Project live unit gravity onto neutral tangent plane (ex = right, ey = top/forward)
+    // Tilting RIGHT side down -> specific force points toward -ex -> -(g·ex) > 0 => cursor RIGHT (+dx)
+    // Tilting TOP edge forward/down -> specific force points toward -ey -> (g·ey) < 0 => cursor UP (-dy)
+    let tiltX: number = -(gx * this.exX + gy * this.exY + gz * this.exZ);
+    let tiltY: number = (gx * this.eyX + gy * this.eyY + gz * this.eyZ);
+    if (this.invertAxes) {
+      tiltX = -tiltX;
+      tiltY = -tiltY;
+    }
+
+    const tiltMag: number = Math.sqrt(tiltX * tiltX + tiltY * tiltY);
+    const deadzone: number = 0.065; // ~3.7 degrees deadzone -> 100% still when flat/neutral
     let sendX: number = 0;
     let sendY: number = 0;
 
-    if (aMag < deadzone) {
-      this.stillFrames++;
-      // Gentle coast decay if still frames < 4, then ZUPT hard-lock at 40ms
-      if (this.stillFrames >= 4) {
-        this.vx = 0;
-        this.vy = 0;
-        this.accDx = 0;
-        this.accDy = 0;
-        this.biasX = this.biasX * 0.985 + rawX * 0.015;
-        this.biasY = this.biasY * 0.985 + rawY * 0.015;
-      } else {
-        this.vx *= 0.85;
-        this.vy *= 0.85;
-      }
-    } else {
-      this.stillFrames = 0;
-      const rx: number[] = this.integrateAxis(
-        this.vx, Math.abs(ax) >= deadzone * 0.65 ? ax : 0, dt, now, this.brakeLockUntilX, this.brakeBlockSignX
-      );
-      this.vx = rx[0];
-      this.brakeLockUntilX = rx[1];
-      this.brakeBlockSignX = rx[2];
+    if (tiltMag > deadzone) {
+      const dirX: number = tiltX / tiltMag;
+      const dirY: number = tiltY / tiltMag;
+      const norm: number = Math.min(1.0, (tiltMag - deadzone) / 0.42);
+      // Quadratic precision-to-fast speed curve (px/sec)
+      const speedPxSec: number = (130.0 + 1750.0 * norm * norm) * this.dpiScale;
 
-      const ry: number[] = this.integrateAxis(
-        this.vy, Math.abs(ay) >= deadzone * 0.65 ? ay : 0, dt, now, this.brakeLockUntilY, this.brakeBlockSignY
-      );
-      this.vy = ry[0];
-      this.brakeLockUntilY = ry[1];
-      this.brakeBlockSignY = ry[2];
-    }
-
-    const vSpeed: number = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
-    if (vSpeed > 0.008) {
-      let mx: number = this.vx;
-      let my: number = -this.vy;
-      if (this.invertAxes) {
-        mx = -mx;
-        my = -my;
-      }
-      const pxGain: number = 2200.0 * this.dpiScale * dt;
-      this.accDx += mx * pxGain;
-      this.accDy += my * pxGain;
+      this.accDx += dirX * speedPxSec * dt;
+      this.accDy += dirY * speedPxSec * dt;
 
       sendX = Math.round(this.accDx);
       sendY = Math.round(this.accDy);
@@ -327,11 +291,16 @@ export class AccelMouseTracker {
       if ((sendX !== 0 || sendY !== 0) && this.onDelta) {
         this.onDelta(sendX, sendY);
       }
+    } else {
+      this.accDx = 0;
+      this.accDy = 0;
     }
 
+    const degX: number = Math.round(Math.asin(Math.max(-1, Math.min(1, tiltX))) * 57.3);
+    const degY: number = Math.round(Math.asin(Math.max(-1, Math.min(1, tiltY))) * 57.3);
     this.emitTelemetry(
-      vSpeed > 0.015 ? '速度积分追踪中' : '静止锁定 (ZUPT)',
-      `v=(${(this.vx * 100).toFixed(0)},${(this.vy * 100).toFixed(0)})cm/s · ${this.currentHz}Hz`,
+      tiltMag > deadzone ? '倾角控速追踪中' : '回平静止锁定',
+      `倾角(${degX}°,${degY}°) · ${this.currentHz}Hz`,
       true,
       sendX,
       sendY,
@@ -370,10 +339,12 @@ export class AccelMouseTracker {
 }
 
 /**
- * Mode 2: Gyroscope Air-Mouse (体感飞鼠).
- * Full 2D (Horizontal + boosted Vertical pitch) with 15-sample sliding-window
- * variance stationary detector that snaps bias to exact mean whenever the hand
- * pauses -> mathematically eliminates directional drift!
+ * Mode 2: World-Frame Gravity-Projected Gyroscope Air-Mouse (体感飞鼠).
+ * Uses ACCELEROMETER (50Hz LPF) to track the true world UP vector u_hat, and projects
+ * GYROSCOPE (100Hz) angular velocity onto:
+ * - True World Yaw (around u_hat) -> Horizontal cursor dx (zero roll cross-talk, works flat/tilted/vertical!)
+ * - True World Pitch (around horizontal right axis r_hat) -> Vertical cursor dy (never mixes with Z yaw!)
+ * Plus 15-sample (~150ms) sliding-window variance stationary auto-zero that eliminates directional drift.
  */
 export class GyroMouseTracker {
   private readonly CALIB_SAMPLES: number = 25;
@@ -393,6 +364,12 @@ export class GyroMouseTracker {
   private biasY: number = 0;
   private biasZ: number = 0;
 
+  // Low-pass filtered world-up unit vector from accelerometer (defaults to flat screen-up)
+  private upX: number = 0;
+  private upY: number = 0;
+  private upZ: number = 1;
+  private hasGravity: boolean = false;
+
   // Ring buffer for 15-sample variance-based stationary auto-zero
   private winX: Float32Array = new Float32Array(15);
   private winY: Float32Array = new Float32Array(15);
@@ -410,7 +387,8 @@ export class GyroMouseTracker {
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: ImuMouseTelemetry) => void) | null = null;
-  private boundCallback: ((data: sensor.GyroscopeResponse) => void) | null = null;
+  private boundGyroCb: ((data: sensor.GyroscopeResponse) => void) | null = null;
+  private boundAccelCb: ((data: sensor.AccelerometerResponse) => void) | null = null;
 
   public setCallbacks(
     onDelta: (dx: number, dy: number) => void,
@@ -446,7 +424,7 @@ export class GyroMouseTracker {
     this.winCount = 0;
     this.accDx = 0;
     this.accDy = 0;
-    this.emitTelemetry('陀螺仪快速归零中...', '请保持静止 0.3 秒', false, 0, 0, true);
+    this.emitTelemetry('体感飞鼠归零中...', '请保持静止 0.3 秒', false, 0, 0, true);
   }
 
   public start(): string {
@@ -458,37 +436,87 @@ export class GyroMouseTracker {
     this.sampleCount = 0;
     this.hzWindowStart = Date.now();
     this.currentHz = 0;
+    this.hasGravity = false;
+    this.upX = 0;
+    this.upY = 0;
+    this.upZ = 1;
 
-    this.boundCallback = (data: sensor.GyroscopeResponse) => {
+    // 1) Attach lightweight 50Hz accelerometer to track true world UP vector (eliminates Z/X axis mix)
+    this.boundAccelCb = (d: sensor.AccelerometerResponse) => {
+      const mag: number = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+      if (mag > 2.0) {
+        const nx: number = d.x / mag;
+        const ny: number = d.y / mag;
+        const nz: number = d.z / mag;
+        if (!this.hasGravity) {
+          this.upX = nx;
+          this.upY = ny;
+          this.upZ = nz;
+          this.hasGravity = true;
+        } else {
+          // Smooth LPF so rapid linear wrist flicks don't distort gravity direction
+          const ux: number = this.upX * 0.90 + nx * 0.10;
+          const uy: number = this.upY * 0.90 + ny * 0.10;
+          const uz: number = this.upZ * 0.90 + nz * 0.10;
+          const uLen: number = Math.sqrt(ux * ux + uy * uy + uz * uz);
+          if (uLen > 0.1) {
+            this.upX = ux / uLen;
+            this.upY = uy / uLen;
+            this.upZ = uz / uLen;
+          }
+        }
+      }
+    };
+    try {
+      sensor.on(sensor.SensorId.ACCELEROMETER, this.boundAccelCb, { interval: 20000000 });
+    } catch (_e) {
+      this.boundAccelCb = null;
+    }
+
+    // 2) Attach 100Hz gyroscope
+    this.boundGyroCb = (data: sensor.GyroscopeResponse) => {
       this.onSample(data);
     };
 
     try {
-      sensor.on(sensor.SensorId.GYROSCOPE, this.boundCallback, { interval: 10000000 });
+      sensor.on(sensor.SensorId.GYROSCOPE, this.boundGyroCb, { interval: 10000000 });
       this.running = true;
-      hilog.info(DOMAIN, TAG, 'GyroMouseTracker started (GYROSCOPE 100Hz)');
+      hilog.info(DOMAIN, TAG, 'GyroMouseTracker started (World-Frame Gravity-Projected GYROSCOPE 100Hz)');
       return '';
     } catch (e) {
-      this.boundCallback = null;
+      this.stopAccelHelper();
+      this.boundGyroCb = null;
       hilog.error(DOMAIN, TAG, 'GyroMouseTracker failed: %{public}s', JSON.stringify(e));
       return `陀螺仪启动失败: ${JSON.stringify(e)}`;
     }
   }
 
+  private stopAccelHelper(): void {
+    if (this.boundAccelCb) {
+      try {
+        sensor.off(sensor.SensorId.ACCELEROMETER, this.boundAccelCb);
+      } catch (_e) {
+      }
+      this.boundAccelCb = null;
+    }
+  }
+
   public stop(): void {
     if (!this.running) {
+      this.stopAccelHelper();
       return;
     }
     this.running = false;
+    this.stopAccelHelper();
     try {
-      if (this.boundCallback) {
-        sensor.off(sensor.SensorId.GYROSCOPE, this.boundCallback);
+      if (this.boundGyroCb) {
+        sensor.off(sensor.SensorId.GYROSCOPE, this.boundGyroCb);
       } else {
         sensor.off(sensor.SensorId.GYROSCOPE);
       }
     } catch (_e) {
     }
-    this.boundCallback = null;
+    this.boundGyroCb = null;
   }
 
   private onSample(data: sensor.GyroscopeResponse): void {
@@ -531,7 +559,7 @@ export class GyroMouseTracker {
         this.biasY = this.sumY / this.calibCount;
         this.biasZ = this.sumZ / this.calibCount;
         this.calibrating = false;
-        this.emitTelemetry('体感飞鼠就绪 · 上下俯仰/左右转腕', `${this.currentHz}Hz · 自动零漂锁`, true, 0, 0, true);
+        this.emitTelemetry('体感飞鼠就绪 · 世界坐标系防串轴', `${this.currentHz}Hz · 自动零漂锁`, true, 0, 0, true);
       }
       return;
     }
@@ -577,11 +605,30 @@ export class GyroMouseTracker {
     const wy: number = data.y - this.biasY;
     const wz: number = data.z - this.biasZ;
 
-    // Natural portrait air-mouse mapping:
-    // Horizontal (left/right): yaw around Z (flat) + Y (tilted)
-    // Vertical (up/down): pitch around X (boosted 1.85x to match horizontal wrist range!)
-    let rawDx: number = -(wz + wy * 0.65);
-    let rawDy: number = -wx * 1.85;
+    // Project angular velocity onto TRUE WORLD horizontal Yaw and vertical Pitch axes:
+    // 1) World Yaw (horizontal left/right sweep) = dot(omega, up_hat)
+    //    Rightward sweep is clockwise around +up_hat => omegaYaw < 0 => rawDx = -omegaYaw > 0
+    const omegaYaw: number = wx * this.upX + wy * this.upY + wz * this.upZ;
+
+    // 2) World Horizontal Right axis r_hat = normalize((1,0,0) - upX * up_hat)
+    //    Pitching phone top UP rotates +around r_hat => omegaPitch > 0 => rawDy = -omegaPitch < 0 (screen UP)
+    let rx: number = 1 - this.upX * this.upX;
+    let ry: number = -this.upX * this.upY;
+    let rz: number = -this.upX * this.upZ;
+    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    if (rLen > 0.25) {
+      rx /= rLen;
+      ry /= rLen;
+      rz /= rLen;
+    } else {
+      rx = 1;
+      ry = 0;
+      rz = 0;
+    }
+    const omegaPitch: number = wx * rx + wy * ry + wz * rz;
+
+    let rawDx: number = -omegaYaw;
+    let rawDy: number = -omegaPitch * 1.45;
     if (this.invertAxes) {
       rawDx = -rawDx;
       rawDy = -rawDy;
@@ -595,7 +642,7 @@ export class GyroMouseTracker {
     if (speed > deadzone) {
       const effective: number = (speed - deadzone) / speed;
       const accel: number = speed > 1.8 ? 1.55 : (speed > 0.7 ? 1.2 : 0.95);
-      const gain: number = 680.0 * this.dpiScale * accel * dt;
+      const gain: number = 700.0 * this.dpiScale * accel * dt;
 
       this.accDx += rawDx * effective * gain;
       this.accDy += rawDy * effective * gain;
@@ -611,8 +658,8 @@ export class GyroMouseTracker {
     }
 
     this.emitTelemetry(
-      '体感飞鼠 · 全向追踪中',
-      `ω=(${wx.toFixed(2)},${wz.toFixed(2)}) · ${this.currentHz}Hz`,
+      '体感飞鼠 · 世界轴追踪中',
+      `Yaw ${(-omegaYaw).toFixed(2)} · Pitch ${(-omegaPitch).toFixed(2)} · ${this.currentHz}Hz`,
       true,
       sendX,
       sendY,

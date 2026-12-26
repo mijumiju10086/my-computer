@@ -68,11 +68,14 @@ export class OpticalMouseTracker {
   private loggedFirstFrame: boolean = false;
   private rawGrid: Uint8Array = new Uint8Array(48 * 48);
 
-  // IMU physical motion gate: locks cursor to 0 when phone is physically stationary
+  // IMU physical motion gate + 2-frame optical flow consistency filter
   private imuGateActive: boolean = false;
   private lastImuMotionMs: number = 0;
   private imuAccelCb: ((d: sensor.LinearAccelerometerResponse) => void) | null = null;
   private imuGyroCb: ((d: sensor.GyroscopeResponse) => void) | null = null;
+  private prevFlowDx: number = 0;
+  private prevFlowDy: number = 0;
+  private hasPrevFlow: boolean = false;
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: OpticalMouseTelemetry) => void) | null = null;
@@ -317,7 +320,7 @@ export class OpticalMouseTracker {
     try {
       this.imuAccelCb = (d: sensor.LinearAccelerometerResponse) => {
         const mag: number = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-        if (mag > 0.14) {
+        if (mag > 0.24) {
           this.lastImuMotionMs = Date.now();
         }
       };
@@ -329,7 +332,7 @@ export class OpticalMouseTracker {
     try {
       this.imuGyroCb = (d: sensor.GyroscopeResponse) => {
         const mag: number = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
-        if (mag > 0.045) {
+        if (mag > 0.08) {
           this.lastImuMotionMs = Date.now();
         }
       };
@@ -559,23 +562,27 @@ export class OpticalMouseTracker {
     const lumaJump: boolean = this.prevMeanLuma >= 0 && Math.abs(meanLuma - this.prevMeanLuma) > 18;
     this.prevMeanLuma = meanLuma;
 
-    const imuMoving: boolean = !this.imuGateActive || (now - this.lastImuMotionMs <= 220);
+    const imuMoving: boolean = !this.imuGateActive || (now - this.lastImuMotionMs <= 140);
 
     if (this.paused) {
       statusText = '已暂停';
+      this.hasPrevFlow = false;
     } else if (lumaJump) {
       statusText = '光线稳定中';
       this.hasPrev = false;
+      this.hasPrevFlow = false;
       this.accDx = 0;
       this.accDy = 0;
     } else if (!imuMoving) {
       trackingOk = true;
       statusText = '静止锁定 (IMU)';
+      this.hasPrevFlow = false;
       this.accDx = 0;
       this.accDy = 0;
-    } else if (span < 3 || meanHp < 0.14) {
-      statusText = meanLuma < 12 ? '画面过暗（可开补光）' : '纯色无纹理';
+    } else if (span < 8 || meanHp < 0.35) {
+      statusText = meanLuma < 12 ? '画面过暗（可开补光）' : '失焦/纹理不足';
       this.hasPrev = false;
+      this.hasPrevFlow = false;
     } else if (this.hasPrev) {
       const flow: number[] = this.estimateOpticalFlow();
       const flowX: number = flow[0];
@@ -584,36 +591,53 @@ export class OpticalMouseTracker {
       const zeroGain: number = flow[3]; // (sad0 - fineSad) / sad0
       lastConf = zeroGain;
 
-      // IMU confirms physical movement -> allow responsive optical tracking (relaxed zeroGain)
-      if (confidence > 0.03) {
+      // Strict optical-flow quality gate (prevents out-of-focus noise wandering!)
+      if (confidence >= 0.14 && zeroGain >= 0.18) {
         trackingOk = true;
-        if (zeroGain >= 0.05) {
-          let phoneDx: number = 0;
-          let phoneDy: number = 0;
-          if (this.sensorOrientation === 90) {
-            phoneDx = flowY;
-            phoneDy = -flowX;
-          } else if (this.sensorOrientation === 270) {
-            phoneDx = -flowY;
-            phoneDy = flowX;
-          } else if (this.sensorOrientation === 180) {
-            phoneDx = flowX;
-            phoneDy = flowY;
-          } else {
-            phoneDx = -flowX;
-            phoneDy = -flowY;
-          }
-          if (this.invertAxes) {
-            phoneDx = -phoneDx;
-            phoneDy = -phoneDy;
-          }
+        let phoneDx: number = 0;
+        let phoneDy: number = 0;
+        if (this.sensorOrientation === 90) {
+          phoneDx = flowY;
+          phoneDy = -flowX;
+        } else if (this.sensorOrientation === 270) {
+          phoneDx = -flowY;
+          phoneDy = flowX;
+        } else if (this.sensorOrientation === 180) {
+          phoneDx = flowX;
+          phoneDy = flowY;
+        } else {
+          phoneDx = -flowX;
+          phoneDy = -flowY;
+        }
+        if (this.invertAxes) {
+          phoneDx = -phoneDx;
+          phoneDy = -phoneDy;
+        }
 
-          const mag: number = Math.sqrt(phoneDx * phoneDx + phoneDy * phoneDy);
-          if (mag >= 0.15 && mag <= this.MAX_SHIFT * 1.15) {
-            const accel: number = mag > 3.5 ? 1.55 : (mag > 1.5 ? 1.2 : 0.95);
-            const gain: number = 10.5 * this.dpiScale * accel;
-            this.accDx += phoneDx * gain;
-            this.accDy += phoneDy * gain;
+        const mag: number = Math.sqrt(phoneDx * phoneDx + phoneDy * phoneDy);
+        if (mag >= 0.25 && mag <= 5.5) {
+          // 2-frame directional agreement: reject sudden random 1-frame noise spikes (>120 deg flip)
+          let consistent: boolean = true;
+          if (this.hasPrevFlow) {
+            const pMag: number = Math.sqrt(this.prevFlowDx * this.prevFlowDx + this.prevFlowDy * this.prevFlowDy);
+            if (pMag > 0.6) {
+              const cosAngle: number = (phoneDx * this.prevFlowDx + phoneDy * this.prevFlowDy) / (mag * pMag);
+              if (cosAngle < -0.5) {
+                consistent = false;
+              }
+            }
+          }
+          if (consistent) {
+            const smX: number = this.hasPrevFlow ? (phoneDx * 0.65 + this.prevFlowDx * 0.35) : phoneDx;
+            const smY: number = this.hasPrevFlow ? (phoneDy * 0.65 + this.prevFlowDy * 0.35) : phoneDy;
+            this.prevFlowDx = smX;
+            this.prevFlowDy = smY;
+            this.hasPrevFlow = true;
+
+            const accel: number = mag > 3.0 ? 1.35 : (mag > 1.2 ? 1.1 : 0.85);
+            const gain: number = 8.0 * this.dpiScale * accel;
+            this.accDx += smX * gain;
+            this.accDy += smY * gain;
 
             sendX = Math.round(this.accDx);
             sendY = Math.round(this.accDy);
@@ -623,10 +647,17 @@ export class OpticalMouseTracker {
             if ((sendX !== 0 || sendY !== 0) && this.onDelta) {
               this.onDelta(sendX, sendY);
             }
+          } else {
+            this.prevFlowDx = phoneDx;
+            this.prevFlowDy = phoneDy;
+            this.hasPrevFlow = true;
           }
+        } else {
+          this.hasPrevFlow = false;
         }
       } else {
-        statusText = '失焦/快速移动';
+        statusText = '纹理失焦 · 已过滤噪点';
+        this.hasPrevFlow = false;
       }
     }
 
@@ -634,7 +665,7 @@ export class OpticalMouseTracker {
     const tmp: Int16Array = this.prevGrid;
     this.prevGrid = this.currGrid;
     this.currGrid = tmp;
-    this.hasPrev = !this.paused && !lumaJump && span >= 3 && meanHp >= 0.18;
+    this.hasPrev = !this.paused && !lumaJump && span >= 8 && meanHp >= 0.35;
 
     if (now - this.lastDiagLogMs >= 2000) {
       this.lastDiagLogMs = now;

@@ -167,7 +167,7 @@ struct Index {
   @State selectedPeerId: string = '';
   @State gamepadOpen: boolean = false;
   @State opticalMouseOpen: boolean = false;
-  @State opticalEngine: 'accel' | 'gyro' | 'camera' = 'accel';
+  @State opticalEngine: 'accel' | 'gyro' | 'camera' = 'gyro';
   @State opticalMetricText: string = '';
   @State opticalRunning: boolean = false;
   @State opticalPaused: boolean = false;
@@ -5519,7 +5519,7 @@ struct Index {
       // 3-Way Engine Switcher: 桌面加速 (Accel) | 体感飞鼠 (Gyro) | 镜头光电 (Camera)
       Row({ space: 6 }) {
         Button({ type: ButtonType.Normal }) {
-          Text('桌面加速')
+          Text('倾角加速')
             .fontSize(12)
             .fontWeight(this.opticalEngine === 'accel' ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.opticalEngine === 'accel' ? '#0B0F17' : '#CBD5E1')
@@ -6114,7 +6114,7 @@ struct Index {
                     .fontSize(13)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.accentColor())
-                  Text('桌面加速')
+                  Text('倾角加速')
                     .fontSize(12.5)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
