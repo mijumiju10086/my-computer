@@ -17,6 +17,7 @@ import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServe
 import { BtSppClient, BtDeviceItem } from '../core/BtSppClient';
 import { UinputInjector, UinputStatus } from '../core/UinputInjector';
 import { OpticalMouseTracker, OpticalMouseTelemetry, OpticalTorchMode } from '../core/OpticalMouseTracker';
+import { AccelMouseTracker, GyroMouseTracker, ImuMouseTelemetry } from '../core/ImuMouseTracker';
 
 interface PcKeyDef {
   label: string;
@@ -166,6 +167,8 @@ struct Index {
   @State selectedPeerId: string = '';
   @State gamepadOpen: boolean = false;
   @State opticalMouseOpen: boolean = false;
+  @State opticalEngine: 'accel' | 'gyro' | 'camera' = 'accel';
+  @State opticalMetricText: string = '';
   @State opticalRunning: boolean = false;
   @State opticalPaused: boolean = false;
   @State opticalInvertAxes: boolean = false;
@@ -185,6 +188,8 @@ struct Index {
   @State opticalLastDx: number = 0;
   @State opticalLastDy: number = 0;
   private opticalTracker: OpticalMouseTracker = new OpticalMouseTracker();
+  private accelTracker: AccelMouseTracker = new AccelMouseTracker();
+  private gyroTracker: GyroMouseTracker = new GyroMouseTracker();
   private opticalWheelLastY: number = 0;
   private opticalWheelStartY: number = 0;
   private opticalWheelMoved: number = 0;
@@ -1979,15 +1984,17 @@ struct Index {
     this.applyWindowTheme();
   }
 
-  private async setOpticalMouseMode(enable: boolean): Promise<void> {
+  private async setOpticalMouseMode(enable: boolean, engine?: 'accel' | 'gyro' | 'camera'): Promise<void> {
     if (enable) {
+      if (engine) {
+        this.opticalEngine = engine;
+      }
       this.landscapePadOpen = false;
       this.gamepadOpen = false;
       this.pcMirrorOpen = false;
       this.showSettings = false;
       this.showAddPcModal = false;
       this.opticalErrorText = '';
-      this.opticalStatusText = '正在请求相机权限...';
       this.opticalPaused = false;
       this.opticalLeftDown = false;
       this.opticalRightDown = false;
@@ -2003,64 +2010,7 @@ struct Index {
       } catch (_e) {
       }
 
-      const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
-      if (!ctx) {
-        this.opticalErrorText = '无法获取应用上下文';
-        this.opticalStatusText = '启动失败';
-        return;
-      }
-
-      try {
-        const atMgr = abilityAccessCtrl.createAtManager();
-        const res = await atMgr.requestPermissionsFromUser(ctx, ['ohos.permission.CAMERA']);
-        const granted: boolean = res && res.authResults && res.authResults.length > 0 && res.authResults[0] === 0;
-        if (!granted) {
-          this.opticalErrorText = '需要相机权限才能通过后置镜头追踪桌面位移';
-          this.opticalStatusText = '未授权相机';
-          return;
-        }
-      } catch (e) {
-        this.opticalErrorText = `权限申请失败: ${JSON.stringify(e)}`;
-        this.opticalStatusText = '权限异常';
-        return;
-      }
-
-      if (!this.opticalMouseOpen) {
-        return;
-      }
-
-      this.opticalTracker.setCallbacks(
-        (dx: number, dy: number) => {
-          this.server.sendFastMove(dx, dy);
-        },
-        (t: OpticalMouseTelemetry) => {
-          this.opticalRunning = t.running;
-          this.opticalFps = t.fps;
-          this.opticalLuma = t.meanLuma;
-          this.opticalTexture = t.textureScore;
-          this.opticalTorchActive = t.torchActive;
-          this.opticalTorchMode = t.torchMode;
-          this.opticalTrackingOk = t.trackingOk;
-          this.opticalStatusText = t.statusText;
-          this.opticalLastDx = t.lastDx;
-          this.opticalLastDy = t.lastDy;
-        }
-      );
-      this.opticalTracker.setDpiScale(this.opticalDpi);
-      this.opticalTracker.setInvertAxes(this.opticalInvertAxes);
-      this.opticalTracker.setPaused(false);
-      this.opticalTracker.setTorchMode(this.opticalTorchMode);
-
-      this.opticalStatusText = '正在启动后置镜头...';
-      const err: string = await this.opticalTracker.start(ctx);
-      if (err.length > 0) {
-        this.opticalErrorText = err;
-        this.opticalStatusText = '启动失败';
-        this.opticalRunning = false;
-      } else {
-        this.opticalRunning = true;
-        this.opticalStatusText = '追踪中';
-      }
+      await this.startActiveMouseEngine(this.opticalEngine);
     } else {
       if (this.opticalLeftDown) {
         this.opticalLeftDown = false;
@@ -2074,7 +2024,7 @@ struct Index {
       this.opticalRunning = false;
       this.opticalTorchActive = false;
       this.opticalWheelActive = false;
-      await this.opticalTracker.stop();
+      await this.stopAllMouseEngines();
       try {
         const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
         if (win) {
@@ -2083,6 +2033,150 @@ struct Index {
       } catch (_e) {
       }
       this.applyWindowTheme();
+    }
+  }
+
+  private async stopAllMouseEngines(): Promise<void> {
+    this.accelTracker.stop();
+    this.gyroTracker.stop();
+    await this.opticalTracker.stop();
+    this.opticalTorchActive = false;
+    this.opticalRunning = false;
+  }
+
+  private async startActiveMouseEngine(engine: 'accel' | 'gyro' | 'camera'): Promise<void> {
+    await this.stopAllMouseEngines();
+    if (!this.opticalMouseOpen) {
+      return;
+    }
+    this.opticalEngine = engine;
+    this.opticalErrorText = '';
+    this.opticalMetricText = '';
+    this.opticalTrackingOk = false;
+    this.opticalLastDx = 0;
+    this.opticalLastDy = 0;
+
+    if (engine === 'accel') {
+      this.accelTracker.setCallbacks(
+        (dx: number, dy: number) => {
+          this.server.sendFastMove(dx, dy);
+        },
+        (t: ImuMouseTelemetry) => {
+          this.opticalRunning = t.running;
+          this.opticalFps = t.hz;
+          this.opticalTrackingOk = t.trackingOk;
+          this.opticalStatusText = t.statusText;
+          this.opticalMetricText = t.metricText;
+          this.opticalLastDx = t.lastDx;
+          this.opticalLastDy = t.lastDy;
+        }
+      );
+      this.accelTracker.setDpiScale(this.opticalDpi);
+      this.accelTracker.setInvertAxes(this.opticalInvertAxes);
+      this.accelTracker.setPaused(this.opticalPaused);
+      const err: string = this.accelTracker.start();
+      if (err.length > 0) {
+        this.opticalErrorText = err;
+        this.opticalStatusText = '启动失败';
+      } else {
+        this.opticalRunning = true;
+      }
+      return;
+    }
+
+    if (engine === 'gyro') {
+      this.gyroTracker.setCallbacks(
+        (dx: number, dy: number) => {
+          this.server.sendFastMove(dx, dy);
+        },
+        (t: ImuMouseTelemetry) => {
+          this.opticalRunning = t.running;
+          this.opticalFps = t.hz;
+          this.opticalTrackingOk = t.trackingOk;
+          this.opticalStatusText = t.statusText;
+          this.opticalMetricText = t.metricText;
+          this.opticalLastDx = t.lastDx;
+          this.opticalLastDy = t.lastDy;
+        }
+      );
+      this.gyroTracker.setDpiScale(this.opticalDpi);
+      this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
+      this.gyroTracker.setPaused(this.opticalPaused);
+      const err: string = this.gyroTracker.start();
+      if (err.length > 0) {
+        this.opticalErrorText = err;
+        this.opticalStatusText = '启动失败';
+      } else {
+        this.opticalRunning = true;
+      }
+      return;
+    }
+
+    // engine === 'camera'
+    this.opticalStatusText = '正在请求相机权限...';
+    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    if (!ctx) {
+      this.opticalErrorText = '无法获取应用上下文';
+      this.opticalStatusText = '启动失败';
+      return;
+    }
+    try {
+      const atMgr = abilityAccessCtrl.createAtManager();
+      const res = await atMgr.requestPermissionsFromUser(ctx, ['ohos.permission.CAMERA']);
+      const granted: boolean = res && res.authResults && res.authResults.length > 0 && res.authResults[0] === 0;
+      if (!granted) {
+        this.opticalErrorText = '需要相机权限才能使用镜头光电模式';
+        this.opticalStatusText = '未授权相机';
+        return;
+      }
+    } catch (e) {
+      this.opticalErrorText = `权限申请失败: ${JSON.stringify(e)}`;
+      this.opticalStatusText = '权限异常';
+      return;
+    }
+    if (!this.opticalMouseOpen || this.opticalEngine !== 'camera') {
+      return;
+    }
+    this.opticalTracker.setCallbacks(
+      (dx: number, dy: number) => {
+        this.server.sendFastMove(dx, dy);
+      },
+      (t: OpticalMouseTelemetry) => {
+        this.opticalRunning = t.running;
+        this.opticalFps = t.fps;
+        this.opticalLuma = t.meanLuma;
+        this.opticalTexture = t.textureScore;
+        this.opticalTorchActive = t.torchActive;
+        this.opticalTorchMode = t.torchMode;
+        this.opticalTrackingOk = t.trackingOk;
+        this.opticalStatusText = t.statusText;
+        this.opticalMetricText = `亮度 ${t.meanLuma} · 纹理 ${t.textureScore.toFixed(1)} · ${t.fps}fps`;
+        this.opticalLastDx = t.lastDx;
+        this.opticalLastDy = t.lastDy;
+      }
+    );
+    this.opticalTracker.setDpiScale(this.opticalDpi);
+    this.opticalTracker.setInvertAxes(this.opticalInvertAxes);
+    this.opticalTracker.setPaused(this.opticalPaused);
+    this.opticalTracker.setTorchMode(this.opticalTorchMode);
+    this.opticalStatusText = '正在启动后置镜头...';
+    const err: string = await this.opticalTracker.start(ctx);
+    if (err.length > 0) {
+      this.opticalErrorText = err;
+      this.opticalStatusText = '启动失败';
+      this.opticalRunning = false;
+    } else {
+      this.opticalRunning = true;
+      this.opticalStatusText = '追踪中';
+    }
+  }
+
+  private recalibrateActiveImu(): void {
+    this.hapticBubble('click');
+    if (this.opticalEngine === 'accel') {
+      this.accelTracker.recalibrate();
+    } else if (this.opticalEngine === 'gyro') {
+      this.gyroTracker.recalibrate();
     }
   }
 
@@ -5348,7 +5442,7 @@ struct Index {
   @Builder
   buildOpticalMouseView() {
     Column({ space: 0 }) {
-      // Top Status & 3-State Backlight Bar
+      // Top Status & Action Bar
       Row({ space: 8 }) {
         Row({ space: 6 }) {
           Row()
@@ -5359,12 +5453,14 @@ struct Index {
               ? '#EF4444'
               : (this.opticalTrackingOk ? '#22C55E' : '#F59E0B'))
           Column({ space: 1 }) {
-            Text(`光电鼠标 · ${this.opticalStatusText}`)
+            Text(this.opticalStatusText)
               .fontSize(13)
               .fontWeight(FontWeight.Medium)
               .fontColor('#F8FAFC')
               .maxLines(1)
-            Text(`亮度 ${this.opticalLuma} · 纹理 ${this.opticalTexture.toFixed(1)} · ${this.opticalFps}fps`)
+            Text(this.opticalMetricText.length > 0
+              ? this.opticalMetricText
+              : `${this.opticalFps}Hz`)
               .fontSize(10.5)
               .fontColor('#94A3B8')
               .maxLines(1)
@@ -5373,19 +5469,33 @@ struct Index {
         }
         .layoutWeight(1)
 
-        // 3-State Backlight Toggle (Default OFF -> Auto -> ON)
-        Button({ type: ButtonType.Normal }) {
-          Text(this.opticalTorchLabel())
-            .fontSize(11.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.opticalTorchActive ? '#111827' : '#E2E8F0')
+        if (this.opticalEngine === 'camera') {
+          Button({ type: ButtonType.Normal }) {
+            Text(this.opticalTorchLabel())
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.opticalTorchActive ? '#111827' : '#E2E8F0')
+          }
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .backgroundColor(this.opticalTorchActive ? '#F59E0B' : '#1E293B')
+          .borderRadius(16)
+          .border({ width: 0.8, color: this.opticalTorchActive ? '#FBBF24' : '#334155', radius: 16 })
+          .onClick(() => this.cycleOpticalTorch())
+        } else {
+          Button({ type: ButtonType.Normal }) {
+            Text('重新校准')
+              .fontSize(11.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#E2E8F0')
+          }
+          .height(32)
+          .padding({ left: 10, right: 10 })
+          .backgroundColor('#1E293B')
+          .borderRadius(16)
+          .border({ width: 0.8, color: '#38BDF8', radius: 16 })
+          .onClick(() => this.recalibrateActiveImu())
         }
-        .height(32)
-        .padding({ left: 10, right: 10 })
-        .backgroundColor(this.opticalTorchActive ? '#F59E0B' : '#1E293B')
-        .borderRadius(16)
-        .border({ width: 0.8, color: this.opticalTorchActive ? '#FBBF24' : '#334155', radius: 16 })
-        .onClick(() => this.cycleOpticalTorch())
 
         Button({ type: ButtonType.Normal }) {
           Text('退出')
@@ -5403,7 +5513,64 @@ struct Index {
         })
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 8 })
+      .padding({ left: 14, right: 14, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 6 })
+      .backgroundColor('#0B0F17')
+
+      // 3-Way Engine Switcher: 桌面加速 (Accel) | 体感飞鼠 (Gyro) | 镜头光电 (Camera)
+      Row({ space: 6 }) {
+        Button({ type: ButtonType.Normal }) {
+          Text('桌面加速')
+            .fontSize(12)
+            .fontWeight(this.opticalEngine === 'accel' ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(this.opticalEngine === 'accel' ? '#0B0F17' : '#CBD5E1')
+        }
+        .layoutWeight(1)
+        .height(30)
+        .backgroundColor(this.opticalEngine === 'accel' ? '#38BDF8' : '#161D2B')
+        .borderRadius(10)
+        .onClick(() => {
+          if (this.opticalEngine !== 'accel') {
+            this.hapticBubble('key');
+            this.startActiveMouseEngine('accel');
+          }
+        })
+
+        Button({ type: ButtonType.Normal }) {
+          Text('体感飞鼠')
+            .fontSize(12)
+            .fontWeight(this.opticalEngine === 'gyro' ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(this.opticalEngine === 'gyro' ? '#0B0F17' : '#CBD5E1')
+        }
+        .layoutWeight(1)
+        .height(30)
+        .backgroundColor(this.opticalEngine === 'gyro' ? '#22C55E' : '#161D2B')
+        .borderRadius(10)
+        .onClick(() => {
+          if (this.opticalEngine !== 'gyro') {
+            this.hapticBubble('key');
+            this.startActiveMouseEngine('gyro');
+          }
+        })
+
+        Button({ type: ButtonType.Normal }) {
+          Text('镜头光电')
+            .fontSize(12)
+            .fontWeight(this.opticalEngine === 'camera' ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(this.opticalEngine === 'camera' ? '#0B0F17' : '#CBD5E1')
+        }
+        .layoutWeight(1)
+        .height(30)
+        .backgroundColor(this.opticalEngine === 'camera' ? '#F59E0B' : '#161D2B')
+        .borderRadius(10)
+        .onClick(() => {
+          if (this.opticalEngine !== 'camera') {
+            this.hapticBubble('key');
+            this.startActiveMouseEngine('camera');
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 2, bottom: 6 })
       .backgroundColor('#0B0F17')
 
       // Secondary Tuning Strip: DPI Slider + Pause + Axis Flip
@@ -5426,6 +5593,8 @@ struct Index {
           .onChange((val: number) => {
             this.opticalDpi = Math.round(val * 10) / 10;
             this.opticalTracker.setDpiScale(this.opticalDpi);
+            this.accelTracker.setDpiScale(this.opticalDpi);
+            this.gyroTracker.setDpiScale(this.opticalDpi);
           })
 
         Button({ type: ButtonType.Normal }) {
@@ -5440,6 +5609,8 @@ struct Index {
         .onClick(() => {
           this.opticalPaused = !this.opticalPaused;
           this.opticalTracker.setPaused(this.opticalPaused);
+          this.accelTracker.setPaused(this.opticalPaused);
+          this.gyroTracker.setPaused(this.opticalPaused);
           this.hapticBubble('key');
         })
 
@@ -5455,6 +5626,8 @@ struct Index {
         .onClick(() => {
           this.opticalInvertAxes = !this.opticalInvertAxes;
           this.opticalTracker.setInvertAxes(this.opticalInvertAxes);
+          this.accelTracker.setInvertAxes(this.opticalInvertAxes);
+          this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
           this.hapticBubble('key');
         })
       }
@@ -5932,33 +6105,56 @@ struct Index {
           .width('100%')
           }
 
-          // Physical Optical Mouse Mode Entry (Phone / Tablet)
+          // Physical Mouse Modes: Accel (Desktop) & Gyro (Air Mouse) separated for side-by-side testing
           if (!this.isHarmonyPc()) {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: 8 }) {
-                Text('◎')
-                  .fontSize(15)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.accentColor())
-                Text('实体光电鼠标模式')
-                  .fontSize(13.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(this.fgInk())
-                Text('后置镜头桌面追踪 · 防误触手托')
-                  .fontSize(11)
-                  .fontColor(this.fgMuted())
-                  .maxLines(1)
+            Row({ space: 8 }) {
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 6 }) {
+                  Text('◎')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.accentColor())
+                  Text('桌面加速鼠标')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                    .maxLines(1)
+                }
               }
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor(this.bgInset())
+              .borderRadius(12)
+              .border({ width: 0.8, color: this.lineColor(), radius: 12 })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.setOpticalMouseMode(true, 'accel');
+              })
+
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 6 }) {
+                  Text('◈')
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.okColor())
+                  Text('体感飞鼠')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                    .maxLines(1)
+                }
+              }
+              .layoutWeight(1)
+              .height(42)
+              .backgroundColor(this.bgInset())
+              .borderRadius(12)
+              .border({ width: 0.8, color: this.lineColor(), radius: 12 })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.setOpticalMouseMode(true, 'gyro');
+              })
             }
             .width('100%')
-            .height(42)
-            .backgroundColor(this.bgInset())
-            .borderRadius(12)
-            .border({ width: 0.8, color: this.lineColor(), radius: 12 })
-            .onClick(() => {
-              this.hapticBubble('key');
-              this.setOpticalMouseMode(true);
-            })
           }
 
           // Quick Type-to-Device Row
