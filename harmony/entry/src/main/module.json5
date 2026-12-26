@@ -13,6 +13,8 @@
       { "name": "ohos.permission.GET_WIFI_INFO" },
       { "name": "ohos.permission.KEEP_BACKGROUND_RUNNING" },
       { "name": "ohos.permission.VIBRATE" },
+      { "name": "ohos.permission.ACCELEROMETER" },
+      { "name": "ohos.permission.GYROSCOPE" },
       {
         "name": "ohos.permission.ACCESS_BLUETOOTH",
         "reason": "$string:perm_bluetooth_reason",

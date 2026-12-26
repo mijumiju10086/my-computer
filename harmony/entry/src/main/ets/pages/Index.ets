@@ -5553,7 +5553,7 @@ struct Index {
         })
 
         Button({ type: ButtonType.Normal }) {
-          Text('镜头光电')
+          Text('镜头飞鼠')
             .fontSize(12)
             .fontWeight(this.opticalEngine === 'camera' ? FontWeight.Bold : FontWeight.Medium)
             .fontColor(this.opticalEngine === 'camera' ? '#0B0F17' : '#CBD5E1')
@@ -6105,24 +6105,24 @@ struct Index {
           .width('100%')
           }
 
-          // Physical Mouse Modes: Accel (Desktop) & Gyro (Air Mouse) separated for side-by-side testing
+          // Physical Mouse Modes: Accel (Desktop) | Gyro (Air Mouse) | Camera (Hybrid Optical)
           if (!this.isHarmonyPc()) {
-            Row({ space: 8 }) {
+            Row({ space: 6 }) {
               Button({ type: ButtonType.Normal }) {
-                Row({ space: 6 }) {
+                Row({ space: 4 }) {
                   Text('◎')
-                    .fontSize(14)
+                    .fontSize(13)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.accentColor())
-                  Text('桌面加速鼠标')
-                    .fontSize(13)
+                  Text('桌面加速')
+                    .fontSize(12.5)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                     .maxLines(1)
                 }
               }
               .layoutWeight(1)
-              .height(42)
+              .height(40)
               .backgroundColor(this.bgInset())
               .borderRadius(12)
               .border({ width: 0.8, color: this.lineColor(), radius: 12 })
@@ -6132,26 +6132,49 @@ struct Index {
               })
 
               Button({ type: ButtonType.Normal }) {
-                Row({ space: 6 }) {
+                Row({ space: 4 }) {
                   Text('◈')
-                    .fontSize(14)
+                    .fontSize(13)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.okColor())
                   Text('体感飞鼠')
-                    .fontSize(13)
+                    .fontSize(12.5)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                     .maxLines(1)
                 }
               }
               .layoutWeight(1)
-              .height(42)
+              .height(40)
               .backgroundColor(this.bgInset())
               .borderRadius(12)
               .border({ width: 0.8, color: this.lineColor(), radius: 12 })
               .onClick(() => {
                 this.hapticBubble('key');
                 this.setOpticalMouseMode(true, 'gyro');
+              })
+
+              Button({ type: ButtonType.Normal }) {
+                Row({ space: 4 }) {
+                  Text('◉')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor('#F59E0B')
+                  Text('镜头飞鼠')
+                    .fontSize(12.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                    .maxLines(1)
+                }
+              }
+              .layoutWeight(1)
+              .height(40)
+              .backgroundColor(this.bgInset())
+              .borderRadius(12)
+              .border({ width: 0.8, color: this.lineColor(), radius: 12 })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.setOpticalMouseMode(true, 'camera');
               })
             }
             .width('100%')

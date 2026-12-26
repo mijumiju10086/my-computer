@@ -1,6 +1,7 @@
 import { camera } from '@kit.CameraKit';
 import { image } from '@kit.ImageKit';
 import { common } from '@kit.AbilityKit';
+import { sensor } from '@kit.SensorServiceKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const TAG: string = 'OpticalMouseTracker';
@@ -66,6 +67,12 @@ export class OpticalMouseTracker {
   private lastDiagLogMs: number = 0;
   private loggedFirstFrame: boolean = false;
   private rawGrid: Uint8Array = new Uint8Array(48 * 48);
+
+  // IMU physical motion gate: locks cursor to 0 when phone is physically stationary
+  private imuGateActive: boolean = false;
+  private lastImuMotionMs: number = 0;
+  private imuAccelCb: ((d: sensor.LinearAccelerometerResponse) => void) | null = null;
+  private imuGyroCb: ((d: sensor.GyroscopeResponse) => void) | null = null;
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: OpticalMouseTelemetry) => void) | null = null;
@@ -240,6 +247,9 @@ export class OpticalMouseTracker {
       await this.session.start();
       this.running = true;
 
+      // Start lightweight IMU motion gate (50Hz) to eliminate stationary optical drift
+      this.startImuMotionGate();
+
       // Apply initial torch preference (default OFF)
       this.setTorchMode(this.torchMode);
 
@@ -259,6 +269,7 @@ export class OpticalMouseTracker {
     this.hasPrev = false;
     this.accDx = 0;
     this.accDy = 0;
+    this.stopImuMotionGate();
 
     try {
       this.applyTorchHardware(false);
@@ -298,6 +309,53 @@ export class OpticalMouseTracker {
       this.receiver = null;
     }
     this.cameraManager = null;
+  }
+
+  private startImuMotionGate(): void {
+    this.stopImuMotionGate();
+    this.lastImuMotionMs = Date.now();
+    try {
+      this.imuAccelCb = (d: sensor.LinearAccelerometerResponse) => {
+        const mag: number = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (mag > 0.14) {
+          this.lastImuMotionMs = Date.now();
+        }
+      };
+      sensor.on(sensor.SensorId.LINEAR_ACCELEROMETER, this.imuAccelCb, { interval: 20000000 });
+      this.imuGateActive = true;
+    } catch (_e) {
+      this.imuAccelCb = null;
+    }
+    try {
+      this.imuGyroCb = (d: sensor.GyroscopeResponse) => {
+        const mag: number = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (mag > 0.045) {
+          this.lastImuMotionMs = Date.now();
+        }
+      };
+      sensor.on(sensor.SensorId.GYROSCOPE, this.imuGyroCb, { interval: 20000000 });
+      this.imuGateActive = true;
+    } catch (_e) {
+      this.imuGyroCb = null;
+    }
+  }
+
+  private stopImuMotionGate(): void {
+    this.imuGateActive = false;
+    if (this.imuAccelCb) {
+      try {
+        sensor.off(sensor.SensorId.LINEAR_ACCELEROMETER, this.imuAccelCb);
+      } catch (_e) {
+      }
+      this.imuAccelCb = null;
+    }
+    if (this.imuGyroCb) {
+      try {
+        sensor.off(sensor.SensorId.GYROSCOPE, this.imuGyroCb);
+      } catch (_e) {
+      }
+      this.imuGyroCb = null;
+    }
   }
 
   private applyTorchHardware(on: boolean): void {
@@ -501,6 +559,8 @@ export class OpticalMouseTracker {
     const lumaJump: boolean = this.prevMeanLuma >= 0 && Math.abs(meanLuma - this.prevMeanLuma) > 18;
     this.prevMeanLuma = meanLuma;
 
+    const imuMoving: boolean = !this.imuGateActive || (now - this.lastImuMotionMs <= 220);
+
     if (this.paused) {
       statusText = '已暂停';
     } else if (lumaJump) {
@@ -508,7 +568,12 @@ export class OpticalMouseTracker {
       this.hasPrev = false;
       this.accDx = 0;
       this.accDy = 0;
-    } else if (span < 3 || meanHp < 0.18) {
+    } else if (!imuMoving) {
+      trackingOk = true;
+      statusText = '静止锁定 (IMU)';
+      this.accDx = 0;
+      this.accDy = 0;
+    } else if (span < 3 || meanHp < 0.14) {
       statusText = meanLuma < 12 ? '画面过暗（可开补光）' : '纯色无纹理';
       this.hasPrev = false;
     } else if (this.hasPrev) {
@@ -519,11 +584,10 @@ export class OpticalMouseTracker {
       const zeroGain: number = flow[3]; // (sad0 - fineSad) / sad0
       lastConf = zeroGain;
 
-      // Require BOTH sharp spatial match AND genuine improvement over zero-shift (0,0)
-      // so stationary CMOS noise never moves the cursor!
-      if (confidence > 0.04) {
+      // IMU confirms physical movement -> allow responsive optical tracking (relaxed zeroGain)
+      if (confidence > 0.03) {
         trackingOk = true;
-        if (zeroGain >= 0.12) {
+        if (zeroGain >= 0.05) {
           let phoneDx: number = 0;
           let phoneDy: number = 0;
           if (this.sensorOrientation === 90) {
@@ -545,9 +609,9 @@ export class OpticalMouseTracker {
           }
 
           const mag: number = Math.sqrt(phoneDx * phoneDx + phoneDy * phoneDy);
-          if (mag >= 0.28 && mag <= this.MAX_SHIFT * 1.1) {
-            const accel: number = mag > 3.5 ? 1.5 : (mag > 1.5 ? 1.15 : 0.9);
-            const gain: number = 9.0 * this.dpiScale * accel;
+          if (mag >= 0.15 && mag <= this.MAX_SHIFT * 1.15) {
+            const accel: number = mag > 3.5 ? 1.55 : (mag > 1.5 ? 1.2 : 0.95);
+            const gain: number = 10.5 * this.dpiScale * accel;
             this.accDx += phoneDx * gain;
             this.accDy += phoneDy * gain;
 
