@@ -39,6 +39,8 @@ public class TabletPointerReceiver {
     private static final String KEY_HOST = "phone_host";
     private static final String KEY_TOKEN = "phone_token";
     private static final String KEY_NAME = "phone_name";
+    private static final String KEY_NATURAL_SCROLL = "natural_scroll";
+    private static final String KEY_CURSOR_SPEED = "cursor_speed";
 
     private static final int PHONE_HTTP_PORT = 19810;
     private static final int PHONE_CTRL_PORT = 19813;
@@ -113,9 +115,142 @@ public class TabletPointerReceiver {
             o.put("serviceEnabled", TabletCursorService.isRunning());
             o.put("error", lastError == null ? "" : lastError);
             o.put("gatewayHint", savedHost.isEmpty() ? "192.168.43.1" : savedHost);
+            o.put("naturalScroll", prefs.getBoolean(KEY_NATURAL_SCROLL, true));
+            o.put("cursorSpeed", (double) Math.round(prefs.getFloat(KEY_CURSOR_SPEED, 1.35f) * 100f) / 100.0);
         } catch (Exception ignored) {
         }
         return o.toString();
+    }
+
+    public String updateInputPrefs(boolean naturalScroll, float cursorSpeed) {
+        float clamped = Math.max(0.6f, Math.min(2.5f, cursorSpeed));
+        prefs.edit()
+                .putBoolean(KEY_NATURAL_SCROLL, naturalScroll)
+                .putFloat(KEY_CURSOR_SPEED, clamped)
+                .apply();
+        TabletCursorService svc = TabletCursorService.getInstance();
+        if (svc != null) {
+            svc.updateInputPrefs(naturalScroll, clamped);
+        }
+        emitStatus();
+        return getStatusJson();
+    }
+
+    public String pullPhoneClipboard() {
+        JSONObject res = new JSONObject();
+        try {
+            String host = sanitizeHost(activeHost.isEmpty() ? prefs.getString(KEY_HOST, "") : activeHost);
+            String tok = prefs.getString(KEY_TOKEN, "").trim();
+            if (host.isEmpty() || tok.isEmpty()) {
+                res.put("ok", false);
+                res.put("error", "尚未配对手机");
+                return res.toString();
+            }
+            if (!isAllowedLanIpv4(host)) {
+                res.put("ok", false);
+                res.put("error", "仅允许局域网私有 IP");
+                return res.toString();
+            }
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/clipboard/latest");
+                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(4000);
+                conn.setRequestProperty("X-MyComputer-Token", tok);
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    BufferedReader r = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                    String ln;
+                    while ((ln = r.readLine()) != null) {
+                        sb.append(ln);
+                    }
+                    r.close();
+                }
+                String body = sb.toString();
+                if (code == 200) {
+                    JSONObject obj = new JSONObject(body);
+                    res.put("ok", true);
+                    res.put("text", obj.optString("text", ""));
+                } else if (code == 401) {
+                    res.put("ok", false);
+                    res.put("error", "手机鉴权失效，请重新配对");
+                } else {
+                    res.put("ok", false);
+                    res.put("error", "拉取失败 (HTTP " + code + ")");
+                }
+            } catch (java.net.ConnectException ce) {
+                res.put("ok", false);
+                res.put("error", "手机端未在前台运行，请切回手机 My Computer");
+            } catch (Exception e) {
+                res.put("ok", false);
+                res.put("error", "无法连接手机：" + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+        return res.toString();
+    }
+
+    public String pushPhoneClipboard(String text) {
+        JSONObject res = new JSONObject();
+        try {
+            String host = sanitizeHost(activeHost.isEmpty() ? prefs.getString(KEY_HOST, "") : activeHost);
+            String tok = prefs.getString(KEY_TOKEN, "").trim();
+            if (host.isEmpty() || tok.isEmpty()) {
+                res.put("ok", false);
+                res.put("error", "尚未配对手机");
+                return res.toString();
+            }
+            if (!isAllowedLanIpv4(host)) {
+                res.put("ok", false);
+                res.put("error", "仅允许局域网私有 IP");
+                return res.toString();
+            }
+            String payloadText = text == null ? "" : text;
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/clipboard");
+                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(4000);
+                conn.setRequestProperty("X-MyComputer-Token", tok);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                JSONObject req = new JSONObject();
+                req.put("text", payloadText);
+                byte[] bytes = req.toString().getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                }
+                int code = conn.getResponseCode();
+                if (code == 200) {
+                    res.put("ok", true);
+                    res.put("length", payloadText.length());
+                } else if (code == 401) {
+                    res.put("ok", false);
+                    res.put("error", "手机鉴权失效，请重新配对");
+                } else {
+                    res.put("ok", false);
+                    res.put("error", "发送失败 (HTTP " + code + ")");
+                }
+            } catch (java.net.ConnectException ce) {
+                res.put("ok", false);
+                res.put("error", "手机端未在前台运行，请切回手机 My Computer");
+            } catch (Exception e) {
+                res.put("ok", false);
+                res.put("error", "无法连接手机：" + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+        return res.toString();
     }
 
     private void emitStatus() {
@@ -357,6 +492,18 @@ public class TabletPointerReceiver {
                         continue;
                     }
                     dispatchJsonCommand(trimmed);
+                }
+            } catch (java.net.ConnectException ce) {
+                if (wantRunning && myGen == connGen) {
+                    lastError = wasConnected
+                            ? "手机端可能已切后台，切回前台将自动恢复连接..."
+                            : "手机端未在前台运行（打开手机 My Computer 后将自动连上）";
+                }
+            } catch (java.net.SocketTimeoutException ste) {
+                if (wantRunning && myGen == connGen) {
+                    lastError = wasConnected
+                            ? "连接超时，正在自动重连..."
+                            : "无法访问手机 IP，请确认与手机在同一 Wi-Fi 或热点下";
                 }
             } catch (Exception e) {
                 if (wantRunning && myGen == connGen) {

@@ -1245,6 +1245,26 @@
       <div id="phonePadStatusText" style="font-size:12.5px;color:var(--sub);margin-top:10px;line-height:1.5;">当前未连接手机</div>
       <div id="phonePadErrText" style="display:none;font-size:12px;color:#f87171;margin-top:4px;"></div>
     </div>
+    <div class="card" style="margin-bottom:12px;padding:12px 16px;border-radius:14px;">
+      <div class="row" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <label class="row" style="gap:6px;cursor:pointer;font-size:12.5px;color:var(--fg);">
+          <input type="checkbox" id="phoneNaturalScrollChk" checked style="width:15px;height:15px;accent-color:var(--accent);">
+          <span>自然滚动</span>
+        </label>
+        <div class="row" style="gap:8px;flex:1;min-width:160px;justify-content:flex-end;">
+          <span style="font-size:12px;color:var(--muted);white-space:nowrap;">光标灵敏度</span>
+          <input type="range" id="phoneCursorSpeedRange" min="0.6" max="2.5" step="0.05" value="1.35" style="flex:1;max-width:150px;accent-color:var(--accent);">
+          <span id="phoneCursorSpeedVal" style="font-size:12px;color:var(--sub);min-width:34px;text-align:right;">1.35x</span>
+        </div>
+      </div>
+      <div id="phoneClipRow" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+        <div class="row" style="gap:8px;flex-wrap:nowrap;">
+          <button class="btn sm" id="btnPhoneClipPull" style="flex:1;min-width:0;height:34px;">↓ 拉取手机剪贴板</button>
+          <button class="btn sm" id="btnPhoneClipPush" style="flex:1;min-width:0;height:34px;">↑ 发送到手机剪贴板</button>
+        </div>
+        <div id="phoneClipStatus" style="display:none;font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.4;word-break:break-all;"></div>
+      </div>
+    </div>
     <div class="gesture-chips">
       <span class="gesture-chip">单指：移动 / 轻点 / 拖拽</span>
       <span class="gesture-chip">右键 / Esc：返回</span>
@@ -4830,6 +4850,15 @@
     var btnDisc = $('btnDisconnectPhonePad');
     var statusText = $('phonePadStatusText');
     var errText = $('phonePadErrText');
+    var naturalChk = $('phoneNaturalScrollChk');
+    var speedRange = $('phoneCursorSpeedRange');
+    var speedVal = $('phoneCursorSpeedVal');
+    var clipRow = $('phoneClipRow');
+    var btnClipPull = $('btnPhoneClipPull');
+    var btnClipPush = $('btnPhoneClipPush');
+    var clipStatus = $('phoneClipStatus');
+    var clipCallbacks = {};
+    var clipSeq = 0;
 
     function renderPhonePadStatus(rawJson) {
       var st = {};
@@ -4882,7 +4911,46 @@
         btnDisc.style.display = (isConn || isRun) ? 'inline-flex' : 'none';
         btnDisc.textContent = isConn ? '断开' : '取消连接';
       }
+      if (naturalChk && typeof st.naturalScroll === 'boolean') {
+        naturalChk.checked = st.naturalScroll;
+      }
+      if (speedRange && typeof st.cursorSpeed === 'number' && !isNaN(st.cursorSpeed)) {
+        speedRange.value = String(st.cursorSpeed);
+        if (speedVal) speedVal.textContent = Number(st.cursorSpeed).toFixed(2) + 'x';
+      }
+      if (clipRow) {
+        clipRow.style.display = st.paired ? 'block' : 'none';
+      }
       btnOpen.textContent = isConn ? '手机已控板' : '手机控本板';
+    }
+
+    function pushPhonePadPrefs() {
+      var nat = naturalChk ? !!naturalChk.checked : true;
+      var spd = speedRange ? parseFloat(speedRange.value || '1.35') : 1.35;
+      if (isNaN(spd)) spd = 1.35;
+      if (speedVal) speedVal.textContent = spd.toFixed(2) + 'x';
+      try {
+        if (window.AndroidBridge && window.AndroidBridge.setPhoneTouchpadPrefs) {
+          window.AndroidBridge.setPhoneTouchpadPrefs(nat, spd);
+        }
+      } catch (_e) {}
+    }
+
+    window.__onPhoneClipResult = function(cbId, rawJson) {
+      var fn = clipCallbacks[cbId];
+      if (fn) {
+        delete clipCallbacks[cbId];
+        var obj = {};
+        try { obj = JSON.parse(rawJson || '{}'); } catch (_e) { obj = { ok: false, error: '解析失败' }; }
+        fn(obj);
+      }
+    };
+
+    function showPhoneClipMsg(msg, isErr) {
+      if (!clipStatus) return;
+      clipStatus.textContent = msg || '';
+      clipStatus.style.color = isErr ? '#f87171' : '#34d399';
+      clipStatus.style.display = msg ? 'block' : 'none';
     }
 
     function refreshPhonePadStatus() {
@@ -4930,6 +4998,56 @@
     if (btnDisc) {
       btnDisc.addEventListener('click', function() {
         try { window.AndroidBridge.disconnectPhoneTouchpad(); } catch (_e) {}
+      });
+    }
+    if (naturalChk) {
+      naturalChk.addEventListener('change', pushPhonePadPrefs);
+    }
+    if (speedRange) {
+      speedRange.addEventListener('input', function() {
+        var spd = parseFloat(speedRange.value || '1.35');
+        if (speedVal && !isNaN(spd)) speedVal.textContent = spd.toFixed(2) + 'x';
+      });
+      speedRange.addEventListener('change', pushPhonePadPrefs);
+    }
+    if (btnClipPull) {
+      btnClipPull.addEventListener('click', function() {
+        if (!window.AndroidBridge || !window.AndroidBridge.pullPhoneClipboardAsync) return;
+        btnClipPull.disabled = true;
+        showPhoneClipMsg('正在从手机拉取剪贴板...', false);
+        var id = 'p_' + (++clipSeq);
+        clipCallbacks[id] = function(res) {
+          btnClipPull.disabled = false;
+          if (res && res.ok) {
+            var t = String(res.text || '');
+            if (!t) {
+              showPhoneClipMsg('手机剪贴板为空', true);
+            } else {
+              var preview = t.length > 36 ? (t.slice(0, 36) + '...') : t;
+              showPhoneClipMsg('已复制到本平板（' + t.length + ' 字）：' + preview, false);
+            }
+          } else {
+            showPhoneClipMsg((res && res.error) || '拉取失败', true);
+          }
+        };
+        try { window.AndroidBridge.pullPhoneClipboardAsync(id); } catch (_e) { btnClipPull.disabled = false; }
+      });
+    }
+    if (btnClipPush) {
+      btnClipPush.addEventListener('click', function() {
+        if (!window.AndroidBridge || !window.AndroidBridge.pushPhoneClipboardAsync) return;
+        btnClipPush.disabled = true;
+        showPhoneClipMsg('正在发送到手机剪贴板...', false);
+        var id = 's_' + (++clipSeq);
+        clipCallbacks[id] = function(res) {
+          btnClipPush.disabled = false;
+          if (res && res.ok) {
+            showPhoneClipMsg('已发送到手机剪贴板（' + (res.length || 0) + ' 字）', false);
+          } else {
+            showPhoneClipMsg((res && res.error) || '发送失败', true);
+          }
+        };
+        try { window.AndroidBridge.pushPhoneClipboardAsync('', id); } catch (_e) { btnClipPush.disabled = false; }
       });
     }
     document.addEventListener('visibilitychange', function() {

@@ -37,6 +37,8 @@ public class TabletCursorService extends AccessibilityService {
     private float cursorX = 960f;
     private float cursorY = 600f;
     private boolean pointerVisible = false;
+    private volatile boolean naturalScroll = true;
+    private volatile float cursorSpeed = 1.35f;
 
     private boolean leftDown = false;
     private float downX = 0f;
@@ -84,6 +86,12 @@ public class TabletCursorService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("mc_phone_touchpad", MODE_PRIVATE);
+            naturalScroll = sp.getBoolean("natural_scroll", true);
+            cursorSpeed = clamp(sp.getFloat("cursor_speed", 1.35f), 0.6f, 2.5f);
+        } catch (Exception ignored) {
+        }
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         refreshScreenSize();
         cursorX = screenW * 0.5f;
@@ -211,6 +219,11 @@ public class TabletCursorService extends AccessibilityService {
         scheduleAutoHide();
     }
 
+    public void updateInputPrefs(boolean natural, float speed) {
+        this.naturalScroll = natural;
+        this.cursorSpeed = clamp(speed, 0.6f, 2.5f);
+    }
+
     public void handleMove(final int dx, final int dy) {
         if (dx == 0 && dy == 0) {
             return;
@@ -219,9 +232,10 @@ public class TabletCursorService extends AccessibilityService {
             @Override
             public void run() {
                 refreshScreenSize();
-                // Comfortable pointer speed scaling for tablet screens
-                cursorX = clamp(cursorX + dx * 1.35f, 2f, Math.max(2f, screenW - 3f));
-                cursorY = clamp(cursorY + dy * 1.35f, 2f, Math.max(2f, screenH - 3f));
+                // User-configurable pointer speed scaling for tablet screens
+                float sp = cursorSpeed;
+                cursorX = clamp(cursorX + dx * sp, 2f, Math.max(2f, screenW - 3f));
+                cursorY = clamp(cursorY + dy * sp, 2f, Math.max(2f, screenH - 3f));
                 updateOverlayPosition();
             }
         });
@@ -328,11 +342,12 @@ public class TabletCursorService extends AccessibilityService {
         }
         refreshScreenSize();
         lastScrollDispatchMs = System.currentTimeMillis();
+        float scrollDir = naturalScroll ? 1f : -1f;
         if (scrollAccY != 0) {
             int acc = scrollAccY;
             scrollAccY = 0;
             // Win32 WHEEL convention: positive delta = scroll up (finger swipes down, +Y).
-            float dy = clamp(acc * 2.4f, -420f, 420f);
+            float dy = clamp(acc * 2.4f * scrollDir, -420f, 420f);
             if (Math.abs(dy) < 55f) {
                 dy = dy > 0 ? 55f : -55f;
             }
@@ -355,7 +370,7 @@ public class TabletCursorService extends AccessibilityService {
             scrollAccX = 0;
             // Win32 HWHEEL convention: positive delta = scroll right (content moves left => finger swipes left, -X).
             // Phone sends hDelta = -accScrollX * 5, so negating acc restores natural finger swipe direction.
-            float dx = clamp(-acc * 2.4f, -420f, 420f);
+            float dx = clamp(-acc * 2.4f * scrollDir, -420f, 420f);
             if (Math.abs(dx) < 60f) {
                 dx = dx > 0 ? 60f : -60f;
             }

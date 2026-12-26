@@ -2094,5 +2094,80 @@ public class MainActivity extends Activity {
         public void disconnectPhoneTouchpad() {
             getPhonePointerReceiver().disconnect();
         }
+
+        @JavascriptInterface
+        public String setPhoneTouchpadPrefs(final boolean naturalScroll, final double cursorSpeed) {
+            return getPhonePointerReceiver().updateInputPrefs(naturalScroll, (float) cursorSpeed);
+        }
+
+        @JavascriptInterface
+        public void pullPhoneClipboardAsync(final String cbId) {
+            nativeFetchPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final String json = getPhonePointerReceiver().pullPhoneClipboard();
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                JSONObject obj = new JSONObject(json);
+                                if (obj.optBoolean("ok", false)) {
+                                    String txt = obj.optString("text", "");
+                                    if (!txt.isEmpty()) {
+                                        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                                        if (cm != null) {
+                                            cm.setPrimaryClip(ClipData.newPlainText("My Computer", txt));
+                                        }
+                                    }
+                                }
+                            } catch (Exception ignored) {
+                            }
+                            if (webView != null) {
+                                String js = "window.__onPhoneClipResult && window.__onPhoneClipResult("
+                                        + JSONObject.quote(cbId != null ? cbId : "") + ","
+                                        + JSONObject.quote(json) + ");";
+                                webView.evaluateJavascript(js, null);
+                            }
+                        }
+                    });
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void pushPhoneClipboardAsync(final String rawText, final String cbId) {
+            String initial = rawText != null ? rawText : "";
+            if (initial.isEmpty()) {
+                try {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip() != null
+                            && cm.getPrimaryClip().getItemCount() > 0) {
+                        CharSequence cs = cm.getPrimaryClip().getItemAt(0).coerceToText(MainActivity.this);
+                        if (cs != null) initial = cs.toString();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            final String payload = initial;
+            nativeFetchPool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    final String json = payload.isEmpty()
+                            ? "{\"ok\":false,\"error\":\"平板剪贴板为空\"}"
+                            : getPhonePointerReceiver().pushPhoneClipboard(payload);
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (webView != null) {
+                                String js = "window.__onPhoneClipResult && window.__onPhoneClipResult("
+                                        + JSONObject.quote(cbId != null ? cbId : "") + ","
+                                        + JSONObject.quote(json) + ");";
+                                webView.evaluateJavascript(js, null);
+                            }
+                        }
+                    });
+                }
+            });
+        }
     }
 }
