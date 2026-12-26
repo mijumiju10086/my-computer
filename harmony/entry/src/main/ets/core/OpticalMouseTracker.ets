@@ -62,7 +62,9 @@ export class OpticalMouseTracker {
   private fpsWindowStart: number = 0;
   private currentFps: number = 0;
   private lastTelemetryMs: number = 0;
+  private lastDiagLogMs: number = 0;
   private loggedFirstFrame: boolean = false;
+  private rawGrid: Uint8Array = new Uint8Array(48 * 48);
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: OpticalMouseTelemetry) => void) | null = null;
@@ -330,7 +332,7 @@ export class OpticalMouseTracker {
       return;
     }
     this.processing = true;
-    this.receiver.readLatestImage().then(async (img: image.Image) => {
+    this.receiver.readNextImage().then(async (img: image.Image) => {
       try {
         if (!this.running || !img) {
           return;
@@ -399,6 +401,8 @@ export class OpticalMouseTracker {
     const step: number = cropSize / G;
 
     let lumaSum: number = 0;
+    let minVal: number = 255;
+    let maxVal: number = 0;
     const bufLen: number = yData.length;
     for (let gy = 0; gy < G; gy++) {
       const sy: number = startY + Math.floor(gy * step);
@@ -408,19 +412,39 @@ export class OpticalMouseTracker {
         const sx: number = startX + Math.floor(gx * step);
         const idx: number = rowOff + sx * pStride;
         const v: number = idx < bufLen ? yData[idx] : 0;
-        this.currGrid[dstOff + gx] = v;
+        this.rawGrid[dstOff + gx] = v;
         lumaSum += v;
+        if (v < minVal) {
+          minVal = v;
+        }
+        if (v > maxVal) {
+          maxVal = v;
+        }
       }
     }
     const meanLuma: number = lumaSum / (G * G);
+    const span: number = maxVal - minVal;
 
-    // Compute mean neighbor gradient as texture quality indicator
+    // Auto Gain Control (AGC): stretch subtle out-of-focus desk micro-texture [minVal..maxVal] -> [0..255]
+    // This eliminates auto-exposure flicker and makes near-field soft-focus surfaces trackable like a PixArt sensor.
+    if (span >= 2) {
+      const invSpan: number = 255.0 / span;
+      for (let i = 0; i < G * G; i++) {
+        this.currGrid[i] = Math.round((this.rawGrid[i] - minVal) * invSpan);
+      }
+    } else {
+      for (let i = 0; i < G * G; i++) {
+        this.currGrid[i] = 128;
+      }
+    }
+
+    // Compute mean neighbor gradient on RAW luma for telemetry, and check span >= 2 for tracking
     let gradSum: number = 0;
     for (let gy = 1; gy < G - 1; gy += 2) {
       const off: number = gy * G;
       for (let gx = 1; gx < G - 1; gx += 2) {
-        const c: number = this.currGrid[off + gx];
-        gradSum += Math.abs(c - this.currGrid[off + gx + 1]) + Math.abs(c - this.currGrid[off + G + gx]);
+        const c: number = this.rawGrid[off + gx];
+        gradSum += Math.abs(c - this.rawGrid[off + gx + 1]) + Math.abs(c - this.rawGrid[off + G + gx]);
       }
     }
     const sampleCount: number = ((G - 2) >> 1) * ((G - 2) >> 1) * 2;
@@ -429,7 +453,7 @@ export class OpticalMouseTracker {
     // Auto-torch state machine (with hysteresis & overexposure protection)
     if (this.torchMode === 'auto' && now - this.lastTorchToggleMs > 1800) {
       if (!this.torchActive) {
-        if (meanLuma < 20 || textureScore < 2.2) {
+        if (meanLuma < 14 || span < 4) {
           this.darkStreak++;
           if (this.darkStreak >= 8) {
             this.darkStreak = 0;
@@ -439,8 +463,7 @@ export class OpticalMouseTracker {
           this.darkStreak = 0;
         }
       } else {
-        // Turn off if overexposed (whiteout from close reflective desk surface)
-        if (meanLuma > 232 && textureScore < 2.5) {
+        if (meanLuma > 240 && span < 6) {
           this.overexposeStreak++;
           if (this.overexposeStreak >= 8) {
             this.overexposeStreak = 0;
@@ -456,22 +479,23 @@ export class OpticalMouseTracker {
     let sendY: number = 0;
     let trackingOk: boolean = false;
     let statusText: string = '追踪中';
+    let lastConf: number = 0;
 
     if (this.paused) {
       statusText = '已暂停';
-    } else if (textureScore < 1.5) {
-      statusText = meanLuma < 18 ? '画面过暗（可开补光）' : '桌面纹理弱/已抬起';
+    } else if (span < 2) {
+      statusText = meanLuma < 12 ? '画面过暗（可开补光）' : '纯色无纹理';
       this.hasPrev = false;
     } else if (this.hasPrev) {
       const flow: number[] = this.estimateOpticalFlow();
       const flowX: number = flow[0];
       const flowY: number = flow[1];
       const confidence: number = flow[2];
+      lastConf = confidence;
 
-      if (confidence > 0.12) {
+      if (confidence > 0.025) {
         trackingOk = true;
         // Map camera sensor axes to portrait phone movement axes:
-        // When sliding phone RIGHT on desk, desk image shifts LEFT in world space.
         // Standard 90° rear sensor: sensor +X = phone DOWN, sensor +Y = phone LEFT.
         let phoneDx: number = 0;
         let phoneDy: number = 0;
@@ -495,10 +519,9 @@ export class OpticalMouseTracker {
 
         // Deadzone to eliminate stationary sensor noise
         const mag: number = Math.sqrt(phoneDx * phoneDx + phoneDy * phoneDy);
-        if (mag >= 0.18 && mag <= this.MAX_SHIFT * 1.15) {
-          // Non-linear pointer acceleration (smooth slow precision + fast flicks)
+        if (mag >= 0.10 && mag <= this.MAX_SHIFT * 1.15) {
           const accel: number = mag > 3.5 ? 1.55 : (mag > 1.5 ? 1.2 : 0.95);
-          const gain: number = 9.5 * this.dpiScale * accel;
+          const gain: number = 11.0 * this.dpiScale * accel;
           this.accDx += phoneDx * gain;
           this.accDy += phoneDy * gain;
 
@@ -520,7 +543,13 @@ export class OpticalMouseTracker {
     const tmp: Uint8Array = this.prevGrid;
     this.prevGrid = this.currGrid;
     this.currGrid = tmp;
-    this.hasPrev = !this.paused && textureScore >= 1.5;
+    this.hasPrev = !this.paused && span >= 2;
+
+    if (now - this.lastDiagLogMs >= 2000) {
+      this.lastDiagLogMs = now;
+      hilog.info(DOMAIN, TAG, 'Diag: luma=%{public}d span=%{public}d tex=%{public}s conf=%{public}s dx=%{public}d dy=%{public}d fps=%{public}d',
+        Math.round(meanLuma), span, textureScore.toFixed(2), lastConf.toFixed(3), sendX, sendY, this.currentFps);
+    }
 
     if (this.onTelemetry && now - this.lastTelemetryMs >= 160) {
       this.lastTelemetryMs = now;
