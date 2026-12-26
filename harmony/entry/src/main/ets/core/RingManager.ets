@@ -196,6 +196,10 @@ export class RingManager {
     this.renderer = null;
     if (r !== null) {
       try {
+        r.off('writeData');
+      } catch (_offErr) {
+      }
+      try {
         r.stop().then(() => {
           r.release().catch(() => {});
         }).catch(() => {

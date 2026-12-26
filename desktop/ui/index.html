@@ -1404,9 +1404,9 @@
             <strong style="color:var(--text);">通道说明：</strong>蓝牙仅支持键鼠与剪贴板；投屏与传文件请用局域网或 USB。
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap;">
-            <span style="font-size:12.5px;color:var(--text-2);">查找手机（无声震动提醒）</span>
+            <span style="font-size:12.5px;color:var(--text-2);">查找手机（默认响铃 + 震动）</span>
             <div class="row" style="gap:8px;">
-              <button id="btnHomeRingStart" class="btn sm" onclick="openRingConfirm()">震动查找</button>
+              <button id="btnHomeRingStart" class="btn sm" onclick="openRingConfirm()">响铃查找</button>
               <button id="btnHomeRingStop" class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
             </div>
           </div>
@@ -2391,11 +2391,11 @@ async function refreshState() {
     const btnRingStop = document.getElementById('btnHomeRingStop');
     if (btnRingStart) {
       btnRingStart.disabled = !phoneOnline;
-      btnRingStart.title = phoneOnline ? '向已配对手机发送无声震动提醒' : '手机未在线，暂不可查找';
+      btnRingStart.title = phoneOnline ? '向已配对手机发送响铃 / 震动查找提醒' : '手机未在线，暂不可查找';
     }
     if (btnRingStop) {
       btnRingStop.disabled = !ringActive;
-      btnRingStop.title = ringActive ? '停止手机震动提醒' : (phoneOnline ? '当前未在查找手机' : '手机未在线');
+      btnRingStop.title = ringActive ? '停止手机响铃 / 震动提醒' : (phoneOnline ? '当前未在查找手机' : '手机未在线');
     }
     if (dropzoneEl) {
       dropzoneEl.classList.toggle('is-disabled', onlineTotal === 0);

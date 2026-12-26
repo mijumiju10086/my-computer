@@ -1282,6 +1282,7 @@
             <div class="row" style="gap:5px;">
               <button class="btn sm" id="btnHmLeftClick" style="height:26px;padding:0 8px;font-size:11px;">左键</button>
               <button class="btn sm" id="btnHmRightClick" style="height:26px;padding:0 8px;font-size:11px;">右键</button>
+              <button class="btn sm" id="btnHmBackspace" style="height:26px;padding:0 8px;font-size:11px;">退格</button>
               <button class="btn sm" id="btnHmEnter" style="height:26px;padding:0 8px;font-size:11px;">回车</button>
             </div>
           </div>
@@ -5295,11 +5296,13 @@
     }
     var btnHmLeft = $('btnHmLeftClick');
     var btnHmRight = $('btnHmRightClick');
+    var btnHmBackspace = $('btnHmBackspace');
     var btnHmEnter = $('btnHmEnter');
     var phoneHmTextIn = $('phoneHmTextIn');
     var btnHmSendText = $('btnHmSendText');
     if (btnHmLeft) btnHmLeft.addEventListener('click', function() { sendHmCmd({ type: 'click', button: 'left' }, true); });
     if (btnHmRight) btnHmRight.addEventListener('click', function() { sendHmCmd({ type: 'right_click' }, true); });
+    if (btnHmBackspace) btnHmBackspace.addEventListener('click', function() { sendHmCmd({ type: 'key', key: 'backspace' }, true); });
     if (btnHmEnter) btnHmEnter.addEventListener('click', function() { sendHmCmd({ type: 'key', key: 'enter' }, true); });
     if (btnHmSendText) {
       btnHmSendText.addEventListener('click', function() {

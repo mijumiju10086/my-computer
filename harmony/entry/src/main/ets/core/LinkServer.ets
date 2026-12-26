@@ -106,6 +106,9 @@ export class LinkServer {
   private remoteHmHost: string = '';
   private remoteHmToken: string = '';
   private remoteHmActive: boolean = false;
+  private remoteHmMoveDx: number = 0;
+  private remoteHmMoveDy: number = 0;
+  private remoteHmMoveInFlight: boolean = false;
   private baseDir: string = '';
   private deviceName: string = 'HarmonyOS Phone';
   private geekMode: boolean = false;
@@ -127,19 +130,17 @@ export class LinkServer {
     this.remoteHmHost = host.trim();
     this.remoteHmToken = token.trim();
     this.remoteHmActive = enabled && this.remoteHmHost.length > 0 && this.remoteHmToken.length > 0;
+    if (!this.remoteHmActive) {
+      this.remoteHmMoveDx = 0;
+      this.remoteHmMoveDy = 0;
+    }
   }
 
   public isRemoteHarmonyControlActive(): boolean {
     return this.remoteHmActive;
   }
 
-  private forwardToRemoteHarmony(cmdJson: string): void {
-    if (!this.remoteHmActive) {
-      return;
-    }
-    if (cmdJson.indexOf('"heartbeat"') >= 0 || cmdJson.indexOf('"files_changed"') >= 0) {
-      return;
-    }
+  private postRemoteHarmonyCmd(cmdJson: string, onDone?: () => void): void {
     const req: http.HttpRequest = http.createHttp();
     req.request(`http://${this.remoteHmHost}:${DEFAULT_HTTP_PORT}/api/cmd`, {
       method: http.RequestMethod.POST,
@@ -154,7 +155,55 @@ export class LinkServer {
     }).catch(() => {
     }).finally(() => {
       req.destroy();
+      if (onDone) {
+        onDone();
+      }
     });
+  }
+
+  private flushRemoteHarmonyMove(): void {
+    if (!this.remoteHmActive || this.remoteHmMoveInFlight) {
+      return;
+    }
+    const dx: number = Math.round(this.remoteHmMoveDx);
+    const dy: number = Math.round(this.remoteHmMoveDy);
+    if (dx === 0 && dy === 0) {
+      return;
+    }
+    this.remoteHmMoveDx = 0;
+    this.remoteHmMoveDy = 0;
+    this.remoteHmMoveInFlight = true;
+    const payload: string = JSON.stringify({ type: 'move', dx: dx, dy: dy });
+    this.postRemoteHarmonyCmd(payload, () => {
+      this.remoteHmMoveInFlight = false;
+      if (this.remoteHmActive && (Math.round(this.remoteHmMoveDx) !== 0 || Math.round(this.remoteHmMoveDy) !== 0)) {
+        this.flushRemoteHarmonyMove();
+      }
+    });
+  }
+
+  private forwardToRemoteHarmony(cmdJson: string): void {
+    if (!this.remoteHmActive) {
+      return;
+    }
+    if (cmdJson.indexOf('"heartbeat"') >= 0 || cmdJson.indexOf('"files_changed"') >= 0) {
+      return;
+    }
+    if (cmdJson.indexOf('"type":"move"') >= 0 || cmdJson.indexOf('"type": "move"') >= 0) {
+      try {
+        const parsed: RemoteCmdPayload = JSON.parse(cmdJson) as RemoteCmdPayload;
+        if (parsed.type === 'move') {
+          const dx: number = typeof parsed.dx === 'number' && Number.isFinite(parsed.dx) ? parsed.dx : 0;
+          const dy: number = typeof parsed.dy === 'number' && Number.isFinite(parsed.dy) ? parsed.dy : 0;
+          this.remoteHmMoveDx += dx;
+          this.remoteHmMoveDy += dy;
+          this.flushRemoteHarmonyMove();
+          return;
+        }
+      } catch (_e) {
+      }
+    }
+    this.postRemoteHarmonyCmd(cmdJson);
   }
 
   constructor(pairing: PairingManager, ring: RingManager) {

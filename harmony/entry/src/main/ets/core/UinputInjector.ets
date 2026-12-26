@@ -411,6 +411,11 @@ export class UinputInjector {
         case 'find': shellCmd = this.buildKeyComboCmd('f', 'ctrl'); break;
         case 'close_tab': shellCmd = this.buildKeyComboCmd('w', 'ctrl'); break;
         case 'alt_tab': shellCmd = this.buildKeyComboCmd('tab', 'alt'); break;
+        case 'alt_shift_tab': shellCmd = this.buildKeyComboCmd('tab', 'alt+shift'); break;
+        case 'task_view': shellCmd = this.buildKeyComboCmd('tab', 'win'); break;
+        case 'desk_left': shellCmd = this.buildKeyComboCmd('left', 'ctrl+win'); break;
+        case 'desk_right': shellCmd = this.buildKeyComboCmd('right', 'ctrl+win'); break;
+        case 'win_search': shellCmd = this.buildKeyComboCmd('s', 'win'); break;
         case 'desktop': shellCmd = this.buildKeyComboCmd('d', 'win'); break;
         case 'lock': shellCmd = this.buildKeyComboCmd('l', 'win'); break;
         case 'screenshot': shellCmd = this.buildKeyComboCmd('s', 'ctrl+shift'); break;
