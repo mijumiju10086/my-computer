@@ -980,6 +980,83 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("Uninstall\\MyComputer", ics)
         self.assertIn("--silent-start", ics)
 
+    def test_ring_and_harmony_uinput_regressions(self) -> None:
+        """Lock Round 1-6 ring-to-find, HarmonyOS uinput, proxy-bypass, and Android invariants."""
+        repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+        # 1. Desktop ring defaults (sound+vibe) & duration forwarding
+        with open(os.path.join(repo_root, "desktop", "server.py"), "r", encoding="utf-8") as f:
+            srv_py = f.read()
+        self.assertIn("cli.ring(action=action, duration=duration, silent=silent)", srv_py)
+
+        with open(os.path.join(repo_root, "desktop", "MyComputerTray.cs"), "r", encoding="utf-8") as f:
+            tray_cs = f.read()
+        self.assertIn('\\"silent\\":false', tray_cs)
+        self.assertIn('\\"silent\\":true', tray_cs)
+
+        with open(os.path.join(repo_root, "desktop", "ui", "index.html"), "r", encoding="utf-8") as f:
+            idx_html = f.read()
+        self.assertIn("查找手机（默认响铃 + 震动）", idx_html)
+        self.assertNotIn("无声震动提醒", idx_html)
+
+        # 2. HarmonyOS LAN requests enforce usingProxy:false & uinput/ring hardening
+        ets_root = os.path.join(repo_root, "harmony", "entry", "src", "main", "ets")
+        req_count = 0
+        for dirpath, _dirs, files in os.walk(ets_root):
+            for fn in files:
+                if not fn.endswith(".ets"):
+                    continue
+                lines = open(os.path.join(dirpath, fn), "r", encoding="utf-8").read().splitlines()
+                for i, ln in enumerate(lines):
+                    if ".request(" in ln:
+                        req_count += 1
+                        window = "\n".join(lines[i : i + 18])
+                        self.assertIn("usingProxy: false", window, f"{fn}:L{i+1} missing usingProxy: false")
+        self.assertGreaterEqual(req_count, 12)
+
+        with open(os.path.join(ets_root, "core", "UinputInjector.ets"), "r", encoding="utf-8") as f:
+            ui_ets = f.read()
+        self.assertIn("pasteboard.getSystemPasteboard()", ui_ets)
+        self.assertIn("case 'task_view':", ui_ets)
+        self.assertIn("case 'desk_right':", ui_ets)
+
+        with open(os.path.join(ets_root, "core", "LinkServer.ets"), "r", encoding="utf-8") as f:
+            ls_ets = f.read()
+        self.assertIn("flushRemoteHarmonyMove", ls_ets)
+
+        with open(os.path.join(ets_root, "core", "RingManager.ets"), "r", encoding="utf-8") as f:
+            rm_ets = f.read()
+        self.assertIn("r.off('writeData')", rm_ets)
+
+        # 3. Android proxy-bypass, dedicated hmCmdPool, 401 handling, and tablet.html parity
+        and_src = os.path.join(repo_root, "android_tablet", "src")
+        conn_count = 0
+        for dirpath, _dirs, files in os.walk(and_src):
+            for fn in files:
+                if not fn.endswith(".java"):
+                    continue
+                for i, ln in enumerate(open(os.path.join(dirpath, fn), "r", encoding="utf-8").read().splitlines(), 1):
+                    if "openConnection(" in ln:
+                        conn_count += 1
+                        self.assertIn("Proxy.NO_PROXY", ln, f"{fn}:L{i} missing Proxy.NO_PROXY")
+        self.assertGreaterEqual(conn_count, 7)
+
+        with open(os.path.join(and_src, "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            ma_java = f.read()
+        self.assertIn("hmCmdPool = Executors.newSingleThreadExecutor()", ma_java)
+        self.assertIn("hmCmdPool.shutdownNow()", ma_java)
+
+        with open(os.path.join(and_src, "com", "pivotlink", "tablet", "TabletPointerReceiver.java"), "r", encoding="utf-8") as f:
+            tpr_java = f.read()
+        self.assertIn("code == 401", tpr_java)
+        self.assertIn("code == 503", tpr_java)
+
+        t1 = open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb").read()
+        t2 = open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb").read()
+        self.assertEqual(t1, t2)
+        self.assertIn(b"btnHmBackspace", t1)
+        self.assertIn(b"submitHmText", t1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
