@@ -1809,6 +1809,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 return
             action = str(body["action"])
             silent = bool(body.get("silent", False))
+            try:
+                duration = max(3, min(60, int(body.get("duration", 25))))
+            except (TypeError, ValueError):
+                duration = 25
             cli = STATE.client()
             if not cli or not cli.token:
                 self._send_json(400, {"ok": False, "error": "请先配对手机"})
@@ -1820,7 +1824,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         # Bring My Computer to foreground so HarmonyOS MiscdeviceService allows vibration
                         GEEK._run(["-t", target, "shell", "aa start -a EntryAbility -b com.mycomputer.app"], timeout=4.0)
                         time.sleep(0.25)
-                res = cli.ring(action=action, silent=silent)
+                res = cli.ring(action=action, duration=duration, silent=silent)
                 if action == "stop":
                     STATE.log("已停止手机响铃查找")
                 elif silent:

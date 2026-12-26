@@ -143,6 +143,7 @@ public class MainActivity extends Activity {
     private DatagramSocket discoverySocket;
     private final ConcurrentHashMap<String, JSONObject> discoveredPcs = new ConcurrentHashMap<>();
     private final ExecutorService nativeFetchPool = Executors.newCachedThreadPool();
+    private final ExecutorService hmCmdPool = Executors.newSingleThreadExecutor();
     private volatile String cachedSslFp = null;
     private volatile SSLSocketFactory cachedSslSocketFactory = null;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
@@ -993,6 +994,7 @@ public class MainActivity extends Activity {
         closeBluetoothSpp(false);
         btSendPool.shutdownNow();
         nativeFetchPool.shutdownNow();
+        hmCmdPool.shutdownNow();
         if (webView != null) {
             webView.destroy();
             webView = null;
@@ -2197,7 +2199,7 @@ public class MainActivity extends Activity {
 
                 @JavascriptInterface
                 public void sendHarmonyCmdAsync(final String cmdJson, final String cbId) {
-                    nativeFetchPool.execute(new Runnable() {
+                    hmCmdPool.execute(new Runnable() {
                         @Override
                         public void run() {
                             final String json = getPhonePointerReceiver().sendHarmonyCmd(cmdJson);

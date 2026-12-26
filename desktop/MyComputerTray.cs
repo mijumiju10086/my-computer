@@ -335,7 +335,11 @@ namespace MyComputerApp
                 kvmItem.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/geek/kvm", "{}"));
                 menu.Items.Add(kvmItem);
 
-                ToolStripMenuItem vibrateItem = new ToolStripMenuItem("震动查找手机（静音）");
+                ToolStripMenuItem ringItem = new ToolStripMenuItem("响铃查找手机（声音+震动）");
+                ringItem.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/ring", "{\"action\":\"start\",\"silent\":false}"));
+                menu.Items.Add(ringItem);
+
+                ToolStripMenuItem vibrateItem = new ToolStripMenuItem("静音震动查找手机");
                 vibrateItem.Click += (s, e) => ThreadPool.QueueUserWorkItem(_ => HttpRequest("POST", "/api/ring", "{\"action\":\"start\",\"silent\":true}"));
                 menu.Items.Add(vibrateItem);
 

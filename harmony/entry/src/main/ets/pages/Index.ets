@@ -1600,6 +1600,7 @@ struct Index {
           duration: 25,
           silent: this.ringSilentDefault
         }),
+        usingProxy: false,
         connectTimeout: 3500,
         readTimeout: 4500
       });
