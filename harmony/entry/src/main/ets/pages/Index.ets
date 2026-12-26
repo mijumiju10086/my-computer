@@ -1,5 +1,5 @@
 import { common, abilityAccessCtrl } from '@kit.AbilityKit';
-import { window } from '@kit.ArkUI';
+import { window, display } from '@kit.ArkUI';
 import { pasteboard, deviceInfo } from '@kit.BasicServicesKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
@@ -9,6 +9,7 @@ import { preferences } from '@kit.ArkData';
 import { http } from '@kit.NetworkKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
 import { webview } from '@kit.ArkWeb';
+import { inputConsumer, KeyCode, KeyEvent as InputKeyEvent } from '@kit.InputKit';
 import { PairingManager, PairedPeer } from '../core/PairingManager';
 import { RingManager } from '../core/RingManager';
 import { KeepAliveManager } from '../core/KeepAliveManager';
@@ -16,7 +17,6 @@ import { LanDiscovery, DiscoveredPc } from '../core/LanDiscovery';
 import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServer';
 import { BtSppClient, BtDeviceItem } from '../core/BtSppClient';
 import { UinputInjector, UinputStatus } from '../core/UinputInjector';
-import { OpticalMouseTracker, OpticalMouseTelemetry, OpticalTorchMode } from '../core/OpticalMouseTracker';
 import { AccelMouseTracker, GyroMouseTracker, ImuMouseTelemetry } from '../core/ImuMouseTracker';
 
 interface PcKeyDef {
@@ -167,17 +167,13 @@ struct Index {
   @State selectedPeerId: string = '';
   @State gamepadOpen: boolean = false;
   @State opticalMouseOpen: boolean = false;
-  @State opticalEngine: 'accel' | 'gyro' | 'camera' = 'gyro';
+  @State opticalEngine: 'accel' | 'gyro' = 'gyro';
   @State opticalMetricText: string = '';
   @State opticalRunning: boolean = false;
   @State opticalPaused: boolean = false;
   @State opticalInvertAxes: boolean = false;
-  @State opticalTorchMode: OpticalTorchMode = 'off';
-  @State opticalTorchActive: boolean = false;
   @State opticalDpi: number = 1.25;
   @State opticalFps: number = 0;
-  @State opticalLuma: number = 0;
-  @State opticalTexture: number = 0;
   @State opticalTrackingOk: boolean = false;
   @State opticalStatusText: string = '准备就绪';
   @State opticalErrorText: string = '';
@@ -187,7 +183,12 @@ struct Index {
   @State opticalWheelOffset: number = 0;
   @State opticalLastDx: number = 0;
   @State opticalLastDy: number = 0;
-  private opticalTracker: OpticalMouseTracker = new OpticalMouseTracker();
+  @State mouseMoreMenuOpen: boolean = false;
+  @State mouseMoreRingProgress: number = 0;
+  @State mouseVolKeyReady: boolean = false;
+  @State mouseVolKeyHint: string = '';
+  @State padIsPortrait: boolean = false;
+  @State padPortraitTextInput: string = '';
   private accelTracker: AccelMouseTracker = new AccelMouseTracker();
   private gyroTracker: GyroMouseTracker = new GyroMouseTracker();
   private opticalEngineGen: number = 0;
@@ -195,16 +196,29 @@ struct Index {
   private opticalLeftFingerId: number = -1;
   private opticalRightFingerId: number = -1;
   private opticalWheelFingerId: number = -1;
+  private lastOpticalWheelFingerId: number = -1;
+  private lastOpticalWheelUpMs: number = 0;
   private opticalWheelLastY: number = 0;
   private opticalWheelStartY: number = 0;
   private opticalWheelMoved: number = 0;
   private opticalWheelAcc: number = 0;
   private opticalWheelHapticAcc: number = 0;
+  private mouseRingFingerId: number = -1;
+  private mouseRingLastAngle: number = 0;
+  private mouseRingCumAngle: number = 0;
+  private mouseRingHapticStep: number = 0;
+  private mouseRingTriggered: boolean = false;
+  private gyroVolKeysBound: boolean = false;
+  private gyroVolUpCb: ((ev: InputKeyEvent) => void) | null = null;
+  private gyroVolDownCb: ((ev: InputKeyEvent) => void) | null = null;
   @State pcMirrorOpen: boolean = false;
   @State pcMirrorIsTabletView: boolean = false;
   @State pcMirrorUrl: string = '';
   @State pcMirrorQuality: string = 'fast';
   @State pcMirrorLoading: boolean = false;
+  @State pcMirrorMenuOpen: boolean = false;
+  @State pcMirrorCtrlMode: string = 'direct';
+  @State pcMirrorFitMode: string = 'contain';
   private pcMirrorWebCtrl: webview.WebviewController = new webview.WebviewController();
   @State gpLeftKnobX: number = 0;
   @State gpLeftKnobY: number = 0;
@@ -414,6 +428,7 @@ struct Index {
 
   onPageHide(): void {
     this.releaseAllTouchpadInputs();
+    this.releaseOpticalButtons();
     if (this.opticalMouseOpen) {
       this.opticalPausedByBg = true;
       this.opticalEngineGen++;
@@ -469,6 +484,9 @@ struct Index {
     }
     if (this.opticalMouseOpen) {
       this.setOpticalMouseMode(false);
+    } else {
+      this.releaseOpticalButtons();
+      this.stopAllMouseEngines();
     }
     this.ring.stopRing();
     this.uinput.disconnect();
@@ -976,10 +994,84 @@ struct Index {
     this.landscapePadOpen = enable;
     if (!enable) {
       this.showKbBar = false;
+      this.padPortraitTextInput = '';
       this.releaseAllTouchpadInputs();
     }
-    this.applyFullscreenWindowMode(enable);
+    if (!this.isHarmonyPc()) {
+      try {
+        const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+        if (win) {
+          if (enable) {
+            win.setPreferredOrientation(window.Orientation.AUTO_ROTATION_RESTRICTED).catch(() => {});
+            win.setWindowSystemBarEnable([]).catch(() => {});
+          } else {
+            const exitOrient: window.Orientation = this.isHarmonyTablet()
+              ? window.Orientation.AUTO_ROTATION_RESTRICTED
+              : window.Orientation.PORTRAIT;
+            win.setPreferredOrientation(exitOrient).catch(() => {});
+            win.setWindowSystemBarEnable(['status', 'navigation']).catch(() => {});
+          }
+        }
+      } catch (_e) {
+      }
+    }
     this.applyWindowTheme();
+  }
+
+  private detectWindowPortrait(areaW: number, areaH: number): boolean {
+    try {
+      const disp: display.Display = display.getDefaultDisplaySync();
+      if (disp && disp.width > 0 && disp.height > 0) {
+        return disp.height > disp.width;
+      }
+    } catch (_eDisp) {
+    }
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        const rect = win.getWindowProperties().windowRect;
+        if (rect && rect.width > 0 && rect.height > 0) {
+          return rect.height > rect.width;
+        }
+      }
+    } catch (_eWin) {
+    }
+    if (this.showKbBar && this.padIsPortrait && areaW > 0 && areaH > 0) {
+      return true;
+    }
+    return areaH > areaW;
+  }
+
+  private toggleTouchpadOrientation(): void {
+    if (this.isHarmonyPc()) {
+      return;
+    }
+    this.releaseAllTouchpadInputs();
+    if (this.padIsPortrait) {
+      this.showKbBar = false;
+    }
+    try {
+      const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
+      if (win) {
+        const nextOrient: window.Orientation = this.padIsPortrait
+          ? window.Orientation.AUTO_ROTATION_LANDSCAPE_RESTRICTED
+          : window.Orientation.PORTRAIT;
+        win.setPreferredOrientation(nextOrient).catch(() => {});
+      }
+    } catch (_e) {
+    }
+  }
+
+  private sendPortraitPadText(): void {
+    const txt: string = this.padPortraitTextInput;
+    if (txt.length > 0) {
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'text', text: txt }));
+      this.padPortraitTextInput = '';
+      this.showPadHud('已发送文字');
+    } else {
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 13, mods: [] }));
+      this.showPadHud('Enter');
+    }
   }
 
   private detectLanIp(): string {
@@ -2026,7 +2118,7 @@ struct Index {
     }
   }
 
-  private async setOpticalMouseMode(enable: boolean, engine?: 'accel' | 'gyro' | 'camera'): Promise<void> {
+  private async setOpticalMouseMode(enable: boolean, engine?: 'accel' | 'gyro'): Promise<void> {
     if (enable) {
       if (engine) {
         this.opticalEngine = engine;
@@ -2039,6 +2131,8 @@ struct Index {
       this.opticalErrorText = '';
       this.opticalPaused = false;
       this.opticalPausedByBg = false;
+      this.mouseMoreMenuOpen = false;
+      this.mouseMoreRingProgress = 0;
       this.releaseOpticalButtons();
       this.opticalMouseOpen = true;
 
@@ -2056,10 +2150,11 @@ struct Index {
     } else {
       this.opticalEngineGen++;
       this.opticalPausedByBg = false;
+      this.mouseMoreMenuOpen = false;
+      this.mouseMoreRingProgress = 0;
       this.releaseOpticalButtons();
       this.opticalMouseOpen = false;
       this.opticalRunning = false;
-      this.opticalTorchActive = false;
       await this.stopAllMouseEngines();
       try {
         const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
@@ -2076,15 +2171,124 @@ struct Index {
     }
   }
 
+  private startGyroVolumeKeys(): void {
+    this.stopGyroVolumeKeys();
+    this.mouseVolKeyReady = false;
+    this.mouseVolKeyHint = '';
+    const onVolUp = (ev: InputKeyEvent): void => {
+      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+        return;
+      }
+      if (ev && ev.action === 1) {
+        this.opticalLeftDown = true;
+        this.hapticBubble('click');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+      } else if (ev && (ev.action === 2 || ev.action === 0)) {
+        this.opticalLeftDown = false;
+        this.hapticBubble('release');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+      } else {
+        this.hapticBubble('click');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
+      }
+    };
+    const onVolDown = (ev: InputKeyEvent): void => {
+      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+        return;
+      }
+      if (ev && ev.action === 1) {
+        this.opticalRightDown = true;
+        this.hapticBubble('click');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+      } else if (ev && (ev.action === 2 || ev.action === 0)) {
+        this.opticalRightDown = false;
+        this.hapticBubble('release');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+      } else {
+        this.hapticBubble('click');
+        this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
+      }
+    };
+    const onVolUpClick = (_ev: InputKeyEvent): void => {
+      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+        return;
+      }
+      this.hapticBubble('click');
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
+    };
+    const onVolDownClick = (_ev: InputKeyEvent): void => {
+      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+        return;
+      }
+      this.hapticBubble('click');
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
+    };
+    try {
+      // API 21+: action=2 subscribes to both DOWN and UP (supports press-and-hold drag!)
+      inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_UP, action: 2, isRepeat: false }, onVolUp);
+      inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_DOWN, action: 2, isRepeat: false }, onVolDown);
+      this.gyroVolUpCb = onVolUp;
+      this.gyroVolDownCb = onVolDown;
+      this.gyroVolKeysBound = true;
+      this.mouseVolKeyReady = true;
+      this.mouseVolKeyHint = '音量+ 左键（可长按拖拽） · 音量− 右键';
+    } catch (_e2) {
+      try {
+        inputConsumer.off('keyPressed', onVolUp);
+      } catch (_eClean) {
+      }
+      try {
+        // API 16~20 fallback: action=1 subscribes to press event (click)
+        inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_UP, action: 1, isRepeat: false }, onVolUpClick);
+        inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_DOWN, action: 1, isRepeat: false }, onVolDownClick);
+        this.gyroVolUpCb = onVolUpClick;
+        this.gyroVolDownCb = onVolDownClick;
+        this.gyroVolKeysBound = true;
+        this.mouseVolKeyReady = true;
+        this.mouseVolKeyHint = '音量+ 左键单击 · 音量− 右键单击';
+      } catch (_e1) {
+        try {
+          inputConsumer.off('keyPressed', onVolUpClick);
+        } catch (_eClean1) {
+        }
+        this.gyroVolKeysBound = false;
+        this.mouseVolKeyReady = false;
+        this.mouseVolKeyHint = '当前系统版本不支持拦截音量键，已自动启用下方触屏左右键';
+      }
+    }
+  }
+
+  private stopGyroVolumeKeys(): void {
+    this.releaseOpticalButtons();
+    if (this.gyroVolKeysBound) {
+      try {
+        if (this.gyroVolUpCb) {
+          inputConsumer.off('keyPressed', this.gyroVolUpCb);
+        }
+      } catch (_e1) {
+      }
+      try {
+        if (this.gyroVolDownCb) {
+          inputConsumer.off('keyPressed', this.gyroVolDownCb);
+        }
+      } catch (_e2) {
+      }
+    }
+    this.gyroVolKeysBound = false;
+    this.gyroVolUpCb = null;
+    this.gyroVolDownCb = null;
+    this.mouseVolKeyReady = false;
+  }
+
   private async stopAllMouseEngines(): Promise<void> {
+    this.releaseOpticalButtons();
+    this.stopGyroVolumeKeys();
     this.accelTracker.stop();
     this.gyroTracker.stop();
-    await this.opticalTracker.stop();
-    this.opticalTorchActive = false;
     this.opticalRunning = false;
   }
 
-  private async startActiveMouseEngine(engine: 'accel' | 'gyro' | 'camera'): Promise<void> {
+  private async startActiveMouseEngine(engine: 'accel' | 'gyro'): Promise<void> {
     const gen: number = ++this.opticalEngineGen;
     this.opticalEngine = engine;
     this.opticalErrorText = '';
@@ -2129,110 +2333,34 @@ struct Index {
       return;
     }
 
-    if (engine === 'gyro') {
-      this.gyroTracker.setCallbacks(
-        (dx: number, dy: number) => {
-          this.server.sendFastMove(dx, dy);
-        },
-        (t: ImuMouseTelemetry) => {
-          if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
-            return;
-          }
-          this.opticalRunning = t.running;
-          this.opticalFps = t.hz;
-          this.opticalTrackingOk = t.trackingOk;
-          this.opticalStatusText = t.statusText;
-          this.opticalMetricText = t.metricText;
-          this.opticalLastDx = t.lastDx;
-          this.opticalLastDy = t.lastDy;
-        }
-      );
-      this.gyroTracker.setDpiScale(this.opticalDpi);
-      this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
-      this.gyroTracker.setPaused(this.opticalPaused);
-      const err: string = this.gyroTracker.start();
-      if (err.length > 0) {
-        this.opticalErrorText = err;
-        this.opticalStatusText = '启动失败';
-      } else {
-        this.opticalRunning = true;
-      }
-      return;
-    }
-
-    // engine === 'camera'
-    this.opticalStatusText = '正在请求相机权限...';
-    const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
-    if (!ctx) {
-      this.opticalErrorText = '无法获取应用上下文';
-      this.opticalStatusText = '启动失败';
-      return;
-    }
-    try {
-      const atMgr = abilityAccessCtrl.createAtManager();
-      const res = await atMgr.requestPermissionsFromUser(ctx, ['ohos.permission.CAMERA']);
-      if (gen !== this.opticalEngineGen || !this.opticalMouseOpen || this.opticalEngine !== 'camera') {
-        return;
-      }
-      const granted: boolean = res && res.authResults && res.authResults.length > 0 && res.authResults[0] === 0;
-      if (!granted) {
-        this.opticalErrorText = '需要相机权限才能使用镜头光电模式';
-        this.opticalStatusText = '未授权相机';
-        return;
-      }
-    } catch (e) {
-      if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
-        return;
-      }
-      this.opticalErrorText = `权限申请失败: ${JSON.stringify(e)}`;
-      this.opticalStatusText = '权限异常';
-      return;
-    }
-    this.opticalTracker.setCallbacks(
+    // engine === 'gyro'
+    this.gyroTracker.setCallbacks(
       (dx: number, dy: number) => {
         this.server.sendFastMove(dx, dy);
       },
-      (t: OpticalMouseTelemetry) => {
+      (t: ImuMouseTelemetry) => {
         if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
           return;
         }
         this.opticalRunning = t.running;
-        this.opticalFps = t.fps;
-        this.opticalLuma = t.meanLuma;
-        this.opticalTexture = t.textureScore;
-        this.opticalTorchActive = t.torchActive;
-        this.opticalTorchMode = t.torchMode;
+        this.opticalFps = t.hz;
         this.opticalTrackingOk = t.trackingOk;
         this.opticalStatusText = t.statusText;
-        this.opticalMetricText = `亮度 ${t.meanLuma} · 纹理 ${t.textureScore.toFixed(1)} · ${t.fps}fps`;
+        this.opticalMetricText = t.metricText;
         this.opticalLastDx = t.lastDx;
         this.opticalLastDy = t.lastDy;
       }
     );
-    this.opticalTracker.setDpiScale(this.opticalDpi);
-    this.opticalTracker.setInvertAxes(this.opticalInvertAxes);
-    this.opticalTracker.setPaused(this.opticalPaused);
-    this.opticalTracker.setTorchMode(this.opticalTorchMode);
-    this.opticalStatusText = '正在启动后置镜头...';
-    const err: string = await this.opticalTracker.start(ctx);
-    if (gen !== this.opticalEngineGen) {
-      // Only stop camera if the newer state is NOT camera; otherwise let the newer camera start own it
-      if (!this.opticalMouseOpen || this.opticalEngine !== 'camera') {
-        await this.opticalTracker.stop();
-      }
-      return;
-    }
-    if (!this.opticalMouseOpen || this.opticalEngine !== 'camera') {
-      await this.opticalTracker.stop();
-      return;
-    }
+    this.gyroTracker.setDpiScale(this.opticalDpi);
+    this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
+    this.gyroTracker.setPaused(this.opticalPaused);
+    const err: string = this.gyroTracker.start();
     if (err.length > 0) {
       this.opticalErrorText = err;
       this.opticalStatusText = '启动失败';
-      this.opticalRunning = false;
     } else {
       this.opticalRunning = true;
-      this.opticalStatusText = '追踪中';
+      this.startGyroVolumeKeys();
     }
   }
 
@@ -2242,7 +2370,6 @@ struct Index {
       this.opticalPaused = false;
       this.accelTracker.setPaused(false);
       this.gyroTracker.setPaused(false);
-      this.opticalTracker.setPaused(false);
     }
     if (this.opticalEngine === 'accel') {
       this.accelTracker.recalibrate();
@@ -2251,26 +2378,103 @@ struct Index {
     }
   }
 
-  private cycleOpticalTorch(): void {
-    const next: OpticalTorchMode = this.opticalTorchMode === 'off'
-      ? 'auto'
-      : (this.opticalTorchMode === 'auto' ? 'on' : 'off');
-    this.opticalTorchMode = next;
-    this.opticalTracker.setTorchMode(next);
-    this.hapticBubble('key');
-  }
+  private handleMouseMoreRingTouch(ev: TouchEvent): void {
+    const touches: TouchObject[] = ev.touches ? ev.touches : [];
+    const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+    const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (touches.length > 0 ? touches[0] : undefined);
+    const cx: number = 70;
+    const cy: number = 70;
+    const targetRad: number = Math.PI * 1.45; // ~260 degrees circular swipe to prevent mis-touch
 
-  private opticalTorchLabel(): string {
-    if (this.opticalTorchMode === 'off') {
-      return '补光: 关';
+    if (ev.type === TouchType.Down) {
+      if (this.mouseRingFingerId === -1 && ch) {
+        this.mouseRingFingerId = ch.id;
+        const ddx: number = ch.x - cx;
+        const ddy: number = ch.y - cy;
+        const dr: number = Math.sqrt(ddx * ddx + ddy * ddy);
+        this.mouseRingLastAngle = dr >= 14 ? Math.atan2(ddy, ddx) : Number.NaN;
+        this.mouseRingCumAngle = 0;
+        this.mouseRingHapticStep = 0;
+        this.mouseRingTriggered = false;
+        this.mouseMoreRingProgress = 0;
+      }
+      return;
     }
-    if (this.opticalTorchMode === 'auto') {
-      return this.opticalTorchActive ? '补光: 自动(亮)' : '补光: 自动';
+
+    if (ev.type === TouchType.Move) {
+      if (this.mouseRingFingerId === -1 || this.mouseRingTriggered) {
+        return;
+      }
+      let active: TouchObject | undefined = undefined;
+      for (let i = 0; i < touches.length; i++) {
+        if (touches[i].id === this.mouseRingFingerId) {
+          active = touches[i];
+          break;
+        }
+      }
+      if (!active) {
+        return;
+      }
+      const dx: number = active.x - cx;
+      const dy: number = active.y - cy;
+      const r: number = Math.sqrt(dx * dx + dy * dy);
+      if (r < 14) {
+        return;
+      }
+      const ang: number = Math.atan2(dy, dx);
+      if (Number.isNaN(this.mouseRingLastAngle)) {
+        this.mouseRingLastAngle = ang;
+        return;
+      }
+      let da: number = ang - this.mouseRingLastAngle;
+      if (da > Math.PI) {
+        da -= Math.PI * 2;
+      } else if (da < -Math.PI) {
+        da += Math.PI * 2;
+      }
+      this.mouseRingLastAngle = ang;
+      if (Math.abs(da) > 1.2) {
+        return;
+      }
+      this.mouseRingCumAngle += da;
+      const absCum: number = Math.abs(this.mouseRingCumAngle);
+      const pct: number = Math.min(100, Math.round((absCum / targetRad) * 100));
+      this.mouseMoreRingProgress = pct;
+      const step: number = Math.floor(pct / 25);
+      if (step > this.mouseRingHapticStep && pct < 100) {
+        this.mouseRingHapticStep = step;
+        this.hapticBubble('key');
+      }
+      if (absCum >= targetRad) {
+        this.mouseRingTriggered = true;
+        this.mouseRingFingerId = -1;
+        this.mouseMoreRingProgress = 0;
+        this.hapticBubble('click');
+        this.releaseOpticalButtons();
+        this.mouseMoreMenuOpen = true;
+      }
+      return;
     }
-    return '补光: 常亮';
+
+    if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      let matched: boolean = ev.type === TouchType.Cancel || touches.length === 0;
+      for (let i = 0; !matched && i < chList.length; i++) {
+        if (chList[i].id === this.mouseRingFingerId) {
+          matched = true;
+        }
+      }
+      if (matched) {
+        this.mouseRingFingerId = -1;
+        this.mouseRingCumAngle = 0;
+        this.mouseRingHapticStep = 0;
+        this.mouseRingTriggered = false;
+        this.mouseMoreRingProgress = 0;
+      }
+    }
   }
 
   private handleOpticalWheelTouch(ev: TouchEvent): void {
+    ev.stopPropagation();
     const touches: TouchObject[] = ev.touches ? ev.touches : [];
     const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0)
       ? ev.changedTouches[0]
@@ -2345,6 +2549,8 @@ struct Index {
         return;
       }
       const wasTap: boolean = ev.type === TouchType.Up && this.opticalWheelActive && this.opticalWheelMoved < 8;
+      this.lastOpticalWheelFingerId = this.opticalWheelFingerId;
+      this.lastOpticalWheelUpMs = Date.now();
       this.opticalWheelFingerId = -1;
       this.opticalWheelActive = false;
       this.opticalWheelAcc = 0;
@@ -2352,13 +2558,19 @@ struct Index {
       if (wasTap) {
         this.hapticBubble('click');
         this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'middle' }));
+        if (this.landscapePadOpen) {
+          this.showPadHud('中键');
+        }
       }
     }
   }
 
   private setPcMirrorMode(enable: boolean): void {
+    this.pcMirrorMenuOpen = false;
     if (enable) {
       this.pcMirrorOpen = true;
+      this.pcMirrorCtrlMode = 'direct';
+      this.pcMirrorFitMode = 'contain';
       this.landscapePadOpen = false;
       this.gamepadOpen = false;
       this.showSettings = false;
@@ -2427,7 +2639,7 @@ struct Index {
         if (ticket.length > 0) {
           this.pcMirrorQuality = 'fast';
           this.pcMirrorIsTabletView = false;
-          this.pcMirrorUrl = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=fast`;
+          this.pcMirrorUrl = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=fast&nativeDock=1`;
           this.setPcMirrorMode(true);
           return;
         }
@@ -2445,11 +2657,27 @@ struct Index {
   }
 
   private switchPcMirrorQuality(mode: string): void {
-    const nextMode: string = mode === 'sharp' ? 'sharp' : 'fast';
+    const nextMode: string = mode === 'sharp' ? 'sharp' : (mode === 'turbo' ? 'turbo' : 'fast');
     this.pcMirrorQuality = nextMode;
     try {
       this.pcMirrorWebCtrl.runJavaScript(`window.setMirrorMode && window.setMirrorMode('${nextMode}')`);
     } catch (_e) {
+    }
+  }
+
+  private runPcMirrorAction(act: string, closeMenu: boolean = true): void {
+    this.hapticBubble('key');
+    if (act === 'ctrlMode') {
+      this.pcMirrorCtrlMode = this.pcMirrorCtrlMode === 'direct' ? 'trackpad' : 'direct';
+    } else if (act === 'fit') {
+      this.pcMirrorFitMode = this.pcMirrorFitMode === 'contain' ? 'cover' : 'contain';
+    }
+    try {
+      this.pcMirrorWebCtrl.runJavaScript(`window.mirrorAction && window.mirrorAction('${act}')`);
+    } catch (_e) {
+    }
+    if (closeMenu) {
+      this.pcMirrorMenuOpen = false;
     }
   }
 
@@ -2648,6 +2876,10 @@ struct Index {
       return true;
     }
     if (this.opticalMouseOpen) {
+      if (this.mouseMoreMenuOpen) {
+        this.mouseMoreMenuOpen = false;
+        return true;
+      }
       this.setOpticalMouseMode(false);
       return true;
     }
@@ -2960,7 +3192,9 @@ struct Index {
 
   private isMouseBtnFinger(id: number): boolean {
     return (this.leftBtnDrag.fingerId !== -1 && id === this.leftBtnDrag.fingerId) ||
-      (this.rightBtnDrag.fingerId !== -1 && id === this.rightBtnDrag.fingerId);
+      (this.rightBtnDrag.fingerId !== -1 && id === this.rightBtnDrag.fingerId) ||
+      (this.opticalWheelFingerId !== -1 && id === this.opticalWheelFingerId) ||
+      (this.lastOpticalWheelFingerId !== -1 && id === this.lastOpticalWheelFingerId && (Date.now() - this.lastOpticalWheelUpMs) < 120);
   }
 
   private handlePadTouch(event: TouchEvent): void {
@@ -3479,8 +3713,8 @@ struct Index {
   buildLandscapeTouchpad() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column({ space: 0 }) {
-        // Built-in Full Landscape PC QWERTY Keyboard on TOP (Directly drives Windows Chinese/English IME via real VK scan codes)
-        if (this.showKbBar) {
+        // Keyboard Area on TOP: Portrait uses normal mobile system keyboard (TextInput); Landscape uses full 5-row PC QWERTY keyboard
+        if (this.showKbBar && !this.padIsPortrait) {
           Column({ space: 4 }) {
             this.buildPcKeyboardRow(PC_KB_ROW1)
             this.buildPcKeyboardRow(PC_KB_ROW2)
@@ -3492,6 +3726,83 @@ struct Index {
           .padding({ left: 10, right: 10, top: 8, bottom: 6 })
           .backgroundColor(this.bgInset())
           .border({ width: { bottom: 0.5 }, color: this.lineColor() })
+        } else if (this.showKbBar && this.padIsPortrait) {
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              TextInput({
+                text: this.padPortraitTextInput,
+                placeholder: '使用手机键盘输入，回车直接发送到电脑...'
+              })
+                .layoutWeight(1)
+                .height(38)
+                .fontSize(14)
+                .fontColor(this.fgInk())
+                .placeholderColor(this.fgMuted())
+                .backgroundColor(this.bgSurface())
+                .borderRadius(10)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .enterKeyType(EnterKeyType.Send)
+                .defaultFocus(true)
+                .onChange((val: string) => {
+                  this.padPortraitTextInput = val;
+                })
+                .onSubmit(() => {
+                  this.hapticBubble('key');
+                  this.sendPortraitPadText();
+                })
+
+              Button('发送')
+                .height(38)
+                .padding({ left: 12, right: 12 })
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor(this.bgBtnActive())
+                .fontColor(this.fgBtnActive())
+                .borderRadius(10)
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.sendPortraitPadText();
+                })
+            }
+            .width('100%')
+
+            Row({ space: 6 }) {
+              Button('退格')
+                .layoutWeight(1).height(30).fontSize(12)
+                .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 8, mods: [] }));
+                })
+              Button('回车')
+                .layoutWeight(1).height(30).fontSize(12)
+                .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 13, mods: [] }));
+                })
+              Button('Esc')
+                .layoutWeight(1).height(30).fontSize(12)
+                .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 27, mods: [] }));
+                })
+              Button('收起键盘')
+                .layoutWeight(1).height(30).fontSize(12)
+                .backgroundColor(this.bgSurface()).fontColor(this.fgSub()).borderRadius(8)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.showKbBar = false;
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 8 })
+          .backgroundColor(this.bgInset())
+          .border({ width: { bottom: 0.5 }, color: this.lineColor() })
         }
 
         // Full-Screen Immersive Touchpad Area below keyboard (matches Home light/dark theme)
@@ -3499,12 +3810,12 @@ struct Index {
           Column() {
             Text(this.padHudText.length > 0
               ? this.padHudText
-              : (this.showKbBar
-                ? '下方触控区 · 右侧左右键 · 按住 Ctrl 显示快捷键提示'
-                : '单指移动/双击拖拽 · 双指滚轮/右键 · 滑块缩放 · 三指多任务/桌面 · 四指虚拟桌面'))
+              : (this.padIsPortrait
+                ? '单指移动/双击拖拽 · 双指滚轮/右键 · 三指多任务'
+                : '单指移动/双击拖拽 · 右上滚轮滑动/轻点中键 · 双指右键 · 三指多任务'))
               .fontSize(11)
               .fontColor(this.padHudText.length > 0 ? this.signalColor() : this.fgMuted())
-              .padding({ left: this.showKbBar ? 74 : 16, right: this.showKbBar ? 74 : 16 })
+              .padding({ left: 16, right: 16 })
           }
           .width('100%')
           .height('100%')
@@ -3514,9 +3825,9 @@ struct Index {
             this.handlePadTouch(event);
           })
 
-          // Embedded Top-Center PC Keyboard Toggle Pill + Zoom (- / +) right next to it
-          Column() {
-            Stack({ alignContent: Alignment.Center }) {
+          // Landscape-only Top-Center Keyboard + Orientation Bar (restores previous landscape layout without zoom buttons)
+          if (!this.padIsPortrait) {
+            Column() {
               Row({ space: 6 }) {
                 Row({ space: 6 }) {
                   if (this.showKbBar) {
@@ -3548,116 +3859,88 @@ struct Index {
                 })
                 .hitTestBehavior(HitTestMode.Block)
 
-                // Zoom (- / +) buttons moved to top row right next to Keyboard button
-                Row({ space: 2 }) {
-                  Text('−')
-                    .width(30)
-                    .height(26)
-                    .textAlign(TextAlign.Center)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.fgInk())
-                    .backgroundColor(this.bgBtn())
-                    .borderRadius({ topLeft: 13, bottomLeft: 13, topRight: 4, bottomRight: 4 })
-                    .onClick(() => {
-                      this.hapticBubble('key');
-                      this.server.sendFastZoom(-120);
-                      this.showPadHud('缩小');
-                    })
-                    .hitTestBehavior(HitTestMode.Block)
-
-                  Text('+')
-                    .width(30)
-                    .height(26)
-                    .textAlign(TextAlign.Center)
-                    .fontSize(15)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor(this.fgInk())
-                    .backgroundColor(this.bgBtn())
-                    .borderRadius({ topLeft: 4, bottomLeft: 4, topRight: 13, bottomRight: 13 })
-                    .onClick(() => {
-                      this.hapticBubble('key');
-                      this.server.sendFastZoom(120);
-                      this.showPadHud('放大');
-                    })
-                    .hitTestBehavior(HitTestMode.Block)
-                }
-                .height(30)
-                .padding({ left: 2, right: 2 })
-                .alignItems(VerticalAlign.Center)
-                .backgroundColor(this.bgInset())
-                .borderRadius(15)
-                .border({ width: 0.5, color: this.lineStrong() })
-                .hitTestBehavior(HitTestMode.Block)
-              }
-              .hitTestBehavior(HitTestMode.Transparent)
-
-              if (this.showKbBar) {
-                Row({ space: 6 }) {
-                  Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
+                if (!this.isHarmonyPc()) {
+                  Text('竖屏')
                     .height(30)
-                    .padding({ left: 12, right: 12 })
+                    .padding({ left: 10, right: 10 })
                     .textAlign(TextAlign.Center)
                     .fontSize(12)
                     .fontWeight(FontWeight.Medium)
-                    .backgroundColor(this.showMoreMenu ? this.bgBtnActive() : this.bgInset())
-                    .fontColor(this.showMoreMenu ? this.fgBtnActive() : this.fgInk())
+                    .fontColor(this.fgInk())
+                    .backgroundColor(this.bgInset())
                     .borderRadius(15)
-                    .border({ width: 0.5, color: this.showMoreMenu ? this.bgBtnActive() : this.lineStrong() })
+                    .border({ width: 0.5, color: this.lineStrong() })
                     .onClick(() => {
                       this.hapticBubble('key');
-                      this.showMoreMenu = !this.showMoreMenu;
+                      this.toggleTouchpadOrientation();
                     })
                     .hitTestBehavior(HitTestMode.Block)
-                  if (this.hmControlActive) {
-                    Text('控鸿蒙电脑 · 退出')
-                      .height(30)
-                      .padding({ left: 10, right: 10 })
-                      .textAlign(TextAlign.Center)
-                      .fontSize(12)
-                      .fontWeight(FontWeight.Medium)
-                      .backgroundColor('#0F766E')
-                      .fontColor('#FFFFFF')
-                      .borderRadius(15)
-                      .onClick(() => {
-                        this.toggleHarmonyRemoteControl();
-                      })
-                      .hitTestBehavior(HitTestMode.Block)
-                  }
-                  if (this.ringing) {
-                    Text('停止查找')
-                      .height(30)
-                      .padding({ left: 10, right: 10 })
-                      .textAlign(TextAlign.Center)
-                      .fontSize(12)
-                      .fontWeight(FontWeight.Medium)
-                      .backgroundColor(this.signalColor())
-                      .fontColor('#FFFFFF')
-                      .borderRadius(15)
-                      .onClick(() => {
-                        this.ring.stopRing();
-                      })
-                      .hitTestBehavior(HitTestMode.Block)
-                  }
                 }
-                .width('100%')
-                .justifyContent(FlexAlign.Start)
-                .padding({ left: 10 })
-                .hitTestBehavior(HitTestMode.Transparent)
               }
+              .margin({ top: this.showKbBar ? 6 : 10 })
+              .hitTestBehavior(HitTestMode.Transparent)
             }
             .width('100%')
-            .margin({ top: this.showKbBar ? 6 : 10 })
+            .height('100%')
+            .justifyContent(FlexAlign.Start)
+            .alignItems(HorizontalAlign.Center)
             .hitTestBehavior(HitTestMode.Transparent)
           }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Start)
-          .alignItems(HorizontalAlign.Center)
-          .hitTestBehavior(HitTestMode.Transparent)
 
-          // Embedded Bottom-Center Left/Right Buttons when keyboard is closed (zoom moved to top row)
+          // Flush-Right Upper 3/4 Mouse Middle-Button Scroll Wheel (Both Portrait & Landscape; hides when keyboard bar is open to prevent occluding right-side buttons)
           if (!this.showKbBar) {
+            Stack({ alignContent: Alignment.TopEnd }) {
+              Column({ space: 8 }) {
+                Text('▲')
+                  .fontSize(10)
+                  .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
+                Column({ space: 8 }) {
+                  ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
+                    Row()
+                      .width(idx % 2 === 0 ? 28 : 18)
+                      .height(3)
+                      .borderRadius(1.5)
+                      .backgroundColor(this.opticalWheelActive ? this.signalColor() : this.lineStrong())
+                  })
+                }
+                .translate({ y: this.opticalWheelOffset * 0.35 })
+                Column({ space: 2 }) {
+                  Text('滚轮')
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgSub())
+                  Text('中键')
+                    .fontSize(9.5)
+                    .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
+                }
+                .alignItems(HorizontalAlign.Center)
+                Text('▼')
+                  .fontSize(10)
+                  .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
+              }
+              .width(52)
+              .height(this.padIsPortrait ? 310 : '75%')
+              .justifyContent(FlexAlign.SpaceBetween)
+              .alignItems(HorizontalAlign.Center)
+              .padding({ top: 14, bottom: 14, left: 4, right: 2 })
+              .margin({ top: this.padIsPortrait ? '18%' : 10, right: 0 })
+              .backgroundColor(this.opticalWheelActive ? this.signalSoft() : this.bgInset())
+              .borderRadius({ topLeft: 24, bottomLeft: 24, topRight: 0, bottomRight: 0 })
+              .border({
+                width: { top: 1, left: 1, bottom: 1, right: 0 },
+                color: this.opticalWheelActive ? this.signalColor() : this.lineStrong()
+              })
+              .clip(true)
+              .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
+              .hitTestBehavior(HitTestMode.Block)
+            }
+            .width('100%')
+            .height('100%')
+            .hitTestBehavior(HitTestMode.Transparent)
+          }
+
+          // Embedded Bottom-Center Left/Right Buttons when keyboard is closed (or always in portrait mode!)
+          if (!this.showKbBar || this.padIsPortrait) {
             Column() {
               Row({ space: 3 }) {
                 Text('左键')
@@ -3703,8 +3986,8 @@ struct Index {
             .hitTestBehavior(HitTestMode.Transparent)
           }
 
-          // Embedded Far-Left Vertical Zoom Slider when keyboard is open
-          if (this.showKbBar) {
+          // Embedded Far-Left Vertical Zoom Slider when landscape keyboard is open
+          if (this.showKbBar && !this.padIsPortrait) {
             Column() {
               Column({ space: 4 }) {
                 Text('+')
@@ -3778,8 +4061,8 @@ struct Index {
             .hitTestBehavior(HitTestMode.Transparent)
           }
 
-          // Embedded Far-Right Left/Right Buttons when keyboard is open
-          if (this.showKbBar) {
+          // Embedded Far-Right Left/Right Buttons when landscape keyboard is open
+          if (this.showKbBar && !this.padIsPortrait) {
             Column() {
               Column({ space: 2 }) {
                 Text('左键')
@@ -3897,7 +4180,7 @@ struct Index {
                 .onClick(() => this.runMoreAction('lock'))
             }.width('100%')
 
-            Button('退出横屏触控板')
+            Button('退出触控板')
               .width('100%').height(36).fontSize(12).fontWeight(FontWeight.Medium)
               .backgroundColor(this.bgBtnActive()).fontColor(this.fgBtnActive()).borderRadius(9)
               .onClick(() => {
@@ -3907,7 +4190,9 @@ struct Index {
           }
           .width(228)
           .padding(10)
-          .margin(this.showKbBar ? { bottom: 10, left: 10 } : { top: 46, left: 10 })
+          .margin(this.showKbBar
+            ? { bottom: 10, left: 10 }
+            : { top: this.padIsPortrait ? Math.max(122, px2vp(this.statusBarHeightPx) + 118) : 46, left: 10 })
           .backgroundColor(this.bgSurface())
           .borderRadius(14)
           .border({ width: 0.5, color: this.lineStrong() })
@@ -3921,64 +4206,177 @@ struct Index {
         .zIndex(20)
       }
 
-      // Floating Top-Left "更多" when keyboard is closed (when keyboard is open, it sits cleanly at Left of lower touchpad bar)
+      // Floating Top-Left Controls:
+      // - Portrait: flush-left vertical column stacked downward from "更多" -> "键盘" -> "横屏"
+      // - Landscape: restores previous compact horizontal "更多" pill (landscape keeps top-center 键盘 + 竖屏 bar)
       if (!this.showKbBar) {
-        Row({ space: 6 }) {
-          Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
+        if (this.padIsPortrait) {
+          Column({ space: 8 }) {
+            Row({ space: 5 }) {
+              Image(this.darkMode ? $r('app.media.ic_keyboard_light') : $r('app.media.ic_keyboard_dark'))
+                .width(14)
+                .height(14)
+              Text('键盘')
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.fgInk())
+            }
             .height(30)
-            .padding({ left: 12, right: 12 })
-            .textAlign(TextAlign.Center)
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .backgroundColor(this.showMoreMenu ? this.bgBtnActive() : this.bgInset())
-            .fontColor(this.showMoreMenu ? this.fgBtnActive() : this.fgInk())
-            .borderRadius(15)
-            .border({ width: 0.5, color: this.showMoreMenu ? this.bgBtnActive() : this.lineStrong() })
+            .padding({ left: 10, right: 12 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .backgroundColor(this.bgInset())
+            .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: 15, bottomRight: 15 })
+            .border({ width: { top: 0.5, right: 0.5, bottom: 0.5, left: 0 }, color: this.lineStrong() })
             .onClick(() => {
               this.hapticBubble('key');
-              this.showMoreMenu = !this.showMoreMenu;
+              this.releaseAllTouchpadInputs();
+              this.showMoreMenu = false;
+              this.showKbBar = true;
             })
             .hitTestBehavior(HitTestMode.Block)
 
-          if (this.hmControlActive) {
-            Text('控鸿蒙电脑 · 退出')
-              .height(30)
-              .padding({ left: 12, right: 12 })
-              .textAlign(TextAlign.Center)
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .backgroundColor('#0F766E')
-              .fontColor('#FFFFFF')
-              .borderRadius(15)
-              .onClick(() => {
-                this.toggleHarmonyRemoteControl();
-              })
-              .hitTestBehavior(HitTestMode.Block)
-          }
+            if (!this.isHarmonyPc()) {
+              Text('横屏 ↻')
+                .height(30)
+                .padding({ left: 10, right: 12 })
+                .textAlign(TextAlign.Center)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor(this.bgInset())
+                .fontColor(this.fgInk())
+                .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: 15, bottomRight: 15 })
+                .border({ width: { top: 0.5, right: 0.5, bottom: 0.5, left: 0 }, color: this.lineStrong() })
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.toggleTouchpadOrientation();
+                })
+                .hitTestBehavior(HitTestMode.Block)
+            }
 
-          if (this.ringing) {
-            Text('停止查找')
+            Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
+              .height(30)
+              .padding({ left: 10, right: 12 })
+              .textAlign(TextAlign.Center)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor(this.showMoreMenu ? this.bgBtnActive() : this.bgInset())
+              .fontColor(this.showMoreMenu ? this.fgBtnActive() : this.fgInk())
+              .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: 15, bottomRight: 15 })
+              .border({ width: { top: 0.5, right: 0.5, bottom: 0.5, left: 0 }, color: this.showMoreMenu ? this.bgBtnActive() : this.lineStrong() })
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.showMoreMenu = !this.showMoreMenu;
+              })
+              .hitTestBehavior(HitTestMode.Block)
+
+            if (this.hmControlActive) {
+              Text('控鸿蒙电脑 · 退出')
+                .height(30)
+                .padding({ left: 10, right: 12 })
+                .textAlign(TextAlign.Center)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor('#0F766E')
+                .fontColor('#FFFFFF')
+                .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: 15, bottomRight: 15 })
+                .onClick(() => {
+                  this.toggleHarmonyRemoteControl();
+                })
+                .hitTestBehavior(HitTestMode.Block)
+            }
+
+            if (this.ringing) {
+              Text('停止查找')
+                .height(30)
+                .padding({ left: 10, right: 12 })
+                .textAlign(TextAlign.Center)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor(this.signalColor())
+                .fontColor('#FFFFFF')
+                .borderRadius({ topLeft: 0, bottomLeft: 0, topRight: 15, bottomRight: 15 })
+                .onClick(() => {
+                  this.ring.stopRing();
+                })
+                .hitTestBehavior(HitTestMode.Block)
+            }
+          }
+          .alignItems(HorizontalAlign.Start)
+          .margin({ top: Math.max(10, px2vp(this.statusBarHeightPx) + 6), left: 0 })
+          .hitTestBehavior(HitTestMode.Transparent)
+          .zIndex(30)
+        } else {
+          Row({ space: 6 }) {
+            Text(this.showMoreMenu ? '✕ 关闭' : '⋯ 更多')
               .height(30)
               .padding({ left: 12, right: 12 })
               .textAlign(TextAlign.Center)
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
-              .backgroundColor(this.signalColor())
-              .fontColor('#FFFFFF')
+              .backgroundColor(this.showMoreMenu ? this.bgBtnActive() : this.bgInset())
+              .fontColor(this.showMoreMenu ? this.fgBtnActive() : this.fgInk())
               .borderRadius(15)
+              .border({ width: 0.5, color: this.showMoreMenu ? this.bgBtnActive() : this.lineStrong() })
               .onClick(() => {
-                this.ring.stopRing();
+                this.hapticBubble('key');
+                this.showMoreMenu = !this.showMoreMenu;
               })
               .hitTestBehavior(HitTestMode.Block)
+
+            if (this.hmControlActive) {
+              Text('控鸿蒙电脑 · 退出')
+                .height(30)
+                .padding({ left: 12, right: 12 })
+                .textAlign(TextAlign.Center)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor('#0F766E')
+                .fontColor('#FFFFFF')
+                .borderRadius(15)
+                .onClick(() => {
+                  this.toggleHarmonyRemoteControl();
+                })
+                .hitTestBehavior(HitTestMode.Block)
+            }
+
+            if (this.ringing) {
+              Text('停止查找')
+                .height(30)
+                .padding({ left: 12, right: 12 })
+                .textAlign(TextAlign.Center)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .backgroundColor(this.signalColor())
+                .fontColor('#FFFFFF')
+                .borderRadius(15)
+                .onClick(() => {
+                  this.ring.stopRing();
+                })
+                .hitTestBehavior(HitTestMode.Block)
+            }
           }
+          .margin({ top: 10, left: 10 })
+          .hitTestBehavior(HitTestMode.Transparent)
+          .zIndex(30)
         }
-        .margin({ top: 10, left: 10 })
-        .hitTestBehavior(HitTestMode.Transparent)
-        .zIndex(30)
       }
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, cur: Area) => {
+      const w: number = Number(cur.width);
+      const h: number = Number(cur.height);
+      if (w > 0 && h > 0) {
+        const nextPortrait: boolean = this.detectWindowPortrait(w, h);
+        if (this.padIsPortrait !== nextPortrait) {
+          this.padIsPortrait = nextPortrait;
+          if (!nextPortrait && this.showKbBar) {
+            this.showKbBar = false;
+          }
+        }
+      }
+    })
     .backgroundColor(this.bgSurface())
   }
 
@@ -5501,46 +5899,167 @@ struct Index {
           .zoomAccess(false)
       }
 
-      Row({ space: 6 }) {
-        if (!this.pcMirrorIsTabletView) {
-          Button(this.pcMirrorQuality === 'fast' ? '流畅 ✓' : '流畅', { type: ButtonType.Normal })
-            .height(30)
-            .padding({ left: 10, right: 10 })
-            .fontSize(12)
-            .fontColor(this.pcMirrorQuality === 'fast' ? '#0f172a' : '#e2e8f0')
-            .backgroundColor(this.pcMirrorQuality === 'fast' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
-            .borderRadius(15)
+      // Expanded Right-Side Drawer (all mirror buttons tucked into right-side "更多")
+      if (this.pcMirrorMenuOpen) {
+        Stack({ alignContent: Alignment.End }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('rgba(0, 0, 0, 0.36)')
             .onClick(() => {
-              this.hapticBubble('key');
-              this.switchPcMirrorQuality('fast');
+              this.pcMirrorMenuOpen = false;
             })
+            .hitTestBehavior(HitTestMode.Block)
 
-          Button(this.pcMirrorQuality === 'sharp' ? '清晰 ✓' : '清晰', { type: ButtonType.Normal })
-            .height(30)
-            .padding({ left: 10, right: 10 })
-            .fontSize(12)
-            .fontColor(this.pcMirrorQuality === 'sharp' ? '#0f172a' : '#e2e8f0')
-            .backgroundColor(this.pcMirrorQuality === 'sharp' ? '#38bdf8' : 'rgba(15, 23, 42, 0.72)')
-            .borderRadius(15)
-            .onClick(() => {
-              this.hapticBubble('key');
-              this.switchPcMirrorQuality('sharp');
-            })
-        }
+          Column({ space: 8 }) {
+            if (!this.pcMirrorIsTabletView) {
+              Row({ space: 6 }) {
+                Button('极速', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor(this.pcMirrorQuality === 'turbo' ? '#0f172a' : '#e2e8f0')
+                  .backgroundColor(this.pcMirrorQuality === 'turbo' ? '#22c55e' : 'rgba(255,255,255,0.10)')
+                  .borderRadius(8)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.switchPcMirrorQuality('turbo');
+                  })
+                Button('流畅', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor(this.pcMirrorQuality === 'fast' ? '#0f172a' : '#e2e8f0')
+                  .backgroundColor(this.pcMirrorQuality === 'fast' ? '#38bdf8' : 'rgba(255,255,255,0.10)')
+                  .borderRadius(8)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.switchPcMirrorQuality('fast');
+                  })
+                Button('清晰', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor(this.pcMirrorQuality === 'sharp' ? '#0f172a' : '#e2e8f0')
+                  .backgroundColor(this.pcMirrorQuality === 'sharp' ? '#38bdf8' : 'rgba(255,255,255,0.10)')
+                  .borderRadius(8)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.switchPcMirrorQuality('sharp');
+                  })
+              }.width('100%')
 
-        Button('退出', { type: ButtonType.Normal })
-          .height(30)
-          .padding({ left: 12, right: 12 })
-          .fontSize(12)
-          .fontColor('#ffffff')
-          .backgroundColor('rgba(220, 38, 38, 0.85)')
-          .borderRadius(15)
+              Row({ space: 6 }) {
+                Button(this.pcMirrorCtrlMode === 'direct' ? '点触' : '光标', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor(this.pcMirrorCtrlMode === 'direct' ? '#0f172a' : '#e2e8f0')
+                  .backgroundColor(this.pcMirrorCtrlMode === 'direct' ? '#38bdf8' : 'rgba(255,255,255,0.10)')
+                  .borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('ctrlMode', false))
+                Button(this.pcMirrorFitMode === 'cover' ? '铺满' : '自适应', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor(this.pcMirrorFitMode === 'cover' ? '#0f172a' : '#e2e8f0')
+                  .backgroundColor(this.pcMirrorFitMode === 'cover' ? '#38bdf8' : 'rgba(255,255,255,0.10)')
+                  .borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('fit', false))
+              }.width('100%')
+
+              Row({ space: 6 }) {
+                Button('右键', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('rclick'))
+                Button('双击', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('dblclick'))
+                Button('键盘', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('kb'))
+              }.width('100%')
+
+              Row({ space: 6 }) {
+                Button('Win', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('win'))
+                Button('切窗', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('alttab'))
+                Button('Esc', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('esc'))
+              }.width('100%')
+
+              Row({ space: 6 }) {
+                Button('复制', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('copy'))
+                Button('粘贴', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('paste'))
+                Button('1×', { type: ButtonType.Normal })
+                  .layoutWeight(1).height(30).fontSize(11.5)
+                  .fontColor('#f1f5f9').backgroundColor('rgba(255,255,255,0.10)').borderRadius(8)
+                  .onClick(() => this.runPcMirrorAction('zoomReset'))
+              }.width('100%')
+            }
+
+            Button('退出镜像', { type: ButtonType.Normal })
+              .width('100%').height(32).fontSize(12).fontWeight(FontWeight.Medium)
+              .fontColor('#ffffff').backgroundColor('rgba(220, 38, 38, 0.88)').borderRadius(8)
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.setPcMirrorMode(false);
+              })
+          }
+          .width(214)
+          .padding(10)
+          .margin({ right: 48 })
+          .backgroundColor('rgba(15, 23, 42, 0.90)')
+          .borderRadius(14)
+          .border({ width: 0.8, color: 'rgba(148, 163, 184, 0.28)' })
           .onClick(() => {
-            this.hapticBubble('key');
-            this.setPcMirrorMode(false);
+            // Absorb clicks on drawer padding without blocking child Button clicks!
           })
+        }
+        .width('100%')
+        .height('100%')
+        .zIndex(20)
       }
-      .padding({ top: 10, right: 14 })
+
+      // Right-edge "更多" Handle: Long-press (320ms) auto-expands / collapses
+      Column({ space: 2 }) {
+        Text(this.pcMirrorMenuOpen ? '▸' : '⋯')
+          .fontSize(12)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(this.pcMirrorMenuOpen ? '#38BDF8' : '#E2E8F0')
+        Text(this.pcMirrorMenuOpen ? '收\n起' : '更\n多')
+          .fontSize(11)
+          .lineHeight(14)
+          .fontWeight(FontWeight.Medium)
+          .textAlign(TextAlign.Center)
+          .fontColor(this.pcMirrorMenuOpen ? '#E0F2FE' : '#CBD5E1')
+      }
+      .width(38)
+      .padding({ top: 12, bottom: 12, left: 6, right: 4 })
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(this.pcMirrorMenuOpen ? 'rgba(2, 132, 199, 0.88)' : 'rgba(15, 23, 42, 0.72)')
+      .borderRadius({ topLeft: 16, bottomLeft: 16, topRight: 0, bottomRight: 0 })
+      .border({
+        width: { top: 0.8, left: 0.8, bottom: 0.8, right: 0 },
+        color: this.pcMirrorMenuOpen ? '#38BDF8' : 'rgba(148, 163, 184, 0.30)'
+      })
+      .margin({ top: 14 })
+      .gesture(
+        LongPressGesture({ repeat: false, duration: 320 })
+          .onAction(() => {
+            this.hapticBubble('key');
+            this.pcMirrorMenuOpen = !this.pcMirrorMenuOpen;
+          })
+      )
+      .hitTestBehavior(HitTestMode.Block)
+      .zIndex(30)
     }
     .width('100%')
     .height('100%')
@@ -5549,369 +6068,506 @@ struct Index {
 
   @Builder
   buildOpticalMouseView() {
-    Column({ space: 0 }) {
-      // Top Status & Action Bar
-      Row({ space: 8 }) {
-        Row({ space: 6 }) {
-          Row()
-            .width(8)
-            .height(8)
-            .borderRadius(4)
-            .backgroundColor(this.opticalErrorText.length > 0
-              ? '#EF4444'
-              : (this.opticalTrackingOk ? '#22C55E' : '#F59E0B'))
-          Column({ space: 1 }) {
-            Text(this.opticalStatusText)
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#F8FAFC')
-              .maxLines(1)
-            Text(this.opticalMetricText.length > 0
-              ? this.opticalMetricText
-              : `${this.opticalFps}Hz`)
-              .fontSize(10.5)
-              .fontColor('#94A3B8')
-              .maxLines(1)
-          }
-          .alignItems(HorizontalAlign.Start)
-        }
-        .layoutWeight(1)
-
-        if (this.opticalEngine === 'camera') {
-          Button({ type: ButtonType.Normal }) {
-            Text(this.opticalTorchLabel())
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.opticalTorchActive ? '#111827' : '#E2E8F0')
-          }
-          .height(32)
-          .padding({ left: 10, right: 10 })
-          .backgroundColor(this.opticalTorchActive ? '#F59E0B' : '#1E293B')
-          .borderRadius(16)
-          .border({ width: 0.8, color: this.opticalTorchActive ? '#FBBF24' : '#334155', radius: 16 })
-          .onClick(() => this.cycleOpticalTorch())
-        } else {
-          Button({ type: ButtonType.Normal }) {
-            Text('重新校准')
-              .fontSize(11.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#E2E8F0')
-          }
-          .height(32)
-          .padding({ left: 10, right: 10 })
-          .backgroundColor('#1E293B')
-          .borderRadius(16)
-          .border({ width: 0.8, color: '#38BDF8', radius: 16 })
-          .onClick(() => this.recalibrateActiveImu())
-        }
-
-        Button({ type: ButtonType.Normal }) {
-          Text('退出')
+    Stack({ alignContent: Alignment.Center }) {
+      Column({ space: 0 }) {
+        if (this.opticalErrorText.length > 0) {
+          Text(this.opticalErrorText)
+            .width('100%')
+            .padding({ left: 14, right: 14, top: Math.max(10, px2vp(this.statusBarHeightPx) + 4), bottom: 8 })
             .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#F8FAFC')
+            .fontColor('#FCA5A5')
+            .backgroundColor('#3B1219')
         }
-        .height(32)
-        .padding({ left: 12, right: 12 })
-        .backgroundColor('#334155')
-        .borderRadius(16)
-        .onClick(() => {
-          this.hapticBubble('key');
-          this.setOpticalMouseMode(false);
-        })
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 6 })
-      .backgroundColor('#0B0F17')
 
-      // 3-Way Engine Switcher: 倾角加速 (Accel) | 体感飞鼠 (Gyro) | 镜头光电 (Camera)
-      Row({ space: 6 }) {
-        Button({ type: ButtonType.Normal }) {
-          Text('倾角加速')
-            .fontSize(12)
-            .fontWeight(this.opticalEngine === 'accel' ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.opticalEngine === 'accel' ? '#0B0F17' : '#CBD5E1')
-        }
-        .layoutWeight(1)
-        .height(30)
-        .backgroundColor(this.opticalEngine === 'accel' ? '#38BDF8' : '#161D2B')
-        .borderRadius(10)
-        .onClick(() => {
-          if (this.opticalEngine !== 'accel' || !this.opticalRunning) {
-            this.hapticBubble('key');
-            this.startActiveMouseEngine('accel');
-          }
-        })
-
-        Button({ type: ButtonType.Normal }) {
-          Text('体感飞鼠')
-            .fontSize(12)
-            .fontWeight(this.opticalEngine === 'gyro' ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.opticalEngine === 'gyro' ? '#0B0F17' : '#CBD5E1')
-        }
-        .layoutWeight(1)
-        .height(30)
-        .backgroundColor(this.opticalEngine === 'gyro' ? '#22C55E' : '#161D2B')
-        .borderRadius(10)
-        .onClick(() => {
-          if (this.opticalEngine !== 'gyro' || !this.opticalRunning) {
-            this.hapticBubble('key');
-            this.startActiveMouseEngine('gyro');
-          }
-        })
-
-        Button({ type: ButtonType.Normal }) {
-          Text('镜头飞鼠')
-            .fontSize(12)
-            .fontWeight(this.opticalEngine === 'camera' ? FontWeight.Bold : FontWeight.Medium)
-            .fontColor(this.opticalEngine === 'camera' ? '#0B0F17' : '#CBD5E1')
-        }
-        .layoutWeight(1)
-        .height(30)
-        .backgroundColor(this.opticalEngine === 'camera' ? '#F59E0B' : '#161D2B')
-        .borderRadius(10)
-        .onClick(() => {
-          if (this.opticalEngine !== 'camera' || !this.opticalRunning) {
-            this.hapticBubble('key');
-            this.startActiveMouseEngine('camera');
-          }
-        })
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 2, bottom: 6 })
-      .backgroundColor('#0B0F17')
-
-      // Secondary Tuning Strip: DPI Slider + Pause + Axis Flip
-      Row({ space: 8 }) {
-        Text(`DPI ${this.opticalDpi.toFixed(1)}x`)
-          .fontSize(11)
-          .fontColor('#94A3B8')
-          .width(56)
-        Slider({
-          value: this.opticalDpi,
-          min: 0.4,
-          max: 3.0,
-          step: 0.1,
-          style: SliderStyle.OutSet
-        })
-          .layoutWeight(1)
-          .trackColor('#1E293B')
-          .selectedColor('#38BDF8')
-          .blockColor('#F8FAFC')
-          .onChange((val: number) => {
-            this.opticalDpi = Math.round(val * 10) / 10;
-            this.opticalTracker.setDpiScale(this.opticalDpi);
-            this.accelTracker.setDpiScale(this.opticalDpi);
-            this.gyroTracker.setDpiScale(this.opticalDpi);
-          })
-
-        Button({ type: ButtonType.Normal }) {
-          Text(this.opticalPaused ? '恢复' : '暂停')
-            .fontSize(11)
-            .fontColor(this.opticalPaused ? '#111827' : '#CBD5E1')
-        }
-        .height(26)
-        .padding({ left: 9, right: 9 })
-        .backgroundColor(this.opticalPaused ? '#38BDF8' : '#1E293B')
-        .borderRadius(13)
-        .onClick(() => {
-          this.opticalPaused = !this.opticalPaused;
-          this.opticalTracker.setPaused(this.opticalPaused);
-          this.accelTracker.setPaused(this.opticalPaused);
-          this.gyroTracker.setPaused(this.opticalPaused);
-          this.hapticBubble('key');
-        })
-
-        Button({ type: ButtonType.Normal }) {
-          Text(this.opticalInvertAxes ? '反向✓' : '反向')
-            .fontSize(11)
-            .fontColor(this.opticalInvertAxes ? '#111827' : '#CBD5E1')
-        }
-        .height(26)
-        .padding({ left: 9, right: 9 })
-        .backgroundColor(this.opticalInvertAxes ? '#A78BFA' : '#1E293B')
-        .borderRadius(13)
-        .onClick(() => {
-          this.opticalInvertAxes = !this.opticalInvertAxes;
-          this.opticalTracker.setInvertAxes(this.opticalInvertAxes);
-          this.accelTracker.setInvertAxes(this.opticalInvertAxes);
-          this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
-          this.hapticBubble('key');
-        })
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 4, bottom: 10 })
-      .backgroundColor('#0B0F17')
-      .border({ width: { bottom: 0.8 }, color: '#1E293B' })
-
-      if (this.opticalErrorText.length > 0) {
-        Text(this.opticalErrorText)
-          .width('100%')
-          .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-          .fontSize(12)
-          .fontColor('#FCA5A5')
-          .backgroundColor('#3B1219')
-      }
-
-      // UPPER HALF: Left Button | Center Scrollable Wheel Strip | Right Button
-      Row({ space: 10 }) {
-        // Left Mouse Button (supports hold-to-drag while sliding phone)
-        Column({ space: 6 }) {
-          Text('左键')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#E2E8F0')
-          Text('长按可拖拽')
-            .fontSize(11)
-            .fontColor(this.opticalLeftDown ? '#BAE6FD' : '#64748B')
-        }
-        .layoutWeight(1)
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#161D2B')
-        .borderRadius(20)
-        .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
-        .onTouch((ev: TouchEvent) => {
-          const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
-          const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
-          if (ev.type === TouchType.Down) {
-            if (!this.opticalLeftDown && ch) {
-              this.opticalLeftFingerId = ch.id;
-              this.opticalLeftDown = true;
-              this.hapticBubble('click');
-              this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+        if (this.opticalEngine === 'accel') {
+          // DISPLACEMENT MOUSE: Left | Scroll Wheel | Right FLUSH AT THE VERY TOP (zero top bar!)
+          Row({ space: 10 }) {
+            // Left Mouse Button (supports hold-to-drag while sliding phone)
+            Column({ space: 6 }) {
+              Text('左键')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#E2E8F0')
+                .maxLines(1)
+              Text('长按可拖拽')
+                .fontSize(11)
+                .fontColor(this.opticalLeftDown ? '#BAE6FD' : '#64748B')
+                .maxLines(1)
             }
-          } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-            let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
-            for (let i = 0; !matched && i < chList.length; i++) {
-              if (chList[i].id === this.opticalLeftFingerId) {
-                matched = true;
+            .layoutWeight(1)
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#161D2B')
+            .borderRadius(20)
+            .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
+            .clip(true)
+            .onTouch((ev: TouchEvent) => {
+              const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+              const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
+              if (ev.type === TouchType.Down) {
+                if (!this.opticalLeftDown && ch) {
+                  this.opticalLeftFingerId = ch.id;
+                  this.opticalLeftDown = true;
+                  this.hapticBubble('click');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+                }
+              } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+                for (let i = 0; !matched && i < chList.length; i++) {
+                  if (chList[i].id === this.opticalLeftFingerId) {
+                    matched = true;
+                  }
+                }
+                if (this.opticalLeftDown && matched) {
+                  this.opticalLeftFingerId = -1;
+                  this.opticalLeftDown = false;
+                  this.hapticBubble('release');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+                }
               }
-            }
-            if (this.opticalLeftDown && matched) {
-              this.opticalLeftFingerId = -1;
-              this.opticalLeftDown = false;
-              this.hapticBubble('release');
-              this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
-            }
-          }
-        })
+            })
 
-        // Center Scrollable Wheel / Knob Strip (vertical drag = scroll + detent haptic, tap = middle click)
-        Column({ space: 8 }) {
-          Text('▲')
-            .fontSize(10)
-            .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
-          Column({ space: 9 }) {
-            ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
-              Row()
-                .width(idx % 2 === 0 ? 34 : 24)
-                .height(3)
-                .borderRadius(1.5)
-                .backgroundColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+            // Center Scrollable Wheel Strip
+            Column({ space: 8 }) {
+              Text('▲')
+                .fontSize(10)
+                .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+              Column({ space: 9 }) {
+                ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
+                  Row()
+                    .width(idx % 2 === 0 ? 34 : 24)
+                    .height(3)
+                    .borderRadius(1.5)
+                    .backgroundColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+                })
+              }
+              .translate({ y: this.opticalWheelOffset * 0.35 })
+              Text('滚轮')
+                .fontSize(10.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.opticalWheelActive ? '#BAE6FD' : '#64748B')
+              Text('▼')
+                .fontSize(10)
+                .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+            }
+            .width(72)
+            .height('100%')
+            .justifyContent(FlexAlign.SpaceBetween)
+            .padding({ top: 18, bottom: 18 })
+            .backgroundColor(this.opticalWheelActive ? '#13243A' : '#111722')
+            .borderRadius(20)
+            .border({ width: 1, color: this.opticalWheelActive ? '#38BDF8' : '#263145', radius: 20 })
+            .clip(true)
+            .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
+
+            // Right Mouse Button
+            Column({ space: 6 }) {
+              Text('右键')
+                .fontSize(20)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.opticalRightDown ? '#FFFFFF' : '#E2E8F0')
+                .maxLines(1)
+              Text('菜单 / 辅助')
+                .fontSize(11)
+                .fontColor(this.opticalRightDown ? '#DDD6FE' : '#64748B')
+                .maxLines(1)
+            }
+            .layoutWeight(1)
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#161D2B')
+            .borderRadius(20)
+            .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
+            .clip(true)
+            .onTouch((ev: TouchEvent) => {
+              const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+              const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
+              if (ev.type === TouchType.Down) {
+                if (!this.opticalRightDown && ch) {
+                  this.opticalRightFingerId = ch.id;
+                  this.opticalRightDown = true;
+                  this.hapticBubble('click');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+                }
+              } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+                for (let i = 0; !matched && i < chList.length; i++) {
+                  if (chList[i].id === this.opticalRightFingerId) {
+                    matched = true;
+                  }
+                }
+                if (this.opticalRightDown && matched) {
+                  this.opticalRightFingerId = -1;
+                  this.opticalRightDown = false;
+                  this.hapticBubble('release');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+                }
+              }
             })
           }
-          .translate({ y: this.opticalWheelOffset * 0.35 })
-          Text('滚轮')
-            .fontSize(10.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.opticalWheelActive ? '#BAE6FD' : '#64748B')
-          Text('▼')
-            .fontSize(10)
-            .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
-        }
-        .width(72)
-        .height('100%')
-        .justifyContent(FlexAlign.SpaceBetween)
-        .padding({ top: 18, bottom: 18 })
-        .backgroundColor(this.opticalWheelActive ? '#13243A' : '#111722')
-        .borderRadius(20)
-        .border({ width: 1, color: this.opticalWheelActive ? '#38BDF8' : '#263145', radius: 20 })
-        .clip(true)
-        .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
+          .width('100%')
+          .layoutWeight(52)
+          .padding({ left: 12, right: 12, top: Math.max(10, px2vp(this.statusBarHeightPx) + 6), bottom: 10 })
+          .backgroundColor('#0B0F17')
+          .clip(true)
+        } else {
+          // GYRO AIR MOUSE: On-screen Left/Right buttons REMOVED; hardware Volume Up = Left, Volume Down = Right!
+          Column({ space: 12 }) {
+            Column({ space: 4 }) {
+              Text('空中飞鼠 · 音量键操控')
+                .fontSize(17)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#F8FAFC')
+                .maxLines(1)
+              Text(this.mouseVolKeyHint.length > 0 ? this.mouseVolKeyHint : '音量+ 左键 · 音量− 右键')
+                .fontSize(12)
+                .fontColor(this.mouseVolKeyReady ? '#38BDF8' : '#F59E0B')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Center)
 
-        // Right Mouse Button
-        Column({ space: 6 }) {
-          Text('右键')
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(this.opticalRightDown ? '#FFFFFF' : '#E2E8F0')
-          Text('菜单 / 辅助')
-            .fontSize(11)
-            .fontColor(this.opticalRightDown ? '#DDD6FE' : '#64748B')
-        }
-        .layoutWeight(1)
-        .height('100%')
-        .justifyContent(FlexAlign.Center)
-        .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#161D2B')
-        .borderRadius(20)
-        .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
-        .onTouch((ev: TouchEvent) => {
-          const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
-          const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
-          if (ev.type === TouchType.Down) {
-            if (!this.opticalRightDown && ch) {
-              this.opticalRightFingerId = ch.id;
-              this.opticalRightDown = true;
-              this.hapticBubble('click');
-              this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
-            }
-          } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-            let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
-            for (let i = 0; !matched && i < chList.length; i++) {
-              if (chList[i].id === this.opticalRightFingerId) {
-                matched = true;
+            Row({ space: 12 }) {
+              Row({ space: 6 }) {
+                Text(this.mouseVolKeyReady ? '音量 +' : '左键')
+                  .fontSize(this.mouseVolKeyReady ? 13 : 16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#38BDF8')
+                  .maxLines(1)
+                Text(this.mouseVolKeyReady ? '左键' : '触屏兜底')
+                  .fontSize(12.5)
+                  .fontColor(this.opticalLeftDown ? '#E0F2FE' : '#94A3B8')
+                  .maxLines(1)
               }
+              .layoutWeight(this.mouseVolKeyReady ? 0 : 1)
+              .height(this.mouseVolKeyReady ? 40 : 58)
+              .justifyContent(FlexAlign.Center)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#131B2A')
+              .borderRadius(14)
+              .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 14 })
+              .onTouch((ev: TouchEvent) => {
+                if (this.mouseMoreMenuOpen) return;
+                if (ev.type === TouchType.Down && !this.opticalLeftDown) {
+                  this.opticalLeftDown = true;
+                  this.hapticBubble('click');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+                } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalLeftDown) {
+                  this.opticalLeftDown = false;
+                  this.hapticBubble('release');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+                }
+              })
+
+              Row({ space: 6 }) {
+                Text(this.mouseVolKeyReady ? '音量 −' : '右键')
+                  .fontSize(this.mouseVolKeyReady ? 13 : 16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.opticalRightDown ? '#FFFFFF' : '#A78BFA')
+                  .maxLines(1)
+                Text(this.mouseVolKeyReady ? '右键' : '触屏兜底')
+                  .fontSize(12.5)
+                  .fontColor(this.opticalRightDown ? '#EDE9FE' : '#94A3B8')
+                  .maxLines(1)
+              }
+              .layoutWeight(this.mouseVolKeyReady ? 0 : 1)
+              .height(this.mouseVolKeyReady ? 40 : 58)
+              .justifyContent(FlexAlign.Center)
+              .padding({ left: 14, right: 14 })
+              .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#131B2A')
+              .borderRadius(14)
+              .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 14 })
+              .onTouch((ev: TouchEvent) => {
+                if (this.mouseMoreMenuOpen) return;
+                if (ev.type === TouchType.Down && !this.opticalRightDown) {
+                  this.opticalRightDown = true;
+                  this.hapticBubble('click');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+                } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalRightDown) {
+                  this.opticalRightDown = false;
+                  this.hapticBubble('release');
+                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+                }
+              })
             }
-            if (this.opticalRightDown && matched) {
-              this.opticalRightFingerId = -1;
-              this.opticalRightDown = false;
-              this.hapticBubble('release');
-              this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+            .width(this.mouseVolKeyReady ? 'auto' : '88%')
+            .justifyContent(FlexAlign.Center)
+
+            // Optional center scroll strip for easy thumb scrolling in air-mouse mode
+            Column({ space: 6 }) {
+              Text('▲')
+                .fontSize(10)
+                .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+              Column({ space: 7 }) {
+                ForEach([0, 1, 2, 3, 4], (idx: number) => {
+                  Row()
+                    .width(idx % 2 === 0 ? 40 : 28)
+                    .height(3)
+                    .borderRadius(1.5)
+                    .backgroundColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+                })
+              }
+              .translate({ y: this.opticalWheelOffset * 0.35 })
+              Text('滚轮 · 轻点中键')
+                .fontSize(11)
+                .fontColor(this.opticalWheelActive ? '#BAE6FD' : '#64748B')
+                .maxLines(1)
+              Text('▼')
+                .fontSize(10)
+                .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+            }
+            .width(120)
+            .height(124)
+            .justifyContent(FlexAlign.SpaceBetween)
+            .padding({ top: 10, bottom: 10 })
+            .backgroundColor(this.opticalWheelActive ? '#13243A' : '#111722')
+            .borderRadius(22)
+            .border({ width: 1, color: this.opticalWheelActive ? '#38BDF8' : '#263145', radius: 22 })
+            .clip(true)
+            .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
+          }
+          .width('100%')
+          .layoutWeight(52)
+          .justifyContent(FlexAlign.Center)
+          .padding({ left: 16, right: 16, top: Math.max(14, px2vp(this.statusBarHeightPx) + 6), bottom: 8 })
+          .backgroundColor('#090C12')
+          .clip(true)
+          .hitTestBehavior(HitTestMode.Default)
+        }
+
+        // LOWER HALF: Anti-mis-touch palm rest + Lower-Middle Large Circular Swipe-to-Open "更多" + Bottom Status Text
+        Column({ space: 0 }) {
+          // Lower-Middle Circular Swipe "更多" Ring (120x120vp, requires ~260° circular finger swipe)
+          Column() {
+            Stack({ alignContent: Alignment.Center }) {
+              Progress({ value: this.mouseMoreRingProgress, total: 100, type: ProgressType.Ring })
+                .width(120)
+                .height(120)
+                .color(this.mouseMoreRingProgress > 0 ? '#38BDF8' : '#263145')
+                .backgroundColor('#1A2232')
+                .style({ strokeWidth: 5 })
+
+              Column({ space: 4 }) {
+                Text('更多')
+                  .fontSize(18)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.mouseMoreRingProgress > 0 ? '#38BDF8' : '#CBD5E1')
+                Text(this.mouseMoreRingProgress > 0
+                  ? `${this.mouseMoreRingProgress}%`
+                  : '划圈打开')
+                  .fontSize(11)
+                  .fontColor(this.mouseMoreRingProgress > 0 ? '#7DD3FC' : '#64748B')
+              }
+              .width(102)
+              .height(102)
+              .borderRadius(51)
+              .justifyContent(FlexAlign.Center)
+              .backgroundColor(this.mouseMoreRingProgress > 0 ? '#112238' : '#111722')
+              .border({ width: 1, color: this.mouseMoreRingProgress > 0 ? '#38BDF8' : '#263145', radius: 51 })
+            }
+            .width(140)
+            .height(140)
+            .hitTestBehavior(HitTestMode.Block)
+            .onTouch((ev: TouchEvent) => {
+              this.handleMouseMoreRingTouch(ev);
+            })
+          }
+          .layoutWeight(1)
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+
+          // Bottom Compact Status Text (静止锁定 / 追踪中 / Hz / DPI)
+          Column({ space: 3 }) {
+            Row({ space: 6 }) {
+              Row()
+                .width(7)
+                .height(7)
+                .borderRadius(3.5)
+                .backgroundColor(this.opticalErrorText.length > 0
+                  ? '#EF4444'
+                  : (this.opticalTrackingOk ? '#22C55E' : '#F59E0B'))
+              Text(this.opticalStatusText)
+                .fontSize(12)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#94A3B8')
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: '70%' })
+              Text(`· DPI ${this.opticalDpi.toFixed(1)}x`)
+                .fontSize(11)
+                .fontColor('#64748B')
+                .maxLines(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12 })
+            .justifyContent(FlexAlign.Center)
+
+            if (this.opticalMetricText.length > 0) {
+              Text(this.opticalMetricText)
+                .fontSize(10.5)
+                .fontColor('#475569')
+                .maxLines(1)
+                .textAlign(TextAlign.Center)
+                .padding({ left: 16, right: 16 })
             }
           }
+          .width('100%')
+          .padding({ top: 6, bottom: Math.max(14, px2vp(this.navBarHeightPx) + 6) })
+        }
+        .width('100%')
+        .layoutWeight(48)
+        .backgroundColor('#090C12')
+        .border({ width: { top: this.opticalEngine === 'accel' ? 1 : 0 }, color: '#1A2232' })
+        .hitTestBehavior(HitTestMode.Default)
+        .onTouch((_ev: TouchEvent) => {
+          // Swallow palm/finger touches outside the circular "更多" ring without blocking child ring hit-tests
         })
       }
       .width('100%')
-      .layoutWeight(56)
-      .padding({ left: 12, right: 12, top: 12, bottom: 10 })
-      .backgroundColor('#0B0F17')
+      .height('100%')
 
-      // LOWER HALF: Palm-Rest Anti-Mis-Touch Zone (intentionally ignores all touch events)
-      Column({ space: 8 }) {
-        Row({ space: 8 }) {
-          Row()
-            .width(26)
-            .height(3)
-            .borderRadius(1.5)
-            .backgroundColor('#273042')
-          Text('手掌承托区 · 误触屏蔽')
-            .fontSize(12)
-            .fontColor('#64748B')
-          Row()
-            .width(26)
-            .height(3)
-            .borderRadius(1.5)
-            .backgroundColor('#273042')
+      // "更多" Settings & Action Sheet (DPI, 重新校准, 暂停/反向, 退出)
+      if (this.mouseMoreMenuOpen) {
+        Stack({ alignContent: Alignment.Center }) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#AA000000')
+            .onClick(() => {
+              this.mouseMoreMenuOpen = false;
+            })
+            .hitTestBehavior(HitTestMode.Block)
+
+          Column({ space: 14 }) {
+            Row() {
+              Text(this.opticalEngine === 'accel' ? '位移飞鼠设置' : '空中飞鼠设置')
+                .fontSize(16)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#F8FAFC')
+                .layoutWeight(1)
+              Text('✕')
+                .fontSize(16)
+                .fontColor('#94A3B8')
+                .padding({ left: 10, right: 4, top: 2, bottom: 2 })
+                .onClick(() => {
+                  this.hapticBubble('key');
+                  this.mouseMoreMenuOpen = false;
+                })
+            }
+            .width('100%')
+
+            // DPI Slider (0.4x ~ 6.0x)
+            Column({ space: 6 }) {
+              Row() {
+                Text('灵敏度 (DPI)')
+                  .fontSize(13)
+                  .fontColor('#CBD5E1')
+                  .layoutWeight(1)
+                Text(`${this.opticalDpi.toFixed(1)}x`)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#38BDF8')
+              }
+              .width('100%')
+
+              Slider({
+                value: this.opticalDpi,
+                min: 0.4,
+                max: 6.0,
+                step: 0.1,
+                style: SliderStyle.OutSet
+              })
+                .width('100%')
+                .trackColor('#1E293B')
+                .selectedColor('#38BDF8')
+                .blockColor('#F8FAFC')
+                .onChange((val: number) => {
+                  this.opticalDpi = Math.round(val * 10) / 10;
+                  this.accelTracker.setDpiScale(this.opticalDpi);
+                  this.gyroTracker.setDpiScale(this.opticalDpi);
+                })
+            }
+            .width('100%')
+            .padding(12)
+            .backgroundColor('#0F172A')
+            .borderRadius(14)
+
+            // Action Buttons: 重新校准 / 暂停 / 反向
+            Row({ space: 8 }) {
+              Button('重新校准', { type: ButtonType.Normal })
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#F8FAFC')
+                .backgroundColor('#1E293B')
+                .borderRadius(12)
+                .border({ width: 0.8, color: '#38BDF8', radius: 12 })
+                .onClick(() => {
+                  this.recalibrateActiveImu();
+                  this.mouseMoreMenuOpen = false;
+                })
+
+              Button(this.opticalPaused ? '恢复追踪' : '暂停', { type: ButtonType.Normal })
+                .layoutWeight(1)
+                .height(40)
+                .fontSize(13)
+                .fontColor(this.opticalPaused ? '#0B0F17' : '#CBD5E1')
+                .backgroundColor(this.opticalPaused ? '#38BDF8' : '#1E293B')
+                .borderRadius(12)
+                .onClick(() => {
+                  this.opticalPaused = !this.opticalPaused;
+                  this.accelTracker.setPaused(this.opticalPaused);
+                  this.gyroTracker.setPaused(this.opticalPaused);
+                  this.hapticBubble('key');
+                })
+
+              Button(this.opticalInvertAxes ? '反向 ✓' : '反向', { type: ButtonType.Normal })
+                .width(74)
+                .height(40)
+                .fontSize(13)
+                .fontColor(this.opticalInvertAxes ? '#0B0F17' : '#CBD5E1')
+                .backgroundColor(this.opticalInvertAxes ? '#A78BFA' : '#1E293B')
+                .borderRadius(12)
+                .onClick(() => {
+                  this.opticalInvertAxes = !this.opticalInvertAxes;
+                  this.accelTracker.setInvertAxes(this.opticalInvertAxes);
+                  this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
+                  this.hapticBubble('key');
+                })
+            }
+            .width('100%')
+
+            Button('退出飞鼠', { type: ButtonType.Normal })
+              .width('100%')
+              .height(44)
+              .fontSize(14)
+              .fontWeight(FontWeight.Bold)
+              .fontColor('#FFFFFF')
+              .backgroundColor('#DC2626')
+              .borderRadius(12)
+              .onClick(() => {
+                this.hapticBubble('key');
+                this.mouseMoreMenuOpen = false;
+                this.setOpticalMouseMode(false);
+              })
+          }
+          .width('86%')
+          .constraintSize({ maxWidth: 340 })
+          .padding(18)
+          .backgroundColor('#161D2B')
+          .borderRadius(20)
+          .border({ width: 1, color: '#263145', radius: 20 })
+          .onClick(() => {
+            // Absorb clicks inside modal card
+          })
         }
-        Text(this.opticalRunning
-          ? `手机平放桌面滑动即可控光标 · 位移 (${this.opticalLastDx}, ${this.opticalLastDy})`
-          : '请将手机背面平放于有纹理的桌面或鼠标垫上')
-          .fontSize(11)
-          .fontColor('#475569')
-          .textAlign(TextAlign.Center)
-          .padding({ left: 20, right: 20 })
+        .width('100%')
+        .height('100%')
+        .zIndex(30)
       }
-      .width('100%')
-      .layoutWeight(44)
-      .justifyContent(FlexAlign.Center)
-      .backgroundColor('#090C12')
-      .border({ width: { top: 1 }, color: '#1A2232' })
-      .padding({ bottom: Math.max(12, px2vp(this.navBarHeightPx)) })
-      .hitTestBehavior(HitTestMode.Block)
-      .onTouch((_ev: TouchEvent) => {
-        // Intentionally swallow palm/finger touches in the palm-rest area
-      })
     }
     .width('100%')
     .height('100%')
@@ -6152,14 +6808,14 @@ struct Index {
                 Image($r('app.media.ic_touchpad_on_ink'))
                   .width(16)
                   .height(16)
-                Text('横屏触控板')
+                Text('触控板')
                   .fontSize(13.5)
                   .fontWeight(FontWeight.Medium)
                   .fontColor(this.fgBtnActive())
                   .maxLines(1)
               }
             }
-            .layoutWeight(1.2)
+            .layoutWeight(1)
             .height(50)
             .backgroundColor(this.bgBtnActive())
             .borderRadius(10)
@@ -6233,17 +6889,17 @@ struct Index {
           .width('100%')
           }
 
-          // Physical Mouse Modes: Accel (Desktop) | Gyro (Air Mouse) | Camera (Hybrid Optical)
+          // Physical Mouse Modes: 位移飞鼠 (Accel) | 空中飞鼠 (Gyro)
           if (!this.isHarmonyPc()) {
-            Row({ space: 6 }) {
+            Row({ space: 8 }) {
               Button({ type: ButtonType.Normal }) {
-                Row({ space: 4 }) {
+                Row({ space: 6 }) {
                   Text('◎')
                     .fontSize(13)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.accentColor())
-                  Text('倾角加速')
-                    .fontSize(12.5)
+                  Text('位移飞鼠')
+                    .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                     .maxLines(1)
@@ -6260,13 +6916,13 @@ struct Index {
               })
 
               Button({ type: ButtonType.Normal }) {
-                Row({ space: 4 }) {
+                Row({ space: 6 }) {
                   Text('◈')
                     .fontSize(13)
                     .fontWeight(FontWeight.Bold)
                     .fontColor(this.okColor())
-                  Text('体感飞鼠')
-                    .fontSize(12.5)
+                  Text('空中飞鼠')
+                    .fontSize(13)
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                     .maxLines(1)
@@ -6281,31 +6937,9 @@ struct Index {
                 this.hapticBubble('key');
                 this.setOpticalMouseMode(true, 'gyro');
               })
-
-              Button({ type: ButtonType.Normal }) {
-                Row({ space: 4 }) {
-                  Text('◉')
-                    .fontSize(13)
-                    .fontWeight(FontWeight.Bold)
-                    .fontColor('#F59E0B')
-                  Text('镜头飞鼠')
-                    .fontSize(12.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.fgInk())
-                    .maxLines(1)
-                }
-              }
-              .layoutWeight(1)
-              .height(40)
-              .backgroundColor(this.bgInset())
-              .borderRadius(12)
-              .border({ width: 0.8, color: this.lineColor(), radius: 12 })
-              .onClick(() => {
-                this.hapticBubble('key');
-                this.setOpticalMouseMode(true, 'camera');
-              })
             }
             .width('100%')
+            .margin({ top: 10 })
           }
 
           // Quick Type-to-Device Row

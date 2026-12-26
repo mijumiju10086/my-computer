@@ -833,8 +833,9 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("if (!isAllowedLanUrl(targetUrl))", html)
         self.assertIn("if (!isAllowedLanUrl(urlStr))", html)
 
-        # Phone orientation & overflow fixes
-        self.assertIn("body.force-landscape #screen-deck.active", html)
+        # Phone orientation & overflow fixes (Deck supports native portrait mode + mobile keyboard)
+        self.assertIn("body.deck-portrait #screen-deck.active", html)
+        self.assertIn("body.force-landscape #screen-gamepad.active", html)
         self.assertIn("@media (orientation: landscape) and (max-height: 520px)", html)
         self.assertIn("min-width: 0; overflow: hidden;", html)
         self.assertIn("AndroidBridge.setOrientation", html)

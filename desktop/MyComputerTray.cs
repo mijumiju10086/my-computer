@@ -48,7 +48,7 @@ namespace MyComputerApp
                 {
                     if (!silentStart)
                     {
-                        LaunchAppWindow();
+                        EnsureServerReadyAndLaunch();
                     }
                     return;
                 }
@@ -124,6 +124,185 @@ namespace MyComputerApp
                 }
                 catch { }
             });
+        }
+
+        internal static string ResolvePythonw(string root)
+        {
+            try
+            {
+                string bundled = Path.Combine(root, "runtime", "pythonw.exe");
+                if (File.Exists(bundled)) return bundled;
+            }
+            catch { }
+
+            string[] candidates = new string[] { "pythonw.exe", "pyw.exe", "python.exe" };
+            string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+            char[] invalidChars = Path.GetInvalidPathChars();
+            foreach (string cand in candidates)
+            {
+                foreach (string dir in pathEnv.Split(';'))
+                {
+                    string trimmed = dir.Trim().Trim('"').Trim();
+                    if (string.IsNullOrEmpty(trimmed) || trimmed.IndexOfAny(invalidChars) >= 0) continue;
+                    try
+                    {
+                        string full = Path.Combine(trimmed, cand);
+                        if (File.Exists(full) && full.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) < 0)
+                        {
+                            return full;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // Fallback: check common local Python install directories when PATH is missing/restricted
+            try
+            {
+                string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) ?? "";
+                string[] searchRoots = new string[]
+                {
+                    Path.Combine(localApp, "Programs", "Python"),
+                    @"C:\",
+                    @"D:\"
+                };
+                foreach (string baseDir in searchRoots)
+                {
+                    if (string.IsNullOrEmpty(baseDir) || !Directory.Exists(baseDir)) continue;
+                    string[] pyDirs = Directory.GetDirectories(baseDir, "Python3*");
+                    Array.Sort(pyDirs);
+                    Array.Reverse(pyDirs);
+                    foreach (string pyDir in pyDirs)
+                    {
+                        foreach (string cand in candidates)
+                        {
+                            try
+                            {
+                                string full = Path.Combine(pyDir, cand);
+                                if (File.Exists(full)) return full;
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return null;
+        }
+
+        internal static bool IsServerHttpReady()
+        {
+            if (!IsPortListening(ServerPort)) return false;
+            try
+            {
+                HttpWebRequest req = (HttpWebRequest)WebRequest.Create(AppUrl + "/");
+                req.Method = "GET";
+                req.Timeout = 450;
+                req.ReadWriteTimeout = 450;
+                req.Proxy = null;
+                using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+                {
+                    int code = (int)resp.StatusCode;
+                    return code >= 200 && code < 500;
+                }
+            }
+            catch (WebException wex)
+            {
+                return wex.Response != null;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static bool WaitForServerPort(int maxWaitMs, Process proc)
+        {
+            int waited = 0;
+            while (waited < maxWaitMs)
+            {
+                if (IsServerHttpReady())
+                {
+                    return true;
+                }
+                if (proc != null)
+                {
+                    try
+                    {
+                        if (proc.HasExited)
+                        {
+                            return IsServerHttpReady() || IsPortListening(ServerPort);
+                        }
+                    }
+                    catch { }
+                }
+                Thread.Sleep(150);
+                waited += 150;
+            }
+            return IsServerHttpReady() || IsPortListening(ServerPort);
+        }
+
+        internal static Process StartServerProcess(out string errMsg)
+        {
+            errMsg = "";
+            string root = GetRootDir();
+            string serverPy = Path.Combine(root, "desktop", "server.py");
+            if (!File.Exists(serverPy))
+            {
+                errMsg = "未找到后台服务文件：" + serverPy;
+                return null;
+            }
+            string py = ResolvePythonw(root);
+            if (string.IsNullOrEmpty(py))
+            {
+                errMsg = "未检测到 Python 运行环境。请安装 Python 3.10+ 或使用完整绿色包运行 My Computer。";
+                return null;
+            }
+            try
+            {
+                return Process.Start(new ProcessStartInfo
+                {
+                    FileName = py,
+                    Arguments = string.Format("\"{0}\"", serverPy),
+                    WorkingDirectory = Path.Combine(root, "desktop"),
+                    CreateNoWindow = true,
+                    UseShellExecute = false
+                });
+            }
+            catch (Exception ex)
+            {
+                errMsg = "启动 My Computer 后台服务失败：" + ex.Message;
+                return null;
+            }
+        }
+
+        internal static void EnsureServerReadyAndLaunch()
+        {
+            if (!IsPortListening(ServerPort))
+            {
+                // First wait briefly in case the primary tray instance is still starting server.py
+                if (!WaitForServerPort(2500, null))
+                {
+                    string err;
+                    Process p = StartServerProcess(out err);
+                    if (p != null)
+                    {
+                        WaitForServerPort(12000, p);
+                    }
+                }
+            }
+            if (!IsPortListening(ServerPort))
+            {
+                MessageBox.Show(
+                    "My Computer 后台服务尚未就绪（127.0.0.1:19800 未监听），请右键托盘图标点击「重启后台服务」后重试。",
+                    "My Computer",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning
+                );
+                return;
+            }
+            LaunchAppWindow();
         }
 
         internal static void LaunchAppWindow()
@@ -304,11 +483,17 @@ namespace MyComputerApp
             private readonly System.Windows.Forms.Timer _statusTimer;
             private readonly ToolStripMenuItem _statusItem;
             private readonly ToolStripMenuItem _autoStartItem;
+            private readonly object _serverLock = new object();
             private Process _serverProc;
+            private int _downTicks = 0;
+            private int _openingWindow = 0;
 
             public TrayContext(bool silentStart)
             {
-                EnsureServerRunning();
+                if (silentStart)
+                {
+                    ThreadPool.QueueUserWorkItem(_ => EnsureServerRunning(false));
+                }
 
                 ContextMenuStrip menu = new ContextMenuStrip();
                 _statusItem = new ToolStripMenuItem("My Computer · 正在连接...");
@@ -318,7 +503,7 @@ namespace MyComputerApp
 
                 ToolStripMenuItem openItem = new ToolStripMenuItem("打开 My Computer");
                 openItem.Font = new Font(openItem.Font, FontStyle.Bold);
-                openItem.Click += (s, e) => LaunchAppWindow();
+                openItem.Click += (s, e) => OpenAppWindowSafe();
                 menu.Items.Add(openItem);
 
                 ToolStripMenuItem edgeKvmItem = new ToolStripMenuItem("边缘穿越键鼠共享（默认关，Esc/F12退出）");
@@ -383,7 +568,7 @@ namespace MyComputerApp
                         }
                         catch { }
                         _serverProc = null;
-                        EnsureServerRunning();
+                        EnsureServerRunning(true);
                         RefreshTrayStatus();
                     });
                 };
@@ -401,7 +586,7 @@ namespace MyComputerApp
                     ContextMenuStrip = menu,
                     Visible = true
                 };
-                _tray.DoubleClick += (s, e) => LaunchAppWindow();
+                _tray.DoubleClick += (s, e) => OpenAppWindowSafe();
 
                 _statusTimer = new System.Windows.Forms.Timer { Interval = 4000 };
                 _statusTimer.Tick += (s, e) => RefreshTrayStatus();
@@ -410,8 +595,44 @@ namespace MyComputerApp
 
                 if (!silentStart)
                 {
-                    LaunchAppWindow();
+                    OpenAppWindowSafe();
                 }
+            }
+
+            private void OpenAppWindowSafe()
+            {
+                if (Interlocked.CompareExchange(ref _openingWindow, 1, 0) != 0)
+                {
+                    return;
+                }
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        bool errorShown = false;
+                        if (!IsServerHttpReady())
+                        {
+                            EnsureServerRunning(true, out errorShown);
+                        }
+                        if (IsServerHttpReady() || IsPortListening(ServerPort))
+                        {
+                            LaunchAppWindow();
+                        }
+                        else if (!errorShown)
+                        {
+                            MessageBox.Show(
+                                "My Computer 后台服务启动超时（127.0.0.1:19800 未监听），请右键托盘图标点击「重启后台服务」后重试。",
+                                "My Computer",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning
+                            );
+                        }
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _openingWindow, 0);
+                    }
+                });
             }
 
             private Icon LoadAppIcon()
@@ -431,76 +652,44 @@ namespace MyComputerApp
                 }
             }
 
-            private void EnsureServerRunning()
+            private void EnsureServerRunning(bool showErrorDialog)
             {
-                if (IsPortListening(ServerPort))
-                {
-                    return;
-                }
-                string root = GetRootDir();
-                string serverPy = Path.Combine(root, "desktop", "server.py");
-                if (!File.Exists(serverPy))
-                {
-                    return;
-                }
-                string py = ResolvePythonw(root);
-                if (string.IsNullOrEmpty(py))
-                {
-                    MessageBox.Show(
-                        "未检测到 Python 运行环境。请安装 Python 3.10+ 或使用完整绿色包运行 My Computer。",
-                        "My Computer",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning
-                    );
-                    return;
-                }
-                try
-                {
-                    _serverProc = Process.Start(new ProcessStartInfo
-                    {
-                        FileName = py,
-                        Arguments = string.Format("\"{0}\"", serverPy),
-                        WorkingDirectory = Path.Combine(root, "desktop"),
-                        CreateNoWindow = true,
-                        UseShellExecute = false
-                    });
-                    for (int i = 0; i < 20; i++)
-                    {
-                        if (IsPortListening(ServerPort)) break;
-                        Thread.Sleep(150);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show(
-                        "启动 My Computer 后台服务失败：" + ex.Message,
-                        "My Computer",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Error
-                    );
-                }
+                bool unused;
+                EnsureServerRunning(showErrorDialog, out unused);
             }
 
-            private static string ResolvePythonw(string root)
+            private void EnsureServerRunning(bool showErrorDialog, out bool errorShown)
             {
-                string bundled = Path.Combine(root, "runtime", "pythonw.exe");
-                if (File.Exists(bundled)) return bundled;
-                string[] candidates = new string[] { "pythonw.exe", "pyw.exe", "python.exe" };
-                string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
-                foreach (string cand in candidates)
+                errorShown = false;
+                lock (_serverLock)
                 {
-                    foreach (string dir in pathEnv.Split(';'))
+                    if (IsServerHttpReady())
                     {
-                        string trimmed = dir.Trim();
-                        if (string.IsNullOrEmpty(trimmed)) continue;
-                        string full = Path.Combine(trimmed, cand);
-                        if (File.Exists(full) && full.IndexOf("WindowsApps", StringComparison.OrdinalIgnoreCase) < 0)
+                        _downTicks = 0;
+                        return;
+                    }
+                    string errMsg;
+                    Process proc = StartServerProcess(out errMsg);
+                    if (proc == null)
+                    {
+                        if (showErrorDialog && !string.IsNullOrEmpty(errMsg))
                         {
-                            return full;
+                            errorShown = true;
+                            MessageBox.Show(
+                                errMsg,
+                                "My Computer",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Warning
+                            );
                         }
+                        return;
+                    }
+                    _serverProc = proc;
+                    if (WaitForServerPort(15000, _serverProc))
+                    {
+                        _downTicks = 0;
                     }
                 }
-                return null;
             }
 
             private void RefreshTrayStatus()
@@ -508,7 +697,27 @@ namespace MyComputerApp
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
                     string json = HttpRequest("GET", "/api/state", null);
-                    if (string.IsNullOrEmpty(json)) return;
+                    if (string.IsNullOrEmpty(json))
+                    {
+                        if (!IsPortListening(ServerPort))
+                        {
+                            _downTicks++;
+                            if (_downTicks >= 2 && Monitor.TryEnter(_serverLock))
+                            {
+                                try
+                                {
+                                    _downTicks = 0;
+                                    EnsureServerRunning(false);
+                                }
+                                finally
+                                {
+                                    Monitor.Exit(_serverLock);
+                                }
+                            }
+                        }
+                        return;
+                    }
+                    _downTicks = 0;
                     bool online = json.Contains("\"online\": true") || json.Contains("\"online\":true");
                     bool authExpired = json.Contains("\"authExpired\": true") || json.Contains("\"authExpired\":true");
                     Match mDev = Regex.Match(json, "\"deviceName\"\\s*:\\s*\"([^\"]+)\"");

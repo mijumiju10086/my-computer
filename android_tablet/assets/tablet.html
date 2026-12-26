@@ -603,8 +603,7 @@
   body.form-compact .disp-bar { flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch; gap: 6px; padding: 6px 8px; }
   body.form-compact .disp-pill, body.form-compact .disp-sel { flex-shrink: 0; font-size: 11.5px; padding: 5px 8px; }
 
-  /* Auto-rotate Deck / Gamepad / Wireless Display to horizontal on portrait phones (mobile browser & orientation-locked devices) */
-  body.force-landscape #screen-deck.active,
+  /* Auto-rotate Gamepad / Wireless Display to horizontal on portrait phones (Deck supports native portrait mode!) */
   body.force-landscape #screen-gamepad.active,
   body.force-landscape #screen-display.active {
     position: fixed; top: 50%; left: 50%;
@@ -640,6 +639,36 @@
   body.force-landscape .abxy { grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 4px; }
   body.force-landscape .dpad { grid-template-columns: repeat(3, 36px); grid-template-rows: repeat(3, 34px); gap: 4px; }
   body.force-landscape .gp-trig { width: 64px; height: 30px; font-size: 11px; }
+
+  .portrait-kb-bar { display: none; }
+  body.deck-portrait #screen-deck.active {
+    display: flex; flex-direction: column; padding: 8px 10px 12px; gap: 8px;
+  }
+  body.deck-portrait .kb-wrap { display: none !important; }
+  body.deck-portrait .portrait-kb-bar {
+    display: flex; flex-direction: column; gap: 6px; width: 100%; flex: 0 0 auto;
+  }
+  body.deck-portrait .portrait-kb-top {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+  }
+  body.deck-portrait .portrait-kb-input-row {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+  }
+  body.deck-portrait .portrait-kb-input {
+    flex: 1; min-width: 0; height: 38px; border-radius: 10px;
+    border: 1px solid var(--line-strong); background: var(--surface);
+    color: var(--ink); font-size: 14px; padding: 0 12px; outline: none;
+  }
+  body.deck-portrait .pad-deck {
+    flex: 1; min-height: 0; padding: 0; gap: 0; width: 100%;
+  }
+  body.deck-portrait .palm-rest { display: none !important; }
+  body.deck-portrait .trackpad-shell,
+  body.deck-portrait .pad-deck.expanded .trackpad-shell {
+    width: 100% !important; flex: 1; min-width: 0; height: 100%; border-radius: 16px;
+  }
+  body.deck-portrait .mouse-btns { height: 48px; }
+  body.deck-portrait .mbtn { font-size: 14px; }
 
   @media (orientation: landscape) and (max-height: 520px) {
     #screen-deck { padding: 3px 4px 4px; gap: 4px; }
@@ -959,6 +988,19 @@
 </div>
 
 <div class="screen" id="screen-deck">
+  <div class="portrait-kb-bar" id="portraitKbBar">
+    <div class="portrait-kb-top">
+      <button class="pill-btn" id="btnDeckBackPortrait">← 返回</button>
+      <button class="pill-btn" id="btnPortraitKbToggle" style="flex:1;">⌨ 手机键盘</button>
+      <button class="pill-btn" id="btnPortraitBksp">退格</button>
+      <button class="pill-btn" id="btnPortraitEnter">回车</button>
+      <button class="pill-btn" id="btnDeckMorePortrait">⋯ 更多</button>
+    </div>
+    <div class="portrait-kb-input-row" id="portraitKbInputRow" style="display:none;">
+      <input type="text" class="portrait-kb-input" id="portraitKbInput" placeholder="使用手机输入法打字，回车直接发送到电脑..." autocomplete="off" />
+      <button class="pill-btn" id="btnPortraitKbSend" style="background:var(--accent);color:#fff;border-color:var(--accent);">发送</button>
+    </div>
+  </div>
   <div class="kb-wrap" id="kbWrap"></div>
   <div class="pad-deck" id="padDeck">
     <div class="palm-rest left">
@@ -1446,6 +1488,12 @@
         activeMods.clear();
         if (typeof refreshModStyles === 'function') refreshModStyles();
       }
+      const pRow = $('portraitKbInputRow');
+      const pInput = $('portraitKbInput');
+      const pToggle = $('btnPortraitKbToggle');
+      if (pRow) pRow.style.display = 'none';
+      if (pInput) { pInput.value = ''; pInput.blur(); }
+      if (pToggle) pToggle.textContent = '⌨ 手机键盘';
       sendCmd({ type: 'release_all' });
     }
     if (currentScreen === 'display' && name !== 'display' && typeof stopDisplayStream === 'function') {
@@ -1456,7 +1504,7 @@
       const el = $('screen-' + s);
       if (el) el.classList.toggle('active', s === name);
     });
-    const wantLandscape = (name === 'deck' || name === 'gamepad' || name === 'display');
+    const wantLandscape = (name === 'gamepad' || name === 'display');
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.setOrientation === 'function') {
         window.AndroidBridge.setOrientation(wantLandscape ? 'landscape' : 'auto');
@@ -4605,18 +4653,84 @@
   })();
 
   // Adaptive form-factor detector (phone / folded cover / unfolded foldable / tablet)
+  const isDevicePortrait = (w, h) => {
+    try {
+      if (window.screen && window.screen.orientation && typeof window.screen.orientation.type === 'string') {
+        const t = window.screen.orientation.type;
+        if (t.indexOf('portrait') === 0) return true;
+        if (t.indexOf('landscape') === 0) return false;
+      }
+    } catch (_) {}
+    if (typeof window.orientation === 'number') {
+      return window.orientation === 0 || window.orientation === 180;
+    }
+    const active = document.activeElement;
+    if (active && active.id === 'portraitKbInput' && document.body.classList.contains('deck-portrait')) {
+      return true;
+    }
+    return h > w;
+  };
   const syncForceLandscape = () => {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
     const h = window.innerHeight || document.documentElement.clientHeight || 800;
-    const isDeckOrGp = (currentScreen === 'deck' || currentScreen === 'gamepad' || currentScreen === 'display');
-    document.body.classList.toggle('force-landscape', isDeckOrGp && h > w && w < 700);
+    const portrait = isDevicePortrait(w, h);
+    const isForceLand = (currentScreen === 'gamepad' || currentScreen === 'display');
+    document.body.classList.toggle('force-landscape', isForceLand && portrait && w < 700);
+    document.body.classList.toggle('deck-portrait', currentScreen === 'deck' && portrait);
   };
+  (() => {
+    const pBack = $('btnDeckBackPortrait');
+    const pMore = $('btnDeckMorePortrait');
+    const pToggle = $('btnPortraitKbToggle');
+    const pRow = $('portraitKbInputRow');
+    const pInput = $('portraitKbInput');
+    const pSend = $('btnPortraitKbSend');
+    const pBksp = $('btnPortraitBksp');
+    const pEnter = $('btnPortraitEnter');
+    if (pBack) pBack.addEventListener('click', () => { vib(10); showScreen('home'); });
+    if (pMore) pMore.addEventListener('click', () => { vib(10); $('deckMoreModal').classList.add('show'); });
+    if (pBksp) pBksp.addEventListener('click', () => { vib(8); sendCmd({ type: 'key', vk: 8, mods: [] }); });
+    if (pEnter) pEnter.addEventListener('click', () => { vib(8); sendCmd({ type: 'key', vk: 13, mods: [] }); });
+    let portraitComposing = false;
+    const flushPortraitText = () => {
+      if (!pInput) return;
+      const v = pInput.value;
+      if (v) {
+        sendCmd({ type: 'text', text: v });
+        pInput.value = '';
+      }
+    };
+    if (pSend) pSend.addEventListener('click', () => { vib(8); flushPortraitText(); if (pInput) pInput.focus(); });
+    if (pInput) {
+      pInput.addEventListener('compositionstart', () => { portraitComposing = true; });
+      pInput.addEventListener('compositionend', () => { portraitComposing = false; });
+      pInput.addEventListener('keydown', (e) => {
+        if (e.isComposing || portraitComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (pInput.value) { flushPortraitText(); }
+          else { sendCmd({ type: 'key', vk: 13, mods: [] }); }
+        } else if (e.key === 'Backspace' && !pInput.value) {
+          sendCmd({ type: 'key', vk: 8, mods: [] });
+        }
+      });
+    }
+    if (pToggle && pRow && pInput) {
+      pToggle.addEventListener('click', () => {
+        vib(10);
+        const show = pRow.style.display === 'none';
+        pRow.style.display = show ? 'flex' : 'none';
+        pToggle.textContent = show ? '⌃ 收起键盘' : '⌨ 手机键盘';
+        if (show) { setTimeout(() => pInput.focus(), 40); } else { pInput.blur(); }
+      });
+    }
+  })();
   const applyFormFactor = () => {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
     const h = window.innerHeight || document.documentElement.clientHeight || 800;
     const minDim = Math.min(w, h);
     let cls = 'form-wide';
-    if (w < 680 || (minDim < 520 && h > w)) cls = 'form-compact';
+    if (w < 680 || (minDim < 520 && isDevicePortrait(w, h))) cls = 'form-compact';
     else if (w < 1000) cls = 'form-medium';
     document.body.classList.remove('form-compact', 'form-medium', 'form-wide');
     document.body.classList.add(cls);
@@ -4625,6 +4739,9 @@
   applyFormFactor();
   window.addEventListener('resize', applyFormFactor);
   window.addEventListener('orientationchange', () => setTimeout(applyFormFactor, 120));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', applyFormFactor);
+  }
   if (typeof ResizeObserver !== 'undefined') {
     try { new ResizeObserver(applyFormFactor).observe(document.documentElement); } catch (_) {}
   }
