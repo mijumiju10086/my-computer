@@ -1808,8 +1808,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "invalid ring request"})
                 return
             action = str(body["action"])
-            # Hard silent redline: always vibration-only, never audible audio.
-            silent = True
+            silent = bool(body.get("silent", False))
             cli = STATE.client()
             if not cli or not cli.token:
                 self._send_json(400, {"ok": False, "error": "请先配对手机"})
@@ -1821,11 +1820,13 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         # Bring My Computer to foreground so HarmonyOS MiscdeviceService allows vibration
                         GEEK._run(["-t", target, "shell", "aa start -a EntryAbility -b com.mycomputer.app"], timeout=4.0)
                         time.sleep(0.25)
-                res = cli.ring(action=action, silent=True)
+                res = cli.ring(action=action, silent=silent)
                 if action == "stop":
-                    STATE.log("已停止手机震动查找")
-                else:
+                    STATE.log("已停止手机响铃查找")
+                elif silent:
                     STATE.log("已触发手机静音震动查找")
+                else:
+                    STATE.log("已触发手机声音 + 震动响铃查找")
                 self._send_json(200 if res.get("ok") else 502, res)
             except Exception as e:
                 self._send_json(502, {"ok": False, "error": str(e)})

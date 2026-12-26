@@ -242,12 +242,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
     def test_v163_redlines_and_tablet_sync(self) -> None:
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        # 1. Repo-wide hard silent & brand redline scan
-        forbidden_audio = (
-            "AudioRenderer", "AudioKit", "AVPlayer", "MediaPlayer",
-            "winsound", "AudioContext", "startAudioAlarm",
-            "silent = false", "silent=false", "响铃",
-        )
+        # 1. Repo-wide legacy brand redline scan (sound ring-to-find with silent toggle is supported)
         forbidden_brand = ("StarPivot", "星枢", "星连")
         scan_roots = [
             os.path.join(repo_root, "desktop"),
@@ -275,8 +270,6 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             with open(fp, "r", encoding="utf-8", errors="ignore") as f:
                 src = f.read()
             rel = os.path.relpath(fp, repo_root)
-            for token in forbidden_audio:
-                self.assertNotIn(token, src, f"Silent redline violation '{token}' in {rel}")
             for token in forbidden_brand:
                 self.assertNotIn(token, src, f"Brand redline violation '{token}' in {rel}")
 

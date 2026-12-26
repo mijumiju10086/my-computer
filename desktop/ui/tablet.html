@@ -1267,7 +1267,30 @@
           <button class="btn sm" id="btnPhoneClipPull" style="flex:1;min-width:0;height:34px;">↓ 拉取对方剪贴板</button>
           <button class="btn sm" id="btnPhoneClipPush" style="flex:1;min-width:0;height:34px;">↑ 发送到对方剪贴板</button>
         </div>
+        <div class="row" style="gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+          <button class="btn sm" id="btnPhoneRingStart" style="flex:1;min-width:110px;height:32px;">响铃查找对方</button>
+          <button class="btn sm" id="btnPhoneRingStop" style="height:32px;padding:0 12px;">停止</button>
+          <label class="row" style="gap:5px;font-size:12px;color:var(--sub);cursor:pointer;">
+            <input type="checkbox" id="phoneRingSilentChk" style="width:14px;height:14px;accent-color:var(--accent);">
+            <span>静音</span>
+          </label>
+        </div>
         <div id="phoneClipStatus" style="display:none;font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.4;word-break:break-all;"></div>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+          <div class="row" style="justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
+            <span style="font-size:12.5px;font-weight:600;">遥控鸿蒙电脑（HDC / uinput）</span>
+            <div class="row" style="gap:5px;">
+              <button class="btn sm" id="btnHmLeftClick" style="height:26px;padding:0 8px;font-size:11px;">左键</button>
+              <button class="btn sm" id="btnHmRightClick" style="height:26px;padding:0 8px;font-size:11px;">右键</button>
+              <button class="btn sm" id="btnHmEnter" style="height:26px;padding:0 8px;font-size:11px;">回车</button>
+            </div>
+          </div>
+          <div id="phoneHmPad" style="height:86px;border-radius:10px;background:var(--inset);border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted);touch-action:none;user-select:none;">单指滑动控制鸿蒙电脑光标 · 轻点左键</div>
+          <div class="row" style="gap:6px;margin-top:6px;">
+            <input class="text-in" id="phoneHmTextIn" placeholder="输入文字发送到鸿蒙电脑..." style="flex:1;height:32px;font-size:12px;">
+            <button class="btn sm primary" id="btnHmSendText" style="height:32px;padding:0 10px;font-size:11.5px;">发送</button>
+          </div>
+        </div>
         <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
           <div class="row" style="justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
             <span style="font-size:12.5px;font-weight:600;">免电脑文件互传</span>
@@ -5181,6 +5204,109 @@
         if (window.AndroidBridge && window.AndroidBridge.uploadPhoneFilesNative) {
           window.AndroidBridge.uploadPhoneFilesNative(false);
         }
+      });
+    }
+    var btnPhoneRingStart = $('btnPhoneRingStart');
+    var btnPhoneRingStop = $('btnPhoneRingStop');
+    var phoneRingSilentChk = $('phoneRingSilentChk');
+    if (btnPhoneRingStart) {
+      btnPhoneRingStart.addEventListener('click', function() {
+        if (!window.AndroidBridge || !window.AndroidBridge.ringPhoneAsync) return;
+        var silent = !!(phoneRingSilentChk && phoneRingSilentChk.checked);
+        var id = 'ring_' + (++clipSeq);
+        clipCallbacks[id] = function(res) {
+          if (res && res.ok) {
+            showPhoneClipMsg(silent ? '已发送静音震动查找' : '已发送声音 + 震动响铃查找', false);
+          } else {
+            showPhoneClipMsg((res && res.error) || '响铃查找失败', true);
+          }
+        };
+        try { window.AndroidBridge.ringPhoneAsync('start', silent, id); } catch (_e) {}
+      });
+    }
+    if (btnPhoneRingStop) {
+      btnPhoneRingStop.addEventListener('click', function() {
+        if (!window.AndroidBridge || !window.AndroidBridge.ringPhoneAsync) return;
+        var id = 'ring_' + (++clipSeq);
+        clipCallbacks[id] = function(res) {
+          if (res && res.ok) showPhoneClipMsg('已停止对方响铃查找', false);
+          else showPhoneClipMsg((res && res.error) || '停止失败', true);
+        };
+        try { window.AndroidBridge.ringPhoneAsync('stop', false, id); } catch (_e) {}
+      });
+    }
+    function sendHmCmd(payload, showErr) {
+      if (!window.AndroidBridge || !window.AndroidBridge.sendHarmonyCmdAsync) return;
+      var cbId = '';
+      if (showErr) {
+        cbId = 'hmc_' + (++clipSeq);
+        clipCallbacks[cbId] = function(res) {
+          if (res && !res.ok && res.error) showPhoneClipMsg(res.error, true);
+        };
+      }
+      try { window.AndroidBridge.sendHarmonyCmdAsync(JSON.stringify(payload), cbId); } catch (_e) {}
+    }
+    var phoneHmPad = $('phoneHmPad');
+    if (phoneHmPad) {
+      var hmLastX = 0, hmLastY = 0, hmMoved = 0, hmTouching = false, hmAccX = 0, hmAccY = 0, hmLastSend = 0;
+      phoneHmPad.addEventListener('touchstart', function(ev) {
+        if (!ev.touches || !ev.touches.length) return;
+        ev.preventDefault();
+        hmTouching = true;
+        hmMoved = 0;
+        hmAccX = 0;
+        hmAccY = 0;
+        hmLastX = ev.touches[0].clientX;
+        hmLastY = ev.touches[0].clientY;
+      }, { passive: false });
+      phoneHmPad.addEventListener('touchmove', function(ev) {
+        if (!hmTouching || !ev.touches || !ev.touches.length) return;
+        ev.preventDefault();
+        var tx = ev.touches[0].clientX;
+        var ty = ev.touches[0].clientY;
+        var dx = (tx - hmLastX) * 1.8;
+        var dy = (ty - hmLastY) * 1.8;
+        hmLastX = tx;
+        hmLastY = ty;
+        hmMoved += Math.abs(dx) + Math.abs(dy);
+        hmAccX += dx;
+        hmAccY += dy;
+        var now = Date.now();
+        if (now - hmLastSend >= 32 && (Math.abs(hmAccX) >= 1 || Math.abs(hmAccY) >= 1)) {
+          sendHmCmd({ type: 'move', dx: Math.round(hmAccX), dy: Math.round(hmAccY) }, false);
+          hmAccX = 0;
+          hmAccY = 0;
+          hmLastSend = now;
+        }
+      }, { passive: false });
+      phoneHmPad.addEventListener('touchend', function(ev) {
+        if (!hmTouching) return;
+        ev.preventDefault();
+        hmTouching = false;
+        if (Math.abs(hmAccX) >= 1 || Math.abs(hmAccY) >= 1) {
+          sendHmCmd({ type: 'move', dx: Math.round(hmAccX), dy: Math.round(hmAccY) }, false);
+          hmAccX = 0;
+          hmAccY = 0;
+        }
+        if (hmMoved < 10) {
+          sendHmCmd({ type: 'click', button: 'left' }, true);
+        }
+      }, { passive: false });
+    }
+    var btnHmLeft = $('btnHmLeftClick');
+    var btnHmRight = $('btnHmRightClick');
+    var btnHmEnter = $('btnHmEnter');
+    var phoneHmTextIn = $('phoneHmTextIn');
+    var btnHmSendText = $('btnHmSendText');
+    if (btnHmLeft) btnHmLeft.addEventListener('click', function() { sendHmCmd({ type: 'click', button: 'left' }, true); });
+    if (btnHmRight) btnHmRight.addEventListener('click', function() { sendHmCmd({ type: 'right_click' }, true); });
+    if (btnHmEnter) btnHmEnter.addEventListener('click', function() { sendHmCmd({ type: 'key', key: 'enter' }, true); });
+    if (btnHmSendText) {
+      btnHmSendText.addEventListener('click', function() {
+        var txt = phoneHmTextIn ? String(phoneHmTextIn.value || '') : '';
+        if (!txt) return;
+        sendHmCmd({ type: 'text', text: txt }, true);
+        if (phoneHmTextIn) phoneHmTextIn.value = '';
       });
     }
     document.addEventListener('visibilitychange', function() {

@@ -1665,10 +1665,14 @@
 <div id="ringConfirmModal" class="modal-backdrop" onclick="if(event.target===this)closeRingConfirm()">
   <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ringConfirmTitle">
     <h4 id="ringConfirmTitle">确认查找手机？</h4>
-    <p>将向已配对的手机发送<strong>无声震动提醒</strong>（仅触觉震动，不发出声音），适用于图书馆或安静办公场景。请确认是否立即触发。</p>
+    <p>默认将向已配对设备发送<strong>声音 + 震动响铃查找</strong>提醒；如需在图书馆或安静场景使用，可勾选下方静音开关。</p>
+    <label style="display:flex;align-items:center;gap:8px;margin:10px 0 4px;font-size:13px;cursor:pointer;user-select:none">
+      <input type="checkbox" id="ringSilentChk" style="width:16px;height:16px;accent-color:var(--accent)">
+      <span>静音模式（仅震动不发声）</span>
+    </label>
     <div class="modal-actions">
       <button class="btn ghost" onclick="closeRingConfirm()">取消</button>
-      <button class="btn primary" onclick="confirmRingStart()">确认发送震动</button>
+      <button class="btn primary" onclick="confirmRingStart()">确认响铃查找</button>
     </div>
   </div>
 </div>
@@ -2582,14 +2586,21 @@ async function confirmRingStart() {
   await triggerRing('start');
 }
 async function triggerRing(action) {
+  const silentChk = document.getElementById('ringSilentChk');
+  const silent = !!(silentChk && silentChk.checked);
   const r = await fetch('/api/ring', {
     method: 'POST', headers: {'Content-Type':'application/json'},
-    body: JSON.stringify({ action, silent: true })
+    body: JSON.stringify({ action, silent })
   });
   const d = await r.json();
   if (d.ok) {
-    if (action === 'start') { window.__ringActive = true; toast('已向手机发送无声震动提醒'); }
-    else { window.__ringActive = false; toast('已停止查找提示'); }
+    if (action === 'start') {
+      window.__ringActive = true;
+      toast(silent ? '已向设备发送静音震动提醒' : '已向设备发送声音 + 震动响铃提醒');
+    } else {
+      window.__ringActive = false;
+      toast('已停止查找提示');
+    }
   } else {
     toast(d.error || '触发失败，请先配对', true);
   }

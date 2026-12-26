@@ -2175,6 +2175,50 @@ public class MainActivity extends Activity {
                 }
 
                 @JavascriptInterface
+                public void ringPhoneAsync(final String action, final boolean silent, final String cbId) {
+                    nativeFetchPool.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            final String json = getPhonePointerReceiver().ringPhone(action, silent);
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (webView != null) {
+                                        String js = "window.__onPhoneClipResult && window.__onPhoneClipResult("
+                                                + JSONObject.quote(cbId != null ? cbId : "") + ","
+                                                + JSONObject.quote(json) + ");";
+                                        webView.evaluateJavascript(js, null);
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+
+                @JavascriptInterface
+                public void sendHarmonyCmdAsync(final String cmdJson, final String cbId) {
+                    nativeFetchPool.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            final String json = getPhonePointerReceiver().sendHarmonyCmd(cmdJson);
+                            if (cbId != null && !cbId.isEmpty()) {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (webView != null) {
+                                            String js = "window.__onPhoneClipResult && window.__onPhoneClipResult("
+                                                    + JSONObject.quote(cbId) + ","
+                                                    + JSONObject.quote(json) + ");";
+                                            webView.evaluateJavascript(js, null);
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                    });
+                }
+
+                @JavascriptInterface
                 public void downloadPhoneFileNative(final String filename) {
                     final String host = getPhonePointerReceiver().getPairedPhoneHost();
                     final String tok = getPhonePointerReceiver().getPairedPhoneToken();

@@ -316,6 +316,107 @@ public class TabletPointerReceiver {
         return res.toString();
     }
 
+    public String ringPhone(String action, boolean silent) {
+        JSONObject res = new JSONObject();
+        try {
+            String host = getPairedPhoneHost();
+            String tok = getPairedPhoneToken();
+            if (host.isEmpty() || tok.isEmpty()) {
+                res.put("ok", false);
+                res.put("error", "尚未配对鸿蒙设备");
+                return res.toString();
+            }
+            JSONObject payload = new JSONObject();
+            payload.put("action", "stop".equals(action) ? "stop" : "start");
+            payload.put("duration", 25);
+            payload.put("silent", silent);
+            byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/ring");
+                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(4500);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("X-MyComputer-Token", tok);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setFixedLengthStreamingMode(bodyBytes.length);
+                OutputStream os = conn.getOutputStream();
+                os.write(bodyBytes);
+                os.flush();
+                os.close();
+                int code = conn.getResponseCode();
+                if (code == 200) {
+                    res.put("ok", true);
+                    res.put("silent", silent);
+                } else if (code == 401) {
+                    res.put("ok", false);
+                    res.put("error", "鉴权失效，请重新配对");
+                } else {
+                    res.put("ok", false);
+                    res.put("error", "响铃查找失败 (HTTP " + code + ")");
+                }
+            } catch (Exception e) {
+                res.put("ok", false);
+                res.put("error", "无法连接鸿蒙设备：" + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+        return res.toString();
+    }
+
+    public String sendHarmonyCmd(String cmdJson) {
+        JSONObject res = new JSONObject();
+        try {
+            String host = getPairedPhoneHost();
+            String tok = getPairedPhoneToken();
+            if (host.isEmpty() || tok.isEmpty()) {
+                res.put("ok", false);
+                res.put("error", "尚未配对鸿蒙设备");
+                return res.toString();
+            }
+            byte[] bodyBytes = (cmdJson != null ? cmdJson : "{}").getBytes(StandardCharsets.UTF_8);
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/cmd");
+                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(2500);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("X-MyComputer-Token", tok);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setFixedLengthStreamingMode(bodyBytes.length);
+                OutputStream os = conn.getOutputStream();
+                os.write(bodyBytes);
+                os.flush();
+                os.close();
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                String body = readAll(is);
+                if (code == 200) {
+                    res.put("ok", true);
+                } else if (code == 503) {
+                    res.put("ok", false);
+                    res.put("error", "请先在鸿蒙电脑端开启无线调试并点击「连接本机无线调试」");
+                } else {
+                    res.put("ok", false);
+                    res.put("error", body.isEmpty() ? ("控制失败 (HTTP " + code + ")") : body);
+                }
+            } catch (Exception e) {
+                res.put("ok", false);
+                res.put("error", "发送失败：" + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+        return res.toString();
+    }
+
     private void emitStatus() {
         StatusListener l = listener;
         if (l != null) {

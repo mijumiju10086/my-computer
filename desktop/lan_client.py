@@ -132,9 +132,8 @@ class PivotLinkClient:
     def pull_clipboard(self) -> Dict[str, Any]:
         return self._request_json("GET", "/api/clipboard/latest")
 
-    def ring(self, action: str = "start", duration: int = 25, silent: bool = True) -> Dict[str, Any]:
-        # Hard silent redline: always vibration-only, never audible audio.
-        return self._request_json("POST", "/api/ring", {"action": action, "duration": duration, "silent": True})
+    def ring(self, action: str = "start", duration: int = 25, silent: bool = False) -> Dict[str, Any]:
+        return self._request_json("POST", "/api/ring", {"action": action, "duration": duration, "silent": bool(silent)})
 
     def list_files(self) -> Dict[str, Any]:
         return self._request_json("GET", "/api/files/list")

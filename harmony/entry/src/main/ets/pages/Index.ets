@@ -15,6 +15,7 @@ import { KeepAliveManager } from '../core/KeepAliveManager';
 import { LanDiscovery, DiscoveredPc } from '../core/LanDiscovery';
 import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServer';
 import { BtSppClient, BtDeviceItem } from '../core/BtSppClient';
+import { UinputInjector, UinputStatus } from '../core/UinputInjector';
 
 interface PcKeyDef {
   label: string;
@@ -117,7 +118,13 @@ struct Index {
   @State keepAliveOn: boolean = false;
   @State geekMode: boolean = false;
   @State ringing: boolean = false;
-  @State ringSilent: boolean = true;
+  @State ringSilent: boolean = false;
+  @State ringSilentDefault: boolean = false;
+  @State hdcPortInput: string = '';
+  @State hdcConnected: boolean = false;
+  @State hdcBusy: boolean = false;
+  @State hdcStatusMsg: string = '未连接本机无线调试（鸿蒙电脑开启开发者模式 + 无线调试后可接管全局键鼠）';
+  @State hmControlActive: boolean = false;
   @State peerCount: number = 0;
   @State pcConnected: boolean = false;
   @State statusMsg: string = '正在启动局域网服务...';
@@ -249,6 +256,7 @@ struct Index {
 
   private pairing: PairingManager = new PairingManager();
   private ring: RingManager = new RingManager();
+  private uinput: UinputInjector = new UinputInjector();
   private keepAlive: KeepAliveManager = new KeepAliveManager();
   private discovery: LanDiscovery = new LanDiscovery();
   private server: LinkServer = new LinkServer(this.pairing, this.ring);
@@ -410,6 +418,7 @@ struct Index {
       this.server.enqueuePcCommand('{"type":"gamepad","disconnect":true}');
     }
     this.ring.stopRing();
+    this.uinput.disconnect();
     this.btClient.disconnect();
     this.discovery.stop();
     this.server.stop();
@@ -421,6 +430,10 @@ struct Index {
 
   private async bootServices(): Promise<void> {
     const ctx: common.UIAbilityContext | undefined = AppStorage.get<common.UIAbilityContext>('abilityContext');
+    if (ctx) {
+      this.uinput.init(ctx);
+      this.server.setUinputInjector(this.uinput);
+    }
     const filesDir: string = ctx ? ctx.filesDir : '/data/storage/el2/base/haps/entry/files';
     const devName: string = deviceInfo.marketName || this.defaultHarmonyDeviceName();
 
@@ -539,6 +552,13 @@ struct Index {
         }
         if (savedHmTok.length > 0) {
           this.hmPeerToken = savedHmTok;
+        }
+        const savedRingSilent: boolean = Boolean(this.themePrefs.getSync('ringSilentDefault', false));
+        this.ringSilentDefault = savedRingSilent;
+        this.ring.setDefaultSilent(savedRingSilent);
+        const savedHdcPort: string = String(this.themePrefs.getSync('hdcPortInput', '') ?? '');
+        if (savedHdcPort.length > 0) {
+          this.hdcPortInput = savedHdcPort;
         }
         const savedPreset: string = String(this.themePrefs.getSync('bgPreset', 'aurora') ?? 'aurora');
         const savedC1: string = String(this.themePrefs.getSync('bgColor1', '#1e3a8a') ?? '#1e3a8a');
@@ -1479,6 +1499,8 @@ struct Index {
   }
 
   private disconnectHarmonyPeer(): void {
+    this.hmControlActive = false;
+    this.server.setRemoteHarmonyControl('', '', false);
     this.hmPeerToken = '';
     this.hmPeerName = '';
     this.hmPeerFiles = [];
@@ -1490,6 +1512,110 @@ struct Index {
         this.themePrefs.flush();
       } catch (_pe) {
       }
+    }
+  }
+
+  private setRingSilentPreference(silent: boolean): void {
+    this.ringSilentDefault = silent;
+    this.ring.setDefaultSilent(silent);
+    if (this.themePrefs) {
+      try {
+        this.themePrefs.putSync('ringSilentDefault', silent);
+        this.themePrefs.flush();
+      } catch (_pe) {
+      }
+    }
+  }
+
+  private async connectLocalHdc(): Promise<void> {
+    if (this.hdcBusy) {
+      return;
+    }
+    this.hdcBusy = true;
+    const rawPort: string = this.hdcPortInput.trim();
+    const parsedPort: number = /^\d+$/.test(rawPort) ? parseInt(rawPort, 10) : 0;
+    this.hdcStatusMsg = parsedPort > 0 ? `正在连接 127.0.0.1:${parsedPort}...` : '正在自动探测本机无线调试端口...';
+    try {
+      const st: UinputStatus = await this.uinput.connectLocal(parsedPort);
+      this.hdcConnected = st.connected;
+      this.hdcStatusMsg = st.status;
+      if (st.port > 0) {
+        this.hdcPortInput = String(st.port);
+        if (this.themePrefs) {
+          try {
+            this.themePrefs.putSync('hdcPortInput', this.hdcPortInput);
+            this.themePrefs.flush();
+          } catch (_pe) {
+          }
+        }
+      }
+      if (st.connected) {
+        this.hapticBubble('click');
+      }
+    } catch (err) {
+      this.hdcConnected = false;
+      this.hdcStatusMsg = `连接异常: ${String(err)}`;
+    } finally {
+      this.hdcBusy = false;
+    }
+  }
+
+  private disconnectLocalHdc(): void {
+    const st: UinputStatus = this.uinput.disconnect();
+    this.hdcConnected = st.connected;
+    this.hdcStatusMsg = st.status;
+  }
+
+  private toggleHarmonyRemoteControl(): void {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0) {
+      this.hmPeerMsg = '请先配对并直连一台鸿蒙电脑';
+      return;
+    }
+    this.hmControlActive = !this.hmControlActive;
+    this.server.setRemoteHarmonyControl(this.hmPeerHost, this.hmPeerToken, this.hmControlActive);
+    if (this.hmControlActive) {
+      this.hmPeerMsg = `已开启触控板/键盘遥控鸿蒙电脑 (${this.hmPeerName || this.hmPeerHost})`;
+      this.showSettings = false;
+      this.hapticBubble('click');
+    } else {
+      this.hmPeerMsg = '已切回常规 Windows 键鼠控制';
+    }
+  }
+
+  private async ringHarmonyPeer(action: string): Promise<void> {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0 || this.hmPeerBusy) {
+      return;
+    }
+    this.hmPeerBusy = true;
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/ring`, {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'application/json',
+          'X-MyComputer-Token': this.hmPeerToken
+        },
+        extraData: JSON.stringify({
+          action: action,
+          duration: 25,
+          silent: this.ringSilentDefault
+        }),
+        connectTimeout: 3500,
+        readTimeout: 4500
+      });
+      if (resp.responseCode === 200) {
+        this.hmPeerMsg = action === 'stop'
+          ? '已停止对方响铃查找'
+          : (this.ringSilentDefault ? '已向对方发送静音震动查找' : '已向对方发送声音 + 震动响铃查找');
+        this.hapticBubble('click');
+      } else {
+        this.hmPeerMsg = `响铃查找失败 (HTTP ${resp.responseCode})`;
+      }
+    } catch (_e) {
+      this.hmPeerMsg = '无法连接对方鸿蒙设备';
+    } finally {
+      req.destroy();
+      this.hmPeerBusy = false;
     }
   }
 
@@ -4561,6 +4687,39 @@ struct Index {
               }
               .width('100%')
 
+              Row({ space: 8 }) {
+                Button({ type: ButtonType.Normal }) {
+                  Text('响铃查找对方')
+                    .fontSize(12)
+                    .fontColor(this.fgInk())
+                }
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .border({ width: 1, color: this.lineColor(), radius: 9 })
+                .enabled(!this.hmPeerBusy)
+                .onClick(() => {
+                  this.ringHarmonyPeer('start');
+                })
+
+                Button({ type: ButtonType.Normal }) {
+                  Text(this.hmControlActive ? '✓ 正控鸿蒙电脑' : '键鼠控鸿蒙电脑')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.hmControlActive ? '#FFFFFF' : this.fgInk())
+                }
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor(this.hmControlActive ? '#0F766E' : this.bgInset())
+                .borderRadius(9)
+                .border({ width: 1, color: this.hmControlActive ? '#0F766E' : this.lineColor(), radius: 9 })
+                .onClick(() => {
+                  this.toggleHarmonyRemoteControl();
+                })
+              }
+              .width('100%')
+
               if (this.hmPeerFiles.length > 0) {
                 Column({ space: 6 }) {
                   ForEach(this.hmPeerFiles.slice(0, 8), (f: SharedFileItem) => {
@@ -4603,6 +4762,145 @@ struct Index {
                 .fontColor(this.fgSub())
                 .width('100%')
             }
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor(this.darkMode ? '#141B29' : '#F4F7FC')
+          .borderRadius(12)
+          .border({ width: 1, color: this.lineColor(), radius: 12 })
+
+          // Find-My-Device Sound + Vibration Settings Card
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              Text('查找提醒')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#B45309')
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .backgroundColor(this.darkMode ? '#3B280E' : '#FEF3C7')
+                .borderRadius(6)
+              Text('声音响铃查找设置')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+                .layoutWeight(1)
+              Button({ type: ButtonType.Normal }) {
+                Text(this.ringing ? '停止试听' : '试听 3 秒')
+                  .fontSize(11.5)
+                  .fontColor(this.ringing ? this.signalColor() : this.fgInk())
+              }
+              .height(26)
+              .padding({ left: 10, right: 10 })
+              .backgroundColor(this.bgInset())
+              .borderRadius(8)
+              .border({ width: 1, color: this.lineColor(), radius: 8 })
+              .onClick(() => {
+                if (this.ringing) {
+                  this.ring.stopRing();
+                } else {
+                  this.ring.startRing(3, this.ringSilentDefault);
+                }
+              })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 8 }) {
+              Column({ space: 2 }) {
+                Text(this.ringSilentDefault ? '当前模式：静音（仅震动不发声）' : '当前模式：声音 + 震动（默认）')
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+                Text('开启静音开关后，查找本机或远程查找对方时仅震动不播放铃声。')
+                  .fontSize(11)
+                  .fontColor(this.fgSub())
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Toggle({ type: ToggleType.Switch, isOn: this.ringSilentDefault })
+                .selectedColor(this.bgBtnActive())
+                .onChange((isOn: boolean) => {
+                  this.setRingSilentPreference(isOn);
+                })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor(this.darkMode ? '#141B29' : '#F4F7FC')
+          .borderRadius(12)
+          .border({ width: 1, color: this.lineColor(), radius: 12 })
+
+          // HarmonyOS PC Wireless-Debugging (HDC / uinput) Mouse & Keyboard Takeover Card
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              Text('HDC / uinput')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#1D4ED8')
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .backgroundColor(this.darkMode ? '#172554' : '#DBEAFE')
+                .borderRadius(6)
+              Text('鸿蒙电脑键鼠接管（无线调试）')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+                .layoutWeight(1)
+              if (this.hdcConnected) {
+                Button({ type: ButtonType.Normal }) {
+                  Text('断开')
+                    .fontSize(11.5)
+                    .fontColor(this.signalColor())
+                }
+                .height(26)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(8)
+                .onClick(() => {
+                  this.disconnectLocalHdc();
+                })
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text(this.hdcStatusMsg)
+              .fontSize(11.5)
+              .fontColor(this.hdcConnected ? this.okColor() : this.fgSub())
+              .lineHeight(17)
+              .width('100%')
+
+            Row({ space: 8 }) {
+              TextInput({ text: this.hdcPortInput, placeholder: '无线调试端口（留空自动探测）' })
+                .layoutWeight(1.2)
+                .height(36)
+                .fontSize(12.5)
+                .fontColor(this.fgInk())
+                .placeholderColor(this.fgMuted())
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .type(InputType.Number)
+                .onChange((v: string) => {
+                  this.hdcPortInput = v;
+                })
+              Button({ type: ButtonType.Normal }) {
+                Text(this.hdcBusy ? '连接中...' : (this.hdcConnected ? '重新连接' : '连接本机无线调试'))
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgBtnActive())
+              }
+              .layoutWeight(1)
+              .height(36)
+              .backgroundColor(this.bgBtnActive())
+              .borderRadius(9)
+              .enabled(!this.hdcBusy)
+              .onClick(() => {
+                this.connectLocalHdc();
+              })
+            }
+            .width('100%')
           }
           .width('100%')
           .padding(12)
@@ -4932,7 +5230,7 @@ struct Index {
       // Ring Alert Banner
       if (this.ringing) {
         Row() {
-          Text('电脑正在震动查找此设备（静音）')
+          Text(this.ringSilent ? '远程正在静音震动查找此设备' : '远程正在响铃查找此设备（声音 + 震动）')
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')

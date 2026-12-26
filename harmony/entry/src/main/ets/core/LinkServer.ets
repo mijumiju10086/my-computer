@@ -1,10 +1,11 @@
-import { socket } from '@kit.NetworkKit';
+import { socket, http } from '@kit.NetworkKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { pasteboard, batteryInfo } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PairingManager, PairedPeer, sha256Hex } from './PairingManager';
 import { RingManager } from './RingManager';
+import { UinputInjector, RemoteCmdPayload } from './UinputInjector';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PivotLinkHTTP';
@@ -101,6 +102,10 @@ export class LinkServer {
   private utf8Encoder: util.TextEncoder = new util.TextEncoder();
   private pairing: PairingManager;
   private ring: RingManager;
+  private uinput: UinputInjector | null = null;
+  private remoteHmHost: string = '';
+  private remoteHmToken: string = '';
+  private remoteHmActive: boolean = false;
   private baseDir: string = '';
   private deviceName: string = 'HarmonyOS Phone';
   private geekMode: boolean = false;
@@ -113,6 +118,44 @@ export class LinkServer {
   private pcWaitPeerId: string = '';
   private pcWaitTimer: number = -1;
   private events?: ServerEvents;
+
+  public setUinputInjector(injector: UinputInjector): void {
+    this.uinput = injector;
+  }
+
+  public setRemoteHarmonyControl(host: string, token: string, enabled: boolean): void {
+    this.remoteHmHost = host.trim();
+    this.remoteHmToken = token.trim();
+    this.remoteHmActive = enabled && this.remoteHmHost.length > 0 && this.remoteHmToken.length > 0;
+  }
+
+  public isRemoteHarmonyControlActive(): boolean {
+    return this.remoteHmActive;
+  }
+
+  private forwardToRemoteHarmony(cmdJson: string): void {
+    if (!this.remoteHmActive) {
+      return;
+    }
+    if (cmdJson.indexOf('"heartbeat"') >= 0 || cmdJson.indexOf('"files_changed"') >= 0) {
+      return;
+    }
+    const req: http.HttpRequest = http.createHttp();
+    req.request(`http://${this.remoteHmHost}:${DEFAULT_HTTP_PORT}/api/cmd`, {
+      method: http.RequestMethod.POST,
+      header: {
+        'Content-Type': 'application/json',
+        'X-MyComputer-Token': this.remoteHmToken
+      },
+      extraData: cmdJson,
+      usingProxy: false,
+      connectTimeout: 1500,
+      readTimeout: 2000
+    }).catch(() => {
+    }).finally(() => {
+      req.destroy();
+    });
+  }
 
   constructor(pairing: PairingManager, ring: RingManager) {
     this.pairing = pairing;
@@ -450,6 +493,10 @@ export class LinkServer {
   }
 
   public enqueuePcCommand(cmdJson: string): void {
+    if (this.remoteHmActive) {
+      this.forwardToRemoteHarmony(cmdJson);
+      return;
+    }
     const active: CtrlSession | null = this.getActiveCtrlSession();
     if (active !== null) {
       try {
@@ -1164,7 +1211,9 @@ export class LinkServer {
         charging: this.isCharging(),
         geekMode: this.geekMode,
         pairedCount: this.pairing.getPeers().length,
-        ringing: this.ring.isRinging()
+        ringing: this.ring.isRinging(),
+        ringSilentDefault: this.ring.getDefaultSilent(),
+        uinputReady: this.uinput !== null ? this.uinput.isConnected() : false
       }));
       st.closed = true;
       return;
@@ -1297,12 +1346,51 @@ export class LinkServer {
         this.ring.stopRing();
         this.emitLog('查找提醒已停止');
       } else {
-        // Hard silent redline: always vibration-only, never audible audio.
         const dur: number = (typeof req.duration === 'number' && Number.isFinite(req.duration)) ? req.duration : 25;
-        this.ring.startRing(dur, true);
-        this.emitLog('电脑触发了静音震动查找');
+        const useSilent: boolean = (typeof req.silent === 'boolean') ? req.silent : this.ring.getDefaultSilent();
+        this.ring.startRing(dur, useSilent);
+        this.emitLog(useSilent ? '远程触发了静音震动查找' : '远程触发了声音+震动响铃查找');
       }
-      this.sendJson(client, 200, JSON.stringify({ ok: true, ringing: this.ring.isRinging() }));
+      this.sendJson(client, 200, JSON.stringify({
+        ok: true,
+        ringing: this.ring.isRinging(),
+        silent: this.ring.isSilent()
+      }));
+      st.closed = true;
+      return;
+    }
+
+    if (st.method === 'POST' && st.path === '/api/cmd') {
+      if (this.uinput === null || !this.uinput.isConnected()) {
+        this.sendJson(client, 503, JSON.stringify({
+          ok: false,
+          code: 'uinput_not_ready',
+          error: '鸿蒙电脑未连接本机无线调试（请先在鸿蒙电脑端开启开发者模式与无线调试并点击连接）'
+        }));
+        st.closed = true;
+        return;
+      }
+      const bodyStr: string = this.decodeBody(st.bodyChunks);
+      let payload: RemoteCmdPayload | null = null;
+      try {
+        const parsed: Object = JSON.parse(bodyStr) as Object;
+        if (parsed !== null && typeof parsed === 'object') {
+          payload = parsed as RemoteCmdPayload;
+        }
+      } catch (_e) {
+        payload = null;
+      }
+      if (payload === null || typeof payload.type !== 'string' || payload.type.length === 0) {
+        this.sendJson(client, 400, '{"ok":false,"error":"invalid cmd"}');
+        st.closed = true;
+        return;
+      }
+      const targetCmd: RemoteCmdPayload = payload;
+      this.uinput.dispatchCommand(targetCmd).then((ok: boolean) => {
+        this.sendJson(client, ok ? 200 : 500, JSON.stringify({ ok: ok }));
+      }).catch(() => {
+        this.sendJson(client, 500, '{"ok":false,"error":"uinput exec failed"}');
+      });
       st.closed = true;
       return;
     }
