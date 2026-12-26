@@ -190,6 +190,11 @@ struct Index {
   private opticalTracker: OpticalMouseTracker = new OpticalMouseTracker();
   private accelTracker: AccelMouseTracker = new AccelMouseTracker();
   private gyroTracker: GyroMouseTracker = new GyroMouseTracker();
+  private opticalEngineGen: number = 0;
+  private opticalPausedByBg: boolean = false;
+  private opticalLeftFingerId: number = -1;
+  private opticalRightFingerId: number = -1;
+  private opticalWheelFingerId: number = -1;
   private opticalWheelLastY: number = 0;
   private opticalWheelStartY: number = 0;
   private opticalWheelMoved: number = 0;
@@ -303,7 +308,8 @@ struct Index {
   private hasActiveHeldInputs(): boolean {
     return this.modCtrl || this.modShift || this.modAlt || this.modWin ||
       this.activeRepeatVk !== -1 || this.gpActiveSet.size > 0 ||
-      this.gpLeftFinger !== -1 || this.gpRightFinger !== -1;
+      this.gpLeftFinger !== -1 || this.gpRightFinger !== -1 ||
+      this.opticalLeftDown || this.opticalRightDown;
   }
 
   private startInputHeartbeat(): void {
@@ -400,10 +406,20 @@ struct Index {
     this.lanIp = this.detectLanIp();
     this.refreshPeers();
     this.pullBgThemeFromPc();
+    if (this.opticalMouseOpen && this.opticalPausedByBg) {
+      this.opticalPausedByBg = false;
+      this.startActiveMouseEngine(this.opticalEngine);
+    }
   }
 
   onPageHide(): void {
     this.releaseAllTouchpadInputs();
+    if (this.opticalMouseOpen) {
+      this.releaseOpticalButtons();
+      this.opticalPausedByBg = true;
+      this.opticalEngineGen++;
+      this.stopAllMouseEngines();
+    }
     if (this.gamepadOpen) {
       this.gpLeftFinger = -1;
       this.gpRightFinger = -1;
@@ -435,6 +451,10 @@ struct Index {
       this.keepAlive.ensureActive(ctx).then((ok: boolean) => {
         this.keepAliveOn = ok;
       }).catch(() => {});
+    }
+    if (this.opticalMouseOpen && this.opticalPausedByBg) {
+      this.opticalPausedByBg = false;
+      this.startActiveMouseEngine(this.opticalEngine);
     }
   }
 
@@ -1984,6 +2004,29 @@ struct Index {
     this.applyWindowTheme();
   }
 
+  private releaseOpticalButtons(): void {
+    let hadHeld: boolean = false;
+    if (this.opticalLeftDown) {
+      this.opticalLeftDown = false;
+      hadHeld = true;
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+    }
+    if (this.opticalRightDown) {
+      this.opticalRightDown = false;
+      hadHeld = true;
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+    }
+    this.opticalLeftFingerId = -1;
+    this.opticalRightFingerId = -1;
+    this.opticalWheelFingerId = -1;
+    this.opticalWheelActive = false;
+    this.opticalWheelAcc = 0;
+    this.opticalWheelHapticAcc = 0;
+    if (hadHeld) {
+      this.server.enqueuePcCommand('{"type":"release_all"}');
+    }
+  }
+
   private async setOpticalMouseMode(enable: boolean, engine?: 'accel' | 'gyro' | 'camera'): Promise<void> {
     if (enable) {
       if (engine) {
@@ -1996,8 +2039,8 @@ struct Index {
       this.showAddPcModal = false;
       this.opticalErrorText = '';
       this.opticalPaused = false;
-      this.opticalLeftDown = false;
-      this.opticalRightDown = false;
+      this.opticalPausedByBg = false;
+      this.releaseOpticalButtons();
       this.opticalMouseOpen = true;
 
       try {
@@ -2012,23 +2055,21 @@ struct Index {
 
       await this.startActiveMouseEngine(this.opticalEngine);
     } else {
-      if (this.opticalLeftDown) {
-        this.opticalLeftDown = false;
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
-      }
-      if (this.opticalRightDown) {
-        this.opticalRightDown = false;
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
-      }
+      this.opticalEngineGen++;
+      this.opticalPausedByBg = false;
+      this.releaseOpticalButtons();
       this.opticalMouseOpen = false;
       this.opticalRunning = false;
       this.opticalTorchActive = false;
-      this.opticalWheelActive = false;
       await this.stopAllMouseEngines();
       try {
         const win: window.Window | undefined = AppStorage.get<window.Window>('mainWindow');
         if (win) {
           win.setWindowKeepScreenOn(false).catch(() => {});
+          const exitOrient: window.Orientation = this.isHarmonyTablet()
+            ? window.Orientation.AUTO_ROTATION_RESTRICTED
+            : window.Orientation.PORTRAIT;
+          win.setPreferredOrientation(exitOrient).catch(() => {});
         }
       } catch (_e) {
       }
@@ -2045,10 +2086,7 @@ struct Index {
   }
 
   private async startActiveMouseEngine(engine: 'accel' | 'gyro' | 'camera'): Promise<void> {
-    await this.stopAllMouseEngines();
-    if (!this.opticalMouseOpen) {
-      return;
-    }
+    const gen: number = ++this.opticalEngineGen;
     this.opticalEngine = engine;
     this.opticalErrorText = '';
     this.opticalMetricText = '';
@@ -2056,12 +2094,20 @@ struct Index {
     this.opticalLastDx = 0;
     this.opticalLastDy = 0;
 
+    await this.stopAllMouseEngines();
+    if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+      return;
+    }
+
     if (engine === 'accel') {
       this.accelTracker.setCallbacks(
         (dx: number, dy: number) => {
           this.server.sendFastMove(dx, dy);
         },
         (t: ImuMouseTelemetry) => {
+          if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+            return;
+          }
           this.opticalRunning = t.running;
           this.opticalFps = t.hz;
           this.opticalTrackingOk = t.trackingOk;
@@ -2090,6 +2136,9 @@ struct Index {
           this.server.sendFastMove(dx, dy);
         },
         (t: ImuMouseTelemetry) => {
+          if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+            return;
+          }
           this.opticalRunning = t.running;
           this.opticalFps = t.hz;
           this.opticalTrackingOk = t.trackingOk;
@@ -2123,6 +2172,9 @@ struct Index {
     try {
       const atMgr = abilityAccessCtrl.createAtManager();
       const res = await atMgr.requestPermissionsFromUser(ctx, ['ohos.permission.CAMERA']);
+      if (gen !== this.opticalEngineGen || !this.opticalMouseOpen || this.opticalEngine !== 'camera') {
+        return;
+      }
       const granted: boolean = res && res.authResults && res.authResults.length > 0 && res.authResults[0] === 0;
       if (!granted) {
         this.opticalErrorText = '需要相机权限才能使用镜头光电模式';
@@ -2130,11 +2182,11 @@ struct Index {
         return;
       }
     } catch (e) {
+      if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+        return;
+      }
       this.opticalErrorText = `权限申请失败: ${JSON.stringify(e)}`;
       this.opticalStatusText = '权限异常';
-      return;
-    }
-    if (!this.opticalMouseOpen || this.opticalEngine !== 'camera') {
       return;
     }
     this.opticalTracker.setCallbacks(
@@ -2142,6 +2194,9 @@ struct Index {
         this.server.sendFastMove(dx, dy);
       },
       (t: OpticalMouseTelemetry) => {
+        if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+          return;
+        }
         this.opticalRunning = t.running;
         this.opticalFps = t.fps;
         this.opticalLuma = t.meanLuma;
@@ -2161,6 +2216,10 @@ struct Index {
     this.opticalTracker.setTorchMode(this.opticalTorchMode);
     this.opticalStatusText = '正在启动后置镜头...';
     const err: string = await this.opticalTracker.start(ctx);
+    if (gen !== this.opticalEngineGen || !this.opticalMouseOpen || this.opticalEngine !== 'camera') {
+      await this.opticalTracker.stop();
+      return;
+    }
     if (err.length > 0) {
       this.opticalErrorText = err;
       this.opticalStatusText = '启动失败';
@@ -2173,6 +2232,11 @@ struct Index {
 
   private recalibrateActiveImu(): void {
     this.hapticBubble('click');
+    if (this.opticalPaused) {
+      this.opticalPaused = false;
+      this.accelTracker.setPaused(false);
+      this.gyroTracker.setPaused(false);
+    }
     if (this.opticalEngine === 'accel') {
       this.accelTracker.recalibrate();
     } else if (this.opticalEngine === 'gyro') {
@@ -2201,11 +2265,15 @@ struct Index {
 
   private handleOpticalWheelTouch(ev: TouchEvent): void {
     const touches: TouchObject[] = ev.touches ? ev.touches : [];
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0)
+      ? ev.changedTouches[0]
+      : (touches.length > 0 ? touches[0] : undefined);
     if (ev.type === TouchType.Down) {
-      if (touches.length > 0) {
+      if (this.opticalWheelFingerId === -1 && changed) {
+        this.opticalWheelFingerId = changed.id;
         this.opticalWheelActive = true;
-        this.opticalWheelLastY = touches[0].windowY;
-        this.opticalWheelStartY = touches[0].windowY;
+        this.opticalWheelLastY = changed.windowY;
+        this.opticalWheelStartY = changed.windowY;
         this.opticalWheelMoved = 0;
         this.opticalWheelAcc = 0;
         this.opticalWheelHapticAcc = 0;
@@ -2214,10 +2282,20 @@ struct Index {
       return;
     }
     if (ev.type === TouchType.Move) {
-      if (!this.opticalWheelActive || touches.length === 0) {
+      if (!this.opticalWheelActive || this.opticalWheelFingerId === -1) {
         return;
       }
-      const curY: number = touches[0].windowY;
+      let activeTouch: TouchObject | undefined = undefined;
+      for (let i = 0; i < touches.length; i++) {
+        if (touches[i].id === this.opticalWheelFingerId) {
+          activeTouch = touches[i];
+          break;
+        }
+      }
+      if (!activeTouch) {
+        return;
+      }
+      const curY: number = activeTouch.windowY;
       const dy: number = curY - this.opticalWheelLastY;
       this.opticalWheelLastY = curY;
       if (Math.abs(dy) > 120) {
@@ -2232,7 +2310,7 @@ struct Index {
         const scrollStep: number = Math.round(this.opticalWheelAcc * 3.2);
         this.opticalWheelAcc = 0;
         if (scrollStep !== 0) {
-          this.server.enqueuePcCommand(JSON.stringify({ type: 'scroll', dx: 0, dy: -scrollStep }));
+          this.server.sendFastScroll(-scrollStep);
         }
       }
       if (this.opticalWheelHapticAcc >= 22) {
@@ -2242,7 +2320,11 @@ struct Index {
       return;
     }
     if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-      const wasTap: boolean = this.opticalWheelActive && this.opticalWheelMoved < 8;
+      if (this.opticalWheelFingerId !== -1 && changed && changed.id !== this.opticalWheelFingerId && touches.length > 0) {
+        return;
+      }
+      const wasTap: boolean = ev.type === TouchType.Up && this.opticalWheelActive && this.opticalWheelMoved < 8;
+      this.opticalWheelFingerId = -1;
       this.opticalWheelActive = false;
       this.opticalWheelAcc = 0;
       this.opticalWheelHapticAcc = 0;
@@ -2544,6 +2626,10 @@ struct Index {
       this.setPcMirrorMode(false);
       return true;
     }
+    if (this.opticalMouseOpen) {
+      this.setOpticalMouseMode(false);
+      return true;
+    }
     if (this.gamepadOpen) {
       this.setGamepadMode(false);
       return true;
@@ -2699,6 +2785,7 @@ struct Index {
     if (hadHeldBtn) {
       this.server.enqueuePcCommand('{"type":"release_all"}');
     }
+    this.releaseOpticalButtons();
   }
 
   private pressLeftLogical(): void {
@@ -5516,7 +5603,7 @@ struct Index {
       .padding({ left: 14, right: 14, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 6 })
       .backgroundColor('#0B0F17')
 
-      // 3-Way Engine Switcher: 桌面加速 (Accel) | 体感飞鼠 (Gyro) | 镜头光电 (Camera)
+      // 3-Way Engine Switcher: 倾角加速 (Accel) | 体感飞鼠 (Gyro) | 镜头光电 (Camera)
       Row({ space: 6 }) {
         Button({ type: ButtonType.Normal }) {
           Text('倾角加速')
@@ -5664,14 +5751,17 @@ struct Index {
         .borderRadius(20)
         .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
         .onTouch((ev: TouchEvent) => {
+          const ch: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
           if (ev.type === TouchType.Down) {
-            if (!this.opticalLeftDown) {
+            if (!this.opticalLeftDown && ch) {
+              this.opticalLeftFingerId = ch.id;
               this.opticalLeftDown = true;
               this.hapticBubble('click');
               this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
             }
           } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-            if (this.opticalLeftDown) {
+            if (this.opticalLeftDown && (!ch || ch.id === this.opticalLeftFingerId || ev.touches.length === 0)) {
+              this.opticalLeftFingerId = -1;
               this.opticalLeftDown = false;
               this.hapticBubble('release');
               this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
@@ -5729,14 +5819,17 @@ struct Index {
         .borderRadius(20)
         .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
         .onTouch((ev: TouchEvent) => {
+          const ch: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
           if (ev.type === TouchType.Down) {
-            if (!this.opticalRightDown) {
+            if (!this.opticalRightDown && ch) {
+              this.opticalRightFingerId = ch.id;
               this.opticalRightDown = true;
               this.hapticBubble('click');
               this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
             }
           } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-            if (this.opticalRightDown) {
+            if (this.opticalRightDown && (!ch || ch.id === this.opticalRightFingerId || ev.touches.length === 0)) {
+              this.opticalRightFingerId = -1;
               this.opticalRightDown = false;
               this.hapticBubble('release');
               this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));

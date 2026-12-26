@@ -36,6 +36,12 @@ export class AccelMouseTracker {
   private sumGx: number = 0;
   private sumGy: number = 0;
   private sumGz: number = 0;
+  private minGx: number = 999;
+  private maxGx: number = -999;
+  private minGy: number = 999;
+  private maxGy: number = -999;
+  private minGz: number = 999;
+  private maxGz: number = -999;
 
   // Orthonormal basis at calibrated neutral pose:
   // g0 = neutral unit gravity (up), ex = horizontal right, ey = forward/top along phone plane
@@ -98,6 +104,12 @@ export class AccelMouseTracker {
     this.sumGx = 0;
     this.sumGy = 0;
     this.sumGz = 0;
+    this.minGx = 999;
+    this.maxGx = -999;
+    this.minGy = 999;
+    this.maxGy = -999;
+    this.minGz = 999;
+    this.maxGz = -999;
     this.hasFilt = false;
     this.accDx = 0;
     this.accDy = 0;
@@ -153,12 +165,21 @@ export class AccelMouseTracker {
     this.g0y = uy;
     this.g0z = uz;
 
-    // Project phone +X (1, 0, 0) onto plane perpendicular to g0
+    // Project phone +X (1, 0, 0) onto plane perpendicular to g0;
+    // when phone is rolled near 90 deg on its edge (rLen <= 0.25), fall back to cross(g0, +Y)
+    // so (g0, ex, ey) ALWAYS forms a strictly orthonormal right-handed triad.
     let rx: number = 1 - ux * ux;
     let ry: number = -ux * uy;
     let rz: number = -ux * uz;
-    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen > 0.25) {
+    let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    if (rLen <= 0.25) {
+      // cross(g0, (0, 1, 0)) = (-uz, 0, ux)
+      rx = -uz;
+      ry = 0;
+      rz = ux;
+      rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    }
+    if (rLen > 1e-4) {
       this.exX = rx / rLen;
       this.exY = ry / rLen;
       this.exZ = rz / rLen;
@@ -206,6 +227,32 @@ export class AccelMouseTracker {
       this.sumGx += data.x;
       this.sumGy += data.y;
       this.sumGz += data.z;
+      if (data.x < this.minGx) this.minGx = data.x;
+      if (data.x > this.maxGx) this.maxGx = data.x;
+      if (data.y < this.minGy) this.minGy = data.y;
+      if (data.y > this.maxGy) this.maxGy = data.y;
+      if (data.z < this.minGz) this.minGz = data.z;
+      if (data.z > this.maxGz) this.maxGz = data.z;
+
+      const spread: number = Math.max(
+        this.maxGx - this.minGx,
+        Math.max(this.maxGy - this.minGy, this.maxGz - this.minGz)
+      );
+      if (spread > 1.8) {
+        this.calibCount = 0;
+        this.sumGx = 0;
+        this.sumGy = 0;
+        this.sumGz = 0;
+        this.minGx = 999;
+        this.maxGx = -999;
+        this.minGy = 999;
+        this.maxGy = -999;
+        this.minGz = 999;
+        this.maxGz = -999;
+        this.emitTelemetry('检测到晃动，请保持握姿稳定...', '等待静止', false, 0, 0, false);
+        return;
+      }
+
       const pct: number = Math.min(100, Math.round((this.calibCount * 100) / this.CALIB_SAMPLES));
       if (this.calibCount >= this.CALIB_SAMPLES) {
         const mx: number = this.sumGx / this.calibCount;
@@ -348,7 +395,7 @@ export class AccelMouseTracker {
  */
 export class GyroMouseTracker {
   private readonly CALIB_SAMPLES: number = 25;
-  private readonly WIN_LEN: number = 15; // ~150ms sliding window for stationary auto-zero
+  private readonly WIN_LEN: number = 18; // ~180ms sliding window for stationary auto-zero
 
   private running: boolean = false;
   private paused: boolean = false;
@@ -370,10 +417,10 @@ export class GyroMouseTracker {
   private upZ: number = 1;
   private hasGravity: boolean = false;
 
-  // Ring buffer for 15-sample variance-based stationary auto-zero
-  private winX: Float32Array = new Float32Array(15);
-  private winY: Float32Array = new Float32Array(15);
-  private winZ: Float32Array = new Float32Array(15);
+  // Ring buffer for 18-sample variance-based stationary auto-zero
+  private winX: Float32Array = new Float32Array(18);
+  private winY: Float32Array = new Float32Array(18);
+  private winZ: Float32Array = new Float32Array(18);
   private winIdx: number = 0;
   private winCount: number = 0;
 
@@ -590,10 +637,17 @@ export class GyroMouseTracker {
         sZ += vz;
       }
       const maxSpread: number = Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ));
-      if (maxSpread < 0.045) {
-        this.biasX = sX / this.WIN_LEN;
-        this.biasY = sY / this.WIN_LEN;
-        this.biasZ = sZ / this.WIN_LEN;
+      const meanX: number = sX / this.WIN_LEN;
+      const meanY: number = sY / this.WIN_LEN;
+      const meanZ: number = sZ / this.WIN_LEN;
+      const maxResidual: number = Math.max(
+        Math.abs(meanX - this.biasX),
+        Math.max(Math.abs(meanY - this.biasY), Math.abs(meanZ - this.biasZ))
+      );
+      if (maxSpread < 0.040 && maxResidual < 0.18) {
+        this.biasX = meanX;
+        this.biasY = meanY;
+        this.biasZ = meanZ;
         this.accDx = 0;
         this.accDy = 0;
         this.emitTelemetry('体感飞鼠 · 静止归零锁', `零漂锁定 · ${this.currentHz}Hz`, true, 0, 0, false);
@@ -611,12 +665,19 @@ export class GyroMouseTracker {
     const omegaYaw: number = wx * this.upX + wy * this.upY + wz * this.upZ;
 
     // 2) World Horizontal Right axis r_hat = normalize((1,0,0) - upX * up_hat)
-    //    Pitching phone top UP rotates +around r_hat => omegaPitch > 0 => rawDy = -omegaPitch < 0 (screen UP)
+    //    When rolled near 90 deg on edge (rLen <= 0.25), fall back to cross(up_hat, +Y) = (-upZ, 0, upX)
+    //    so r_hat stays unit-length and strictly orthogonal to up_hat (zero axis jump).
     let rx: number = 1 - this.upX * this.upX;
     let ry: number = -this.upX * this.upY;
     let rz: number = -this.upX * this.upZ;
-    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen > 0.25) {
+    let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    if (rLen <= 0.25) {
+      rx = -this.upZ;
+      ry = 0;
+      rz = this.upX;
+      rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    }
+    if (rLen > 1e-4) {
       rx /= rLen;
       ry /= rLen;
       rz /= rLen;

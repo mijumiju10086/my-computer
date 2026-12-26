@@ -41,6 +41,7 @@ export class OpticalMouseTracker {
   private receiver: image.ImageReceiver | null = null;
 
   private running: boolean = false;
+  private startSeq: number = 0;
   private processing: boolean = false;
   private paused: boolean = false;
   private hasPrev: boolean = false;
@@ -96,6 +97,7 @@ export class OpticalMouseTracker {
     this.paused = p;
     if (p) {
       this.hasPrev = false;
+      this.hasPrevFlow = false;
       this.prevMeanLuma = -1;
       this.accDx = 0;
       this.accDy = 0;
@@ -132,6 +134,7 @@ export class OpticalMouseTracker {
     if (this.running) {
       return '';
     }
+    const mySeq: number = ++this.startSeq;
     try {
       this.cameraManager = camera.getCameraManager(ctx);
       const cameras: Array<camera.CameraDevice> = this.cameraManager.getSupportedCameras();
@@ -206,8 +209,13 @@ export class OpticalMouseTracker {
       const imgSize: image.Size = { width: chosenProfile.size.width, height: chosenProfile.size.height };
       this.receiver = image.createImageReceiver(imgSize, image.ImageFormat.JPEG, 4);
       const surfaceId: string = await this.receiver.getReceivingSurfaceId();
+      if (mySeq !== this.startSeq) {
+        await this.stop();
+        return '';
+      }
 
       this.hasPrev = false;
+      this.hasPrevFlow = false;
       this.prevMeanLuma = -1;
       this.accDx = 0;
       this.accDy = 0;
@@ -224,6 +232,10 @@ export class OpticalMouseTracker {
 
       this.cameraInput = this.cameraManager.createCameraInput(chosen);
       await this.cameraInput.open();
+      if (mySeq !== this.startSeq) {
+        await this.stop();
+        return '';
+      }
 
       this.previewOutput = this.cameraManager.createPreviewOutput(chosenProfile, surfaceId);
       if (sceneMode === camera.SceneMode.NORMAL_VIDEO) {
@@ -236,6 +248,10 @@ export class OpticalMouseTracker {
       this.session.addInput(this.cameraInput);
       this.session.addOutput(this.previewOutput);
       await this.session.commitConfig();
+      if (mySeq !== this.startSeq) {
+        await this.stop();
+        return '';
+      }
 
       // Lock/stabilize focus if supported so AF hunting doesn't cause cursor drift
       try {
@@ -248,6 +264,10 @@ export class OpticalMouseTracker {
       }
 
       await this.session.start();
+      if (mySeq !== this.startSeq) {
+        await this.stop();
+        return '';
+      }
       this.running = true;
 
       // Start lightweight IMU motion gate (50Hz) to eliminate stationary optical drift
@@ -267,9 +287,16 @@ export class OpticalMouseTracker {
   }
 
   public async stop(): Promise<void> {
+    this.startSeq++;
     this.running = false;
     this.processing = false;
     this.hasPrev = false;
+    this.hasPrevFlow = false;
+    this.prevFlowDx = 0;
+    this.prevFlowDy = 0;
+    this.prevMeanLuma = -1;
+    this.darkStreak = 0;
+    this.overexposeStreak = 0;
     this.accDx = 0;
     this.accDy = 0;
     this.stopImuMotionGate();
@@ -422,6 +449,9 @@ export class OpticalMouseTracker {
           this.loggedFirstFrame = true;
           hilog.info(DOMAIN, TAG, 'First frame OK: %{public}dx%{public}d rowStride=%{public}d pixelStride=%{public}d bytes=%{public}d',
             w, h, comp.rowStride, comp.pixelStride, comp.byteBuffer.byteLength);
+        }
+        if (!this.running) {
+          return;
         }
         this.processLumaFrame(new Uint8Array(comp.byteBuffer), w, h, comp.rowStride, comp.pixelStride);
       } catch (_e) {
