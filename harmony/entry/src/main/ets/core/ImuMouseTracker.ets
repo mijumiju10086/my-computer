@@ -166,18 +166,28 @@ export class AccelMouseTracker {
     this.g0y = uy;
     this.g0z = uz;
 
-    // Project phone +X (1, 0, 0) onto plane perpendicular to g0;
-    // when phone is rolled near 90 deg on its edge (rLen <= 0.25), fall back to
-    // cross(+Y, g0) = (+uz, 0, -ux) which is sign-continuous with (1-ux^2, -ux*uy, -ux*uz)
-    // for BOTH ux -> +1 and ux -> -1 (dot > +0.999 at threshold, zero 180-deg flip!).
+    // Project phone +X (1, 0, 0) onto plane perpendicular to g0.
+    // Near the exact ±X roll pole (rLen <= 0.05, within ~2.8° of 90° edge roll),
+    // fall back to a sign-aligned orthogonal vector so dot(r_proj, r_fb) >= 0 for ALL
+    // quadrants (uz > 0, uz < 0, uz == 0 with uy != 0, and exact pole (±1, 0, 0)):
+    //   - |uz| >= |uy|: s * cross(+Y, g0) = s * (uz, 0, -ux), s = uz >= 0 ? 1 : -1  (dot = |uz|)
+    //   - |uy| >  |uz|: s * cross(+Z, g0) = s * (uy, -ux, 0), s = uy >= 0 ? 1 : -1  (dot = |uy|)
     let rx: number = 1 - ux * ux;
     let ry: number = -ux * uy;
     let rz: number = -ux * uz;
     let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen <= 0.25) {
-      rx = uz;
-      ry = 0;
-      rz = -ux;
+    if (rLen <= 0.05) {
+      if (Math.abs(uz) >= Math.abs(uy)) {
+        const s: number = uz >= 0 ? 1 : -1;
+        rx = s * uz;
+        ry = 0;
+        rz = -s * ux;
+      } else {
+        const s: number = uy >= 0 ? 1 : -1;
+        rx = s * uy;
+        ry = -s * ux;
+        rz = 0;
+      }
       rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
     }
     if (rLen > 1e-4) {
@@ -185,9 +195,9 @@ export class AccelMouseTracker {
       this.exY = ry / rLen;
       this.exZ = rz / rLen;
     } else {
-      this.exX = 1;
+      this.exX = 0;
       this.exY = 0;
-      this.exZ = 0;
+      this.exZ = ux >= 0 ? -1 : 1;
     }
 
     // ey = g0 x ex (when flat g0=(0,0,1), ex=(1,0,0) => ey=(0,1,0) = phone top/+Y)
@@ -724,16 +734,25 @@ export class GyroMouseTracker {
     const omegaYaw: number = wx * this.upX + wy * this.upY + wz * this.upZ;
 
     // 2) World Horizontal Right axis r_hat = normalize((1,0,0) - upX * up_hat)
-    //    When rolled near 90 deg on edge (rLen <= 0.25), fall back to cross(+Y, up_hat) = (+upZ, 0, -upX)
-    //    which is sign-continuous for BOTH upX -> +1 and upX -> -1 (dot > +0.999, zero 180-deg flip!).
+    //    Near the exact ±X roll pole (rLen <= 0.05, within ~2.8°), fall back to a sign-aligned
+    //    orthogonal vector so dot(r_proj, r_fb) >= 0 in ALL 8 quadrants (uz > 0, uz < 0, uy != 0,
+    //    and exact poles (±1, 0, 0)), with zero stateful hysteresis jump on cone exit.
     let rx: number = 1 - this.upX * this.upX;
     let ry: number = -this.upX * this.upY;
     let rz: number = -this.upX * this.upZ;
     let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen <= 0.25) {
-      rx = this.upZ;
-      ry = 0;
-      rz = -this.upX;
+    if (rLen <= 0.05) {
+      if (Math.abs(this.upZ) >= Math.abs(this.upY)) {
+        const s: number = this.upZ >= 0 ? 1 : -1;
+        rx = s * this.upZ;
+        ry = 0;
+        rz = -s * this.upX;
+      } else {
+        const s: number = this.upY >= 0 ? 1 : -1;
+        rx = s * this.upY;
+        ry = -s * this.upX;
+        rz = 0;
+      }
       rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
     }
     if (rLen > 1e-4) {
@@ -741,9 +760,9 @@ export class GyroMouseTracker {
       ry /= rLen;
       rz /= rLen;
     } else {
-      rx = 1;
+      rx = 0;
       ry = 0;
-      rz = 0;
+      rz = this.upX >= 0 ? -1 : 1;
     }
     const omegaPitch: number = wx * rx + wy * ry + wz * rz;
 

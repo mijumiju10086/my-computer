@@ -42,6 +42,7 @@ export class OpticalMouseTracker {
 
   private running: boolean = false;
   private startSeq: number = 0;
+  private inflightStart: Promise<void> | null = null;
   private processing: boolean = false;
   private paused: boolean = false;
   private hasPrev: boolean = false;
@@ -135,11 +136,29 @@ export class OpticalMouseTracker {
       return '';
     }
     const mySeq: number = ++this.startSeq;
+    const prevStart: Promise<void> | null = this.inflightStart;
+    let resolveInflight: (() => void) | null = null;
+    const myInflight: Promise<void> = new Promise<void>((resolve) => {
+      resolveInflight = resolve;
+    });
+    this.inflightStart = myInflight;
+
     let localReceiver: image.ImageReceiver | null = null;
     let localInput: camera.CameraInput | null = null;
     let localPreview: camera.PreviewOutput | null = null;
     let localSession: camera.VideoSession | camera.PhotoSession | null = null;
     try {
+      // Wait for any earlier in-flight start() to finish releasing hardware camera before opening
+      if (prevStart) {
+        try {
+          await prevStart;
+        } catch (_e) {
+        }
+      }
+      if (mySeq !== this.startSeq || this.running) {
+        return '';
+      }
+
       const localMgr: camera.CameraManager = camera.getCameraManager(ctx);
       const cameras: Array<camera.CameraDevice> = localMgr.getSupportedCameras();
       if (!cameras || cameras.length === 0) {
@@ -292,11 +311,24 @@ export class OpticalMouseTracker {
       return '';
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'Failed to start optical mouse: %{public}s', JSON.stringify(e));
-      await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
-      if (mySeq === this.startSeq) {
-        await this.stop();
+      if (localSession !== null && this.session === localSession) {
+        this.running = false;
+        this.stopImuMotionGate();
+        this.session = null;
+        this.cameraInput = null;
+        this.previewOutput = null;
+        this.receiver = null;
+        this.cameraManager = null;
       }
+      await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
       return `摄像头启动失败: ${JSON.stringify(e)}`;
+    } finally {
+      if (this.inflightStart === myInflight) {
+        this.inflightStart = null;
+      }
+      if (resolveInflight) {
+        resolveInflight();
+      }
     }
   }
 
@@ -372,7 +404,14 @@ export class OpticalMouseTracker {
     this.receiver = null;
     this.cameraManager = null;
 
+    const pending: Promise<void> | null = this.inflightStart;
     await this.releaseLocalCamera(sess, inp, prev, recv);
+    if (pending) {
+      try {
+        await pending;
+      } catch (_e) {
+      }
+    }
   }
 
   private startImuMotionGate(): void {
