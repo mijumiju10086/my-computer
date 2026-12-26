@@ -1460,6 +1460,7 @@ struct Index {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
         extraData: JSON.stringify({ pin: pin, name: devName }),
+        usingProxy: false,
         connectTimeout: 4000,
         readTimeout: 5000
       });
@@ -1631,6 +1632,7 @@ struct Index {
       const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/clipboard/latest`, {
         method: http.RequestMethod.GET,
         header: { 'X-MyComputer-Token': this.hmPeerToken },
+        usingProxy: false,
         connectTimeout: 4000,
         readTimeout: 5000
       });
@@ -1690,6 +1692,7 @@ struct Index {
           'Content-Type': 'application/json'
         },
         extraData: JSON.stringify({ text: txt }),
+        usingProxy: false,
         connectTimeout: 4000,
         readTimeout: 5000
       });
@@ -1718,6 +1721,7 @@ struct Index {
       const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/list`, {
         method: http.RequestMethod.GET,
         header: { 'X-MyComputer-Token': this.hmPeerToken },
+        usingProxy: false,
         connectTimeout: 4000,
         readTimeout: 5000
       });
@@ -1753,6 +1757,7 @@ struct Index {
         method: http.RequestMethod.GET,
         header: { 'X-MyComputer-Token': this.hmPeerToken },
         expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        usingProxy: false,
         connectTimeout: 5000,
         readTimeout: 60000
       });
@@ -1830,6 +1835,7 @@ struct Index {
               'Content-Type': 'application/octet-stream'
             },
             extraData: buf,
+            usingProxy: false,
             connectTimeout: 5000,
             readTimeout: 60000
           });
