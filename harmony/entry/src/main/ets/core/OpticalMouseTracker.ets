@@ -42,7 +42,7 @@ export class OpticalMouseTracker {
 
   private running: boolean = false;
   private startSeq: number = 0;
-  private inflightStart: Promise<void> | null = null;
+  private lifecycleTail: Promise<void> = Promise.resolve();
   private processing: boolean = false;
   private paused: boolean = false;
   private hasPrev: boolean = false;
@@ -136,24 +136,22 @@ export class OpticalMouseTracker {
       return '';
     }
     const mySeq: number = ++this.startSeq;
-    const prevStart: Promise<void> | null = this.inflightStart;
-    let resolveInflight: (() => void) | null = null;
-    const myInflight: Promise<void> = new Promise<void>((resolve) => {
-      resolveInflight = resolve;
+    const prevOp: Promise<void> = this.lifecycleTail;
+    let resolveOp: () => void = () => {};
+    const myOp: Promise<void> = new Promise<void>((resolve) => {
+      resolveOp = resolve;
     });
-    this.inflightStart = myInflight;
+    this.lifecycleTail = myOp;
 
     let localReceiver: image.ImageReceiver | null = null;
     let localInput: camera.CameraInput | null = null;
     let localPreview: camera.PreviewOutput | null = null;
     let localSession: camera.VideoSession | camera.PhotoSession | null = null;
     try {
-      // Wait for any earlier in-flight start() to finish releasing hardware camera before opening
-      if (prevStart) {
-        try {
-          await prevStart;
-        } catch (_e) {
-        }
+      // Serialize against any earlier in-flight start() or stop() so camera hardware is never opened concurrently
+      try {
+        await prevOp;
+      } catch (_e) {
       }
       if (mySeq !== this.startSeq || this.running) {
         return '';
@@ -294,6 +292,7 @@ export class OpticalMouseTracker {
       this.darkStreak = 0;
       this.overexposeStreak = 0;
       this.loggedFirstFrame = false;
+      this.processing = false;
 
       this.receiver.on('imageArrival', () => {
         this.handleImageArrival();
@@ -323,12 +322,7 @@ export class OpticalMouseTracker {
       await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
       return `摄像头启动失败: ${JSON.stringify(e)}`;
     } finally {
-      if (this.inflightStart === myInflight) {
-        this.inflightStart = null;
-      }
-      if (resolveInflight) {
-        resolveInflight();
-      }
+      resolveOp();
     }
   }
 
@@ -404,13 +398,21 @@ export class OpticalMouseTracker {
     this.receiver = null;
     this.cameraManager = null;
 
-    const pending: Promise<void> | null = this.inflightStart;
-    await this.releaseLocalCamera(sess, inp, prev, recv);
-    if (pending) {
+    const prevOp: Promise<void> = this.lifecycleTail;
+    let resolveOp: () => void = () => {};
+    const myOp: Promise<void> = new Promise<void>((resolve) => {
+      resolveOp = resolve;
+    });
+    this.lifecycleTail = myOp;
+
+    try {
       try {
-        await pending;
+        await prevOp;
       } catch (_e) {
       }
+      await this.releaseLocalCamera(sess, inp, prev, recv);
+    } finally {
+      resolveOp();
     }
   }
 
@@ -495,10 +497,12 @@ export class OpticalMouseTracker {
     if (!this.running || this.processing || !this.receiver) {
       return;
     }
+    const seq: number = this.startSeq;
+    const recv: image.ImageReceiver = this.receiver;
     this.processing = true;
-    this.receiver.readNextImage().then(async (img: image.Image) => {
+    recv.readNextImage().then(async (img: image.Image) => {
       try {
-        if (!this.running || !img) {
+        if (!this.running || seq !== this.startSeq || !img) {
           return;
         }
         // On HarmonyOS NEXT, ImageReceiver created with ImageFormat.JPEG delivers raw
@@ -523,7 +527,7 @@ export class OpticalMouseTracker {
           hilog.info(DOMAIN, TAG, 'First frame OK: %{public}dx%{public}d rowStride=%{public}d pixelStride=%{public}d bytes=%{public}d',
             w, h, comp.rowStride, comp.pixelStride, comp.byteBuffer.byteLength);
         }
-        if (!this.running) {
+        if (!this.running || seq !== this.startSeq) {
           return;
         }
         this.processLumaFrame(new Uint8Array(comp.byteBuffer), w, h, comp.rowStride, comp.pixelStride);
@@ -535,10 +539,14 @@ export class OpticalMouseTracker {
           }
         } catch (_e2) {
         }
-        this.processing = false;
+        if (seq === this.startSeq) {
+          this.processing = false;
+        }
       }
     }).catch(() => {
-      this.processing = false;
+      if (seq === this.startSeq) {
+        this.processing = false;
+      }
     });
   }
 

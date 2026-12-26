@@ -166,31 +166,15 @@ export class AccelMouseTracker {
     this.g0y = uy;
     this.g0z = uz;
 
-    // Project phone +X (1, 0, 0) onto plane perpendicular to g0.
-    // Near the exact ±X roll pole (rLen <= 0.05, within ~2.8° of 90° edge roll),
-    // fall back to a sign-aligned orthogonal vector so dot(r_proj, r_fb) >= 0 for ALL
-    // quadrants (uz > 0, uz < 0, uz == 0 with uy != 0, and exact pole (±1, 0, 0)):
-    //   - |uz| >= |uy|: s * cross(+Y, g0) = s * (uz, 0, -ux), s = uz >= 0 ? 1 : -1  (dot = |uz|)
-    //   - |uy| >  |uz|: s * cross(+Z, g0) = s * (uy, -ux, 0), s = uy >= 0 ? 1 : -1  (dot = |uy|)
-    let rx: number = 1 - ux * ux;
-    let ry: number = -ux * uy;
-    let rz: number = -ux * uz;
-    let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen <= 0.05) {
-      if (Math.abs(uz) >= Math.abs(uy)) {
-        const s: number = uz >= 0 ? 1 : -1;
-        rx = s * uz;
-        ry = 0;
-        rz = -s * ux;
-      } else {
-        const s: number = uy >= 0 ? 1 : -1;
-        rx = s * uy;
-        ry = -s * ux;
-        rz = 0;
-      }
-      rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    }
-    if (rLen > 1e-4) {
+    // Exact double cross product g0 x (+X x g0) = (uy^2 + uz^2, -ux*uy, -ux*uz):
+    // - Identically orthogonal to g0 with zero catastrophic cancellation near |ux| -> 1
+    // - Single smooth analytic branch everywhere outside the exact 1e-6 pole (±1, 0, 0)
+    //   (no 90° diagonal switch at |uz| == |uy| and no threshold discontinuity)
+    const rx: number = uy * uy + uz * uz;
+    const ry: number = -ux * uy;
+    const rz: number = -ux * uz;
+    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    if (rLen > 1e-6) {
       this.exX = rx / rLen;
       this.exY = ry / rLen;
       this.exZ = rz / rLen;
@@ -733,29 +717,14 @@ export class GyroMouseTracker {
     //    Rightward sweep is clockwise around +up_hat => omegaYaw < 0 => rawDx = -omegaYaw > 0
     const omegaYaw: number = wx * this.upX + wy * this.upY + wz * this.upZ;
 
-    // 2) World Horizontal Right axis r_hat = normalize((1,0,0) - upX * up_hat)
-    //    Near the exact ±X roll pole (rLen <= 0.05, within ~2.8°), fall back to a sign-aligned
-    //    orthogonal vector so dot(r_proj, r_fb) >= 0 in ALL 8 quadrants (uz > 0, uz < 0, uy != 0,
-    //    and exact poles (±1, 0, 0)), with zero stateful hysteresis jump on cone exit.
-    let rx: number = 1 - this.upX * this.upX;
+    // 2) World Horizontal Right axis r_hat = normalize(up x (+X x up)) = normalize(upY^2+upZ^2, -upX*upY, -upX*upZ)
+    //    Single smooth analytic branch everywhere outside the exact 1e-6 pole (±1, 0, 0) with
+    //    exact orthogonality and zero cancellation, eliminating diagonal |uz|==|uy| and threshold jumps.
+    let rx: number = this.upY * this.upY + this.upZ * this.upZ;
     let ry: number = -this.upX * this.upY;
     let rz: number = -this.upX * this.upZ;
-    let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen <= 0.05) {
-      if (Math.abs(this.upZ) >= Math.abs(this.upY)) {
-        const s: number = this.upZ >= 0 ? 1 : -1;
-        rx = s * this.upZ;
-        ry = 0;
-        rz = -s * this.upX;
-      } else {
-        const s: number = this.upY >= 0 ? 1 : -1;
-        rx = s * this.upY;
-        ry = -s * this.upX;
-        rz = 0;
-      }
-      rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    }
-    if (rLen > 1e-4) {
+    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
+    if (rLen > 1e-6) {
       rx /= rLen;
       ry /= rLen;
       rz /= rLen;
