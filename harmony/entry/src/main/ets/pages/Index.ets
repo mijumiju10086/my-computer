@@ -3191,6 +3191,21 @@ struct Index {
                       this.showMoreMenu = !this.showMoreMenu;
                     })
                     .hitTestBehavior(HitTestMode.Block)
+                  if (this.hmControlActive) {
+                    Text('控鸿蒙电脑 · 退出')
+                      .height(30)
+                      .padding({ left: 10, right: 10 })
+                      .textAlign(TextAlign.Center)
+                      .fontSize(12)
+                      .fontWeight(FontWeight.Medium)
+                      .backgroundColor('#0F766E')
+                      .fontColor('#FFFFFF')
+                      .borderRadius(15)
+                      .onClick(() => {
+                        this.toggleHarmonyRemoteControl();
+                      })
+                      .hitTestBehavior(HitTestMode.Block)
+                  }
                   if (this.ringing) {
                     Text('停止查找')
                       .height(30)
@@ -3506,6 +3521,22 @@ struct Index {
               this.showMoreMenu = !this.showMoreMenu;
             })
             .hitTestBehavior(HitTestMode.Block)
+
+          if (this.hmControlActive) {
+            Text('控鸿蒙电脑 · 退出')
+              .height(30)
+              .padding({ left: 12, right: 12 })
+              .textAlign(TextAlign.Center)
+              .fontSize(12)
+              .fontWeight(FontWeight.Medium)
+              .backgroundColor('#0F766E')
+              .fontColor('#FFFFFF')
+              .borderRadius(15)
+              .onClick(() => {
+                this.toggleHarmonyRemoteControl();
+              })
+              .hitTestBehavior(HitTestMode.Block)
+          }
 
           if (this.ringing) {
             Text('停止查找')

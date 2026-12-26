@@ -24,7 +24,7 @@ let pbComplete: boolean = false;
 const HELLO_AUTH = 'authtype        1               1supportfeatures 29              Ver: 3.2.0f,TCP,win,heartbeat';
 const HOST_TAG = 'MYCOMPUTER-PC';
 /** 见过 hdcd 监听的端口，先试这些，省掉全段扫描 */
-const KNOWN_PORTS: number[] = [46751, 39594];
+const KNOWN_PORTS: number[] = [46751, 39594, 5555];
 const PREFS = 'mycomputer_hdc';
 const K_KEY = 'hdcKeyDer';
 const K_PUB = 'hdcPubDer';
