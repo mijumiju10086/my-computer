@@ -244,7 +244,70 @@ public class TabletPointerReceiver {
                 res.put("error", "手机端未在前台运行，请切回手机 My Computer");
             } catch (Exception e) {
                 res.put("ok", false);
-                res.put("error", "无法连接手机：" + e.getMessage());
+                res.put("error", "无法连接设备：" + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        } catch (Exception ignored) {
+        }
+        return res.toString();
+    }
+
+    public String getPairedPhoneHost() {
+        String host = sanitizeHost(activeHost.isEmpty() ? prefs.getString(KEY_HOST, "") : activeHost);
+        return isAllowedLanIpv4(host) ? host : "";
+    }
+
+    public String getPairedPhoneToken() {
+        return prefs.getString(KEY_TOKEN, "").trim();
+    }
+
+    public String listPhoneFiles() {
+        JSONObject res = new JSONObject();
+        try {
+            String host = getPairedPhoneHost();
+            String tok = getPairedPhoneToken();
+            if (host.isEmpty() || tok.isEmpty()) {
+                res.put("ok", false);
+                res.put("error", "尚未配对鸿蒙设备");
+                return res.toString();
+            }
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/files/list");
+                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(5000);
+                conn.setRequestProperty("X-MyComputer-Token", tok);
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    BufferedReader r = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                    String ln;
+                    while ((ln = r.readLine()) != null) {
+                        sb.append(ln);
+                    }
+                    r.close();
+                }
+                if (code == 200) {
+                    JSONObject obj = new JSONObject(sb.toString());
+                    res.put("ok", true);
+                    res.put("files", obj.optJSONArray("files"));
+                } else if (code == 401) {
+                    res.put("ok", false);
+                    res.put("error", "鉴权失效，请重新配对");
+                } else {
+                    res.put("ok", false);
+                    res.put("error", "获取文件列表失败 (HTTP " + code + ")");
+                }
+            } catch (java.net.ConnectException ce) {
+                res.put("ok", false);
+                res.put("error", "对方未在前台运行，请切回鸿蒙端 My Computer");
+            } catch (Exception e) {
+                res.put("ok", false);
+                res.put("error", "无法连接鸿蒙设备：" + e.getMessage());
             } finally {
                 if (conn != null) conn.disconnect();
             }

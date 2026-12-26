@@ -104,6 +104,7 @@ public class MainActivity extends Activity {
     private static final int REQ_CAMERA_PERM = 1002;
     private static final int REQ_BT_PERM = 1003;
     private static final int NATIVE_UPLOAD_REQ = 1004;
+    private static final int PHONE_UPLOAD_REQ = 1005;
     private volatile String pendingNativeUploadUrl = "";
     private volatile String pendingNativeUploadToken = "";
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
@@ -899,6 +900,24 @@ public class MainActivity extends Activity {
             }
             pendingNativeUploadUrl = "";
             pendingNativeUploadToken = "";
+            return;
+        }
+        if (requestCode == PHONE_UPLOAD_REQ) {
+            if (resultCode == RESULT_OK && data != null) {
+                List<Uri> uris = new ArrayList<>();
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        Uri u = clip.getItemAt(i).getUri();
+                        if (u != null) uris.add(u);
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+                if (!uris.isEmpty()) {
+                    startPhoneDirectUploadBatch(uris);
+                }
+            }
             return;
         }
         if (requestCode == FILE_CHOOSER_REQ && fileCallback != null) {
@@ -2126,16 +2145,74 @@ public class MainActivity extends Activity {
                                 String js = "window.__onPhoneClipResult && window.__onPhoneClipResult("
                                         + JSONObject.quote(cbId != null ? cbId : "") + ","
                                         + JSONObject.quote(json) + ");";
-                                webView.evaluateJavascript(js, null);
-                            }
+                                        webView.evaluateJavascript(js, null);
+                                    }
+                                }
+                            });
                         }
                     });
                 }
-            });
-        }
 
-        @JavascriptInterface
-        public void pushPhoneClipboardAsync(final String rawText, final String cbId) {
+                @JavascriptInterface
+                public void listPhoneFilesAsync(final String cbId) {
+                    nativeFetchPool.execute(new Runnable() {
+                        @Override
+                        public void run() {
+                            final String json = getPhonePointerReceiver().listPhoneFiles();
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (webView != null) {
+                                        String js = "window.__onPhoneFilesResult && window.__onPhoneFilesResult("
+                                                + JSONObject.quote(cbId != null ? cbId : "") + ","
+                                                + JSONObject.quote(json) + ");";
+                                        webView.evaluateJavascript(js, null);
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+
+                @JavascriptInterface
+                public void downloadPhoneFileNative(final String filename) {
+                    final String host = getPhonePointerReceiver().getPairedPhoneHost();
+                    final String tok = getPhonePointerReceiver().getPairedPhoneToken();
+                    if (host.isEmpty() || tok.isEmpty()) {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "请先配对鸿蒙设备", Toast.LENGTH_SHORT).show());
+                        return;
+                    }
+                    if (filename == null || filename.trim().isEmpty()) {
+                        return;
+                    }
+                    startPhoneDirectDownload(host, tok, filename.trim());
+                }
+
+                @JavascriptInterface
+                public void uploadPhoneFilesNative(final boolean imagesOnly) {
+                    final String host = getPhonePointerReceiver().getPairedPhoneHost();
+                    final String tok = getPhonePointerReceiver().getPairedPhoneToken();
+                    if (host.isEmpty() || tok.isEmpty()) {
+                        runOnUiThread(() -> Toast.makeText(MainActivity.this, "请先配对鸿蒙设备", Toast.LENGTH_SHORT).show());
+                        return;
+                    }
+                    runOnUiThread(() -> {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType(imagesOnly ? "image/*" : "*/*");
+                            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                            startActivityForResult(
+                                    Intent.createChooser(intent, imagesOnly ? "选择图片直传鸿蒙设备" : "选择文件直传鸿蒙设备"),
+                                    PHONE_UPLOAD_REQ);
+                        } catch (Exception e) {
+                            Toast.makeText(MainActivity.this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                }
+
+                @JavascriptInterface
+                public void pushPhoneClipboardAsync(final String rawText, final String cbId) {
             String initial = rawText != null ? rawText : "";
             if (initial.isEmpty()) {
                 try {
@@ -2169,5 +2246,166 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    private void startPhoneDirectUploadBatch(final List<Uri> batch) {
+        final String host = getPhonePointerReceiver().getPairedPhoneHost();
+        final String tok = getPhonePointerReceiver().getPairedPhoneToken();
+        if (host.isEmpty() || tok.isEmpty()) {
+            Toast.makeText(this, "尚未配对鸿蒙设备", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "正在直传 " + batch.size() + " 个文件到鸿蒙设备...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            int okCount = 0;
+            String lastName = "";
+            for (Uri uri : batch) {
+                String fname = resolveDisplayName(uri);
+                lastName = fname;
+                if (uploadUriToHarmonyPeer(host, tok, uri, fname)) {
+                    okCount++;
+                }
+            }
+            final int fOk = okCount;
+            final int fTotal = batch.size();
+            final String fLast = lastName;
+            runOnUiThread(() -> {
+                String msg = fOk == fTotal
+                        ? (fTotal == 1 ? "已直传到鸿蒙设备：" + fLast : "已直传 " + fOk + " 个文件到鸿蒙设备")
+                        : "直传完成：成功 " + fOk + "/" + fTotal + " 个";
+                Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                if (webView != null) {
+                    webView.evaluateJavascript(
+                            "window.__onPhoneFilesUpdated && window.__onPhoneFilesUpdated("
+                                    + JSONObject.quote(msg) + "," + (fOk > 0) + ");", null);
+                }
+            });
+        }, "PhoneDirectUploader").start();
+    }
+
+    private boolean uploadUriToHarmonyPeer(String host, String tok, Uri uri, String filename) {
+        HttpURLConnection conn = null;
+        try {
+            String encName = URLEncoder.encode(filename, "UTF-8").replace("+", "%20");
+            URL url = new URL("http://" + host + ":19810/api/files/upload");
+            conn = openDirectConnection(url);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(60000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("X-MyComputer-Token", tok);
+            conn.setRequestProperty("X-Filename", encName);
+            conn.setRequestProperty("Content-Type", "application/octet-stream");
+
+            File tmp = File.createTempFile("mc_hpeer_", ".tmp", getCacheDir());
+            try {
+                long totalLen = 0;
+                try (InputStream in = getContentResolver().openInputStream(uri);
+                     OutputStream fos = new FileOutputStream(tmp)) {
+                    if (in == null) return false;
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        totalLen += n;
+                    }
+                }
+                conn.setFixedLengthStreamingMode(totalLen);
+                try (InputStream fis = new java.io.FileInputStream(tmp);
+                     OutputStream out = conn.getOutputStream()) {
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                    out.flush();
+                }
+            } finally {
+                if (tmp.exists()) tmp.delete();
+            }
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void startPhoneDirectDownload(final String host, final String tok, final String filename) {
+        final String safeName = filename.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (safeName.isEmpty()) return;
+        runOnUiThread(() -> Toast.makeText(MainActivity.this, "正在从鸿蒙设备下载：" + safeName, Toast.LENGTH_SHORT).show());
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            Uri insertedUri = null;
+            File outFile = null;
+            try {
+                String encName = URLEncoder.encode(filename, "UTF-8").replace("+", "%20");
+                URL url = new URL("http://" + host + ":19810/api/files/download?name=" + encName);
+                conn = openDirectConnection(url);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(5000);
+                conn.setReadTimeout(30000);
+                conn.setRequestProperty("X-MyComputer-Token", tok);
+                int code = conn.getResponseCode();
+                if (code != 200) {
+                    runOnUiThread(() -> Toast.makeText(MainActivity.this, "下载失败 (HTTP " + code + ")", Toast.LENGTH_SHORT).show());
+                    return;
+                }
+                long expected = conn.getContentLengthLong();
+                long got = 0;
+                try (InputStream is = conn.getInputStream()) {
+                    OutputStream os;
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        ContentValues cv = new ContentValues();
+                        cv.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                        cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/MyComputer");
+                        cv.put(MediaStore.Downloads.IS_PENDING, 1);
+                        ContentResolver cr = getContentResolver();
+                        insertedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                        if (insertedUri == null) throw new Exception("MediaStore insert failed");
+                        os = cr.openOutputStream(insertedUri);
+                    } else {
+                        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
+                        if (!dir.exists()) dir.mkdirs();
+                        outFile = new File(dir, safeName);
+                        os = new FileOutputStream(outFile);
+                    }
+                    if (os == null) throw new Exception("OutputStream unavailable");
+                    try (OutputStream out = os) {
+                        byte[] buf = new byte[32768];
+                        int n;
+                        while ((n = is.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            got += n;
+                        }
+                        out.flush();
+                    }
+                }
+                if (expected > 0 && got != expected) {
+                    throw new Exception("incomplete download (" + got + "/" + expected + ")");
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && insertedUri != null) {
+                    ContentValues done = new ContentValues();
+                    done.put(MediaStore.Downloads.IS_PENDING, 0);
+                    getContentResolver().update(insertedUri, done, null, null);
+                }
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "已保存到 Downloads/MyComputer/" + safeName, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && insertedUri != null) {
+                    try {
+                        getContentResolver().delete(insertedUri, null, null);
+                    } catch (Exception ignored) {
+                    }
+                } else if (outFile != null && outFile.exists()) {
+                    outFile.delete();
+                }
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, "下载失败: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "PhoneDirectDownloader").start();
     }
 }

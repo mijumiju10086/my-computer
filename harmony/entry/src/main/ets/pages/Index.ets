@@ -89,6 +89,25 @@ const PC_KB_ROW5: PcKeyDef[] = [
   { label: '→', vk: 0x27, weight: 1.1 }
 ];
 
+interface HarmonyPairResp {
+  ok?: boolean;
+  token?: string;
+  device?: string;
+  error?: string;
+}
+
+interface HarmonyClipResp {
+  ok?: boolean;
+  text?: string;
+  error?: string;
+}
+
+interface HarmonyFilesResp {
+  ok?: boolean;
+  files?: SharedFileItem[];
+  error?: string;
+}
+
 @Entry
 @Component
 struct Index {
@@ -153,6 +172,13 @@ struct Index {
   @State pcPinInput: string = '';
   @State pcPairBusy: boolean = false;
   @State showAddPcModal: boolean = false;
+  @State hmPeerHost: string = '';
+  @State hmPeerPin: string = '';
+  @State hmPeerName: string = '';
+  @State hmPeerToken: string = '';
+  @State hmPeerBusy: boolean = false;
+  @State hmPeerMsg: string = '';
+  @State hmPeerFiles: SharedFileItem[] = [];
   @State pcHttpsPort: number = 0;
   @State pcTlsFp: string = '';
   @State pcTlsActive: boolean = false;
@@ -501,6 +527,18 @@ struct Index {
         }
         if (savedOutTok.length > 0) {
           this.pcOutboundToken = savedOutTok;
+        }
+        const savedHmHost: string = String(this.themePrefs.getSync('hmPeerHost', '') ?? '');
+        const savedHmName: string = String(this.themePrefs.getSync('hmPeerName', '') ?? '');
+        const savedHmTok: string = String(this.themePrefs.getSync('hmPeerToken', '') ?? '');
+        if (savedHmHost.length > 0) {
+          this.hmPeerHost = savedHmHost;
+        }
+        if (savedHmName.length > 0) {
+          this.hmPeerName = savedHmName;
+        }
+        if (savedHmTok.length > 0) {
+          this.hmPeerToken = savedHmTok;
         }
         const savedPreset: string = String(this.themePrefs.getSync('bgPreset', 'aurora') ?? 'aurora');
         const savedC1: string = String(this.themePrefs.getSync('bgColor1', '#1e3a8a') ?? '#1e3a8a');
@@ -1369,6 +1407,329 @@ struct Index {
       }
     } finally {
       this.pcPairBusy = false;
+    }
+  }
+
+  private async pairHarmonyPeer(): Promise<void> {
+    const rawHost: string = this.hmPeerHost.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    const pin: string = this.hmPeerPin.trim();
+    if (rawHost.length === 0) {
+      this.hmPeerMsg = '请输入对方鸿蒙设备的局域网 IP';
+      return;
+    }
+    if (!this.isPrivateLanHostPort(rawHost)) {
+      this.hmPeerMsg = '安全拦截：仅允许连接局域网私有 IP';
+      return;
+    }
+    if (!/^\d{6}$/.test(pin)) {
+      this.hmPeerMsg = '请输入对方显示的 6 位配对码';
+      return;
+    }
+    if (this.hmPeerBusy) {
+      return;
+    }
+    this.hmPeerBusy = true;
+    this.hmPeerMsg = '正在配对鸿蒙设备...';
+    const hostOnly: string = rawHost.includes(':') ? rawHost.split(':')[0] : rawHost;
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const devName: string = (deviceInfo.marketName && deviceInfo.marketName.length > 0)
+        ? deviceInfo.marketName
+        : this.defaultHarmonyDeviceName();
+      const resp: http.HttpResponse = await req.request(`http://${hostOnly}:${DEFAULT_HTTP_PORT}/api/pair`, {
+        method: http.RequestMethod.POST,
+        header: { 'Content-Type': 'application/json' },
+        extraData: JSON.stringify({ pin: pin, name: devName }),
+        connectTimeout: 4000,
+        readTimeout: 5000
+      });
+      if (resp.responseCode === 200) {
+        const parsed: HarmonyPairResp = JSON.parse(String(resp.result ?? '{}')) as HarmonyPairResp;
+        if (parsed.ok && parsed.token && parsed.token.length > 0) {
+          this.hmPeerHost = hostOnly;
+          this.hmPeerToken = parsed.token;
+          this.hmPeerName = (parsed.device && parsed.device.length > 0) ? parsed.device : hostOnly;
+          this.hmPeerPin = '';
+          this.hmPeerMsg = `已直连：${this.hmPeerName}`;
+          if (this.themePrefs) {
+            try {
+              this.themePrefs.putSync('hmPeerHost', this.hmPeerHost);
+              this.themePrefs.putSync('hmPeerName', this.hmPeerName);
+              this.themePrefs.putSync('hmPeerToken', this.hmPeerToken);
+              this.themePrefs.flush();
+            } catch (_pe) {
+            }
+          }
+          this.hapticBubble('click');
+          await this.refreshHarmonyPeerFiles();
+        } else {
+          this.hmPeerMsg = parsed.error ?? '配对失败';
+        }
+      } else if (resp.responseCode === 403) {
+        this.hmPeerMsg = '配对码不正确，请核对对方 6 位配对码';
+      } else {
+        this.hmPeerMsg = `配对失败 (HTTP ${resp.responseCode})`;
+      }
+    } catch (_e) {
+      this.hmPeerMsg = '无法连接对方鸿蒙设备（请确认对方在前台打开 My Computer 且在同一 Wi-Fi）';
+    } finally {
+      req.destroy();
+      this.hmPeerBusy = false;
+    }
+  }
+
+  private disconnectHarmonyPeer(): void {
+    this.hmPeerToken = '';
+    this.hmPeerName = '';
+    this.hmPeerFiles = [];
+    this.hmPeerMsg = '已断开鸿蒙直连';
+    if (this.themePrefs) {
+      try {
+        this.themePrefs.putSync('hmPeerToken', '');
+        this.themePrefs.putSync('hmPeerName', '');
+        this.themePrefs.flush();
+      } catch (_pe) {
+      }
+    }
+  }
+
+  private async pullHarmonyPeerClipboard(): Promise<void> {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0 || this.hmPeerBusy) {
+      return;
+    }
+    this.hmPeerBusy = true;
+    this.hmPeerMsg = '正在拉取对方剪贴板...';
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/clipboard/latest`, {
+        method: http.RequestMethod.GET,
+        header: { 'X-MyComputer-Token': this.hmPeerToken },
+        connectTimeout: 4000,
+        readTimeout: 5000
+      });
+      if (resp.responseCode === 200) {
+        const parsed: HarmonyClipResp = JSON.parse(String(resp.result ?? '{}')) as HarmonyClipResp;
+        const txt: string = parsed.text ?? '';
+        if (txt.length === 0) {
+          this.hmPeerMsg = '对方剪贴板为空';
+        } else {
+          const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+          const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, txt);
+          await pb.setData(data);
+          this.lastClipboard = txt;
+          const preview: string = txt.length > 28 ? `${txt.substring(0, 28)}...` : txt;
+          this.hmPeerMsg = `已复制到本机：${preview}`;
+          this.hapticBubble('click');
+        }
+      } else if (resp.responseCode === 401) {
+        this.hmPeerMsg = '鉴权失效，请重新配对';
+      } else {
+        this.hmPeerMsg = `拉取剪贴板失败 (HTTP ${resp.responseCode})`;
+      }
+    } catch (_e) {
+      this.hmPeerMsg = '无法连接对方鸿蒙设备';
+    } finally {
+      req.destroy();
+      this.hmPeerBusy = false;
+    }
+  }
+
+  private async pushHarmonyPeerClipboard(): Promise<void> {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0 || this.hmPeerBusy) {
+      return;
+    }
+    this.hmPeerBusy = true;
+    this.hmPeerMsg = '正在发送本机剪贴板...';
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      let txt: string = this.lastClipboard;
+      try {
+        const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+        const data: pasteboard.PasteData = await pb.getData();
+        const plain: string = data.getPrimaryText();
+        if (plain && plain.length > 0) {
+          txt = plain;
+        }
+      } catch (_pe) {
+      }
+      if (txt.length === 0) {
+        this.hmPeerMsg = '本机剪贴板为空';
+        return;
+      }
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/clipboard`, {
+        method: http.RequestMethod.POST,
+        header: {
+          'X-MyComputer-Token': this.hmPeerToken,
+          'Content-Type': 'application/json'
+        },
+        extraData: JSON.stringify({ text: txt }),
+        connectTimeout: 4000,
+        readTimeout: 5000
+      });
+      if (resp.responseCode === 200) {
+        this.hmPeerMsg = `已发送到对方剪贴板（${txt.length} 字）`;
+        this.hapticBubble('click');
+      } else if (resp.responseCode === 401) {
+        this.hmPeerMsg = '鉴权失效，请重新配对';
+      } else {
+        this.hmPeerMsg = `发送失败 (HTTP ${resp.responseCode})`;
+      }
+    } catch (_e) {
+      this.hmPeerMsg = '无法连接对方鸿蒙设备';
+    } finally {
+      req.destroy();
+      this.hmPeerBusy = false;
+    }
+  }
+
+  private async refreshHarmonyPeerFiles(): Promise<void> {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0) {
+      return;
+    }
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/list`, {
+        method: http.RequestMethod.GET,
+        header: { 'X-MyComputer-Token': this.hmPeerToken },
+        connectTimeout: 4000,
+        readTimeout: 5000
+      });
+      if (resp.responseCode === 200) {
+        const parsed: HarmonyFilesResp = JSON.parse(String(resp.result ?? '{}')) as HarmonyFilesResp;
+        this.hmPeerFiles = Array.isArray(parsed.files) ? parsed.files : [];
+        this.hmPeerMsg = this.hmPeerFiles.length > 0
+          ? `对方共有 ${this.hmPeerFiles.length} 个共享文件`
+          : '对方暂无共享文件';
+      } else if (resp.responseCode === 401) {
+        this.hmPeerMsg = '鉴权失效，请重新配对';
+      } else {
+        this.hmPeerMsg = `获取文件列表失败 (HTTP ${resp.responseCode})`;
+      }
+    } catch (_e) {
+      this.hmPeerMsg = '无法连接对方鸿蒙设备';
+    } finally {
+      req.destroy();
+    }
+  }
+
+  private async downloadHarmonyPeerFile(name: string): Promise<void> {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0 || this.hmPeerBusy) {
+      return;
+    }
+    this.hmPeerBusy = true;
+    this.hmPeerMsg = `正在下载：${name}`;
+    const req: http.HttpRequest = http.createHttp();
+    let dstFile: fileIo.File | null = null;
+    try {
+      const enc: string = encodeURIComponent(name);
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/download?name=${enc}`, {
+        method: http.RequestMethod.GET,
+        header: { 'X-MyComputer-Token': this.hmPeerToken },
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 5000,
+        readTimeout: 60000
+      });
+      if (resp.responseCode === 200 && resp.result instanceof ArrayBuffer) {
+        const cleanName: string = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || `file_${Date.now()}`;
+        const dest: string = `${this.server.getFilesDir()}/${cleanName}`;
+        dstFile = await fileIo.open(dest, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
+        await fileIo.write(dstFile.fd, resp.result);
+        this.sharedFiles = this.server.listFiles();
+        this.server.notifyFilesChanged();
+        this.hmPeerMsg = `已下载到本地共享目录：${cleanName}`;
+        this.hapticBubble('click');
+      } else {
+        this.hmPeerMsg = `下载失败 (HTTP ${resp.responseCode})`;
+      }
+    } catch (_e) {
+      this.hmPeerMsg = '下载失败：连接中断或文件过大';
+    } finally {
+      if (dstFile !== null) {
+        try {
+          await fileIo.close(dstFile.fd);
+        } catch (_ce) {
+        }
+      }
+      req.destroy();
+      this.hmPeerBusy = false;
+    }
+  }
+
+  private async sendFileToHarmonyPeer(): Promise<void> {
+    if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0 || this.hmPeerBusy) {
+      return;
+    }
+    try {
+      const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker();
+      const uris: string[] = await docPicker.select({ maxSelectNumber: 5 });
+      if (!uris || uris.length === 0) {
+        return;
+      }
+      this.hmPeerBusy = true;
+      let okCount: number = 0;
+      for (let i = 0; i < uris.length; i++) {
+        const uri: string = uris[i];
+        const parts: string[] = uri.split('/');
+        let fname: string = parts.length > 0 ? parts[parts.length - 1] : `share_${Date.now()}_${i}`;
+        try {
+          fname = decodeURIComponent(fname);
+        } catch (_de) {
+        }
+        this.hmPeerMsg = `正在发送 (${i + 1}/${uris.length})：${fname}`;
+        let srcFile: fileIo.File | null = null;
+        const req: http.HttpRequest = http.createHttp();
+        try {
+          srcFile = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+          const stat: fileIo.Stat = await fileIo.stat(srcFile.fd);
+          const total: number = stat.size;
+          if (total > 50 * 1024 * 1024) {
+            this.hmPeerMsg = `跳过超过 50MB 的文件：${fname}`;
+            continue;
+          }
+          const buf: ArrayBuffer = new ArrayBuffer(total);
+          let off: number = 0;
+          while (off < total) {
+            const n: number = await fileIo.read(srcFile.fd, buf, { offset: off, length: total - off });
+            if (n <= 0) {
+              break;
+            }
+            off += n;
+          }
+          const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/upload`, {
+            method: http.RequestMethod.POST,
+            header: {
+              'X-MyComputer-Token': this.hmPeerToken,
+              'X-Filename': encodeURIComponent(fname),
+              'Content-Type': 'application/octet-stream'
+            },
+            extraData: buf,
+            connectTimeout: 5000,
+            readTimeout: 60000
+          });
+          if (resp.responseCode >= 200 && resp.responseCode < 300) {
+            okCount++;
+          }
+        } catch (_ue) {
+        } finally {
+          if (srcFile !== null) {
+            try {
+              await fileIo.close(srcFile.fd);
+            } catch (_ce) {
+            }
+          }
+          req.destroy();
+        }
+      }
+      this.hmPeerMsg = okCount === uris.length
+        ? `已直传 ${okCount} 个文件到对方鸿蒙设备`
+        : `发送完成：成功 ${okCount}/${uris.length} 个`;
+      if (okCount > 0) {
+        this.hapticBubble('click');
+        await this.refreshHarmonyPeerFiles();
+      }
+    } catch (_e) {
+    } finally {
+      this.hmPeerBusy = false;
     }
   }
 
@@ -4051,6 +4412,204 @@ struct Index {
               .width('100%')
           }
 
+          Column({ space: 8 }) {
+            Row({ space: 6 }) {
+              Text('鸿蒙直连')
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#0F766E')
+                .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+                .backgroundColor(this.darkMode ? '#113030' : '#CCFBF1')
+                .borderRadius(6)
+              Text('鸿蒙电脑 / 鸿蒙平板直连')
+                .fontSize(13)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+                .layoutWeight(1)
+              if (this.hmPeerToken.length > 0) {
+                Button({ type: ButtonType.Normal }) {
+                  Text('断开')
+                    .fontSize(11.5)
+                    .fontColor(this.signalColor())
+                }
+                .height(26)
+                .padding({ left: 10, right: 10 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(8)
+                .onClick(() => {
+                  this.disconnectHarmonyPeer();
+                })
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Text(this.hmPeerToken.length > 0
+              ? `✓ 已直连：${this.hmPeerName} (${this.hmPeerHost}) · 免 Windows 互传剪贴板与文件`
+              : '免 Windows 电脑：输入另一台鸿蒙设备（鸿蒙电脑/平板/手机）的局域网 IP 和 6 位配对码即可互传剪贴板与文件。')
+              .fontSize(11.5)
+              .fontColor(this.hmPeerToken.length > 0 ? this.okColor() : this.fgSub())
+              .lineHeight(17)
+              .width('100%')
+
+            Row({ space: 8 }) {
+              TextInput({ text: this.hmPeerHost, placeholder: '对方局域网 IP' })
+                .layoutWeight(1.35)
+                .height(38)
+                .fontSize(13)
+                .fontColor(this.fgInk())
+                .placeholderColor(this.fgMuted())
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .onChange((v: string) => {
+                  this.hmPeerHost = v;
+                })
+              TextInput({ text: this.hmPeerPin, placeholder: '6 位码' })
+                .layoutWeight(1)
+                .height(38)
+                .fontSize(13)
+                .fontColor(this.fgInk())
+                .placeholderColor(this.fgMuted())
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .maxLength(6)
+                .onChange((v: string) => {
+                  this.hmPeerPin = v;
+                })
+            }
+            .width('100%')
+
+            Button({ type: ButtonType.Normal }) {
+              Text(this.hmPeerBusy ? '处理中...' : (this.hmPeerToken.length > 0 ? '重新配对鸿蒙设备' : '配对并直连鸿蒙设备'))
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.fgBtnActive())
+            }
+            .width('100%')
+            .height(38)
+            .backgroundColor(this.bgBtnActive())
+            .borderRadius(10)
+            .enabled(!this.hmPeerBusy)
+            .onClick(() => {
+              this.pairHarmonyPeer();
+            })
+
+            if (this.hmPeerToken.length > 0) {
+              Row({ space: 8 }) {
+                Button({ type: ButtonType.Normal }) {
+                  Text('↓ 拉取剪贴板')
+                    .fontSize(12)
+                    .fontColor(this.fgInk())
+                }
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .border({ width: 1, color: this.lineColor(), radius: 9 })
+                .enabled(!this.hmPeerBusy)
+                .onClick(() => {
+                  this.pullHarmonyPeerClipboard();
+                })
+
+                Button({ type: ButtonType.Normal }) {
+                  Text('↑ 发剪贴板')
+                    .fontSize(12)
+                    .fontColor(this.fgInk())
+                }
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .border({ width: 1, color: this.lineColor(), radius: 9 })
+                .enabled(!this.hmPeerBusy)
+                .onClick(() => {
+                  this.pushHarmonyPeerClipboard();
+                })
+              }
+              .width('100%')
+
+              Row({ space: 8 }) {
+                Button({ type: ButtonType.Normal }) {
+                  Text('刷新对方文件')
+                    .fontSize(12)
+                    .fontColor(this.fgInk())
+                }
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor(this.bgInset())
+                .borderRadius(9)
+                .border({ width: 1, color: this.lineColor(), radius: 9 })
+                .enabled(!this.hmPeerBusy)
+                .onClick(() => {
+                  this.refreshHarmonyPeerFiles();
+                })
+
+                Button({ type: ButtonType.Normal }) {
+                  Text('发文件给对方')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgBtnActive())
+                }
+                .layoutWeight(1)
+                .height(34)
+                .backgroundColor(this.bgBtnActive())
+                .borderRadius(9)
+                .enabled(!this.hmPeerBusy)
+                .onClick(() => {
+                  this.sendFileToHarmonyPeer();
+                })
+              }
+              .width('100%')
+
+              if (this.hmPeerFiles.length > 0) {
+                Column({ space: 6 }) {
+                  ForEach(this.hmPeerFiles.slice(0, 8), (f: SharedFileItem) => {
+                    Row({ space: 8 }) {
+                      Text(f.name)
+                        .fontSize(12)
+                        .fontColor(this.fgInk())
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1)
+                      Button({ type: ButtonType.Normal }) {
+                        Text('下载')
+                          .fontSize(11.5)
+                          .fontColor(this.fgInk())
+                      }
+                      .height(26)
+                      .padding({ left: 10, right: 10 })
+                      .backgroundColor(this.bgSurface())
+                      .borderRadius(7)
+                      .border({ width: 1, color: this.lineColor(), radius: 7 })
+                      .enabled(!this.hmPeerBusy)
+                      .onClick(() => {
+                        this.downloadHarmonyPeerFile(f.name);
+                      })
+                    }
+                    .width('100%')
+                    .padding({ left: 10, right: 8, top: 6, bottom: 6 })
+                    .backgroundColor(this.bgInset())
+                    .borderRadius(8)
+                    .alignItems(VerticalAlign.Center)
+                  }, (f: SharedFileItem) => `${f.name}_${f.size}`)
+                }
+                .width('100%')
+              }
+            }
+
+            if (this.hmPeerMsg.length > 0) {
+              Text(this.hmPeerMsg)
+                .fontSize(11.5)
+                .fontColor(this.fgSub())
+                .width('100%')
+            }
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor(this.darkMode ? '#141B29' : '#F4F7FC')
+          .borderRadius(12)
+          .border({ width: 1, color: this.lineColor(), radius: 12 })
+
           if (this.btClient.isSupported()) {
             Column({ space: 8 }) {
               Row({ space: 6 }) {
@@ -4919,7 +5478,9 @@ struct Index {
                 .width('100%')
                 .alignItems(VerticalAlign.Center)
 
-                Text(`本机地址：${this.lanIp}:${DEFAULT_HTTP_PORT}`)
+                Text(this.lanIp.includes('.')
+                  ? `本机地址：${this.lanIp}:${DEFAULT_HTTP_PORT}`
+                  : `本机端口：${DEFAULT_HTTP_PORT}（同一局域网）`)
                   .fontSize(11.5)
                   .fontColor(this.fgInk())
                   .width('100%')

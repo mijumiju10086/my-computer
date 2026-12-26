@@ -577,12 +577,17 @@
   .zoom-knob.dragging { transition: none; }
 
   /* Adaptive Form Factors: Phone / Folded Cover / Unfolded Foldable / Portrait Tablet */
-  body.form-compact .home-header { padding: 10px 14px 8px; }
-  body.form-compact .home-scroll { padding: 4px 14px 20px; }
-  body.form-compact .app-title { font-size: 22px; }
+  body.form-compact .home-header { padding: 10px 12px 8px; }
+  body.form-compact .home-scroll { padding: 4px 12px 20px; }
+  body.form-compact .header-row { gap: 6px; }
+  body.form-compact .hdr-sep, body.form-compact #adbDebugBadge { display: none; }
+  body.form-compact .app-title { font-size: 16.5px; }
+  body.form-compact .header-row .btn { padding: 0 9px; height: 32px; font-size: 12px; }
+  body.form-compact .header-row .icon-btn { width: 32px; height: 32px; }
+  body.form-compact .conn-hero { padding: 12px 14px; }
   body.form-compact .cards-grid { grid-template-columns: 1fr; grid-template-rows: auto; flex: none; min-height: 0; }
-  body.form-compact .cta-row { grid-template-columns: 1fr; }
-  body.form-compact .cta-card, body.form-compact .cta-secondary { height: 48px; }
+  body.form-compact .cta-row { grid-template-columns: 1fr; gap: 8px; }
+  body.form-compact .cta-card, body.form-compact .cta-secondary { height: 52px; padding: 0 12px; }
   body.form-compact .pad-deck { padding: 0 8px; gap: 6px; }
   body.form-compact .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
   body.form-compact .palm-rest.right { flex: 0 0 46px; justify-content: flex-start; gap: 8px; }
@@ -837,7 +842,7 @@
         <button type="button" id="adbDebugBadge" class="hdr-link" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试说明</button>
       </div>
       <div class="spacer"></div>
-      <button class="btn" id="btnPhonePad" style="display:none;">手机控本板</button>
+      <button class="btn" id="btnPhonePad" style="display:none;">鸿蒙直连</button>
       <button class="btn primary" id="btnAddPc">+ 添加电脑</button>
       <button class="icon-btn" id="btnSettings" title="设置">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
@@ -1207,11 +1212,11 @@
 <div class="modal-bg" id="phonePadModal">
   <div class="modal">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
-      <span style="font-size:17px;font-weight:700;letter-spacing:0.01em;">手机触控板直连控制本平板</span>
+      <span style="font-size:17px;font-weight:700;letter-spacing:0.01em;">鸿蒙设备直连（手机 / 鸿蒙电脑）</span>
       <button class="btn ghost sm" id="btnClosePhonePad">关闭</button>
     </div>
     <div style="font-size:12.5px;color:var(--sub);line-height:1.6;margin-bottom:14px;">
-      免电脑、纯局域网直连。手机与平板连同一 Wi-Fi（或手机开热点平板连上），打开手机端「横屏触控板」即可控制本平板悬浮光标。
+      免 Windows 电脑、纯局域网直连。支持鸿蒙端触控板控本机、双向剪贴板，以及免电脑双向文件互传（兼容鸿蒙手机与鸿蒙电脑）。
     </div>
     <div class="card" style="margin-bottom:12px;padding:14px 16px;border-radius:14px;">
       <div class="row" style="justify-content:space-between;align-items:center;gap:10px;">
@@ -1228,21 +1233,21 @@
     <div class="card" style="margin-bottom:12px;padding:14px 16px;border-radius:14px;">
       <div class="row" style="gap:8px;margin-bottom:6px;">
         <span class="step-badge">2</span>
-        <span style="font-size:13.5px;font-weight:600;">直连鸿蒙手机（端口 19810 / 19813）</span>
+        <span style="font-size:13.5px;font-weight:600;">直连鸿蒙手机 / 鸿蒙电脑（19810 / 19813）</span>
       </div>
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5;">
-        在手机端点击右上角「添加/管理电脑」查看局域网 IP 和 6 位配对码，并在手机端切换控制目标到本平板。
+        在鸿蒙端点击右上角「设备管理」查看局域网 IP 和 6 位配对码；配对后即可互相传输剪贴板与文件，并在鸿蒙端切换控制目标到本机。
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px;">
-        <input class="text-in" id="phoneHostIn" placeholder="手机局域网 IP（热点通常为 192.168.43.1）" style="flex:1.4;height:40px;">
+        <input class="text-in" id="phoneHostIn" placeholder="鸿蒙设备局域网 IP（热点通常为 192.168.43.1）" style="flex:1.4;height:40px;">
         <input class="text-in" id="phoneCodeIn" placeholder="6 位配对码" maxlength="8" style="flex:1;height:40px;">
       </div>
       <div class="row" style="gap:8px;flex-wrap:nowrap;">
         <button class="btn primary" id="btnPairPhonePad" style="flex:1;min-width:0;height:40px;">配对并直连</button>
-        <button class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;min-width:0;height:40px;">重连上次手机</button>
+        <button class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;min-width:0;height:40px;">重连上次设备</button>
         <button class="btn danger" id="btnDisconnectPhonePad" style="display:none;flex:0 0 auto;min-width:88px;height:40px;">断开</button>
       </div>
-      <div id="phonePadStatusText" style="font-size:12.5px;color:var(--sub);margin-top:10px;line-height:1.5;">当前未连接手机</div>
+      <div id="phonePadStatusText" style="font-size:12.5px;color:var(--sub);margin-top:10px;line-height:1.5;">当前未连接鸿蒙设备</div>
       <div id="phonePadErrText" style="display:none;font-size:12px;color:#f87171;margin-top:4px;"></div>
     </div>
     <div class="card" style="margin-bottom:12px;padding:12px 16px;border-radius:14px;">
@@ -1259,10 +1264,22 @@
       </div>
       <div id="phoneClipRow" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
         <div class="row" style="gap:8px;flex-wrap:nowrap;">
-          <button class="btn sm" id="btnPhoneClipPull" style="flex:1;min-width:0;height:34px;">↓ 拉取手机剪贴板</button>
-          <button class="btn sm" id="btnPhoneClipPush" style="flex:1;min-width:0;height:34px;">↑ 发送到手机剪贴板</button>
+          <button class="btn sm" id="btnPhoneClipPull" style="flex:1;min-width:0;height:34px;">↓ 拉取对方剪贴板</button>
+          <button class="btn sm" id="btnPhoneClipPush" style="flex:1;min-width:0;height:34px;">↑ 发送到对方剪贴板</button>
         </div>
         <div id="phoneClipStatus" style="display:none;font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.4;word-break:break-all;"></div>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+          <div class="row" style="justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
+            <span style="font-size:12.5px;font-weight:600;">免电脑文件互传</span>
+            <div class="row" style="gap:6px;">
+              <button class="btn sm" id="btnPhoneFileRefresh" style="height:28px;padding:0 9px;font-size:11.5px;">刷新</button>
+              <button class="btn sm" id="btnPhoneSendPhoto" style="height:28px;padding:0 9px;font-size:11.5px;">发照片</button>
+              <button class="btn primary sm" id="btnPhoneSendFile" style="height:28px;padding:0 9px;font-size:11.5px;">发文件</button>
+            </div>
+          </div>
+          <div id="phoneFilesStatus" style="display:none;font-size:11.5px;color:var(--muted);margin-bottom:6px;line-height:1.4;"></div>
+          <div id="phoneFilesList" style="display:flex;flex-direction:column;gap:6px;max-height:160px;overflow-y:auto;"></div>
+        </div>
       </div>
     </div>
     <div class="gesture-chips">
@@ -4921,7 +4938,7 @@
       if (clipRow) {
         clipRow.style.display = st.paired ? 'block' : 'none';
       }
-      btnOpen.textContent = isConn ? '手机已控板' : '手机控本板';
+      btnOpen.textContent = isConn ? '鸿蒙已连' : '鸿蒙直连';
     }
 
     function pushPhonePadPrefs() {
@@ -5048,6 +5065,122 @@
           }
         };
         try { window.AndroidBridge.pushPhoneClipboardAsync('', id); } catch (_e) { btnClipPush.disabled = false; }
+      });
+    }
+    var btnPhoneFileRefresh = $('btnPhoneFileRefresh');
+    var btnPhoneSendPhoto = $('btnPhoneSendPhoto');
+    var btnPhoneSendFile = $('btnPhoneSendFile');
+    var phoneFilesStatus = $('phoneFilesStatus');
+    var phoneFilesList = $('phoneFilesList');
+    var phoneFileCallbacks = {};
+    var phoneFileSeq = 0;
+
+    function fmtPhoneFileBytes(n) {
+      var v = Number(n || 0);
+      if (v < 1024) return v + ' B';
+      if (v < 1024 * 1024) return (v / 1024).toFixed(1) + ' KB';
+      if (v < 1024 * 1024 * 1024) return (v / (1024 * 1024)).toFixed(2) + ' MB';
+      return (v / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    }
+
+    function showPhoneFileMsg(msg, isErr) {
+      if (!phoneFilesStatus) return;
+      phoneFilesStatus.textContent = msg || '';
+      phoneFilesStatus.style.color = isErr ? '#f87171' : '#34d399';
+      phoneFilesStatus.style.display = msg ? 'block' : 'none';
+    }
+
+    function renderPhoneFiles(files) {
+      if (!phoneFilesList) return;
+      phoneFilesList.innerHTML = '';
+      if (!files || !files.length) {
+        var empty = document.createElement('div');
+        empty.style.cssText = 'font-size:12px;color:var(--muted);padding:8px 0;text-align:center;';
+        empty.textContent = '对方暂无共享文件（点击上方「发文件」可直传过去）';
+        phoneFilesList.appendChild(empty);
+        return;
+      }
+      for (var i = 0; i < files.length; i++) {
+        (function(item) {
+          var row = document.createElement('div');
+          row.className = 'row';
+          row.style.cssText = 'justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;background:var(--inset);border:1px solid var(--line);';
+          var info = document.createElement('div');
+          info.style.cssText = 'min-width:0;flex:1;';
+          var nm = document.createElement('div');
+          nm.style.cssText = 'font-size:12.5px;font-weight:500;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+          nm.textContent = String(item.name || '');
+          var meta = document.createElement('div');
+          meta.style.cssText = 'font-size:11px;color:var(--muted);margin-top:2px;';
+          meta.textContent = fmtPhoneFileBytes(item.size);
+          info.appendChild(nm);
+          info.appendChild(meta);
+          var dlBtn = document.createElement('button');
+          dlBtn.className = 'btn sm';
+          dlBtn.style.cssText = 'height:28px;padding:0 10px;font-size:11.5px;flex-shrink:0;';
+          dlBtn.textContent = '下载';
+          dlBtn.addEventListener('click', function() {
+            if (window.AndroidBridge && window.AndroidBridge.downloadPhoneFileNative) {
+              window.AndroidBridge.downloadPhoneFileNative(String(item.name || ''));
+            }
+          });
+          row.appendChild(info);
+          row.appendChild(dlBtn);
+          phoneFilesList.appendChild(row);
+        })(files[i]);
+      }
+    }
+
+    function refreshPhoneFiles() {
+      if (!window.AndroidBridge || !window.AndroidBridge.listPhoneFilesAsync) return;
+      if (btnPhoneFileRefresh) btnPhoneFileRefresh.disabled = true;
+      showPhoneFileMsg('正在获取对方共享文件...', false);
+      var id = 'pf_' + (++phoneFileSeq);
+      phoneFileCallbacks[id] = function(res) {
+        if (btnPhoneFileRefresh) btnPhoneFileRefresh.disabled = false;
+        if (res && res.ok) {
+          var arr = Array.isArray(res.files) ? res.files : [];
+          showPhoneFileMsg(arr.length ? ('共 ' + arr.length + ' 个共享文件') : '', false);
+          renderPhoneFiles(arr);
+        } else {
+          showPhoneFileMsg((res && res.error) || '获取文件列表失败', true);
+        }
+      };
+      try { window.AndroidBridge.listPhoneFilesAsync(id); } catch (_e) {
+        if (btnPhoneFileRefresh) btnPhoneFileRefresh.disabled = false;
+      }
+    }
+
+    window.__onPhoneFilesResult = function(cbId, rawJson) {
+      var fn = phoneFileCallbacks[cbId];
+      if (fn) {
+        delete phoneFileCallbacks[cbId];
+        var obj = {};
+        try { obj = JSON.parse(rawJson || '{}'); } catch (_e) { obj = { ok: false, error: '解析失败' }; }
+        fn(obj);
+      }
+    };
+
+    window.__onPhoneFilesUpdated = function(msg, ok) {
+      showPhoneFileMsg(msg || '', !ok);
+      if (ok) refreshPhoneFiles();
+    };
+
+    if (btnPhoneFileRefresh) {
+      btnPhoneFileRefresh.addEventListener('click', refreshPhoneFiles);
+    }
+    if (btnPhoneSendPhoto) {
+      btnPhoneSendPhoto.addEventListener('click', function() {
+        if (window.AndroidBridge && window.AndroidBridge.uploadPhoneFilesNative) {
+          window.AndroidBridge.uploadPhoneFilesNative(true);
+        }
+      });
+    }
+    if (btnPhoneSendFile) {
+      btnPhoneSendFile.addEventListener('click', function() {
+        if (window.AndroidBridge && window.AndroidBridge.uploadPhoneFilesNative) {
+          window.AndroidBridge.uploadPhoneFilesNative(false);
+        }
       });
     }
     document.addEventListener('visibilitychange', function() {
