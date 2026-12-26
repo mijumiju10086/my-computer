@@ -1231,16 +1231,16 @@
         <span style="font-size:13.5px;font-weight:600;">直连鸿蒙手机（端口 19810 / 19813）</span>
       </div>
       <div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5;">
-        在手机端点击右上角「添加/管理电脑」弹窗查看局域网 IP 和 6 位配对码（直连平板时请暂停电脑端连接）。
+        在手机端点击右上角「添加/管理电脑」查看局域网 IP 和 6 位配对码，并在手机端切换控制目标到本平板。
       </div>
       <div class="row" style="gap:8px;margin-bottom:10px;">
         <input class="text-in" id="phoneHostIn" placeholder="手机局域网 IP（热点通常为 192.168.43.1）" style="flex:1.4;height:40px;">
         <input class="text-in" id="phoneCodeIn" placeholder="6 位配对码" maxlength="8" style="flex:1;height:40px;">
       </div>
-      <div class="row" style="gap:8px;flex-wrap:wrap;">
-        <button class="btn primary" id="btnPairPhonePad" style="flex:1;height:40px;">配对并直连</button>
-        <button class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;height:40px;">重连上次手机</button>
-        <button class="btn danger" id="btnDisconnectPhonePad" style="display:none;height:40px;">断开</button>
+      <div class="row" style="gap:8px;flex-wrap:nowrap;">
+        <button class="btn primary" id="btnPairPhonePad" style="flex:1;min-width:0;height:40px;">配对并直连</button>
+        <button class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;min-width:0;height:40px;">重连上次手机</button>
+        <button class="btn danger" id="btnDisconnectPhonePad" style="display:none;flex:0 0 auto;min-width:88px;height:40px;">断开</button>
       </div>
       <div id="phonePadStatusText" style="font-size:12.5px;color:var(--sub);margin-top:10px;line-height:1.5;">当前未连接手机</div>
       <div id="phonePadErrText" style="display:none;font-size:12px;color:#f87171;margin-top:4px;"></div>
@@ -4847,9 +4847,13 @@
       }
       var isConn = !!st.connected;
       var isRun = !!st.running;
+      var isPairing = !!st.pairing;
       var trLabel = st.transport === 'wifi_udp' ? 'UDP 极速直连' : (st.transport === 'wifi_tcp' ? 'TCP 直连' : '未连接');
       if (statusText) {
-        if (isConn) {
+        if (isPairing) {
+          statusText.textContent = '正在与手机配对 ' + (st.host || '') + ' ...';
+          statusText.style.color = 'var(--sub)';
+        } else if (isConn) {
           statusText.textContent = '已连接手机：' + (st.deviceName || st.host || '鸿蒙手机') + '（' + trLabel + '）';
           statusText.style.color = '#34d399';
         } else if (isRun) {
@@ -4869,8 +4873,15 @@
           errText.style.display = 'none';
         }
       }
-      if (btnReconn) btnReconn.style.display = (st.paired && !isConn) ? 'inline-flex' : 'none';
-      if (btnDisc) btnDisc.style.display = (isConn || isRun) ? 'inline-flex' : 'none';
+      if (btnPair) {
+        btnPair.disabled = isPairing || (isRun && !isConn);
+        btnPair.textContent = isPairing ? '配对中...' : ((isRun && !isConn) ? '连接中...' : '配对并直连');
+      }
+      if (btnReconn) btnReconn.style.display = (st.paired && !isConn && !isRun && !isPairing) ? 'inline-flex' : 'none';
+      if (btnDisc) {
+        btnDisc.style.display = (isConn || isRun) ? 'inline-flex' : 'none';
+        btnDisc.textContent = isConn ? '断开' : '取消连接';
+      }
       btnOpen.textContent = isConn ? '手机已控板' : '手机控本板';
     }
 

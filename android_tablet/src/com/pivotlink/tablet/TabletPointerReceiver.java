@@ -105,6 +105,7 @@ public class TabletPointerReceiver {
             String savedName = prefs.getString(KEY_NAME, "");
             o.put("connected", connected);
             o.put("running", wantRunning);
+            o.put("pairing", pairingBusy.get());
             o.put("transport", transport);
             o.put("host", activeHost.isEmpty() ? savedHost : activeHost);
             o.put("deviceName", activeName.isEmpty() ? savedName : activeName);
@@ -203,6 +204,7 @@ public class TabletPointerReceiver {
                         activeHost = host;
                         activeName = devName;
                         lastError = "";
+                        pairingBusy.set(false);
                         startConnect(host, tok);
                     } else {
                         String err = res.optString("error", "");
@@ -261,6 +263,7 @@ public class TabletPointerReceiver {
         wantRunning = true;
         final int myGen = ++connGen;
         closeActiveSockets();
+        emitStatus();
         workerThread = new Thread(new Runnable() {
             @Override
             public void run() {
@@ -296,6 +299,8 @@ public class TabletPointerReceiver {
             Socket tcp = null;
             DatagramSocket udp = null;
             Thread udpThread = null;
+            boolean wasConnected = false;
+            String prevErr = lastError;
             try {
                 udp = new DatagramSocket(0);
                 udp.setReceiveBufferSize(262144);
@@ -329,6 +334,7 @@ public class TabletPointerReceiver {
 
                 tcp.setSoTimeout(4500);
                 connected = true;
+                wasConnected = true;
                 transport = "wifi_tcp";
                 lastError = "";
                 emitStatus();
@@ -354,7 +360,7 @@ public class TabletPointerReceiver {
                 }
             } catch (Exception e) {
                 if (wantRunning && myGen == connGen) {
-                    lastError = "连接中断，正在自动重连...";
+                    lastError = wasConnected ? "连接中断，正在自动重连..." : "正在等待手机控制通道响应...";
                 }
             } finally {
                 connected = false;
@@ -370,11 +376,16 @@ public class TabletPointerReceiver {
                 if (udpThread != null) {
                     udpThread.interrupt();
                 }
-                TabletCursorService svc = TabletCursorService.getInstance();
-                if (svc != null) {
-                    svc.handleReleaseAll();
+                if (wasConnected) {
+                    TabletCursorService svc = TabletCursorService.getInstance();
+                    if (svc != null) {
+                        svc.handleReleaseAll();
+                    }
                 }
-                emitStatus();
+                boolean errChanged = (prevErr == null ? "" : prevErr).equals(lastError == null ? "" : lastError) == false;
+                if (wasConnected || !wantRunning || errChanged) {
+                    emitStatus();
+                }
             }
             if (wantRunning && myGen == connGen) {
                 try { Thread.sleep(1000L); } catch (InterruptedException ignored) {}
@@ -483,11 +494,22 @@ public class TabletPointerReceiver {
                 int vk = cmd.optInt("vk", -1);
                 String state = cmd.optString("state", "tap");
                 if (!"up".equals(state)) {
-                    if (vk == 27) {
-                        svc.handleGlobalNav("back");
-                    } else if (vk == 91 || vk == 92) {
-                        svc.handleGlobalNav("home");
+                    boolean shift = false;
+                    boolean ctrl = false;
+                    JSONArray mods = cmd.optJSONArray("mods");
+                    if (mods != null) {
+                        for (int i = 0; i < mods.length(); i++) {
+                            String m = mods.optString(i, "").toLowerCase(Locale.ROOT);
+                            if ("shift".equals(m)) shift = true;
+                            if ("ctrl".equals(m)) ctrl = true;
+                        }
                     }
+                    svc.handleKey(vk, shift, ctrl);
+                }
+            } else if ("text".equals(type)) {
+                String txt = cmd.optString("text", "");
+                if (!txt.isEmpty()) {
+                    svc.handleText(txt);
                 }
             } else if ("action".equals(type)) {
                 String name = cmd.optString("name", "").trim().toLowerCase(Locale.ROOT);

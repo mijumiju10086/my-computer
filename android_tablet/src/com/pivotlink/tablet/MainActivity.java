@@ -795,7 +795,13 @@ public class MainActivity extends Activity {
                 return;
             }
             if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                runOnUiThread(() -> request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE}));
+                final PermissionRequest grantedReq = request;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        grantedReq.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    }
+                });
             } else {
                 pendingWebPermRequest = request;
                 requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);

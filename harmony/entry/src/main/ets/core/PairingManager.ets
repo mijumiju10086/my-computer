@@ -419,17 +419,33 @@ export class PairingManager {
   }
 
   public verifyToken(token: string): boolean {
+    return this.findPeerByToken(token) !== null;
+  }
+
+  public findPeerByToken(token: string): PairedPeer | null {
     if (!token || token.length < 16) {
-      return false;
+      return null;
     }
     const digest: string = sha256Hex(token);
     for (let i = 0; i < this.peers.length; i++) {
       const h: string = this.peers[i].tokenHash ?? '';
       if (h.length === 64 && this.constantTimeEqual(h, digest)) {
-        return true;
+        return this.peers[i];
       }
     }
-    return false;
+    return null;
+  }
+
+  public findPeerById(id: string): PairedPeer | null {
+    if (!id || id.length === 0) {
+      return null;
+    }
+    for (let i = 0; i < this.peers.length; i++) {
+      if (this.peers[i].id === id) {
+        return this.peers[i];
+      }
+    }
+    return null;
   }
 
   private constantTimeEqual(a: string, b: string): boolean {

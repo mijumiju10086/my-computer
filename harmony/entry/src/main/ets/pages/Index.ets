@@ -162,6 +162,8 @@ struct Index {
   @State btBusy: boolean = false;
   private btClient: BtSppClient = new BtSppClient();
   @State connectedPcName: string = '';
+  @State activePeerId: string = '';
+  @State connectedPeerIds: string[] = [];
   @State discoveredPcs: DiscoveredPc[] = [];
   @State showManualIpInput: boolean = false;
   @StorageProp('incomingShareSeq') @Watch('onIncomingShare') incomingShareSeq: number = 0;
@@ -286,12 +288,40 @@ struct Index {
       },
       onControlStateChange: (connected: boolean) => {
         this.pcConnected = connected;
+        this.connectedPeerIds = this.server.getConnectedPeerIds();
+        const curId: string = this.server.getActiveCtrlPeerId();
+        if (curId.length > 0 && curId !== this.activePeerId) {
+          this.activePeerId = curId;
+          const p: PairedPeer | null = this.pairing.findPeerById(curId);
+          if (p !== null && p.name.length > 0) {
+            this.connectedPcName = p.name;
+          }
+        }
         if (connected) {
           this.statusMsg = this.connectedPcName.length > 0
-            ? `已连接电脑：${this.connectedPcName}`
-            : '电脑控制通道已连接';
+            ? `已连接：${this.connectedPcName}`
+            : '控制通道已连接';
         } else if (this.peerCount > 0) {
-          this.statusMsg = '电脑控制通道已断开，等待重连';
+          this.statusMsg = this.connectedPcName.length > 0
+            ? `等待 ${this.connectedPcName} 连接...`
+            : '控制通道已断开，等待重连';
+        }
+      },
+      onActiveTargetChange: (peerId: string, peerName: string, connected: boolean) => {
+        this.activePeerId = peerId;
+        if (peerName.length > 0) {
+          this.connectedPcName = peerName;
+        }
+        this.pcConnected = connected;
+        this.connectedPeerIds = this.server.getConnectedPeerIds();
+        if (this.themePrefs && peerId.length > 0) {
+          try {
+            this.themePrefs.putSync('lastPeerId', peerId);
+            if (peerName.length > 0) {
+              this.themePrefs.putSync('lastPcName', peerName);
+            }
+            this.themePrefs.flush();
+          } catch (_e) {}
         }
       }
     });
@@ -457,12 +487,17 @@ struct Index {
         this.darkMode = Boolean(saved);
         const savedHost: string = String(this.themePrefs.getSync('lastPcHost', '') ?? '');
         const savedName: string = String(this.themePrefs.getSync('lastPcName', '') ?? '');
+        const savedPeerId: string = String(this.themePrefs.getSync('lastPeerId', '') ?? '');
         const savedOutTok: string = String(this.themePrefs.getSync('pcOutboundToken', '') ?? '');
         if (savedHost.length > 0) {
           this.pcHostInput = savedHost;
         }
         if (savedName.length > 0) {
           this.connectedPcName = savedName;
+        }
+        if (savedPeerId.length > 0) {
+          this.activePeerId = savedPeerId;
+          this.server.setActiveCtrlPeer(savedPeerId);
         }
         if (savedOutTok.length > 0) {
           this.pcOutboundToken = savedOutTok;
@@ -1008,9 +1043,39 @@ struct Index {
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
+  private isPeerActive(peer: PairedPeer): boolean {
+    if (this.activePeerId.length > 0) {
+      return peer.id === this.activePeerId;
+    }
+    return this.connectedPcName.length === 0 || peer.name === this.connectedPcName;
+  }
+
+  private isPeerOnline(peerId: string): boolean {
+    return this.connectedPeerIds.indexOf(peerId) >= 0 || this.server.isPeerConnected(peerId);
+  }
+
   private refreshPeers(): void {
     this.pairedPeers = this.pairing.getPeers();
     this.peerCount = this.pairedPeers.length;
+    this.connectedPeerIds = this.server.getConnectedPeerIds();
+    if (this.activePeerId.length > 0 && this.pairing.findPeerById(this.activePeerId) === null) {
+      this.activePeerId = '';
+    }
+    if (this.activePeerId.length === 0 && this.pairedPeers.length > 0) {
+      let matched: PairedPeer | null = null;
+      if (this.connectedPcName.length > 0) {
+        for (let i = 0; i < this.pairedPeers.length; i++) {
+          if (this.pairedPeers[i].name === this.connectedPcName) {
+            matched = this.pairedPeers[i];
+            break;
+          }
+        }
+      }
+      if (matched !== null) {
+        this.activePeerId = matched.id;
+        this.server.setActiveCtrlPeer(matched.id);
+      }
+    }
   }
 
   private isPrivateLanHostPort(hostPort: string): boolean {
@@ -1258,6 +1323,8 @@ struct Index {
         this.pairing.commitPcPeer(peer, okPc, this.pcHostInput);
         this.pcOutboundToken = peer.token;
         this.connectedPcName = okPc;
+        this.activePeerId = peer.id;
+        this.server.setActiveCtrlPeer(peer.id);
         this.pairedPeers = this.pairing.getPeers();
         this.peerCount = this.pairedPeers.length;
         this.statusMsg = usedHttps ? `已通过 HTTPS 加密配对电脑：${okPc}` : `已配对电脑：${okPc}`;
@@ -1266,6 +1333,7 @@ struct Index {
           if (this.themePrefs) {
             this.themePrefs.putSync('lastPcHost', this.pcHostInput);
             this.themePrefs.putSync('lastPcName', okPc);
+            this.themePrefs.putSync('lastPeerId', peer.id);
             this.themePrefs.putSync('pcOutboundToken', peer.token);
             this.themePrefs.flush();
           }
@@ -3663,8 +3731,8 @@ struct Index {
                     .width(9)
                     .height(9)
                     .borderRadius(4.5)
-                    .backgroundColor((this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
-                      ? this.okColor() : this.fgMuted())
+                    .backgroundColor(this.isPeerOnline(peer.id)
+                      ? this.okColor() : (this.isPeerActive(peer) ? this.signalColor() : this.fgMuted()))
 
                   Column({ space: 2 }) {
                     Text(peer.name)
@@ -3673,17 +3741,22 @@ struct Index {
                       .fontColor(this.fgInk())
                       .maxLines(1)
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    Text((this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
-                      ? `${this.pcHostInput} · 当前已连接`
-                      : '已配对 · 点击设为当前')
+                    Text(this.isPeerActive(peer)
+                      ? (this.isPeerOnline(peer.id)
+                        ? `${peer.host || this.pcHostInput || '局域网'} · 当前控制中`
+                        : `${peer.host || '局域网'} · 当前目标（等待连接）`)
+                      : (this.isPeerOnline(peer.id)
+                        ? '已在线 · 点击切换控制'
+                        : '已配对 · 点击设为当前'))
                       .fontSize(11.5)
-                      .fontColor((this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
-                        ? this.okColor() : this.fgMuted())
+                      .fontColor(this.isPeerActive(peer)
+                        ? (this.isPeerOnline(peer.id) ? this.okColor() : this.signalColor())
+                        : (this.isPeerOnline(peer.id) ? this.okColor() : this.fgMuted()))
                   }
                   .layoutWeight(1)
                   .alignItems(HorizontalAlign.Start)
 
-                  if (this.connectedPcName.length > 0 && peer.name !== this.connectedPcName) {
+                  if (!this.isPeerActive(peer)) {
                     Text('切换')
                       .fontSize(12)
                       .fontWeight(FontWeight.Medium)
@@ -3693,12 +3766,17 @@ struct Index {
                       .borderRadius(8)
                       .onClick(() => {
                         this.hapticBubble('click');
+                        this.activePeerId = peer.id;
                         this.connectedPcName = peer.name;
                         if (peer.host && peer.host.length > 0) {
                           this.pcHostInput = peer.host;
                         }
+                        this.server.setActiveCtrlPeer(peer.id);
+                        this.pcConnected = this.server.isControlConnected();
+                        this.connectedPeerIds = this.server.getConnectedPeerIds();
                         if (this.themePrefs) {
                           try {
+                            this.themePrefs.putSync('lastPeerId', peer.id);
                             this.themePrefs.putSync('lastPcName', peer.name);
                             if (peer.host && peer.host.length > 0) {
                               this.themePrefs.putSync('lastPcHost', peer.host);
@@ -3707,7 +3785,9 @@ struct Index {
                           } catch (_e) {}
                         }
                         this.showAddPcModal = false;
-                        this.statusMsg = `已切换到 ${peer.name}`;
+                        this.statusMsg = this.pcConnected
+                          ? `已切换控制目标：${peer.name}`
+                          : `已切换到 ${peer.name}（等待该设备连接）`;
                       })
                   }
                 }
@@ -3717,10 +3797,11 @@ struct Index {
                 .borderRadius(10)
                 .border({
                   width: 1,
-                  color: (this.connectedPcName.length === 0 || peer.name === this.connectedPcName)
-                    ? this.okBorder() : this.lineColor()
+                  color: this.isPeerActive(peer)
+                    ? (this.isPeerOnline(peer.id) ? this.okBorder() : this.signalBorder())
+                    : this.lineColor()
                 })
-              }, (peer: PairedPeer) => peer.id)
+              }, (peer: PairedPeer) => `${peer.id}_${this.activePeerId}_${this.connectedPeerIds.join(',')}`)
             }
           }
           .width('100%')

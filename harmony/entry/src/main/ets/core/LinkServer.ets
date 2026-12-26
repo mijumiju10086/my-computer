@@ -62,12 +62,26 @@ interface ConnState {
   idleTimer: number;
 }
 
+interface CtrlSession {
+  peerId: string;
+  peerName: string;
+  token: string;
+  client: socket.TCPSocketConnection;
+  udpTargetHost: string;
+  udpTargetPort: number;
+  udpTokenPrefix: string;
+  udpNonce: string;
+  udpSeq: number;
+  udpVerified: boolean;
+}
+
 export interface ServerEvents {
   onPeerCountChange: (count: number) => void;
   onFileListChange: (files: SharedFileItem[]) => void;
   onClipboardReceived: (text: string) => void;
   onLog: (msg: string) => void;
   onControlStateChange?: (connected: boolean) => void;
+  onActiveTargetChange?: (peerId: string, peerName: string, connected: boolean) => void;
 }
 
 /**
@@ -79,16 +93,10 @@ export interface ServerEvents {
 export class LinkServer {
   private server: socket.TCPSocketServer | null = null;
   private ctrlServer: socket.TCPSocketServer | null = null;
-  private ctrlClient: socket.TCPSocketConnection | null = null;
-  private activeCtrlToken: string = '';
+  private ctrlSessions: Map<string, CtrlSession> = new Map<string, CtrlSession>();
+  private activeCtrlPeerId: string = '';
   private ctrlPingTimer: number = -1;
   private udpCtrl: socket.UDPSocket | null = null;
-  private udpTargetHost: string = '';
-  private udpTargetPort: number = 0;
-  private udpTokenPrefix: string = '';
-  private udpNonce: string = '';
-  private udpSeq: number = 0;
-  private udpVerified: boolean = false;
   private utf8Decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
   private utf8Encoder: util.TextEncoder = new util.TextEncoder();
   private pairing: PairingManager;
@@ -102,6 +110,7 @@ export class LinkServer {
   private activeUploadNames: Set<string> = new Set<string>();
   private pcCmdQueue: string[] = [];
   private pcWaitClient: socket.TCPSocketConnection | null = null;
+  private pcWaitPeerId: string = '';
   private pcWaitTimer: number = -1;
   private events?: ServerEvents;
 
@@ -109,11 +118,30 @@ export class LinkServer {
     this.pairing = pairing;
     this.ring = ring;
     this.pairing.setOnRevoke((_revokedHash?: string) => {
-      if (this.ctrlClient !== null && (this.activeCtrlToken.length === 0 || !this.pairing.verifyToken(this.activeCtrlToken))) {
-        this.disconnectActiveControl();
-      } else if (this.ctrlClient === null && this.pcWaitClient !== null) {
-        this.disconnectActiveControl();
+      const toDrop: string[] = [];
+      this.ctrlSessions.forEach((sess: CtrlSession, pid: string) => {
+        if (sess.token.length === 0 || !this.pairing.verifyToken(sess.token)) {
+          toDrop.push(pid);
+        }
+      });
+      for (let i = 0; i < toDrop.length; i++) {
+        this.removeCtrlSession(toDrop[i]);
       }
+      if (this.activeCtrlPeerId.length > 0 && this.pairing.findPeerById(this.activeCtrlPeerId) === null) {
+        this.activeCtrlPeerId = '';
+        this.pcCmdQueue = [];
+      }
+      if (this.pcWaitClient !== null && (this.pcWaitPeerId.length === 0 || this.pairing.findPeerById(this.pcWaitPeerId) === null)) {
+        const w: socket.TCPSocketConnection = this.pcWaitClient;
+        this.pcWaitClient = null;
+        this.pcWaitPeerId = '';
+        if (this.pcWaitTimer !== -1) {
+          clearTimeout(this.pcWaitTimer);
+          this.pcWaitTimer = -1;
+        }
+        this.sendJson(w, 401, '{"ok":false,"error":"revoked"}');
+      }
+      this.notifyControlState(this.isControlConnected());
     });
   }
 
@@ -125,43 +153,111 @@ export class LinkServer {
   }
 
   private startCtrlHeartbeat(): void {
-    this.stopCtrlHeartbeat();
+    if (this.ctrlPingTimer !== -1) {
+      return;
+    }
     this.ctrlPingTimer = setInterval(() => {
-      if (this.ctrlClient === null) {
+      if (this.ctrlSessions.size === 0) {
         this.stopCtrlHeartbeat();
         return;
       }
-      try {
-        this.ctrlClient.send({ data: '{"type":"ping"}\n' }).catch(() => {
-          this.clearCtrlClient();
-        });
-      } catch (_e) {
-        this.clearCtrlClient();
+      const deadIds: string[] = [];
+      this.ctrlSessions.forEach((sess: CtrlSession, pid: string) => {
+        try {
+          sess.client.send({ data: '{"type":"ping"}\n' }).catch(() => {
+            if (this.ctrlSessions.get(pid) === sess) {
+              this.removeCtrlSession(pid);
+            }
+          });
+        } catch (_e) {
+          deadIds.push(pid);
+        }
+      });
+      for (let i = 0; i < deadIds.length; i++) {
+        this.removeCtrlSession(deadIds[i]);
       }
     }, 1000);
   }
 
+  private getActiveCtrlSession(): CtrlSession | null {
+    if (this.activeCtrlPeerId.length > 0) {
+      return this.ctrlSessions.get(this.activeCtrlPeerId) ?? null;
+    }
+    let first: CtrlSession | null = null;
+    this.ctrlSessions.forEach((sess: CtrlSession) => {
+      if (first === null) {
+        first = sess;
+      }
+    });
+    return first;
+  }
+
+  public setActiveCtrlPeer(peerId: string): void {
+    const targetId: string = (peerId || '').trim();
+    if (targetId === this.activeCtrlPeerId) {
+      this.notifyControlState(this.isControlConnected());
+      return;
+    }
+    const prev: CtrlSession | null = this.getActiveCtrlSession();
+    if (prev !== null && prev.peerId !== targetId) {
+      try {
+        prev.client.send({ data: '{"type":"release_all"}\n' }).catch(() => {});
+      } catch (_e) {
+      }
+    }
+    this.activeCtrlPeerId = targetId;
+    this.pcCmdQueue = [];
+    const next: CtrlSession | null = this.getActiveCtrlSession();
+    if (next !== null) {
+      this.flushCtrlQueue();
+    }
+    const connected: boolean = this.isControlConnected();
+    this.notifyControlState(connected);
+    if (this.events && this.events.onActiveTargetChange) {
+      const peer: PairedPeer | null = this.pairing.findPeerById(targetId);
+      const pname: string = next !== null ? next.peerName : (peer !== null ? peer.name : '');
+      this.events.onActiveTargetChange(targetId, pname, connected);
+    }
+  }
+
+  public getActiveCtrlPeerId(): string {
+    if (this.activeCtrlPeerId.length > 0) {
+      return this.activeCtrlPeerId;
+    }
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    return active !== null ? active.peerId : '';
+  }
+
+  public isPeerConnected(peerId: string): boolean {
+    return peerId.length > 0 && this.ctrlSessions.has(peerId);
+  }
+
+  public getConnectedPeerIds(): string[] {
+    const out: string[] = [];
+    this.ctrlSessions.forEach((_sess: CtrlSession, pid: string) => {
+      out.push(pid);
+    });
+    return out;
+  }
+
   public disconnectActiveControl(): void {
     this.stopCtrlHeartbeat();
-    this.activeCtrlToken = '';
-    this.udpVerified = false;
-    this.udpTargetHost = '';
-    this.udpTargetPort = 0;
-    this.udpTokenPrefix = '';
-    this.udpNonce = '';
-    this.udpSeq = 0;
     this.pcCmdQueue = [];
-    if (this.ctrlClient !== null) {
-      const c: socket.TCPSocketConnection = this.ctrlClient;
-      this.ctrlClient = null;
+    const sessions: CtrlSession[] = [];
+    this.ctrlSessions.forEach((sess: CtrlSession) => {
+      sessions.push(sess);
+    });
+    this.ctrlSessions.clear();
+    for (let i = 0; i < sessions.length; i++) {
       try {
-        c.close().catch(() => {});
+        sessions[i].client.close().catch(() => {});
       } catch (_e) {
       }
     }
     if (this.pcWaitClient !== null) {
       const w: socket.TCPSocketConnection = this.pcWaitClient;
       this.pcWaitClient = null;
+      this.pcWaitPeerId = '';
       if (this.pcWaitTimer !== -1) {
         clearTimeout(this.pcWaitTimer);
         this.pcWaitTimer = -1;
@@ -215,17 +311,17 @@ export class LinkServer {
     return this.phoneClipboard;
   }
 
-  private sendSignedUdp(cmd: string): boolean {
-    if (!this.udpVerified || this.udpTargetPort <= 0 || this.udpTargetHost.length === 0 ||
-      this.udpCtrl === null || this.activeCtrlToken.length === 0 || this.udpNonce.length === 0) {
+  private sendSignedUdp(sess: CtrlSession, cmd: string): boolean {
+    if (!sess.udpVerified || sess.udpTargetPort <= 0 || sess.udpTargetHost.length === 0 ||
+      this.udpCtrl === null || sess.token.length === 0 || sess.udpNonce.length === 0) {
       return false;
     }
-    this.udpSeq += 1;
-    const seq: number = this.udpSeq;
-    const mac: string = sha256Hex(`${this.activeCtrlToken}:${this.udpNonce}:${seq}:${cmd}`).substring(0, 16);
+    sess.udpSeq += 1;
+    const seq: number = sess.udpSeq;
+    const mac: string = sha256Hex(`${sess.token}:${sess.udpNonce}:${seq}:${cmd}`).substring(0, 16);
     try {
       this.udpCtrl.send({
-        address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+        address: { address: sess.udpTargetHost, port: sess.udpTargetPort, family: 1 },
         data: `${seq} ${mac} ${cmd}`
       }).catch(() => {});
       return true;
@@ -235,28 +331,32 @@ export class LinkServer {
   }
 
   public sendFastMove(dx: number, dy: number): void {
-    if (this.sendSignedUdp(`M ${dx} ${dy}`)) {
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active !== null && this.sendSignedUdp(active, `M ${dx} ${dy}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"move","dx":${dx},"dy":${dy}}`);
   }
 
   public sendFastScroll(delta: number): void {
-    if (this.sendSignedUdp(`S ${delta}`)) {
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active !== null && this.sendSignedUdp(active, `S ${delta}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"scroll","delta":${delta}}`);
   }
 
   public sendFastHScroll(delta: number): void {
-    if (this.sendSignedUdp(`H ${delta}`)) {
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active !== null && this.sendSignedUdp(active, `H ${delta}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"hscroll","delta":${delta}}`);
   }
 
   public sendFastZoom(delta: number): void {
-    if (this.sendSignedUdp(`Z ${delta}`)) {
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active !== null && this.sendSignedUdp(active, `Z ${delta}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"zoom","delta":${delta}}`);
@@ -286,30 +386,29 @@ export class LinkServer {
     }
   }
 
-  private clearCtrlClient(): void {
-    this.stopCtrlHeartbeat();
-    const old: socket.TCPSocketConnection | null = this.ctrlClient;
-    this.ctrlClient = null;
-    if (old !== null) {
-      try {
-        old.close().catch(() => {});
-      } catch (_e) {
-      }
+  private removeCtrlSession(peerId: string): void {
+    const old: CtrlSession | undefined = this.ctrlSessions.get(peerId);
+    if (!old) {
+      return;
     }
-    this.activeCtrlToken = '';
-    this.udpVerified = false;
-    this.udpNonce = '';
-    this.udpSeq = 0;
-    this.udpTargetHost = '';
-    this.udpTargetPort = 0;
-    const kept: string[] = [];
-    for (let i = 0; i < this.pcCmdQueue.length; i++) {
-      if (this.isReleaseCmd(this.pcCmdQueue[i])) {
-        kept.push(this.pcCmdQueue[i]);
-      }
+    this.ctrlSessions.delete(peerId);
+    try {
+      old.client.close().catch(() => {});
+    } catch (_e) {
     }
-    this.pcCmdQueue = kept;
-    this.notifyControlState(false);
+    if (this.ctrlSessions.size === 0) {
+      this.stopCtrlHeartbeat();
+    }
+    if (this.activeCtrlPeerId === peerId || this.activeCtrlPeerId.length === 0) {
+      const kept: string[] = [];
+      for (let i = 0; i < this.pcCmdQueue.length; i++) {
+        if (this.isReleaseCmd(this.pcCmdQueue[i])) {
+          kept.push(this.pcCmdQueue[i]);
+        }
+      }
+      this.pcCmdQueue = kept;
+    }
+    this.notifyControlState(this.isControlConnected());
   }
 
   private restoreReleaseBatch(batch: string[]): void {
@@ -325,42 +424,56 @@ export class LinkServer {
   }
 
   private flushCtrlQueue(): void {
-    if (this.ctrlClient === null || this.pcCmdQueue.length === 0) {
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active === null || this.pcCmdQueue.length === 0) {
       return;
     }
     const batch: string[] = this.pcCmdQueue.splice(0, this.pcCmdQueue.length);
     const payload: string = batch.join('\n') + '\n';
     try {
-      this.ctrlClient.send({ data: payload }).catch(() => {
+      active.client.send({ data: payload }).catch(() => {
         this.restoreReleaseBatch(batch);
-        this.clearCtrlClient();
+        if (this.ctrlSessions.get(active.peerId) === active) {
+          this.removeCtrlSession(active.peerId);
+        }
       });
     } catch (_e) {
       this.restoreReleaseBatch(batch);
-      this.clearCtrlClient();
+      if (this.ctrlSessions.get(active.peerId) === active) {
+        this.removeCtrlSession(active.peerId);
+      }
     }
   }
 
   public isControlConnected(): boolean {
-    return this.ctrlClient !== null;
+    return this.getActiveCtrlSession() !== null;
   }
 
   public enqueuePcCommand(cmdJson: string): void {
-    if (this.ctrlClient !== null) {
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active !== null) {
       try {
-        this.ctrlClient.send({ data: `${cmdJson}\n` }).catch(() => {
+        active.client.send({ data: `${cmdJson}\n` }).catch(() => {
           if (this.isReleaseCmd(cmdJson)) {
             this.pcCmdQueue.push(cmdJson);
           }
-          this.clearCtrlClient();
+          if (this.ctrlSessions.get(active.peerId) === active) {
+            this.removeCtrlSession(active.peerId);
+          }
         });
         return;
       } catch (_e) {
         if (this.isReleaseCmd(cmdJson)) {
           this.pcCmdQueue.push(cmdJson);
         }
-        this.clearCtrlClient();
+        if (this.ctrlSessions.get(active.peerId) === active) {
+          this.removeCtrlSession(active.peerId);
+        }
       }
+    }
+    // Never leak commands into the legacy HTTP fallback queue if user explicitly selected a disconnected target
+    if (this.activeCtrlPeerId.length > 0 && this.pcWaitPeerId.length > 0 && this.pcWaitPeerId !== this.activeCtrlPeerId) {
+      return;
     }
     this.pcCmdQueue.push(cmdJson);
     if (this.pcCmdQueue.length > 64) {
@@ -385,6 +498,20 @@ export class LinkServer {
   }
 
   public notifyFilesChanged(): void {
+    const payload: string = '{"type":"files_changed"}\n';
+    if (this.ctrlSessions.size > 0) {
+      this.ctrlSessions.forEach((sess: CtrlSession, pid: string) => {
+        try {
+          sess.client.send({ data: payload }).catch(() => {
+            if (this.ctrlSessions.get(pid) === sess) {
+              this.removeCtrlSession(pid);
+            }
+          });
+        } catch (_e) {
+        }
+      });
+      return;
+    }
     this.enqueuePcCommand('{"type":"files_changed"}');
   }
 
@@ -392,8 +519,12 @@ export class LinkServer {
     if (this.pcWaitClient === null || this.pcCmdQueue.length === 0) {
       return;
     }
+    if (this.activeCtrlPeerId.length > 0 && this.pcWaitPeerId.length > 0 && this.pcWaitPeerId !== this.activeCtrlPeerId) {
+      return;
+    }
     const client: socket.TCPSocketConnection = this.pcWaitClient;
     this.pcWaitClient = null;
+    this.pcWaitPeerId = '';
     if (this.pcWaitTimer !== -1) {
       clearTimeout(this.pcWaitTimer);
       this.pcWaitTimer = -1;
@@ -407,11 +538,13 @@ export class LinkServer {
   }
 
   public getActiveCtrlToken(): string {
-    return this.activeCtrlToken;
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    return active !== null ? active.token : '';
   }
 
   public getActiveCtrlHost(): string {
-    return this.udpTargetHost;
+    const active: CtrlSession | null = this.getActiveCtrlSession();
+    return active !== null ? active.udpTargetHost : '';
   }
 
   public listFiles(): SharedFileItem[] {
@@ -510,6 +643,7 @@ export class LinkServer {
         let authed: boolean = false;
         let authBuf: string = '';
         let ctrlLineBuf: string = '';
+        let boundSess: CtrlSession | null = null;
         const authTimer: number = setTimeout(() => {
           if (!authed) {
             try {
@@ -529,9 +663,9 @@ export class LinkServer {
             while (lnIdx >= 0) {
               const msgLine: string = ctrlLineBuf.substring(0, lnIdx).trim();
               ctrlLineBuf = ctrlLineBuf.substring(lnIdx + 1);
-              if (this.ctrlClient === client && this.udpNonce.length > 0 &&
-                msgLine === `UDP_OK ${this.udpNonce}`) {
-                this.udpVerified = true;
+              if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess &&
+                boundSess.udpNonce.length > 0 && msgLine === `UDP_OK ${boundSess.udpNonce}`) {
+                boundSess.udpVerified = true;
               }
               lnIdx = ctrlLineBuf.indexOf('\n');
             }
@@ -564,38 +698,59 @@ export class LinkServer {
               }
             }
           }
-          if (token.length > 0 && this.pairing.verifyToken(token)) {
+          const peer: PairedPeer | null = token.length > 0 ? this.pairing.findPeerByToken(token) : null;
+          if (peer !== null) {
             authed = true;
             if (leftover.length > 0) {
               ctrlLineBuf = leftover;
             }
-            if (this.ctrlClient !== null && this.ctrlClient !== client) {
+            const existing: CtrlSession | undefined = this.ctrlSessions.get(peer.id);
+            if (existing && existing.client !== client) {
               try {
-                this.ctrlClient.close();
+                existing.client.close().catch(() => {});
               } catch (_e) {
               }
             }
-            this.ctrlClient = client;
-            this.activeCtrlToken = token;
-            this.configureUdpFastPath(token, udpSpec, udpNonce);
+            const sess: CtrlSession = {
+              peerId: peer.id,
+              peerName: peer.name || 'Device',
+              token: token,
+              client: client,
+              udpTargetHost: '',
+              udpTargetPort: 0,
+              udpTokenPrefix: '',
+              udpNonce: '',
+              udpSeq: 0,
+              udpVerified: false
+            };
+            boundSess = sess;
+            this.ctrlSessions.set(peer.id, sess);
+            if (this.activeCtrlPeerId.length === 0) {
+              this.activeCtrlPeerId = peer.id;
+            }
+            this.configureUdpFastPath(sess, udpSpec, udpNonce);
             if (ctrlLineBuf.length > 0) {
               let lnIdx: number = ctrlLineBuf.indexOf('\n');
               while (lnIdx >= 0) {
                 const msgLine: string = ctrlLineBuf.substring(0, lnIdx).trim();
                 ctrlLineBuf = ctrlLineBuf.substring(lnIdx + 1);
-                if (this.ctrlClient === client && this.udpNonce.length > 0 &&
-                  msgLine === `UDP_OK ${this.udpNonce}`) {
-                  this.udpVerified = true;
+                if (this.ctrlSessions.get(sess.peerId) === sess && sess.udpNonce.length > 0 &&
+                  msgLine === `UDP_OK ${sess.udpNonce}`) {
+                  sess.udpVerified = true;
                 }
                 lnIdx = ctrlLineBuf.indexOf('\n');
               }
             }
-            this.notifyControlState(true);
+            this.notifyControlState(this.isControlConnected());
             this.startCtrlHeartbeat();
             client.send({ data: 'OK\n' }).then(() => {
-              this.flushCtrlQueue();
+              if (this.activeCtrlPeerId === sess.peerId) {
+                this.flushCtrlQueue();
+              }
             }).catch(() => {
-              this.clearCtrlClient();
+              if (this.ctrlSessions.get(sess.peerId) === sess) {
+                this.removeCtrlSession(sess.peerId);
+              }
             });
           } else {
             client.send({ data: 'ERR\n' }).finally(() => {
@@ -605,14 +760,14 @@ export class LinkServer {
         });
         client.on('close', () => {
           clearTimeout(authTimer);
-          if (this.ctrlClient === client) {
-            this.clearCtrlClient();
+          if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess) {
+            this.removeCtrlSession(boundSess.peerId);
           }
         });
         client.on('error', () => {
           clearTimeout(authTimer);
-          if (this.ctrlClient === client) {
-            this.clearCtrlClient();
+          if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess) {
+            this.removeCtrlSession(boundSess.peerId);
           }
         });
       });
@@ -624,68 +779,67 @@ export class LinkServer {
     }
   }
 
-  private sendUdpProbe(): void {
-    if (this.udpCtrl === null || this.udpTargetPort <= 0 || this.udpTargetHost.length === 0 ||
-      this.udpNonce.length === 0 || this.activeCtrlToken.length === 0) {
+  private sendUdpProbe(sess: CtrlSession): void {
+    if (this.udpCtrl === null || sess.udpTargetPort <= 0 || sess.udpTargetHost.length === 0 ||
+      sess.udpNonce.length === 0 || sess.token.length === 0) {
       return;
     }
-    const probeCmd: string = `P ${this.udpNonce}`;
-    const mac: string = sha256Hex(`${this.activeCtrlToken}:${this.udpNonce}:0:${probeCmd}`).substring(0, 16);
+    const probeCmd: string = `P ${sess.udpNonce}`;
+    const mac: string = sha256Hex(`${sess.token}:${sess.udpNonce}:0:${probeCmd}`).substring(0, 16);
     try {
       this.udpCtrl.send({
-        address: { address: this.udpTargetHost, port: this.udpTargetPort, family: 1 },
+        address: { address: sess.udpTargetHost, port: sess.udpTargetPort, family: 1 },
         data: `0 ${mac} ${probeCmd}`
       }).catch(() => {});
     } catch (_e) {
     }
   }
 
-  private configureUdpFastPath(token: string, udpSpec: string, nonce: string): void {
-    this.udpVerified = false;
-    this.udpNonce = '';
+  private configureUdpFastPath(sess: CtrlSession, udpSpec: string, nonce: string): void {
+    sess.udpVerified = false;
+    sess.udpNonce = '';
     if (udpSpec.length === 0 || udpSpec === 'OFF' || nonce.length < 8) {
-      this.udpTargetHost = '';
-      this.udpTargetPort = 0;
-      this.udpTokenPrefix = '';
+      sess.udpTargetHost = '';
+      sess.udpTargetPort = 0;
+      sess.udpTokenPrefix = '';
       return;
     }
     const colon: number = udpSpec.lastIndexOf(':');
     if (colon <= 0) {
-      this.udpTargetHost = '';
-      this.udpTargetPort = 0;
+      sess.udpTargetHost = '';
+      sess.udpTargetPort = 0;
       return;
     }
     const host: string = udpSpec.substring(0, colon).trim();
     const port: number = parseInt(udpSpec.substring(colon + 1).trim(), 10);
     if (host.length === 0 || isNaN(port) || port < 1 || port > 65535) {
-      this.udpTargetHost = '';
-      this.udpTargetPort = 0;
+      sess.udpTargetHost = '';
+      sess.udpTargetPort = 0;
       return;
     }
-    this.udpTargetHost = host;
-    this.udpTargetPort = port;
-    this.udpTokenPrefix = token.substring(0, 8);
-    this.udpNonce = nonce;
-    this.udpSeq = 0;
+    sess.udpTargetHost = host;
+    sess.udpTargetPort = port;
+    sess.udpTokenPrefix = sess.token.substring(0, 8);
+    sess.udpNonce = nonce;
+    sess.udpSeq = 0;
     if (this.udpCtrl === null) {
       try {
         const u: socket.UDPSocket = socket.constructUDPSocketInstance();
         u.bind({ address: '0.0.0.0', port: 0, family: 1 }).then(() => {
-          this.sendUdpProbe();
-          setTimeout(() => { this.sendUdpProbe(); }, 180);
+          this.sendUdpProbe(sess);
+          setTimeout(() => { this.sendUdpProbe(sess); }, 180);
         }).catch(() => {});
         this.udpCtrl = u;
       } catch (_e) {
       }
     } else {
-      this.sendUdpProbe();
-      setTimeout(() => { this.sendUdpProbe(); }, 180);
+      this.sendUdpProbe(sess);
+      setTimeout(() => { this.sendUdpProbe(sess); }, 180);
     }
   }
 
   public stop(): void {
     this.stopCtrlHeartbeat();
-    this.activeCtrlToken = '';
     if (this.udpCtrl !== null) {
       try {
         this.udpCtrl.close();
@@ -693,10 +847,6 @@ export class LinkServer {
       }
       this.udpCtrl = null;
     }
-    this.udpVerified = false;
-    this.udpNonce = '';
-    this.udpTargetHost = '';
-    this.udpTargetPort = 0;
     if (this.pcWaitTimer !== -1) {
       clearTimeout(this.pcWaitTimer);
       this.pcWaitTimer = -1;
@@ -707,14 +857,15 @@ export class LinkServer {
       } catch (_e) {
       }
       this.pcWaitClient = null;
+      this.pcWaitPeerId = '';
     }
-    if (this.ctrlClient !== null) {
+    this.ctrlSessions.forEach((sess: CtrlSession) => {
       try {
-        this.ctrlClient.close();
+        sess.client.close();
       } catch (_e) {
       }
-      this.ctrlClient = null;
-    }
+    });
+    this.ctrlSessions.clear();
     if (this.ctrlServer !== null) {
       try {
         this.ctrlServer.off('connect');
@@ -1033,6 +1184,7 @@ export class LinkServer {
         this.sendJson(client, 403, '{"ok":false,"error":"invalid pin"}');
       } else {
         this.emitLog(`新设备已配对: ${peer.name}`);
+        this.setActiveCtrlPeer(peer.id);
         if (this.events) {
           this.events.onPeerCountChange(this.pairing.getPeers().length);
         }
@@ -1077,7 +1229,11 @@ export class LinkServer {
     }
 
     if (st.method === 'GET' && st.path === '/api/pc_control/wait') {
-      if (this.pcCmdQueue.length > 0) {
+      const reqTok: string = this.extractAuthToken(st);
+      const reqPeer: PairedPeer | null = this.pairing.findPeerByToken(reqTok);
+      const reqPeerId: string = reqPeer !== null ? reqPeer.id : '';
+      const isTarget: boolean = this.activeCtrlPeerId.length === 0 || reqPeerId === this.activeCtrlPeerId;
+      if (isTarget && this.pcCmdQueue.length > 0) {
         const batch: string[] = this.pcCmdQueue.splice(0, this.pcCmdQueue.length);
         this.sendJson(client, 200, `{"ok":true,"commands":[${batch.join(',')}]}`);
         st.closed = true;
@@ -1086,6 +1242,7 @@ export class LinkServer {
       if (this.pcWaitClient !== null) {
         const prev: socket.TCPSocketConnection = this.pcWaitClient;
         this.pcWaitClient = null;
+        this.pcWaitPeerId = '';
         if (this.pcWaitTimer !== -1) {
           clearTimeout(this.pcWaitTimer);
           this.pcWaitTimer = -1;
@@ -1093,9 +1250,11 @@ export class LinkServer {
         this.sendJson(prev, 200, '{"ok":true,"commands":[]}');
       }
       this.pcWaitClient = client;
+      this.pcWaitPeerId = reqPeerId;
       this.pcWaitTimer = setTimeout(() => {
         if (this.pcWaitClient === client) {
           this.pcWaitClient = null;
+          this.pcWaitPeerId = '';
           this.pcWaitTimer = -1;
           this.sendJson(client, 200, '{"ok":true,"commands":[]}');
         }
@@ -1278,8 +1437,12 @@ export class LinkServer {
     });
   }
 
+  private extractAuthToken(st: ConnState): string {
+    return st.headers.get('x-mycomputer-token') ?? st.headers.get('x-pivotlink-token') ?? '';
+  }
+
   private isAuthorized(st: ConnState): boolean {
-    const tok: string = st.headers.get('x-mycomputer-token') ?? st.headers.get('x-pivotlink-token') ?? '';
+    const tok: string = this.extractAuthToken(st);
     return this.pairing.verifyToken(tok);
   }
 

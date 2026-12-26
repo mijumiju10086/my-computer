@@ -9,6 +9,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.DisplayMetrics;
@@ -16,6 +17,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 
 /**
  * AccessibilityService providing a floating mouse pointer overlay and real touch/gesture injection
@@ -369,6 +371,230 @@ public class TabletCursorService extends AccessibilityService {
                 }
             }
         });
+    }
+
+    public void handleText(final String text) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                insertTextIntoFocusedNode(text);
+            }
+        });
+    }
+
+    public void handleKey(final int vk, final boolean shift, final boolean ctrl) {
+        mainHandler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (vk == 27) {
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    return;
+                }
+                if (vk == 91 || vk == 92) {
+                    performGlobalAction(GLOBAL_ACTION_HOME);
+                    return;
+                }
+                AccessibilityNodeInfo node = findFocusedEditableNode();
+                if (node == null) {
+                    return;
+                }
+                try {
+                    if (ctrl) {
+                        if (vk == 65) { // Ctrl+A
+                            CharSequence cur = getEditableText(node);
+                            Bundle sel = new Bundle();
+                            sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0);
+                            sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cur.length());
+                            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+                            return;
+                        }
+                        if (vk == 67) { // Ctrl+C
+                            node.performAction(AccessibilityNodeInfo.ACTION_COPY);
+                            return;
+                        }
+                        if (vk == 86) { // Ctrl+V
+                            node.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+                            return;
+                        }
+                        if (vk == 88) { // Ctrl+X
+                            node.performAction(AccessibilityNodeInfo.ACTION_CUT);
+                            return;
+                        }
+                        return;
+                    }
+                    if (vk == 8) { // Backspace
+                        applyBackspace(node);
+                        return;
+                    }
+                    if (vk == 13) { // Enter
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            boolean acted = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+                            if (acted) {
+                                return;
+                            }
+                        }
+                        if (node.isMultiLine()) {
+                            insertTextIntoNode(node, "\n");
+                        }
+                        return;
+                    }
+                    String ch = mapVkToChar(vk, shift);
+                    if (ch != null && !ch.isEmpty()) {
+                        insertTextIntoNode(node, ch);
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    try { node.recycle(); } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    private AccessibilityNodeInfo findFocusedEditableNode() {
+        try {
+            AccessibilityNodeInfo focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (focused != null && focused.isEditable()) {
+                return focused;
+            }
+            if (focused != null) {
+                try { focused.recycle(); } catch (Exception ignored) {}
+            }
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) {
+                return null;
+            }
+            try {
+                AccessibilityNodeInfo inRoot = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (inRoot != null && inRoot.isEditable()) {
+                    return inRoot;
+                }
+                if (inRoot != null) {
+                    try { inRoot.recycle(); } catch (Exception ignored) {}
+                }
+            } finally {
+                try { root.recycle(); } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private CharSequence getEditableText(AccessibilityNodeInfo node) {
+        CharSequence t = node.getText();
+        if (t == null) {
+            return "";
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (node.isShowingHintText()) {
+                return "";
+            }
+        }
+        return t;
+    }
+
+    private void insertTextIntoFocusedNode(String insert) {
+        AccessibilityNodeInfo node = findFocusedEditableNode();
+        if (node == null) {
+            return;
+        }
+        try {
+            insertTextIntoNode(node, insert);
+        } catch (Exception ignored) {
+        } finally {
+            try { node.recycle(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void insertTextIntoNode(AccessibilityNodeInfo node, String insert) {
+        String cur = getEditableText(node).toString();
+        int len = cur.length();
+        int s = node.getTextSelectionStart();
+        int e = node.getTextSelectionEnd();
+        if (s < 0 || e < 0 || s > len || e > len) {
+            s = len;
+            e = len;
+        }
+        int start = Math.min(s, e);
+        int end = Math.max(s, e);
+        String next = cur.substring(0, start) + insert + cur.substring(end);
+        int caret = start + insert.length();
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        Bundle sel = new Bundle();
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, caret);
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, caret);
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+    }
+
+    private void applyBackspace(AccessibilityNodeInfo node) {
+        String cur = getEditableText(node).toString();
+        int len = cur.length();
+        if (len == 0) {
+            return;
+        }
+        int s = node.getTextSelectionStart();
+        int e = node.getTextSelectionEnd();
+        if (s < 0 || e < 0 || s > len || e > len) {
+            s = len;
+            e = len;
+        }
+        int start = Math.min(s, e);
+        int end = Math.max(s, e);
+        String next;
+        int caret;
+        if (end > start) {
+            next = cur.substring(0, start) + cur.substring(end);
+            caret = start;
+        } else if (start > 0) {
+            next = cur.substring(0, start - 1) + cur.substring(start);
+            caret = start - 1;
+        } else {
+            return;
+        }
+        Bundle args = new Bundle();
+        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next);
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        Bundle sel = new Bundle();
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, caret);
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, caret);
+        node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+    }
+
+    private static String mapVkToChar(int vk, boolean shift) {
+        if (vk >= 65 && vk <= 90) {
+            char c = (char) (shift ? vk : (vk + 32));
+            return String.valueOf(c);
+        }
+        if (vk >= 48 && vk <= 57) {
+            if (!shift) {
+                return String.valueOf((char) vk);
+            }
+            String shifted = ")!@#$%^&*(";
+            return String.valueOf(shifted.charAt(vk - 48));
+        }
+        if (vk >= 96 && vk <= 105) {
+            return String.valueOf((char) ('0' + (vk - 96)));
+        }
+        if (vk == 32) return " ";
+        if (vk == 9) return "\t";
+        switch (vk) {
+            case 186: return shift ? ":" : ";";
+            case 187: return shift ? "+" : "=";
+            case 188: return shift ? "<" : ",";
+            case 189: return shift ? "_" : "-";
+            case 190: return shift ? ">" : ".";
+            case 191: return shift ? "?" : "/";
+            case 192: return shift ? "~" : "`";
+            case 219: return shift ? "{" : "[";
+            case 220: return shift ? "|" : "\\";
+            case 221: return shift ? "}" : "]";
+            case 222: return shift ? "\"" : "'";
+            default: return null;
+        }
     }
 
     public void handleReleaseAll() {
