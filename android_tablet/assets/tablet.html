@@ -88,7 +88,7 @@
       linear-gradient(var(--bg-angle), #0C0E13 0%, #12151C 54%, #090B0E 100%);
     background-attachment: fixed;
   }
-  .btn.primary, .cta-primary {
+  .btn.primary:not(:disabled), .cta-primary:not(:disabled) {
     background: var(--theme-accent) !important;
     color: #FFFFFF !important;
     border-color: var(--theme-accent) !important;
@@ -99,9 +99,10 @@
     border-color: var(--theme-accent-hover) !important;
   }
   .btn.primary:disabled, .cta-primary:disabled {
-    background: var(--inset) !important; color: var(--muted) !important;
+    background: transparent !important; color: var(--muted) !important;
     border: 1px dashed var(--line-strong) !important; box-shadow: none !important;
-    opacity: 1 !important; filter: none !important;
+    opacity: 0.56 !important; filter: none !important;
+    cursor: not-allowed !important; pointer-events: none !important;
   }
   .bg-preset-chip.active {
     border-color: var(--theme-accent) !important;
@@ -225,6 +226,13 @@
     display: flex; flex-direction: column; gap: 14px;
     max-width: 1180px; width: 100%; margin: 0 auto;
   }
+  body.is-offline .home-scroll {
+    justify-content: center; padding-top: 12px; padding-bottom: 28px;
+  }
+  body.is-offline .clip-box.is-empty,
+  body.is-offline .files-tray:empty {
+    min-height: 76px;
+  }
   .cta-row {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 12px; width: 100%; flex-shrink: 0;
@@ -304,12 +312,12 @@
   .btn.subtle:disabled,
   .btn.ghost:disabled,
   [data-theme="dark"] .btn.ghost:disabled {
-    opacity: 0.72 !important; background: transparent !important; color: var(--muted) !important;
+    opacity: 0.56 !important; background: transparent !important; color: var(--muted) !important;
     border: 1px dashed var(--line-strong) !important; cursor: not-allowed !important;
     pointer-events: none !important; box-shadow: none !important;
     backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
   }
-  .btn.primary {
+  .btn.primary:not(:disabled) {
     background: var(--theme-accent); color: #FFFFFF; border-color: var(--theme-accent);
     font-weight: 600; box-shadow: 0 3px 10px var(--theme-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   }
@@ -442,11 +450,12 @@
     flex-shrink: 0;
   }
   .file-ico {
-    width: 30px; height: 30px; border-radius: var(--r-sm);
+    width: 38px; height: 38px; border-radius: 9px;
     background: var(--inset); border: 1px solid var(--line);
     display: inline-flex; align-items: center; justify-content: center;
     color: var(--sub); flex-shrink: 0; overflow: hidden;
   }
+  .file-ico.has-thumb { padding: 0; border-color: var(--line-strong); background: var(--surface); }
   .file-ico.pdf { background: rgba(220, 38, 38, 0.10); border-color: rgba(220, 38, 38, 0.24); color: #DC2626; }
   .file-ico.sheet { background: rgba(22, 163, 74, 0.10); border-color: rgba(22, 163, 74, 0.24); color: #16A34A; }
   .file-ico.vid { background: rgba(79, 70, 229, 0.11); border-color: rgba(79, 70, 229, 0.25); color: #4F46E5; }
@@ -898,7 +907,7 @@
           </div>
         </div>
         <div class="card-toolbar">
-          <button class="btn primary" id="btnPullClip" style="flex:1.15;">↓ 获取文本</button>
+          <button class="btn primary" id="btnPullClip" style="flex:1.15;" disabled>↓ 获取文本</button>
           <button class="btn" id="btnPushClip" style="flex:1.15;">↑ 发送文本</button>
           <span class="clip-tb-sep" aria-hidden="true"></span>
           <button class="btn subtle" id="btnPullImgClip" style="flex:0.9;">获取图片</button>
@@ -1474,15 +1483,23 @@
     }
   };
   var __isPcConn = false;
+  var __lastSentQuickText = '';
   const syncQuickSendBtn = () => {
     var btn = $('btnTypeSend');
     var ti = $('typeInput');
     if (!btn) return;
-    var hasText = !!(ti && ti.value && ti.value.trim().length > 0);
-    btn.disabled = (!__isPcConn) || (!hasText);
+    var val = (ti && ti.value) ? ti.value.trim() : '';
+    var hasNewText = val.length > 0 && val !== __lastSentQuickText;
+    btn.disabled = (!__isPcConn) || (!hasNewText);
+    btn.title = !__isPcConn ? '请先连接电脑' : (!val ? '请输入要发送的文字' : (val === __lastSentQuickText ? '该文本已发送，修改后可再次发送' : '发送到电脑'));
+  };
+  window.__markQuickTextSynced = (txt) => {
+    __lastSentQuickText = String(txt || '').trim();
+    syncQuickSendBtn();
   };
   const syncOfflineLocks = (isConn, isWarn) => {
     __isPcConn = !!isConn;
+    document.body.classList.toggle('is-offline', !isConn);
     var ctrlIds = [
       'btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad',
       'typeInput',
@@ -2262,6 +2279,7 @@
     if (!authed) { showToast('请先在下方配对电脑'); return; }
     vib(12);
     sendCmd({ type: 'text', text: v });
+    __lastSentQuickText = v.trim();
     $('typeInput').value = '';
     syncQuickSendBtn();
     showToast('已键入电脑');
@@ -2815,7 +2833,7 @@
           ? ('<img class="file-thumb" src="' + escHtml(thumbUrl) + '" alt="" onerror="this.style.display=\'none\';if(this.parentElement)this.parentElement.classList.add(\'is-img\');this.nextElementSibling.style.display=\'block\';"><span style="display:none;">' + getFileTypeSvg(f.name) + '</span>')
           : getFileTypeSvg(f.name);
         return '<div class="file-row">' +
-          '<span class="file-ico' + (isImg ? '' : getFileTypeClass(f.name)) + '">' + icoHtml + '</span>' +
+          '<span class="file-ico' + (isImg ? ' has-thumb' : getFileTypeClass(f.name)) + '">' + icoHtml + '</span>' +
           '<div class="file-meta">' +
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
@@ -4406,10 +4424,10 @@
         const row = document.createElement('button');
         row.className = 'btn';
         row.style.cssText = 'justify-content:space-between;text-align:left;height:auto;padding:7px 10px;font-size:12px;width:100%;';
-        const label = it.kind === 'image'
+        const rawLabel = it.kind === 'image'
           ? `[图片 ${it.width || 0}×${it.height || 0}] ${it.filename || ''}`
-          : String(it.preview || '').replace(/\s+/g, ' ').slice(0, 64);
-        row.textContent = label || '(空)';
+          : String(it.preview || '').replace(/\s+/g, ' ').replace(/([?&](?:pin|token|code|secret|auth)=)([^&\s#]+)/gi, '$1******').slice(0, 64);
+        row.textContent = rawLabel || '(空)';
         row.addEventListener('click', async () => {
           vib(8);
           const res = await api('/api/clipboard/apply', 'POST', { id: it.id });

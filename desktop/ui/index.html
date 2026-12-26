@@ -151,7 +151,7 @@
     background-attachment: fixed;
   }
   /* Theme Accent on Primary Buttons, Active Nav, Switches, Ranges, and Badges */
-  .btn.primary {
+  .btn.primary:not(:disabled) {
     background: var(--theme-accent) !important;
     color: #FFFFFF !important;
     border-color: var(--theme-accent) !important;
@@ -162,13 +162,14 @@
     border-color: var(--theme-accent-hover) !important;
   }
   .btn.primary:disabled, .btn.ink:disabled {
-    background: var(--inset) !important;
+    background: transparent !important;
     color: var(--muted) !important;
     border: 1px dashed var(--border-strong) !important;
     box-shadow: none !important;
-    opacity: 1 !important;
+    opacity: 0.56 !important;
     filter: none !important;
     cursor: not-allowed !important;
+    pointer-events: none !important;
   }
   .nav-btn.active {
     background: rgba(15, 23, 42, 0.065) !important;
@@ -302,7 +303,7 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 2px 6px -3px rgba(0, 0, 0, 0.34);
   }
   .btn:disabled, .btn.is-disabled {
-    opacity: 0.72 !important;
+    opacity: 0.56 !important;
     background: transparent !important;
     color: var(--muted) !important;
     border: 1px dashed var(--border-strong) !important;
@@ -375,14 +376,18 @@
   }
   .dev-meta, .side-dev-meta { min-width: 0; flex: 1; }
   .dev-name-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; }
-  .dev-name, .side-dev-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); min-width: 0; flex: 1; }
+  .dev-name, .side-dev-name {
+    font-size: 12.5px; font-weight: 600; line-height: 1.32; color: var(--text); min-width: 0; flex: 1;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; white-space: normal; word-break: break-word;
+  }
   .bat-pill {
     font-size: 11.5px; font-weight: 500; padding: 0; border-radius: 0;
     background: transparent; color: var(--muted); border: none;
     flex-shrink: 0; display: none;
   }
   .bat-pill.low { background: transparent; color: var(--signal); border: none; font-weight: 600; }
-  .dev-sub { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dev-sub { display: flex; align-items: center; gap: 4px; margin-top: 3px; font-size: 11px; letter-spacing: -0.015em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
   .pulse.on { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
   .pulse.warn { background: #D97706; box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.18); }
@@ -645,7 +650,7 @@
   .badge.pc { background: transparent; color: var(--text-2); border: none; }
   .badge.phone { background: transparent; color: var(--text-2); border: none; }
   .clip-src {
-    display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 68%; overflow: hidden;
+    display: inline-flex; align-items: center; gap: 5px; min-width: 0; flex: 1 1 auto; max-width: none; overflow: hidden;
     font-size: 12px; font-weight: 600; color: var(--text-2);
   }
   .clip-src svg { width: 13px; height: 13px; color: var(--muted); flex-shrink: 0; }
@@ -701,14 +706,14 @@
   .btn:hover:not(:disabled) { background: var(--hover); border-color: rgba(15, 23, 42, 0.34); }
   .btn:active:not(:disabled) { transform: translateY(1px); }
   /* Tier 1: Primary (Single Theme Accent per Screen) */
-  .btn.primary {
+  .btn.primary:not(:disabled) {
     background: var(--ink-btn-bg); color: var(--ink-btn-fg); border-color: var(--ink-btn-bg);
     font-weight: 600;
     box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   }
   .btn.primary:hover:not(:disabled) { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); }
   /* Tier 1.5: Ink Emphasis (Unified Single Brand Accent Light & Dark) */
-  .btn.ink {
+  .btn.ink:not(:disabled) {
     background: var(--theme-accent) !important; color: #FFFFFF !important;
     border-color: var(--theme-accent) !important; font-weight: 600;
     box-shadow: 0 3px 10px var(--theme-accent-soft), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
@@ -800,19 +805,21 @@
 
   /* Toast */
   .toasts {
-    position: fixed; right: 20px; bottom: 20px; z-index: 999;
-    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+    position: fixed; top: 16px; left: calc(50% + 152px); transform: translateX(-50%);
+    right: auto; bottom: auto; z-index: 999;
+    display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none;
   }
+  @media (max-width: 900px) { .toasts { left: 50%; } }
   .toast {
     background: var(--toast-bg); color: var(--toast-fg);
     border: 1px solid var(--border-strong);
     border-left: 3px solid var(--green);
-    border-radius: 8px; padding: 10px 14px; font-size: 12.5px;
+    border-radius: 8px; padding: 9px 14px; font-size: 12.5px;
     box-shadow: 0 10px 28px rgba(0,0,0,0.22);
     animation: slideIn 0.18s ease-out;
   }
   .toast.err { border-left-color: var(--signal); }
-  @keyframes slideIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes slideIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
 
   /* Photo Gallery */
   .photo-grid {
@@ -1385,7 +1392,7 @@
         <div class="card home-card-channels">
           <div class="card-head">
             <h3>备用通道与排障</h3>
-            <span class="card-hint">无 Wi-Fi 或校园网受限时</span>
+            <span class="card-hint">本机排障（离线时也可用）</span>
           </div>
           <div class="row" style="flex-wrap:wrap;gap:8px;">
             <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
@@ -1931,7 +1938,8 @@ function _buildSingleClipCard(it, origIdx) {
   const badgeTxt = dt === 'pc'
     ? '电脑 → 多端'
     : (dt === 'tablet' ? `平板 · ${dn}` : `手机 · ${dn}`);
-  const preview = it.preview !== undefined ? it.preview : (it.text || '');
+  const rawPreview = it.preview !== undefined ? it.preview : (it.text || '');
+  const preview = String(rawPreview).replace(/([?&](?:pin|token|code|secret|auth)=)([^&\s#]+)/gi, '$1******');
   const canRepush = (window.__onlineDeviceCount || 0) > 0;
   return `
     <div class="list-item clip-item">
@@ -2259,6 +2267,9 @@ async function refreshState() {
           const isOn = !!t.online;
           const tName = formatFriendlyDeviceName(t.displayName || t.alias || t.name || 'Android 平板');
           const tIp = t.ip || t.host || '局域网';
+          const tLat = (isOn && t.latencyMs != null) ? ` · ${Math.round(t.latencyMs)} ms` : '';
+          const tBat = (isOn && t.battery != null && t.battery >= 0) ? ` · ${t.charging ? '⚡' : ''}${t.battery}%` : '';
+          const tSubTxt = isOn ? ((tLat || tBat) ? `${tIp}${tLat}${tBat}` : `${tIp} · 在线`) : `${tIp} · 离线`;
           return `<div class="side-dev-row">`
             + `<div class="side-dev-ico">`
             + `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`
@@ -2267,7 +2278,7 @@ async function refreshState() {
             + `<div class="side-dev-name" title="${escapeHtml(tName)}">${escapeHtml(tName)}</div>`
             + `<div class="dev-sub" style="color:${isOn ? 'var(--green)' : 'var(--muted)'};">`
             + `<span class="pulse${isOn ? ' on' : ''}"></span>`
-            + `<span>${escapeHtml(tIp)} · ${isOn ? '在线' : '离线'}</span>`
+            + `<span>${escapeHtml(tSubTxt)}</span>`
             + `</div></div>`
             + `<button type="button" class="btn sm danger" data-side-revoke="${escapeHtml(t.id || '')}" data-side-name="${escapeHtml(tName)}">移除</button>`
             + `</div>`;
@@ -2370,6 +2381,8 @@ async function refreshState() {
       btnSendTop.title = onlineTotal === 0 ? '当前无在线设备，请先在右侧配对连接' : '选择文件发送到在线设备';
     }
     const phoneOnline = !!(d.paired && d.online);
+    if (!phoneOnline) window.__ringActive = false;
+    const ringActive = !!(phoneOnline && (d.ringActive || window.__ringActive));
     const btnRingStart = document.getElementById('btnHomeRingStart');
     const btnRingStop = document.getElementById('btnHomeRingStop');
     if (btnRingStart) {
@@ -2377,8 +2390,8 @@ async function refreshState() {
       btnRingStart.title = phoneOnline ? '向已配对手机发送无声震动提醒' : '手机未在线，暂不可查找';
     }
     if (btnRingStop) {
-      btnRingStop.disabled = !phoneOnline;
-      btnRingStop.title = phoneOnline ? '停止手机震动提醒' : '手机未在线';
+      btnRingStop.disabled = !ringActive;
+      btnRingStop.title = ringActive ? '停止手机震动提醒' : (phoneOnline ? '当前未在查找手机' : '手机未在线');
     }
     if (dropzoneEl) {
       dropzoneEl.classList.toggle('is-disabled', onlineTotal === 0);
@@ -2575,8 +2588,8 @@ async function triggerRing(action) {
   });
   const d = await r.json();
   if (d.ok) {
-    if (action === 'start') toast('已向手机发送无声震动提醒');
-    else toast('已停止查找提示');
+    if (action === 'start') { window.__ringActive = true; toast('已向手机发送无声震动提醒'); }
+    else { window.__ringActive = false; toast('已停止查找提示'); }
   } else {
     toast(d.error || '触发失败，请先配对', true);
   }
