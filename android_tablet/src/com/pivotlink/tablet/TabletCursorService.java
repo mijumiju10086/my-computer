@@ -43,8 +43,8 @@ public class TabletCursorService extends AccessibilityService {
     private float downY = 0f;
     private long downTs = 0L;
 
-    private static final long SCROLL_SWIPE_MS = 85L;
-    private static final long SCROLL_THROTTLE_MS = 115L;
+    private static final long SCROLL_SWIPE_MS = 110L;
+    private static final long SCROLL_THROTTLE_MS = 130L;
 
     private int scrollAccY = 0;
     private int scrollAccX = 0;
@@ -331,14 +331,20 @@ public class TabletCursorService extends AccessibilityService {
         if (scrollAccY != 0) {
             int acc = scrollAccY;
             scrollAccY = 0;
-            // Positive wheel delta = scroll up (finger swipes down)
-            float dy = clamp(acc * 2.2f, -380f, 380f);
-            if (Math.abs(dy) < 40f) {
-                dy = dy > 0 ? 40f : -40f;
+            // Win32 WHEEL convention: positive delta = scroll up (finger swipes down, +Y).
+            float dy = clamp(acc * 2.4f, -420f, 420f);
+            if (Math.abs(dy) < 55f) {
+                dy = dy > 0 ? 55f : -55f;
             }
-            float cx = clamp(cursorX, 20f, Math.max(20f, screenW - 20f));
+            float cx = clamp(cursorX, 24f, Math.max(24f, screenW - 24f));
             float y1 = clamp(cursorY, 80f, Math.max(80f, screenH - 80f));
-            float y2 = clamp(y1 + dy, 20f, Math.max(20f, screenH - 20f));
+            // Shift start point if cursor is too close to the screen edge so the swipe is not clipped.
+            if (y1 + dy < 24f) {
+                y1 = clamp(24f - dy, 24f, Math.max(24f, screenH - 24f));
+            } else if (y1 + dy > screenH - 24f) {
+                y1 = clamp(screenH - 24f - dy, 24f, Math.max(24f, screenH - 24f));
+            }
+            float y2 = clamp(y1 + dy, 24f, Math.max(24f, screenH - 24f));
             dispatchSwipe(cx, y1, cx, y2, SCROLL_SWIPE_MS);
             if (scrollAccX != 0 && !scrollFlushScheduled) {
                 scrollFlushScheduled = true;
@@ -347,13 +353,20 @@ public class TabletCursorService extends AccessibilityService {
         } else if (scrollAccX != 0) {
             int acc = scrollAccX;
             scrollAccX = 0;
-            float dx = clamp(acc * 2.2f, -380f, 380f);
-            if (Math.abs(dx) < 40f) {
-                dx = dx > 0 ? 40f : -40f;
+            // Win32 HWHEEL convention: positive delta = scroll right (content moves left => finger swipes left, -X).
+            // Phone sends hDelta = -accScrollX * 5, so negating acc restores natural finger swipe direction.
+            float dx = clamp(-acc * 2.4f, -420f, 420f);
+            if (Math.abs(dx) < 60f) {
+                dx = dx > 0 ? 60f : -60f;
             }
-            float cy = clamp(cursorY, 20f, Math.max(20f, screenH - 20f));
+            float cy = clamp(cursorY, 24f, Math.max(24f, screenH - 24f));
             float x1 = clamp(cursorX, 80f, Math.max(80f, screenW - 80f));
-            float x2 = clamp(x1 + dx, 20f, Math.max(20f, screenW - 20f));
+            if (x1 + dx < 24f) {
+                x1 = clamp(24f - dx, 24f, Math.max(24f, screenW - 24f));
+            } else if (x1 + dx > screenW - 24f) {
+                x1 = clamp(screenW - 24f - dx, 24f, Math.max(24f, screenW - 24f));
+            }
+            float x2 = clamp(x1 + dx, 24f, Math.max(24f, screenW - 24f));
             dispatchSwipe(x1, cy, x2, cy, SCROLL_SWIPE_MS);
         }
     }
