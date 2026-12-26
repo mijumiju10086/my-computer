@@ -62,6 +62,7 @@ export class OpticalMouseTracker {
   private fpsWindowStart: number = 0;
   private currentFps: number = 0;
   private lastTelemetryMs: number = 0;
+  private loggedFirstFrame: boolean = false;
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: OpticalMouseTelemetry) => void) | null = null;
@@ -200,6 +201,7 @@ export class OpticalMouseTracker {
       this.currentFps = 0;
       this.darkStreak = 0;
       this.overexposeStreak = 0;
+      this.loggedFirstFrame = false;
 
       this.receiver.on('imageArrival', () => {
         this.handleImageArrival();
@@ -333,7 +335,15 @@ export class OpticalMouseTracker {
         if (!this.running || !img) {
           return;
         }
-        const comp: image.Component = await img.getComponent(image.ComponentType.YUV_Y);
+        // On HarmonyOS NEXT, ImageReceiver created with ImageFormat.JPEG delivers raw
+        // YUV_420_SP preview frames inside ComponentType.JPEG (first rowStride*height bytes = Y plane).
+        // Try ComponentType.JPEG first, then fall back to ComponentType.YUV_Y.
+        let comp: image.Component | null = null;
+        try {
+          comp = await img.getComponent(image.ComponentType.JPEG);
+        } catch (_e1) {
+          comp = await img.getComponent(image.ComponentType.YUV_Y);
+        }
         if (!comp || !comp.byteBuffer) {
           return;
         }
@@ -341,6 +351,11 @@ export class OpticalMouseTracker {
         const h: number = img.size.height;
         if (w < 64 || h < 64) {
           return;
+        }
+        if (!this.loggedFirstFrame) {
+          this.loggedFirstFrame = true;
+          hilog.info(DOMAIN, TAG, 'First frame OK: %{public}dx%{public}d rowStride=%{public}d pixelStride=%{public}d bytes=%{public}d',
+            w, h, comp.rowStride, comp.pixelStride, comp.byteBuffer.byteLength);
         }
         this.processLumaFrame(new Uint8Array(comp.byteBuffer), w, h, comp.rowStride, comp.pixelStride);
       } catch (_e) {
