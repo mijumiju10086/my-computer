@@ -156,6 +156,7 @@ export class AccelMouseTracker {
     } catch (_e) {
     }
     this.boundCallback = null;
+    this.hasFilt = false;
     this.accDx = 0;
     this.accDy = 0;
   }
@@ -166,17 +167,17 @@ export class AccelMouseTracker {
     this.g0z = uz;
 
     // Project phone +X (1, 0, 0) onto plane perpendicular to g0;
-    // when phone is rolled near 90 deg on its edge (rLen <= 0.25), fall back to cross(g0, +Y)
-    // so (g0, ex, ey) ALWAYS forms a strictly orthonormal right-handed triad.
+    // when phone is rolled near 90 deg on its edge (rLen <= 0.25), fall back to
+    // cross(+Y, g0) = (+uz, 0, -ux) which is sign-continuous with (1-ux^2, -ux*uy, -ux*uz)
+    // for BOTH ux -> +1 and ux -> -1 (dot > +0.999 at threshold, zero 180-deg flip!).
     let rx: number = 1 - ux * ux;
     let ry: number = -ux * uy;
     let rz: number = -ux * uz;
     let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
     if (rLen <= 0.25) {
-      // cross(g0, (0, 1, 0)) = (-uz, 0, ux)
-      rx = -uz;
+      rx = uz;
       ry = 0;
-      rz = ux;
+      rz = -ux;
       rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
     }
     if (rLen > 1e-4) {
@@ -407,9 +408,16 @@ export class GyroMouseTracker {
   private sumX: number = 0;
   private sumY: number = 0;
   private sumZ: number = 0;
+  private calibMinX: number = 999;
+  private calibMaxX: number = -999;
+  private calibMinY: number = 999;
+  private calibMaxY: number = -999;
+  private calibMinZ: number = 999;
+  private calibMaxZ: number = -999;
   private biasX: number = 0;
   private biasY: number = 0;
   private biasZ: number = 0;
+  private stillStreak: number = 0;
 
   // Low-pass filtered world-up unit vector from accelerometer (defaults to flat screen-up)
   private upX: number = 0;
@@ -467,6 +475,13 @@ export class GyroMouseTracker {
     this.sumX = 0;
     this.sumY = 0;
     this.sumZ = 0;
+    this.calibMinX = 999;
+    this.calibMaxX = -999;
+    this.calibMinY = 999;
+    this.calibMaxY = -999;
+    this.calibMinZ = 999;
+    this.calibMaxZ = -999;
+    this.stillStreak = 0;
     this.winIdx = 0;
     this.winCount = 0;
     this.accDx = 0;
@@ -564,6 +579,12 @@ export class GyroMouseTracker {
     } catch (_e) {
     }
     this.boundGyroCb = null;
+    this.hasGravity = false;
+    this.stillStreak = 0;
+    this.winIdx = 0;
+    this.winCount = 0;
+    this.accDx = 0;
+    this.accDy = 0;
   }
 
   private onSample(data: sensor.GyroscopeResponse): void {
@@ -601,11 +622,42 @@ export class GyroMouseTracker {
       this.sumX += data.x;
       this.sumY += data.y;
       this.sumZ += data.z;
+      if (data.x < this.calibMinX) this.calibMinX = data.x;
+      if (data.x > this.calibMaxX) this.calibMaxX = data.x;
+      if (data.y < this.calibMinY) this.calibMinY = data.y;
+      if (data.y > this.calibMaxY) this.calibMaxY = data.y;
+      if (data.z < this.calibMinZ) this.calibMinZ = data.z;
+      if (data.z > this.calibMaxZ) this.calibMaxZ = data.z;
+
+      const cSpread: number = Math.max(
+        this.calibMaxX - this.calibMinX,
+        Math.max(this.calibMaxY - this.calibMinY, this.calibMaxZ - this.calibMinZ)
+      );
+      if (cSpread > 0.15) {
+        this.calibCount = 0;
+        this.sumX = 0;
+        this.sumY = 0;
+        this.sumZ = 0;
+        this.calibMinX = 999;
+        this.calibMaxX = -999;
+        this.calibMinY = 999;
+        this.calibMaxY = -999;
+        this.calibMinZ = 999;
+        this.calibMaxZ = -999;
+        this.winIdx = 0;
+        this.winCount = 0;
+        this.emitTelemetry('检测到晃动，请保持静止 0.3 秒...', '等待静止', false, 0, 0, false);
+        return;
+      }
+
       if (this.calibCount >= this.CALIB_SAMPLES) {
         this.biasX = this.sumX / this.calibCount;
         this.biasY = this.sumY / this.calibCount;
         this.biasZ = this.sumZ / this.calibCount;
         this.calibrating = false;
+        this.stillStreak = 0;
+        this.winIdx = 0;
+        this.winCount = 0;
         this.emitTelemetry('体感飞鼠就绪 · 世界坐标系防串轴', `${this.currentHz}Hz · 自动零漂锁`, true, 0, 0, true);
       }
       return;
@@ -644,7 +696,14 @@ export class GyroMouseTracker {
         Math.abs(meanX - this.biasX),
         Math.max(Math.abs(meanY - this.biasY), Math.abs(meanZ - this.biasZ))
       );
-      if (maxSpread < 0.040 && maxResidual < 0.18) {
+      if (maxSpread < 0.035) {
+        this.stillStreak++;
+      } else {
+        this.stillStreak = 0;
+      }
+      // Fast lock (180ms) for normal drift (<0.18 rad/s) without swallowing steady slow pans;
+      // Extended stillness override (~450ms rock-still) unconditionally recovers even severe bad bias!
+      if ((maxSpread < 0.040 && maxResidual < 0.18) || this.stillStreak >= 30) {
         this.biasX = meanX;
         this.biasY = meanY;
         this.biasZ = meanZ;
@@ -665,16 +724,16 @@ export class GyroMouseTracker {
     const omegaYaw: number = wx * this.upX + wy * this.upY + wz * this.upZ;
 
     // 2) World Horizontal Right axis r_hat = normalize((1,0,0) - upX * up_hat)
-    //    When rolled near 90 deg on edge (rLen <= 0.25), fall back to cross(up_hat, +Y) = (-upZ, 0, upX)
-    //    so r_hat stays unit-length and strictly orthogonal to up_hat (zero axis jump).
+    //    When rolled near 90 deg on edge (rLen <= 0.25), fall back to cross(+Y, up_hat) = (+upZ, 0, -upX)
+    //    which is sign-continuous for BOTH upX -> +1 and upX -> -1 (dot > +0.999, zero 180-deg flip!).
     let rx: number = 1 - this.upX * this.upX;
     let ry: number = -this.upX * this.upY;
     let rz: number = -this.upX * this.upZ;
     let rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
     if (rLen <= 0.25) {
-      rx = -this.upZ;
+      rx = this.upZ;
       ry = 0;
-      rz = this.upX;
+      rz = -this.upX;
       rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
     }
     if (rLen > 1e-4) {

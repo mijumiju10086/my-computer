@@ -135,9 +135,13 @@ export class OpticalMouseTracker {
       return '';
     }
     const mySeq: number = ++this.startSeq;
+    let localReceiver: image.ImageReceiver | null = null;
+    let localInput: camera.CameraInput | null = null;
+    let localPreview: camera.PreviewOutput | null = null;
+    let localSession: camera.VideoSession | camera.PhotoSession | null = null;
     try {
-      this.cameraManager = camera.getCameraManager(ctx);
-      const cameras: Array<camera.CameraDevice> = this.cameraManager.getSupportedCameras();
+      const localMgr: camera.CameraManager = camera.getCameraManager(ctx);
+      const cameras: Array<camera.CameraDevice> = localMgr.getSupportedCameras();
       if (!cameras || cameras.length === 0) {
         return '未检测到可用摄像头';
       }
@@ -159,10 +163,10 @@ export class OpticalMouseTracker {
       if (!chosen) {
         chosen = cameras[0];
       }
-      this.sensorOrientation = chosen.cameraOrientation ? chosen.cameraOrientation : 90;
+      const orient: number = chosen.cameraOrientation ? chosen.cameraOrientation : 90;
 
       // Pick NORMAL_VIDEO if supported (better continuous preview FPS + steady flash/torch), else NORMAL_PHOTO
-      const modes: Array<camera.SceneMode> = this.cameraManager.getSupportedSceneModes(chosen);
+      const modes: Array<camera.SceneMode> = localMgr.getSupportedSceneModes(chosen);
       let sceneMode: camera.SceneMode = camera.SceneMode.NORMAL_PHOTO;
       for (let i = 0; i < modes.length; i++) {
         if (modes[i] === camera.SceneMode.NORMAL_VIDEO) {
@@ -171,7 +175,7 @@ export class OpticalMouseTracker {
         }
       }
 
-      const cap: camera.CameraOutputCapability = this.cameraManager.getSupportedOutputCapability(chosen, sceneMode);
+      const cap: camera.CameraOutputCapability = localMgr.getSupportedOutputCapability(chosen, sceneMode);
       const profiles: Array<camera.Profile> = cap.previewProfiles || [];
       if (profiles.length === 0) {
         return '摄像头无可用预览流配置';
@@ -207,13 +211,59 @@ export class OpticalMouseTracker {
       }
 
       const imgSize: image.Size = { width: chosenProfile.size.width, height: chosenProfile.size.height };
-      this.receiver = image.createImageReceiver(imgSize, image.ImageFormat.JPEG, 4);
-      const surfaceId: string = await this.receiver.getReceivingSurfaceId();
+      localReceiver = image.createImageReceiver(imgSize, image.ImageFormat.JPEG, 4);
+      const surfaceId: string = await localReceiver.getReceivingSurfaceId();
       if (mySeq !== this.startSeq) {
-        await this.stop();
+        await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
         return '';
       }
 
+      localInput = localMgr.createCameraInput(chosen);
+      await localInput.open();
+      if (mySeq !== this.startSeq) {
+        await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
+        return '';
+      }
+
+      localPreview = localMgr.createPreviewOutput(chosenProfile, surfaceId);
+      if (sceneMode === camera.SceneMode.NORMAL_VIDEO) {
+        localSession = localMgr.createSession<camera.VideoSession>(camera.SceneMode.NORMAL_VIDEO);
+      } else {
+        localSession = localMgr.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
+      }
+
+      localSession.beginConfig();
+      localSession.addInput(localInput);
+      localSession.addOutput(localPreview);
+      await localSession.commitConfig();
+      if (mySeq !== this.startSeq) {
+        await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
+        return '';
+      }
+
+      // Lock/stabilize focus if supported so AF hunting doesn't cause cursor drift
+      try {
+        if (localSession.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_MANUAL)) {
+          localSession.setFocusMode(camera.FocusMode.FOCUS_MODE_MANUAL);
+        } else if (localSession.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_LOCKED)) {
+          localSession.setFocusMode(camera.FocusMode.FOCUS_MODE_LOCKED);
+        }
+      } catch (_e) {
+      }
+
+      await localSession.start();
+      if (mySeq !== this.startSeq) {
+        await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
+        return '';
+      }
+
+      // Commit local resources to instance ONLY after all awaits pass mySeq === this.startSeq
+      this.cameraManager = localMgr;
+      this.receiver = localReceiver;
+      this.cameraInput = localInput;
+      this.previewOutput = localPreview;
+      this.session = localSession;
+      this.sensorOrientation = orient;
       this.hasPrev = false;
       this.hasPrevFlow = false;
       this.prevMeanLuma = -1;
@@ -229,45 +279,6 @@ export class OpticalMouseTracker {
       this.receiver.on('imageArrival', () => {
         this.handleImageArrival();
       });
-
-      this.cameraInput = this.cameraManager.createCameraInput(chosen);
-      await this.cameraInput.open();
-      if (mySeq !== this.startSeq) {
-        await this.stop();
-        return '';
-      }
-
-      this.previewOutput = this.cameraManager.createPreviewOutput(chosenProfile, surfaceId);
-      if (sceneMode === camera.SceneMode.NORMAL_VIDEO) {
-        this.session = this.cameraManager.createSession<camera.VideoSession>(camera.SceneMode.NORMAL_VIDEO);
-      } else {
-        this.session = this.cameraManager.createSession<camera.PhotoSession>(camera.SceneMode.NORMAL_PHOTO);
-      }
-
-      this.session.beginConfig();
-      this.session.addInput(this.cameraInput);
-      this.session.addOutput(this.previewOutput);
-      await this.session.commitConfig();
-      if (mySeq !== this.startSeq) {
-        await this.stop();
-        return '';
-      }
-
-      // Lock/stabilize focus if supported so AF hunting doesn't cause cursor drift
-      try {
-        if (this.session.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_MANUAL)) {
-          this.session.setFocusMode(camera.FocusMode.FOCUS_MODE_MANUAL);
-        } else if (this.session.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_LOCKED)) {
-          this.session.setFocusMode(camera.FocusMode.FOCUS_MODE_LOCKED);
-        }
-      } catch (_e) {
-      }
-
-      await this.session.start();
-      if (mySeq !== this.startSeq) {
-        await this.stop();
-        return '';
-      }
       this.running = true;
 
       // Start lightweight IMU motion gate (50Hz) to eliminate stationary optical drift
@@ -281,8 +292,53 @@ export class OpticalMouseTracker {
       return '';
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'Failed to start optical mouse: %{public}s', JSON.stringify(e));
-      await this.stop();
+      await this.releaseLocalCamera(localSession, localInput, localPreview, localReceiver);
+      if (mySeq === this.startSeq) {
+        await this.stop();
+      }
       return `摄像头启动失败: ${JSON.stringify(e)}`;
+    }
+  }
+
+  private async releaseLocalCamera(
+    sess: camera.VideoSession | camera.PhotoSession | null,
+    inp: camera.CameraInput | null,
+    prev: camera.PreviewOutput | null,
+    recv: image.ImageReceiver | null
+  ): Promise<void> {
+    if (recv) {
+      try {
+        recv.off('imageArrival');
+      } catch (_e) {
+      }
+    }
+    if (sess) {
+      try {
+        await sess.stop();
+      } catch (_e) {
+      }
+      try {
+        await sess.release();
+      } catch (_e) {
+      }
+    }
+    if (inp) {
+      try {
+        await inp.close();
+      } catch (_e) {
+      }
+    }
+    if (prev) {
+      try {
+        await prev.release();
+      } catch (_e) {
+      }
+    }
+    if (recv) {
+      try {
+        await recv.release();
+      } catch (_e) {
+      }
     }
   }
 
@@ -306,39 +362,17 @@ export class OpticalMouseTracker {
     } catch (_e) {
     }
 
-    if (this.session) {
-      try {
-        await this.session.stop();
-      } catch (_e) {
-      }
-      try {
-        await this.session.release();
-      } catch (_e) {
-      }
-      this.session = null;
-    }
-    if (this.cameraInput) {
-      try {
-        await this.cameraInput.close();
-      } catch (_e) {
-      }
-      this.cameraInput = null;
-    }
-    if (this.previewOutput) {
-      try {
-        await this.previewOutput.release();
-      } catch (_e) {
-      }
-      this.previewOutput = null;
-    }
-    if (this.receiver) {
-      try {
-        await this.receiver.release();
-      } catch (_e) {
-      }
-      this.receiver = null;
-    }
+    const sess = this.session;
+    const inp = this.cameraInput;
+    const prev = this.previewOutput;
+    const recv = this.receiver;
+    this.session = null;
+    this.cameraInput = null;
+    this.previewOutput = null;
+    this.receiver = null;
     this.cameraManager = null;
+
+    await this.releaseLocalCamera(sess, inp, prev, recv);
   }
 
   private startImuMotionGate(): void {

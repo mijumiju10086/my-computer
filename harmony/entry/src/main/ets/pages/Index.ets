@@ -415,7 +415,6 @@ struct Index {
   onPageHide(): void {
     this.releaseAllTouchpadInputs();
     if (this.opticalMouseOpen) {
-      this.releaseOpticalButtons();
       this.opticalPausedByBg = true;
       this.opticalEngineGen++;
       this.stopAllMouseEngines();
@@ -2216,7 +2215,14 @@ struct Index {
     this.opticalTracker.setTorchMode(this.opticalTorchMode);
     this.opticalStatusText = '正在启动后置镜头...';
     const err: string = await this.opticalTracker.start(ctx);
-    if (gen !== this.opticalEngineGen || !this.opticalMouseOpen || this.opticalEngine !== 'camera') {
+    if (gen !== this.opticalEngineGen) {
+      // Only stop camera if the newer state is NOT camera; otherwise let the newer camera start own it
+      if (!this.opticalMouseOpen || this.opticalEngine !== 'camera') {
+        await this.opticalTracker.stop();
+      }
+      return;
+    }
+    if (!this.opticalMouseOpen || this.opticalEngine !== 'camera') {
       await this.opticalTracker.stop();
       return;
     }
@@ -2236,6 +2242,7 @@ struct Index {
       this.opticalPaused = false;
       this.accelTracker.setPaused(false);
       this.gyroTracker.setPaused(false);
+      this.opticalTracker.setPaused(false);
     }
     if (this.opticalEngine === 'accel') {
       this.accelTracker.recalibrate();
@@ -2320,7 +2327,21 @@ struct Index {
       return;
     }
     if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-      if (this.opticalWheelFingerId !== -1 && changed && changed.id !== this.opticalWheelFingerId && touches.length > 0) {
+      let matched: boolean = ev.type === TouchType.Cancel;
+      if (!matched) {
+        const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+        if (chList.length === 0) {
+          matched = true;
+        } else {
+          for (let i = 0; i < chList.length; i++) {
+            if (chList[i].id === this.opticalWheelFingerId) {
+              matched = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!matched) {
         return;
       }
       const wasTap: boolean = ev.type === TouchType.Up && this.opticalWheelActive && this.opticalWheelMoved < 8;
@@ -5616,7 +5637,7 @@ struct Index {
         .backgroundColor(this.opticalEngine === 'accel' ? '#38BDF8' : '#161D2B')
         .borderRadius(10)
         .onClick(() => {
-          if (this.opticalEngine !== 'accel') {
+          if (this.opticalEngine !== 'accel' || !this.opticalRunning) {
             this.hapticBubble('key');
             this.startActiveMouseEngine('accel');
           }
@@ -5633,7 +5654,7 @@ struct Index {
         .backgroundColor(this.opticalEngine === 'gyro' ? '#22C55E' : '#161D2B')
         .borderRadius(10)
         .onClick(() => {
-          if (this.opticalEngine !== 'gyro') {
+          if (this.opticalEngine !== 'gyro' || !this.opticalRunning) {
             this.hapticBubble('key');
             this.startActiveMouseEngine('gyro');
           }
@@ -5650,7 +5671,7 @@ struct Index {
         .backgroundColor(this.opticalEngine === 'camera' ? '#F59E0B' : '#161D2B')
         .borderRadius(10)
         .onClick(() => {
-          if (this.opticalEngine !== 'camera') {
+          if (this.opticalEngine !== 'camera' || !this.opticalRunning) {
             this.hapticBubble('key');
             this.startActiveMouseEngine('camera');
           }
@@ -5751,7 +5772,8 @@ struct Index {
         .borderRadius(20)
         .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
         .onTouch((ev: TouchEvent) => {
-          const ch: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+          const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+          const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
           if (ev.type === TouchType.Down) {
             if (!this.opticalLeftDown && ch) {
               this.opticalLeftFingerId = ch.id;
@@ -5760,7 +5782,13 @@ struct Index {
               this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
             }
           } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-            if (this.opticalLeftDown && (!ch || ch.id === this.opticalLeftFingerId || ev.touches.length === 0)) {
+            let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+            for (let i = 0; !matched && i < chList.length; i++) {
+              if (chList[i].id === this.opticalLeftFingerId) {
+                matched = true;
+              }
+            }
+            if (this.opticalLeftDown && matched) {
               this.opticalLeftFingerId = -1;
               this.opticalLeftDown = false;
               this.hapticBubble('release');
@@ -5819,7 +5847,8 @@ struct Index {
         .borderRadius(20)
         .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
         .onTouch((ev: TouchEvent) => {
-          const ch: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0) ? ev.changedTouches[0] : undefined;
+          const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+          const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
           if (ev.type === TouchType.Down) {
             if (!this.opticalRightDown && ch) {
               this.opticalRightFingerId = ch.id;
@@ -5828,7 +5857,13 @@ struct Index {
               this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
             }
           } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-            if (this.opticalRightDown && (!ch || ch.id === this.opticalRightFingerId || ev.touches.length === 0)) {
+            let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+            for (let i = 0; !matched && i < chList.length; i++) {
+              if (chList[i].id === this.opticalRightFingerId) {
+                matched = true;
+              }
+            }
+            if (this.opticalRightDown && matched) {
               this.opticalRightFingerId = -1;
               this.opticalRightDown = false;
               this.hapticBubble('release');
