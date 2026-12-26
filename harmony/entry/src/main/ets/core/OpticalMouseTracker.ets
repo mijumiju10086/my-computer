@@ -43,8 +43,9 @@ export class OpticalMouseTracker {
   private processing: boolean = false;
   private paused: boolean = false;
   private hasPrev: boolean = false;
-  private prevGrid: Uint8Array = new Uint8Array(48 * 48);
-  private currGrid: Uint8Array = new Uint8Array(48 * 48);
+  private prevGrid: Int16Array = new Int16Array(48 * 48);
+  private currGrid: Int16Array = new Int16Array(48 * 48);
+  private prevMeanLuma: number = -1;
 
   private sensorOrientation: number = 90;
   private torchMode: OpticalTorchMode = 'off'; // Default OFF per raised-camera-bump side-light design
@@ -85,6 +86,7 @@ export class OpticalMouseTracker {
     this.paused = p;
     if (p) {
       this.hasPrev = false;
+      this.prevMeanLuma = -1;
       this.accDx = 0;
       this.accDy = 0;
     }
@@ -196,6 +198,7 @@ export class OpticalMouseTracker {
       const surfaceId: string = await this.receiver.getReceivingSurfaceId();
 
       this.hasPrev = false;
+      this.prevMeanLuma = -1;
       this.accDx = 0;
       this.accDy = 0;
       this.frameCount = 0;
@@ -425,20 +428,33 @@ export class OpticalMouseTracker {
     const meanLuma: number = lumaSum / (G * G);
     const span: number = maxVal - minVal;
 
-    // Auto Gain Control (AGC): stretch subtle out-of-focus desk micro-texture [minVal..maxVal] -> [0..255]
-    // This eliminates auto-exposure flicker and makes near-field soft-focus surfaces trackable like a PixArt sensor.
-    if (span >= 2) {
-      const invSpan: number = 255.0 / span;
-      for (let i = 0; i < G * G; i++) {
-        this.currGrid[i] = Math.round((this.rawGrid[i] - minVal) * invSpan);
-      }
-    } else {
-      for (let i = 0; i < G * G; i++) {
-        this.currGrid[i] = 128;
+    // High-pass spatial filter (subtract 5x5 local box mean) to remove smooth side-light
+    // illumination gradients caused by the raised camera bump and eliminate auto-exposure drift.
+    let hpEnergy: number = 0;
+    for (let gy = 0; gy < G; gy++) {
+      const y0: number = gy >= 2 ? gy - 2 : 0;
+      const y1: number = gy + 2 < G ? gy + 2 : G - 1;
+      for (let gx = 0; gx < G; gx++) {
+        const x0: number = gx >= 2 ? gx - 2 : 0;
+        const x1: number = gx + 2 < G ? gx + 2 : G - 1;
+        let sum: number = 0;
+        let cnt: number = 0;
+        for (let yy = y0; yy <= y1; yy++) {
+          const rOff: number = yy * G;
+          for (let xx = x0; xx <= x1; xx++) {
+            sum += this.rawGrid[rOff + xx];
+            cnt++;
+          }
+        }
+        // Scale by 8x to preserve sub-integer micro-texture precision in Int16Array
+        const hp: number = this.rawGrid[gy * G + gx] * 8 - Math.round((sum * 8) / cnt);
+        this.currGrid[gy * G + gx] = hp;
+        hpEnergy += hp < 0 ? -hp : hp;
       }
     }
+    const meanHp: number = hpEnergy / (G * G * 8.0);
 
-    // Compute mean neighbor gradient on RAW luma for telemetry, and check span >= 2 for tracking
+    // Compute mean neighbor gradient on RAW luma for telemetry
     let gradSum: number = 0;
     for (let gy = 1; gy < G - 1; gy += 2) {
       const off: number = gy * G;
@@ -481,9 +497,18 @@ export class OpticalMouseTracker {
     let statusText: string = '追踪中';
     let lastConf: number = 0;
 
+    // Guard against sudden brightness jumps (e.g. placing phone down / lifting up / toggling torch)
+    const lumaJump: boolean = this.prevMeanLuma >= 0 && Math.abs(meanLuma - this.prevMeanLuma) > 18;
+    this.prevMeanLuma = meanLuma;
+
     if (this.paused) {
       statusText = '已暂停';
-    } else if (span < 2) {
+    } else if (lumaJump) {
+      statusText = '光线稳定中';
+      this.hasPrev = false;
+      this.accDx = 0;
+      this.accDy = 0;
+    } else if (span < 3 || meanHp < 0.18) {
       statusText = meanLuma < 12 ? '画面过暗（可开补光）' : '纯色无纹理';
       this.hasPrev = false;
     } else if (this.hasPrev) {
@@ -491,47 +516,49 @@ export class OpticalMouseTracker {
       const flowX: number = flow[0];
       const flowY: number = flow[1];
       const confidence: number = flow[2];
-      lastConf = confidence;
+      const zeroGain: number = flow[3]; // (sad0 - fineSad) / sad0
+      lastConf = zeroGain;
 
-      if (confidence > 0.025) {
+      // Require BOTH sharp spatial match AND genuine improvement over zero-shift (0,0)
+      // so stationary CMOS noise never moves the cursor!
+      if (confidence > 0.04) {
         trackingOk = true;
-        // Map camera sensor axes to portrait phone movement axes:
-        // Standard 90° rear sensor: sensor +X = phone DOWN, sensor +Y = phone LEFT.
-        let phoneDx: number = 0;
-        let phoneDy: number = 0;
-        if (this.sensorOrientation === 90) {
-          phoneDx = flowY;
-          phoneDy = -flowX;
-        } else if (this.sensorOrientation === 270) {
-          phoneDx = -flowY;
-          phoneDy = flowX;
-        } else if (this.sensorOrientation === 180) {
-          phoneDx = flowX;
-          phoneDy = flowY;
-        } else {
-          phoneDx = -flowX;
-          phoneDy = -flowY;
-        }
-        if (this.invertAxes) {
-          phoneDx = -phoneDx;
-          phoneDy = -phoneDy;
-        }
+        if (zeroGain >= 0.12) {
+          let phoneDx: number = 0;
+          let phoneDy: number = 0;
+          if (this.sensorOrientation === 90) {
+            phoneDx = flowY;
+            phoneDy = -flowX;
+          } else if (this.sensorOrientation === 270) {
+            phoneDx = -flowY;
+            phoneDy = flowX;
+          } else if (this.sensorOrientation === 180) {
+            phoneDx = flowX;
+            phoneDy = flowY;
+          } else {
+            phoneDx = -flowX;
+            phoneDy = -flowY;
+          }
+          if (this.invertAxes) {
+            phoneDx = -phoneDx;
+            phoneDy = -phoneDy;
+          }
 
-        // Deadzone to eliminate stationary sensor noise
-        const mag: number = Math.sqrt(phoneDx * phoneDx + phoneDy * phoneDy);
-        if (mag >= 0.10 && mag <= this.MAX_SHIFT * 1.15) {
-          const accel: number = mag > 3.5 ? 1.55 : (mag > 1.5 ? 1.2 : 0.95);
-          const gain: number = 11.0 * this.dpiScale * accel;
-          this.accDx += phoneDx * gain;
-          this.accDy += phoneDy * gain;
+          const mag: number = Math.sqrt(phoneDx * phoneDx + phoneDy * phoneDy);
+          if (mag >= 0.28 && mag <= this.MAX_SHIFT * 1.1) {
+            const accel: number = mag > 3.5 ? 1.5 : (mag > 1.5 ? 1.15 : 0.9);
+            const gain: number = 9.0 * this.dpiScale * accel;
+            this.accDx += phoneDx * gain;
+            this.accDy += phoneDy * gain;
 
-          sendX = Math.round(this.accDx);
-          sendY = Math.round(this.accDy);
-          this.accDx -= sendX;
-          this.accDy -= sendY;
+            sendX = Math.round(this.accDx);
+            sendY = Math.round(this.accDy);
+            this.accDx -= sendX;
+            this.accDy -= sendY;
 
-          if ((sendX !== 0 || sendY !== 0) && this.onDelta) {
-            this.onDelta(sendX, sendY);
+            if ((sendX !== 0 || sendY !== 0) && this.onDelta) {
+              this.onDelta(sendX, sendY);
+            }
           }
         }
       } else {
@@ -540,15 +567,15 @@ export class OpticalMouseTracker {
     }
 
     // Swap grids (zero allocation)
-    const tmp: Uint8Array = this.prevGrid;
+    const tmp: Int16Array = this.prevGrid;
     this.prevGrid = this.currGrid;
     this.currGrid = tmp;
-    this.hasPrev = !this.paused && span >= 2;
+    this.hasPrev = !this.paused && !lumaJump && span >= 3 && meanHp >= 0.18;
 
     if (now - this.lastDiagLogMs >= 2000) {
       this.lastDiagLogMs = now;
-      hilog.info(DOMAIN, TAG, 'Diag: luma=%{public}d span=%{public}d tex=%{public}s conf=%{public}s dx=%{public}d dy=%{public}d fps=%{public}d',
-        Math.round(meanLuma), span, textureScore.toFixed(2), lastConf.toFixed(3), sendX, sendY, this.currentFps);
+      hilog.info(DOMAIN, TAG, 'Diag: luma=%{public}d span=%{public}d hp=%{public}s zGain=%{public}s dx=%{public}d dy=%{public}d fps=%{public}d',
+        Math.round(meanLuma), span, meanHp.toFixed(2), lastConf.toFixed(3), sendX, sendY, this.currentFps);
     }
 
     if (this.onTelemetry && now - this.lastTelemetryMs >= 160) {
@@ -652,9 +679,11 @@ export class OpticalMouseTracker {
       }
     }
 
-    // Confidence: sharpness of minimum vs local neighborhood
+    // Confidence: sharpness of minimum vs local neighborhood, plus zero-shift improvement ratio
+    const sad0: number = this.computeFullSad(0, 0);
     const confidence: number = maxSad > 0 ? (maxSad - fineSad) / maxSad : 0;
-    return [subDx, subDy, confidence];
+    const zeroGain: number = sad0 > 0 ? (sad0 - fineSad) / sad0 : 0;
+    return [subDx, subDy, confidence, zeroGain];
   }
 
   private computeFullSad(dx: number, dy: number): number {
