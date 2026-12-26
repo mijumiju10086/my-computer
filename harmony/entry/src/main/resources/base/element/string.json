@@ -3,6 +3,7 @@
     { "name": "module_desc", "value": "My Computer 跨端互联主模块" },
     { "name": "EntryAbility_desc", "value": "My Computer 主入口" },
     { "name": "EntryAbility_label", "value": "My Computer" },
-    { "name": "perm_bluetooth_reason", "value": "用于在无 Wi-Fi 或校园网隔离环境下通过蓝牙 SPP 直连电脑" }
+    { "name": "perm_bluetooth_reason", "value": "用于在无 Wi-Fi 或校园网隔离环境下通过蓝牙 SPP 直连电脑" },
+    { "name": "perm_camera_reason", "value": "用于在实体光电鼠标模式下通过后置摄像头追踪桌面位移，所有画面仅在本地实时计算且不保存" }
   ]
 }
