@@ -1866,14 +1866,39 @@
     });
   };
 
+  let _lastPingRttMs = null;
+  let _tabBatLevel = null;
+  let _tabBatCharging = null;
+  try {
+    if (navigator && typeof navigator.getBattery === 'function') {
+      navigator.getBattery().then((bat) => {
+        const syncBat = () => {
+          _tabBatLevel = Math.max(0, Math.min(100, Math.round((bat.level || 0) * 100)));
+          _tabBatCharging = !!bat.charging;
+        };
+        syncBat();
+        bat.addEventListener('levelchange', syncBat);
+        bat.addEventListener('chargingchange', syncBat);
+      }).catch(() => {});
+    }
+  } catch (_) {}
+
   const probeOne = async (base) => {
     const b = cleanBase(base);
     if (!b || !isAllowedLanUrl(b)) return { ok: false, reachable: false };
     try {
-      const r = await fetchWithTimeout(b + '/api/ping', {
+      const qs = [];
+      if (_lastPingRttMs !== null && isFinite(_lastPingRttMs)) qs.push('latencyMs=' + encodeURIComponent(String(_lastPingRttMs)));
+      if (_tabBatLevel !== null && isFinite(_tabBatLevel)) qs.push('battery=' + encodeURIComponent(String(_tabBatLevel)));
+      if (_tabBatCharging !== null) qs.push('charging=' + (_tabBatCharging ? '1' : '0'));
+      const pingUrl = b + '/api/ping' + (qs.length ? ('?' + qs.join('&')) : '');
+      const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      const r = await fetchWithTimeout(pingUrl, {
         headers: token ? { 'X-Tablet-Token': token } : {}
       }, 2200);
+      const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
       if (r.status === 200) {
+        _lastPingRttMs = Math.max(1, Math.round((t1 - t0) * 10) / 10);
         const j = await r.json();
         if (j && j.bgTheme && typeof syncTabletBgTheme === 'function') {
           syncTabletBgTheme(j.bgTheme);

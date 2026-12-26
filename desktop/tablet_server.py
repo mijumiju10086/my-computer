@@ -307,6 +307,7 @@ class TabletPeerStore:
         self._failed_by_ip: Dict[str, int] = {}
         self._locked_until_by_ip: Dict[str, float] = {}
         self._last_pin_error: str = ""
+        self._telemetry: Dict[str, Dict[str, Any]] = {}
         self._rotate_pin()
         self._load()
 
@@ -466,22 +467,57 @@ class TabletPeerStore:
         with self._lock:
             return self._last_pin_error or "配对码错误，请核对电脑端显示的 6 位数字"
 
+    def update_telemetry(
+        self,
+        peer_id: str,
+        ip: str = "",
+        latency_ms: Optional[float] = None,
+        battery: Optional[int] = None,
+        charging: Optional[bool] = None,
+    ) -> None:
+        pid = str(peer_id or "").strip()
+        if not pid:
+            return
+        clean_ip = str(ip or "").strip()
+        if clean_ip.startswith("::ffff:"):
+            clean_ip = clean_ip[7:]
+        with self._lock:
+            rec = self._telemetry.setdefault(pid, {})
+            if clean_ip:
+                prev_ip = str(rec.get("ip") or "")
+                if clean_ip not in ("127.0.0.1", "::1") or not prev_ip:
+                    rec["ip"] = clean_ip
+            if latency_ms is not None and latency_ms >= 0:
+                rec["latencyMs"] = round(float(latency_ms), 1)
+            if battery is not None and 0 <= int(battery) <= 100:
+                rec["battery"] = int(battery)
+            if charging is not None:
+                rec["charging"] = bool(charging)
+
     def list_public(self) -> List[Dict[str, Any]]:
         now = int(time.time())
         with self._lock:
             out: List[Dict[str, Any]] = []
             for p in self._peers:
+                pid = str(p.get("id") or "")
                 name = str(p.get("name") or "Android 设备")
                 alias = str(p.get("alias") or "").strip()
+                online = (now - int(p.get("lastSeen", 0))) <= 90
+                telem = self._telemetry.get(pid) or {}
+                ip_val = str(telem.get("ip") or p.get("ip") or "")
                 out.append(
                     {
-                        "id": p.get("id", ""),
+                        "id": pid,
                         "name": name,
                         "alias": alias,
                         "displayName": alias or name,
                         "pairedAt": p.get("pairedAt", 0),
                         "lastSeen": p.get("lastSeen", 0),
-                        "online": (now - int(p.get("lastSeen", 0))) <= 90,
+                        "online": online,
+                        "ip": ip_val,
+                        "latencyMs": telem.get("latencyMs") if online else None,
+                        "battery": telem.get("battery") if online else None,
+                        "charging": bool(telem.get("charging", False)) if online else False,
                     }
                 )
             return out
@@ -643,6 +679,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if stik and verify_screen_ticket(stik):
                 pid = resolve_screen_ticket_peer(stik) or "screen_ticket"
         if pid:
+            cip = str(self.client_address[0] if self.client_address else "").strip()
+            if cip and not pid.startswith("harmony:") and pid not in ("harmony_paired", "screen_ticket"):
+                TABLET_PEERS.update_telemetry(pid, ip=cip)
             now_m = time.monotonic()
             should_touch = False
             with _PEER_TOUCH_LOCK:
@@ -652,7 +691,6 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     should_touch = True
             if should_touch:
                 try:
-                    cip = str(self.client_address[0] if self.client_address else "")
                     DEVICE_MANAGER.register_or_touch(device_id=pid, remote_ip=cip)
                 except Exception:
                     pass
@@ -1053,6 +1091,31 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/ping":
+            pid = self._authed_peer_id()
+            qs = urllib.parse.parse_qs(parsed.query)
+            lat_raw = (qs.get("latencyMs") or [self.headers.get("X-Tablet-Latency-Ms") or ""])[0]
+            bat_raw = (qs.get("battery") or [self.headers.get("X-Tablet-Battery") or ""])[0]
+            chg_raw = (qs.get("charging") or [self.headers.get("X-Tablet-Charging") or ""])[0]
+            lat_val: Optional[float] = None
+            bat_val: Optional[int] = None
+            chg_val: Optional[bool] = None
+            try:
+                if str(lat_raw).strip():
+                    lat_val = float(str(lat_raw).strip())
+            except ValueError:
+                lat_val = None
+            try:
+                if str(bat_raw).strip():
+                    bat_val = int(float(str(bat_raw).strip()))
+            except ValueError:
+                bat_val = None
+            if str(chg_raw).strip().lower() in ("1", "true", "yes"):
+                chg_val = True
+            elif str(chg_raw).strip().lower() in ("0", "false", "no"):
+                chg_val = False
+            cip = str(self.client_address[0] if self.client_address else "").strip()
+            if pid and not pid.startswith("harmony:") and pid != "harmony_paired":
+                TABLET_PEERS.update_telemetry(pid, ip=cip, latency_ms=lat_val, battery=bat_val, charging=chg_val)
             self._send_json(
                 200,
                 {
@@ -1143,7 +1206,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             items = []
             try:
                 for fn in os.listdir(RECEIVED_DIR):
-                    if fn.endswith(".part"):
+                    if fn.startswith(".") or fn.endswith(".part"):
                         continue
                     fp = os.path.join(RECEIVED_DIR, fn)
                     if os.path.isfile(fp) and not os.path.islink(fp):
@@ -1164,6 +1227,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             fp_real = os.path.realpath(fp)
             if (
                 not safe_name
+                or safe_name.startswith(".")
                 or safe_name in (".", "..")
                 or safe_name.endswith(".part")
                 or os.path.islink(fp)
