@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { pasteboard } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { LocalHdcClient } from './LocalHdcClient';
 
@@ -391,11 +392,22 @@ export class UinputInjector {
       return await this.runShell(shellCmd);
     }
     if (t === 'text') {
-      const rawText: string = (cmd.text ?? '').replace(/[\r\n]/g, ' ').slice(0, 200);
+      const rawText: string = (cmd.text ?? '').slice(0, 2000);
       if (rawText.length === 0) {
         return true;
       }
-      return await this.runShell(`uinput -K -t ${this.shellQuote(rawText)}`);
+      if (/^[\x20-\x7E]+$/.test(rawText) && rawText.length <= 200) {
+        return await this.runShell(`uinput -K -t ${this.shellQuote(rawText)}`);
+      }
+      try {
+        const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+        const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, rawText);
+        await pb.setData(data);
+        return await this.runShell(this.buildKeyComboCmd('v', 'ctrl'));
+      } catch (err) {
+        hilog.warn(DOMAIN, TAG, 'unicode text paste fallback failed: %{public}s', String(err));
+        return false;
+      }
     }
     if (t === 'action') {
       const act: string = (cmd.action ?? cmd.name ?? '').trim().toLowerCase();
