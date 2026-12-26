@@ -769,24 +769,48 @@ struct Index {
     const c: string = this.accentColor().replace('#', '');
     return `#${alphaHex}${c}`;
   }
-  private bgSurface(): string { return this.darkMode ? '#0C0E13' : '#F4F6FA'; }
-  private bgInset(): string { return this.darkMode ? '#1AFFFFFF' : '#CCFFFFFF'; }
-  private bgInput(): string { return this.darkMode ? '#14FFFFFF' : '#E6FFFFFF'; }
-  private bgBtn(): string { return this.darkMode ? '#22FFFFFF' : '#DCFFFFFF'; }
+  private bgSurface(): string { return this.darkMode ? '#0B0E17' : '#F4F6FA'; }
+  private bgInset(): string { return this.darkMode ? '#CC141B2B' : '#DBFFFFFF'; }
+  private bgInput(): string { return this.darkMode ? '#D9101624' : '#EBF8FAFC'; }
+  private bgBtn(): string { return this.darkMode ? '#D91C2438' : '#EBFFFFFF'; }
   private bgBtnActive(): string { return this.accentColor(); }
   private fgBtnActive(): string { return '#FFFFFF'; }
   private fgInk(): string { return this.darkMode ? '#F6F8FC' : '#0F172A'; }
   private fgSub(): string { return this.darkMode ? '#DCE4F2' : '#1E293B'; }
-  private fgMuted(): string { return this.darkMode ? '#9BA6B8' : '#475569'; }
-  private lineColor(): string { return this.darkMode ? '#2EFFFFFF' : '#D9DCE6'; }
-  private lineSubtle(): string { return this.darkMode ? '#1EFFFFFF' : '#E5E8F0'; }
-  private lineStrong(): string { return this.darkMode ? '#44FFFFFF' : '#C8CDD9'; }
-  private signalColor(): string { return this.darkMode ? '#E8263F' : '#CF0A2C'; }
-  private signalSoft(): string { return this.darkMode ? '#2E1A1E' : '#FDF2F4'; }
-  private signalBorder(): string { return this.darkMode ? '#592931' : '#F3C7CF'; }
-  private okColor(): string { return this.darkMode ? '#3FA96B' : '#1E7A46'; }
-  private okSoft(): string { return this.darkMode ? '#17261D' : '#F2F8F4'; }
-  private okBorder(): string { return this.darkMode ? '#284D37' : '#CBE5D4'; }
+  private fgMuted(): string { return this.darkMode ? '#94A3B8' : '#475569'; }
+  private lineColor(): string { return this.darkMode ? '#24FFFFFF' : '#D9DCE6'; }
+  private lineSubtle(): string { return this.darkMode ? '#18FFFFFF' : '#E5E8F0'; }
+  private lineStrong(): string { return this.darkMode ? '#38FFFFFF' : '#C8CDD9'; }
+  private signalColor(): string { return this.darkMode ? '#F43F5E' : '#CF0A2C'; }
+  private signalSoft(): string { return this.darkMode ? '#33F43F5E' : '#FDF2F4'; }
+  private signalBorder(): string { return this.darkMode ? '#66F43F5E' : '#F3C7CF'; }
+  private okColor(): string { return this.darkMode ? '#34D399' : '#1E7A46'; }
+  private okSoft(): string { return this.darkMode ? '#2210B981' : '#F2F8F4'; }
+  private okBorder(): string { return this.darkMode ? '#5234D399' : '#CBE5D4'; }
+
+  private formatLanSubtitle(): string {
+    const modeLabel: string = this.keepAliveOn ? '后台保活中' : '前台模式';
+    if (this.lanIp.includes('.')) {
+      return `${this.lanIp}:${DEFAULT_HTTP_PORT} · ${modeLabel}`;
+    }
+    return `局域网端口 ${DEFAULT_HTTP_PORT} · ${modeLabel}`;
+  }
+
+  private getPeerHostLabel(peer: PairedPeer | null): string {
+    if (peer !== null && peer.host && peer.host.trim().length > 0) {
+      return peer.host.trim();
+    }
+    return '';
+  }
+
+  private getActivePeer(): PairedPeer | null {
+    for (let i = 0; i < this.pairedPeers.length; i++) {
+      if (this.isPeerActive(this.pairedPeers[i])) {
+        return this.pairedPeers[i];
+      }
+    }
+    return null;
+  }
 
   private isHarmonyPc(): boolean {
     return String(deviceInfo.deviceType ?? '').toLowerCase() === '2in1';
@@ -3280,7 +3304,7 @@ struct Index {
         .height(34)
         .backgroundColor(this.bgInset())
         .borderRadius(17)
-        .border({ width: 0.5, color: this.lineColor() })
+        .border({ width: 0.8, color: this.lineColor(), radius: 17 })
         .onClick(() => {
           this.showSettings = false;
         })
@@ -3449,9 +3473,11 @@ struct Index {
           .width('100%')
           .padding(14)
           .backgroundColor(this.bgInset())
-          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+            colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+          })
           .borderRadius(14)
-          .border({ width: 0.8, color: this.lineColor() })
+          .border({ width: 0.8, color: this.lineColor(), radius: 14 })
           .clip(true)
 
           // Section 1: Trusted Devices (One-time auth per device)
@@ -3497,15 +3523,15 @@ struct Index {
                         .width(8)
                         .height(8)
                         .borderRadius(4)
-                        .backgroundColor(this.okColor())
+                        .backgroundColor(this.isPeerOnline(peer.id) ? this.okColor() : this.fgMuted())
                       Column({ space: 2 }) {
                         Text(peer.name || 'Windows PC')
                           .fontSize(14)
                           .fontWeight(FontWeight.Medium)
                           .fontColor(this.fgInk())
-                        Text(`首次认证：${this.formatPairedTime(peer.pairedAt)}`)
+                        Text(`${this.isPeerOnline(peer.id) ? '在线' : '离线'} · 首次认证：${this.formatPairedTime(peer.pairedAt)}`)
                           .fontSize(11.5)
-                          .fontColor(this.fgMuted())
+                          .fontColor(this.isPeerOnline(peer.id) ? this.okColor() : this.fgMuted())
                       }
                       .alignItems(HorizontalAlign.Start)
                       .layoutWeight(1)
@@ -3565,9 +3591,11 @@ struct Index {
                   .width('100%')
                   .padding(14)
                   .backgroundColor(this.bgInset())
-                  .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+                  .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+                    colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+                  })
                   .borderRadius(12)
-                  .border({ width: 0.8, color: this.lineColor() })
+                  .border({ width: 0.8, color: this.lineColor(), radius: 12 })
                   .clip(true)
                 }, (peer: PairedPeer) => peer.id)
               }.width('100%')
@@ -3611,9 +3639,11 @@ struct Index {
             .width('100%')
             .padding(14)
             .backgroundColor(this.bgInset())
-            .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+            .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+              colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+            })
             .borderRadius(12)
-            .border({ width: 0.8, color: this.lineColor() })
+            .border({ width: 0.8, color: this.lineColor(), radius: 12 })
             .clip(true)
           }.width('100%')
         }
@@ -3641,7 +3671,7 @@ struct Index {
   buildAddPcOverlay() {
     Column() {
       Row() {
-        Text('电脑设备管理')
+        Text('设备连接与切换')
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
           .fontColor(this.fgInk())
@@ -3651,11 +3681,11 @@ struct Index {
             .width(15)
             .height(15)
         }
-        .width(32)
-        .height(32)
+        .width(34)
+        .height(34)
         .backgroundColor(this.bgInset())
-        .borderRadius(16)
-        .border({ width: 0.5, color: this.lineColor() })
+        .borderRadius(17)
+        .border({ width: 0.8, color: this.lineColor(), radius: 17 })
         .onClick(() => {
           this.showAddPcModal = false;
         })
@@ -3670,59 +3700,70 @@ struct Index {
 
       Scroll() {
         Column({ space: 14 }) {
-          // Local 6-digit Pairing PIN (for PC -> Phone pairing)
-          Row({ space: 12 }) {
-            Column({ space: 4 }) {
+          // Local 6-digit Pairing PIN (for PC / Tablet -> Phone pairing)
+          Column({ space: 8 }) {
+            Row() {
               Text('本机 6 位配对码')
                 .fontSize(13)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.fgInk())
-              Text('供电脑端配对本机使用，切勿外泄')
+              Blank()
+              Text('供电脑/平板配对本机使用')
                 .fontSize(11)
                 .fontColor(this.fgMuted())
             }
-            .alignItems(HorizontalAlign.Start)
-            Blank()
-            Text(this.pinCode)
-              .id('phoneLocalPinCode')
-              .fontSize(20)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(this.fgInk())
-              .letterSpacing(3)
-            Button('刷新')
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            Row({ space: 10 }) {
+              Text(this.pinCode)
+                .id('phoneLocalPinCode')
+                .fontSize(22)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgInk())
+                .letterSpacing(4)
+              Blank()
+              Button({ type: ButtonType.Normal }) {
+                Text('刷新')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.fgInk())
+              }
               .id('phoneRefreshPinBtn')
-              .fontSize(12)
               .height(30)
-              .backgroundColor(this.bgInset())
-              .fontColor(this.fgInk())
+              .padding({ left: 12, right: 12 })
+              .backgroundColor(this.bgBtn())
               .borderRadius(8)
-              .border({ width: 0.5, color: this.lineColor() })
+              .border({ width: 0.8, color: this.lineStrong(), radius: 8 })
               .onClick(() => {
                 this.pinCode = this.pairing.rotatePin();
               })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
           .backgroundColor(this.bgInset())
-          .borderRadius(12)
-          .border({ width: 0.5, color: this.lineColor() })
+          .borderRadius(14)
+          .border({ width: 0.8, color: this.lineColor(), radius: 14 })
 
-          // Connected & Paired PCs inside Add/Manage PC Modal
+          // Connected & Paired Devices inside Add/Manage Device Modal
           Column({ space: 8 }) {
-            Text(`已连接与已配对电脑 (${this.pairedPeers.length})`)
+            Text(`已配对设备 (${this.pairedPeers.length})`)
               .fontSize(13.5)
               .fontWeight(FontWeight.Bold)
               .fontColor(this.fgInk())
               .width('100%')
 
             if (this.pairedPeers.length === 0) {
-              Text('暂未连接电脑，请在下方输入电脑端 6 位配对码添加')
+              Text('暂未连接设备，请在下方输入电脑端 6 位配对码添加')
                 .fontSize(12.5)
                 .fontColor(this.fgMuted())
                 .padding({ left: 12, right: 12, top: 10, bottom: 10 })
                 .backgroundColor(this.bgInset())
                 .borderRadius(10)
-                .border({ width: 0.5, color: this.lineColor() })
+                .border({ width: 0.5, color: this.lineColor(), radius: 10 })
                 .width('100%')
             } else {
               ForEach(this.pairedPeers, (peer: PairedPeer) => {
@@ -3743,8 +3784,8 @@ struct Index {
                       .textOverflow({ overflow: TextOverflow.Ellipsis })
                     Text(this.isPeerActive(peer)
                       ? (this.isPeerOnline(peer.id)
-                        ? `${peer.host || this.pcHostInput || '局域网'} · 当前控制中`
-                        : `${peer.host || '局域网'} · 当前目标（等待连接）`)
+                        ? `${this.getPeerHostLabel(peer).length > 0 ? this.getPeerHostLabel(peer) + ' · ' : ''}控制通道在线 · 当前控制中`
+                        : `${this.getPeerHostLabel(peer).length > 0 ? this.getPeerHostLabel(peer) + ' · ' : ''}当前目标（等待连接）`)
                       : (this.isPeerOnline(peer.id)
                         ? '已在线 · 点击切换控制'
                         : '已配对 · 点击设为当前'))
@@ -3794,12 +3835,13 @@ struct Index {
                 .width('100%')
                 .padding({ left: 12, right: 12, top: 10, bottom: 10 })
                 .backgroundColor(this.bgInset())
-                .borderRadius(10)
+                .borderRadius(12)
                 .border({
                   width: 1,
                   color: this.isPeerActive(peer)
                     ? (this.isPeerOnline(peer.id) ? this.okBorder() : this.signalBorder())
-                    : this.lineColor()
+                    : this.lineColor(),
+                  radius: 12
                 })
               }, (peer: PairedPeer) => `${peer.id}_${this.activePeerId}_${this.connectedPeerIds.join(',')}`)
             }
@@ -3820,11 +3862,11 @@ struct Index {
                   .fontSize(11.5)
                   .fontColor(this.fgSub())
               }
-              .height(26)
+              .height(28)
               .padding({ left: 10, right: 10 })
-              .backgroundColor(this.bgInset())
+              .backgroundColor(this.bgBtn())
               .borderRadius(8)
-              .border({ width: 0.5, color: this.lineStrong() })
+              .border({ width: 0.8, color: this.lineStrong(), radius: 8 })
               .onClick(() => {
                 this.discovery.probePcs();
                 this.statusMsg = '正在扫描同一 Wi-Fi 下的电脑...';
@@ -4119,7 +4161,12 @@ struct Index {
           }
         }
         .width('100%')
-        .padding({ left: 20, right: 20, top: 4, bottom: 28 })
+        .padding({
+          left: 20,
+          right: 20,
+          top: 4,
+          bottom: this.navBarHeightPx > 0 ? px2vp(this.navBarHeightPx) + 32 : 44
+        })
       }
       .layoutWeight(1)
       .scrollBar(BarState.Off)
@@ -4127,6 +4174,12 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor(this.bgSurface())
+    .linearGradient({
+      angle: this.bgAngle,
+      colors: this.darkMode
+        ? [[this.accentTintHex('26'), 0.0], ['#0B0E17', 0.36], ['#0F131F', 0.72], ['#090B11', 1.0]]
+        : [[this.accentTintHex('14'), 0.0], ['#F5F7FA', 0.34], ['#EEF1F6', 0.72], ['#E8ECF2', 1.0]]
+    })
   }
 
   @Builder
@@ -4210,11 +4263,11 @@ struct Index {
               .width(16)
               .height(16)
           }
-          .width(32)
-          .height(32)
+          .width(34)
+          .height(34)
           .backgroundColor(this.bgInset())
-          .borderRadius(16)
-          .border({ width: 0.5, color: this.lineColor() })
+          .borderRadius(17)
+          .border({ width: 0.8, color: this.lineColor(), radius: 17 })
           .onClick(() => {
             this.hapticBubble('key');
             this.refreshPeers();
@@ -4227,31 +4280,31 @@ struct Index {
               .width(6)
               .height(6)
               .borderRadius(3)
-              .backgroundColor(this.signalColor())
+              .backgroundColor(this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.accentColor() : this.fgMuted()))
             Row()
               .width(18)
               .height(2)
-              .backgroundColor(this.signalColor())
+              .backgroundColor(this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.accentColor() : this.fgMuted()))
             Row()
               .width(6)
               .height(6)
               .borderRadius(3)
-              .border({ width: 1.6, color: this.signalColor() })
+              .border({ width: 1.6, color: this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.accentColor() : this.fgMuted()), radius: 3 })
               .backgroundColor(this.bgSurface())
           }
 
           Blank()
 
           Button({ type: ButtonType.Normal }) {
-            Text('+ 添加电脑')
+            Text('+ 添加设备')
               .fontSize(12.5)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.fgBtnActive())
           }
-          .height(32)
-          .padding({ left: 12, right: 12 })
+          .height(34)
+          .padding({ left: 13, right: 13 })
           .backgroundColor(this.bgBtnActive())
-          .borderRadius(16)
+          .borderRadius(17)
           .onClick(() => {
             this.hapticBubble('key');
             this.showAddPcModal = true;
@@ -4262,11 +4315,11 @@ struct Index {
               .width(16)
               .height(16)
           }
-          .width(32)
-          .height(32)
+          .width(34)
+          .height(34)
           .backgroundColor(this.bgInset())
-          .borderRadius(16)
-          .border({ width: 0.5, color: this.lineColor() })
+          .borderRadius(17)
+          .border({ width: 0.8, color: this.lineColor(), radius: 17 })
           .onClick(() => {
             this.toggleTheme();
           })
@@ -4301,7 +4354,7 @@ struct Index {
 
           Text(this.btConnected
             ? `蓝牙 SPP 已连 ${this.btDeviceName}（仅键鼠/剪贴板，不支持投屏反控）`
-            : `${this.lanIp}:${DEFAULT_HTTP_PORT} · ${this.keepAliveOn ? '后台保活中' : '前台模式'}`)
+            : this.formatLanSubtitle())
             .fontSize(12.5)
             .fontColor(this.btConnected ? '#6366F1' : this.fgMuted())
         }
@@ -4435,6 +4488,9 @@ struct Index {
 
             Button({ type: ButtonType.Normal }) {
               Row({ space: 5 }) {
+                Image(this.darkMode ? $r('app.media.ic_laptop_dark') : $r('app.media.ic_laptop'))
+                  .width(15)
+                  .height(15)
                 Text(this.pcMirrorLoading ? '连接中...' : '电脑镜像')
                   .fontSize(13.5)
                   .fontWeight(FontWeight.Medium)
@@ -4445,8 +4501,8 @@ struct Index {
             .layoutWeight(1)
             .height(50)
             .backgroundColor(this.bgBtn())
-            .borderRadius(10)
-            .border({ width: 1, color: this.lineStrong() })
+            .borderRadius(12)
+            .border({ width: 0.8, color: this.lineStrong(), radius: 12 })
             .onClick(() => {
               this.hapticBubble('key');
               this.openPcMirror();
@@ -4465,8 +4521,8 @@ struct Index {
               .layoutWeight(1)
               .height(50)
               .backgroundColor(this.bgBtn())
-              .borderRadius(10)
-              .border({ width: 1, color: this.lineStrong() })
+              .borderRadius(12)
+              .border({ width: 0.8, color: this.lineStrong(), radius: 12 })
               .onClick(() => {
                 this.hapticBubble('key');
                 this.openHarmonyTabletExtendView();
@@ -4487,8 +4543,8 @@ struct Index {
               .layoutWeight(1)
               .height(50)
               .backgroundColor(this.bgBtn())
-              .borderRadius(10)
-              .border({ width: 1, color: this.lineStrong() })
+              .borderRadius(12)
+              .border({ width: 0.8, color: this.lineStrong(), radius: 12 })
               .onClick(() => {
                 this.hapticBubble('key');
                 this.setGamepadMode(true);
@@ -4498,17 +4554,22 @@ struct Index {
           .width('100%')
           }
 
-          // Quick Type-to-PC Row
+          // Quick Type-to-Device Row
           Row({ space: 8 }) {
-            TextInput({ text: this.pcTextInput, placeholder: '输入文字直接键入电脑...' })
+            TextInput({
+              text: this.pcTextInput,
+              placeholder: this.connectedPcName.length > 0 && this.connectedPcName.length <= 10
+                ? `发送到 ${this.connectedPcName}...`
+                : '输入文字发送到当前设备...'
+            })
               .layoutWeight(1)
-              .height(40)
+              .height(42)
               .fontSize(13.5)
               .fontColor(this.fgInk())
               .placeholderColor(this.fgMuted())
               .backgroundColor(this.bgInput())
-              .borderRadius(8)
-              .border({ width: 0.5, color: this.lineColor() })
+              .borderRadius(10)
+              .border({ width: 0.8, color: this.lineColor(), radius: 10 })
               .onChange((val: string) => {
                 this.pcTextInput = val;
               })
@@ -4523,22 +4584,22 @@ struct Index {
                   .fontColor(this.fgInk())
               }
             }
-            .height(40)
+            .height(42)
             .padding({ left: 14, right: 14 })
             .backgroundColor(this.bgBtn())
-            .borderRadius(8)
-            .border({ width: 1, color: this.lineStrong() })
+            .borderRadius(10)
+            .border({ width: 0.8, color: this.lineStrong(), radius: 10 })
             .onClick(() => {
               if (this.pcTextInput.length > 0) {
                 this.server.enqueuePcCommand(JSON.stringify({ type: 'text', text: this.pcTextInput }));
                 this.statusMsg = `已发送 (${this.pcTextInput.length} 字)`;
-                this.showTransferFeedback(true, '文字已发送到电脑', this.pcTextInput);
+                this.showTransferFeedback(true, '文字已发送', this.pcTextInput);
                 this.pcTextInput = '';
               }
             })
           }
           .width('100%')
-          .margin({ top: 10, bottom: 18 })
+          .margin({ top: 10, bottom: 16 })
 
           // Prominent Connected Device Status Banner (reflects real control-channel online state)
           Row({ space: 10 }) {
@@ -4553,16 +4614,16 @@ struct Index {
                 ? `当前已连接：${this.connectedPcName.length > 0 ? this.connectedPcName : (this.pairedPeers.length > 0 ? this.pairedPeers[this.pairedPeers.length - 1].name : 'Windows PC')}`
                 : (this.peerCount > 0
                   ? `已配对（等待连接）：${this.connectedPcName.length > 0 ? this.connectedPcName : this.pairedPeers[this.pairedPeers.length - 1].name}`
-                  : '暂未连接电脑'))
+                  : '暂未连接设备'))
                 .fontSize(14.5)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.fgInk())
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.pcConnected
-                ? `${this.pcHostInput} · 控制通道在线`
+                ? `${this.getPeerHostLabel(this.getActivePeer()).length > 0 ? this.getPeerHostLabel(this.getActivePeer()) + ' · ' : ''}控制通道在线${this.connectedPeerIds.length > 1 ? ` · ${this.connectedPeerIds.length} 台设备在线` : ''}`
                 : (this.serverRunning
-                  ? (this.peerCount > 0 ? `${this.pcHostInput} · ${this.statusMsg}` : '点右上角「+ 添加电脑」输入电脑 6 位配对码')
+                  ? (this.peerCount > 0 ? `${this.statusMsg}` : '点右上角「+ 添加设备」输入 6 位配对码')
                   : `服务未就绪 · ${this.statusMsg}`))
                 .fontSize(11.5)
                 .fontColor(this.pcConnected ? this.okColor() : this.fgMuted())
@@ -4576,10 +4637,10 @@ struct Index {
               .fontSize(12)
               .fontWeight(FontWeight.Medium)
               .fontColor(this.fgInk())
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .padding({ left: 11, right: 11, top: 6, bottom: 6 })
               .backgroundColor(this.bgBtn())
-              .borderRadius(8)
-              .border({ width: 0.5, color: this.lineStrong() })
+              .borderRadius(9)
+              .border({ width: 0.8, color: this.lineStrong(), radius: 9 })
               .onClick(() => {
                 this.hapticBubble('key');
                 this.lanIp = this.detectLanIp();
@@ -4588,11 +4649,13 @@ struct Index {
           }
           .width('100%')
           .padding({ left: 14, right: 12, top: 12, bottom: 12 })
-          .backgroundColor(this.pcConnected ? (this.darkMode ? '#7A163326' : '#CCEAF7EF') : this.bgInset())
-          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
-          .borderRadius(14)
-          .border({ width: 1, color: this.pcConnected ? this.okBorder() : this.lineColor() })
-          .shadow({ radius: 20, color: this.darkMode ? '#55000000' : '#180F172A', offsetX: 0, offsetY: 8 })
+          .backgroundColor(this.pcConnected ? (this.darkMode ? '#BF0E291E' : '#DCEAF7EF') : this.bgInset())
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+            colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+          })
+          .borderRadius(16)
+          .border({ width: 1, color: this.pcConnected ? this.okBorder() : this.lineColor(), radius: 16 })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#140F172A', offsetX: 0, offsetY: 6 })
           .clip(true)
           .margin({ bottom: 14 })
 
@@ -4658,9 +4721,9 @@ struct Index {
               }
               .width('100%')
               .padding(10)
-              .backgroundColor(this.bgInset())
-              .borderRadius(8)
-              .border({ width: 0.5, color: this.lineColor() })
+              .backgroundColor(this.bgInput())
+              .borderRadius(10)
+              .border({ width: 0.8, color: this.lineColor(), radius: 10 })
               .alignItems(HorizontalAlign.Start)
             }
           }
@@ -4668,10 +4731,12 @@ struct Index {
           .padding(14)
           .margin({ bottom: 12 })
           .backgroundColor(this.bgInset())
-          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+            colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+          })
           .borderRadius(16)
-          .border({ width: 1, color: this.lineColor() })
-          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#180F172A', offsetX: 0, offsetY: 6 })
+          .border({ width: 1, color: this.lineColor(), radius: 16 })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#140F172A', offsetX: 0, offsetY: 6 })
           .clip(true)
 
           // Hairline Section 2: Files & Photos
@@ -4704,11 +4769,11 @@ struct Index {
                     .fontColor(this.fgInk())
                 }
               }
-              .height(38)
+              .height(40)
               .layoutWeight(1)
               .backgroundColor(this.bgBtn())
-              .borderRadius(8)
-              .border({ width: 1, color: this.lineStrong() })
+              .borderRadius(10)
+              .border({ width: 0.8, color: this.lineStrong(), radius: 10 })
               .onClick(() => {
                 this.pickPhotosToPC();
               })
@@ -4724,11 +4789,11 @@ struct Index {
                     .fontColor(this.fgInk())
                 }
               }
-              .height(38)
+              .height(40)
               .layoutWeight(1)
               .backgroundColor(this.bgBtn())
-              .borderRadius(8)
-              .border({ width: 1, color: this.lineStrong() })
+              .borderRadius(10)
+              .border({ width: 0.8, color: this.lineStrong(), radius: 10 })
               .onClick(() => {
                 this.pickDocsToPC();
               })
@@ -4764,11 +4829,11 @@ struct Index {
                         .fontColor(this.fgInk())
                     }
                   }
-                  .height(28)
-                  .padding({ left: 9, right: 9 })
+                  .height(30)
+                  .padding({ left: 10, right: 10 })
                   .backgroundColor(this.bgBtn())
-                  .borderRadius(6)
-                  .border({ width: 1, color: this.lineStrong() })
+                  .borderRadius(8)
+                  .border({ width: 0.8, color: this.lineStrong(), radius: 8 })
                   .onClick(() => {
                     this.exportFileToSystem(item.name);
                   })
@@ -4778,11 +4843,11 @@ struct Index {
                       .width(13)
                       .height(13)
                   }
-                  .height(28)
-                  .width(30)
+                  .height(30)
+                  .width(32)
                   .backgroundColor(this.signalSoft())
-                  .borderRadius(6)
-                  .border({ width: 0.5, color: this.signalBorder() })
+                  .borderRadius(8)
+                  .border({ width: 0.8, color: this.signalBorder(), radius: 8 })
                   .onClick(() => {
                     this.server.deleteLocalFile(item.name);
                   })
@@ -4797,10 +4862,12 @@ struct Index {
           .padding(14)
           .margin({ bottom: 12 })
           .backgroundColor(this.bgInset())
-          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+            colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+          })
           .borderRadius(16)
-          .border({ width: 1, color: this.lineColor() })
-          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#180F172A', offsetX: 0, offsetY: 6 })
+          .border({ width: 1, color: this.lineColor(), radius: 16 })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#140F172A', offsetX: 0, offsetY: 6 })
           .clip(true)
 
           // Hairline Section 3: Wireless Debug Mode
@@ -4865,11 +4932,13 @@ struct Index {
               }
               .width('100%')
               .padding(12)
-              .backgroundColor(this.darkMode ? '#70112A2A' : '#CCEEFDFB')
-              .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+              .backgroundColor(this.darkMode ? '#B8102A2A' : '#CCEEFDFB')
+              .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+                colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+              })
               .borderRadius(12)
-              .border({ width: 1, color: this.darkMode ? '#4234D399' : '#995EEAD4' })
-              .shadow({ radius: 18, color: this.darkMode ? '#55000000' : '#1A0F172A', offsetX: 0, offsetY: 8 })
+              .border({ width: 1, color: this.darkMode ? '#4234D399' : '#995EEAD4', radius: 12 })
+              .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#140F172A', offsetX: 0, offsetY: 6 })
               .clip(true)
             }
           }
@@ -4877,10 +4946,12 @@ struct Index {
           .padding(14)
           .margin({ bottom: 12 })
           .backgroundColor(this.bgInset())
-          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular)
+          .backgroundBlurStyle(this.darkMode ? BlurStyle.Thin : BlurStyle.Regular, {
+            colorMode: this.darkMode ? ThemeColorMode.DARK : ThemeColorMode.LIGHT
+          })
           .borderRadius(16)
-          .border({ width: 1, color: this.lineColor() })
-          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#180F172A', offsetX: 0, offsetY: 6 })
+          .border({ width: 1, color: this.lineColor(), radius: 16 })
+          .shadow({ radius: 18, color: this.darkMode ? '#48000000' : '#140F172A', offsetX: 0, offsetY: 6 })
           .clip(true)
         }
         .padding({
