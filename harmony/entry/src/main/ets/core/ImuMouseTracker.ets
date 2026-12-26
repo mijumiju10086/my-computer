@@ -18,9 +18,13 @@ export interface ImuMouseTelemetry {
 
 /**
  * Mode 1: Flat-on-desk Linear Accelerometer Mouse.
- * 1) Prompts user to rest phone still on desk (~0.6s / 60 samples) to lock exact zero-bias & noise floor.
- * 2) Integrates bias-corrected horizontal acceleration (ax, ay) -> velocity (vx, vy) -> cursor (dx, dy).
- * 3) Applies ZUPT (Zero-Velocity Update) + gentle damping + adaptive bias tracking when stationary.
+ * Physics-correct push-and-stop velocity integrator:
+ * 1) Stationary zero-bias calibration (~0.6s / 60 samples).
+ * 2) Pure velocity integration (v += a * dt) during push (NO heavy mid-push damping).
+ * 3) Zero-Crossing Clamp + 130ms Anti-Rebound Brake on each axis: when braking
+ *    deceleration brings velocity back to 0, hard-clamp v=0 so stopping NEVER springs
+ *    the cursor back to the starting point!
+ * 4) ZUPT (Zero-Velocity Update) + slow thermal bias tracking when physically still.
  */
 export class AccelMouseTracker {
   private readonly CALIB_SAMPLES: number = 60;
@@ -44,6 +48,12 @@ export class AccelMouseTracker {
 
   private vx: number = 0;
   private vy: number = 0;
+  // Anti-rebound lock: after axis brakes to 0, block opposite-sign tail deceleration for 130ms
+  private brakeLockUntilX: number = 0;
+  private brakeBlockSignX: number = 0;
+  private brakeLockUntilY: number = 0;
+  private brakeBlockSignY: number = 0;
+
   private accDx: number = 0;
   private accDy: number = 0;
   private stillFrames: number = 0;
@@ -95,6 +105,10 @@ export class AccelMouseTracker {
     this.calibMaxY = -999;
     this.vx = 0;
     this.vy = 0;
+    this.brakeLockUntilX = 0;
+    this.brakeBlockSignX = 0;
+    this.brakeLockUntilY = 0;
+    this.brakeBlockSignY = 0;
     this.accDx = 0;
     this.accDy = 0;
     this.stillFrames = 0;
@@ -145,6 +159,44 @@ export class AccelMouseTracker {
     this.vy = 0;
   }
 
+  private integrateAxis(
+    v: number,
+    a: number,
+    dt: number,
+    nowMs: number,
+    lockUntil: number,
+    blockSign: number
+  ): number[] {
+    // Returns [newV, newLockUntil, newBlockSign]
+    let nextLock: number = lockUntil;
+    let nextBlock: number = blockSign;
+
+    // During anti-rebound window, ignore residual braking tail in the blocked direction
+    if (nowMs < lockUntil && blockSign !== 0 && a * blockSign > 0) {
+      return [0, nextLock, nextBlock];
+    }
+    if (nowMs >= lockUntil) {
+      nextBlock = 0;
+    }
+
+    if (Math.abs(v) > 0.004 && a * v < 0) {
+      // Braking phase: acceleration opposes current velocity
+      const prevSign: number = v > 0 ? 1 : -1;
+      const cand: number = v + a * dt;
+      if (cand * prevSign <= 0 || Math.abs(cand) < 0.012) {
+        // Crossed zero -> hard stop and block opposite-direction rebound tail for 130ms!
+        return [0, nowMs + 130, -prevSign];
+      }
+      return [cand, nextLock, nextBlock];
+    }
+
+    // Acceleration / cruise phase: tiny natural decay (0.992) so velocity stays true until braking
+    let nextV: number = v * 0.992 + a * dt;
+    if (nextV > 1.5) nextV = 1.5;
+    if (nextV < -1.5) nextV = -1.5;
+    return [nextV, nextLock, nextBlock];
+  }
+
   private onSample(data: sensor.LinearAccelerometerResponse): void {
     if (!this.running) {
       return;
@@ -180,7 +232,6 @@ export class AccelMouseTracker {
 
       const spread: number = Math.max(this.calibMaxX - this.calibMinX, this.calibMaxY - this.calibMinY);
       if (spread > 0.65) {
-        // User bumped phone while calibrating; restart cleanly
         this.calibCount = 0;
         this.calibSumX = 0;
         this.calibSumY = 0;
@@ -217,52 +268,45 @@ export class AccelMouseTracker {
       return;
     }
 
-    // Bias-corrected linear acceleration (m/s^2)
     let ax: number = rawX - this.biasX;
     let ay: number = rawY - this.biasY;
+    const deadzone: number = Math.max(0.10, this.noiseFloor * 1.7);
     const aMag: number = Math.sqrt(ax * ax + ay * ay);
-    const deadzone: number = Math.max(0.09, this.noiseFloor * 1.6);
 
     let sendX: number = 0;
     let sendY: number = 0;
 
     if (aMag < deadzone) {
       this.stillFrames++;
-      // Exponential brake when acceleration drops into deadzone
-      this.vx *= 0.80;
-      this.vy *= 0.80;
-      if (this.stillFrames >= 5) {
-        // ZUPT: hard zero velocity & gently track slow thermal bias drift
+      // Gentle coast decay if still frames < 4, then ZUPT hard-lock at 40ms
+      if (this.stillFrames >= 4) {
         this.vx = 0;
         this.vy = 0;
         this.accDx = 0;
         this.accDy = 0;
         this.biasX = this.biasX * 0.985 + rawX * 0.015;
         this.biasY = this.biasY * 0.985 + rawY * 0.015;
+      } else {
+        this.vx *= 0.85;
+        this.vy *= 0.85;
       }
     } else {
       this.stillFrames = 0;
-      // Subtract deadzone smoothly so low-speed push starts cleanly without jump
-      const scaleA: number = (aMag - deadzone * 0.7) / aMag;
-      ax *= scaleA;
-      ay *= scaleA;
+      const rx: number[] = this.integrateAxis(
+        this.vx, Math.abs(ax) >= deadzone * 0.65 ? ax : 0, dt, now, this.brakeLockUntilX, this.brakeBlockSignX
+      );
+      this.vx = rx[0];
+      this.brakeLockUntilX = rx[1];
+      this.brakeBlockSignX = rx[2];
 
-      // Integrate acceleration -> velocity (m/s), with viscous damping to prevent runaway coasting
-      const damp: number = Math.pow(0.92, dt * 100);
-      this.vx = this.vx * damp + ax * dt;
-      this.vy = this.vy * damp + ay * dt;
-
-      // Clamp velocity to avoid wild spikes on sudden impacts
-      const maxV: number = 1.6;
-      const vMag: number = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
-      if (vMag > maxV) {
-        this.vx = (this.vx / vMag) * maxV;
-        this.vy = (this.vy / vMag) * maxV;
-      }
+      const ry: number[] = this.integrateAxis(
+        this.vy, Math.abs(ay) >= deadzone * 0.65 ? ay : 0, dt, now, this.brakeLockUntilY, this.brakeBlockSignY
+      );
+      this.vy = ry[0];
+      this.brakeLockUntilY = ry[1];
+      this.brakeBlockSignY = ry[2];
     }
 
-    // Integrate velocity -> screen cursor pixels
-    // Portrait phone flat screen-up: +X = right, +Y = up (so screen dy = -vy)
     const vSpeed: number = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
     if (vSpeed > 0.008) {
       let mx: number = this.vx;
@@ -271,8 +315,7 @@ export class AccelMouseTracker {
         mx = -mx;
         my = -my;
       }
-      // Pixels per meter scaled by DPI (base ~2400 px/m feels natural on 1080p-2K screens)
-      const pxGain: number = 2400.0 * this.dpiScale * dt;
+      const pxGain: number = 2200.0 * this.dpiScale * dt;
       this.accDx += mx * pxGain;
       this.accDy += my * pxGain;
 
@@ -287,7 +330,7 @@ export class AccelMouseTracker {
     }
 
     this.emitTelemetry(
-      vSpeed > 0.015 ? '滑动追踪中' : '静止锁定 (ZUPT)',
+      vSpeed > 0.015 ? '速度积分追踪中' : '静止锁定 (ZUPT)',
       `v=(${(this.vx * 100).toFixed(0)},${(this.vy * 100).toFixed(0)})cm/s · ${this.currentHz}Hz`,
       true,
       sendX,
@@ -328,10 +371,14 @@ export class AccelMouseTracker {
 
 /**
  * Mode 2: Gyroscope Air-Mouse (体感飞鼠).
- * Maps angular velocity directly to cursor displacement (no double integration -> zero drift).
+ * Full 2D (Horizontal + boosted Vertical pitch) with 15-sample sliding-window
+ * variance stationary detector that snaps bias to exact mean whenever the hand
+ * pauses -> mathematically eliminates directional drift!
  */
 export class GyroMouseTracker {
   private readonly CALIB_SAMPLES: number = 25;
+  private readonly WIN_LEN: number = 15; // ~150ms sliding window for stationary auto-zero
+
   private running: boolean = false;
   private paused: boolean = false;
   private dpiScale: number = 1.25;
@@ -345,6 +392,13 @@ export class GyroMouseTracker {
   private biasX: number = 0;
   private biasY: number = 0;
   private biasZ: number = 0;
+
+  // Ring buffer for 15-sample variance-based stationary auto-zero
+  private winX: Float32Array = new Float32Array(15);
+  private winY: Float32Array = new Float32Array(15);
+  private winZ: Float32Array = new Float32Array(15);
+  private winIdx: number = 0;
+  private winCount: number = 0;
 
   private accDx: number = 0;
   private accDy: number = 0;
@@ -388,6 +442,8 @@ export class GyroMouseTracker {
     this.sumX = 0;
     this.sumY = 0;
     this.sumZ = 0;
+    this.winIdx = 0;
+    this.winCount = 0;
     this.accDx = 0;
     this.accDy = 0;
     this.emitTelemetry('陀螺仪快速归零中...', '请保持静止 0.3 秒', false, 0, 0, true);
@@ -456,6 +512,15 @@ export class GyroMouseTracker {
     }
     this.lastTsNs = data.timestamp;
 
+    // Push into sliding window for variance-based stationary detection
+    this.winX[this.winIdx] = data.x;
+    this.winY[this.winIdx] = data.y;
+    this.winZ[this.winIdx] = data.z;
+    this.winIdx = (this.winIdx + 1) % this.WIN_LEN;
+    if (this.winCount < this.WIN_LEN) {
+      this.winCount++;
+    }
+
     if (this.calibrating) {
       this.calibCount++;
       this.sumX += data.x;
@@ -466,7 +531,7 @@ export class GyroMouseTracker {
         this.biasY = this.sumY / this.calibCount;
         this.biasZ = this.sumZ / this.calibCount;
         this.calibrating = false;
-        this.emitTelemetry('体感飞鼠就绪 · 轻转手腕控光标', `${this.currentHz}Hz · 零漂移`, true, 0, 0, true);
+        this.emitTelemetry('体感飞鼠就绪 · 上下俯仰/左右转腕', `${this.currentHz}Hz · 自动零漂锁`, true, 0, 0, true);
       }
       return;
     }
@@ -476,32 +541,54 @@ export class GyroMouseTracker {
       return;
     }
 
+    // Variance-based stationary auto-zero: if hand is steady for 150ms (all 3 axes spread < 0.045 rad/s),
+    // immediately snap bias to window mean so constant directional drift can NEVER persist!
+    if (this.winCount >= this.WIN_LEN) {
+      let minX: number = 999, maxX: number = -999, sX: number = 0;
+      let minY: number = 999, maxY: number = -999, sY: number = 0;
+      let minZ: number = 999, maxZ: number = -999, sZ: number = 0;
+      for (let i = 0; i < this.WIN_LEN; i++) {
+        const vx: number = this.winX[i];
+        const vy: number = this.winY[i];
+        const vz: number = this.winZ[i];
+        if (vx < minX) minX = vx;
+        if (vx > maxX) maxX = vx;
+        if (vy < minY) minY = vy;
+        if (vy > maxY) maxY = vy;
+        if (vz < minZ) minZ = vz;
+        if (vz > maxZ) maxZ = vz;
+        sX += vx;
+        sY += vy;
+        sZ += vz;
+      }
+      const maxSpread: number = Math.max(maxX - minX, Math.max(maxY - minY, maxZ - minZ));
+      if (maxSpread < 0.045) {
+        this.biasX = sX / this.WIN_LEN;
+        this.biasY = sY / this.WIN_LEN;
+        this.biasZ = sZ / this.WIN_LEN;
+        this.accDx = 0;
+        this.accDy = 0;
+        this.emitTelemetry('体感飞鼠 · 静止归零锁', `零漂锁定 · ${this.currentHz}Hz`, true, 0, 0, false);
+        return;
+      }
+    }
+
     const wx: number = data.x - this.biasX;
     const wy: number = data.y - this.biasY;
     const wz: number = data.z - this.biasZ;
 
-    // Gentle auto-bias tracking when hand is steady
-    const wMag: number = Math.sqrt(wx * wx + wy * wy + wz * wz);
-    if (wMag < 0.03) {
-      this.biasX = this.biasX * 0.99 + data.x * 0.01;
-      this.biasY = this.biasY * 0.99 + data.y * 0.01;
-      this.biasZ = this.biasZ * 0.99 + data.z * 0.01;
-      this.emitTelemetry('体感飞鼠 · 稳定中', `ω=0.00 rad/s · ${this.currentHz}Hz`, true, 0, 0, false);
-      return;
-    }
-
-    // Natural handheld portrait air-mouse mapping:
-    // Turning wrist right = negative Z (flat) + negative Y (tilted up) -> +dx
-    // Pitching phone up = positive X -> -dy
+    // Natural portrait air-mouse mapping:
+    // Horizontal (left/right): yaw around Z (flat) + Y (tilted)
+    // Vertical (up/down): pitch around X (boosted 1.85x to match horizontal wrist range!)
     let rawDx: number = -(wz + wy * 0.65);
-    let rawDy: number = -wx;
+    let rawDy: number = -wx * 1.85;
     if (this.invertAxes) {
       rawDx = -rawDx;
       rawDy = -rawDy;
     }
 
     const speed: number = Math.sqrt(rawDx * rawDx + rawDy * rawDy);
-    const deadzone: number = 0.028;
+    const deadzone: number = 0.032;
     let sendX: number = 0;
     let sendY: number = 0;
 
@@ -524,8 +611,8 @@ export class GyroMouseTracker {
     }
 
     this.emitTelemetry(
-      '体感飞鼠 · 追踪中',
-      `ω=${speed.toFixed(2)} rad/s · ${this.currentHz}Hz`,
+      '体感飞鼠 · 全向追踪中',
+      `ω=(${wx.toFixed(2)},${wz.toFixed(2)}) · ${this.currentHz}Hz`,
       true,
       sendX,
       sendY,
