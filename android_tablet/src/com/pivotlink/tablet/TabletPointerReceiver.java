@@ -399,6 +399,9 @@ public class TabletPointerReceiver {
                 String body = readAll(is);
                 if (code == 200) {
                     res.put("ok", true);
+                } else if (code == 401) {
+                    res.put("ok", false);
+                    res.put("error", "鉴权失效，请重新配对");
                 } else if (code == 503) {
                     res.put("ok", false);
                     res.put("error", "请先在鸿蒙电脑端开启无线调试并点击「连接本机无线调试」");

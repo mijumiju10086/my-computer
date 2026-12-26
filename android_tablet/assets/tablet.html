@@ -5304,12 +5304,21 @@
     if (btnHmRight) btnHmRight.addEventListener('click', function() { sendHmCmd({ type: 'right_click' }, true); });
     if (btnHmBackspace) btnHmBackspace.addEventListener('click', function() { sendHmCmd({ type: 'key', key: 'backspace' }, true); });
     if (btnHmEnter) btnHmEnter.addEventListener('click', function() { sendHmCmd({ type: 'key', key: 'enter' }, true); });
+    function submitHmText() {
+      var txt = phoneHmTextIn ? String(phoneHmTextIn.value || '') : '';
+      if (!txt) return;
+      sendHmCmd({ type: 'text', text: txt }, true);
+      if (phoneHmTextIn) phoneHmTextIn.value = '';
+    }
     if (btnHmSendText) {
-      btnHmSendText.addEventListener('click', function() {
-        var txt = phoneHmTextIn ? String(phoneHmTextIn.value || '') : '';
-        if (!txt) return;
-        sendHmCmd({ type: 'text', text: txt }, true);
-        if (phoneHmTextIn) phoneHmTextIn.value = '';
+      btnHmSendText.addEventListener('click', submitHmText);
+    }
+    if (phoneHmTextIn) {
+      phoneHmTextIn.addEventListener('keydown', function(ev) {
+        if (ev && (ev.key === 'Enter' || ev.keyCode === 13)) {
+          ev.preventDefault();
+          submitHmText();
+        }
       });
     }
     document.addEventListener('visibilitychange', function() {
