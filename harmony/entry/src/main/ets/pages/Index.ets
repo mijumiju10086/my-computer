@@ -198,6 +198,19 @@ struct Index {
   private opticalWheelFingerId: number = -1;
   private lastOpticalWheelFingerId: number = -1;
   private lastOpticalWheelUpMs: number = 0;
+  @State portraitWheelTopVp: number = 122;
+  @State portraitWheelRightVp: number = 0;
+  @State portraitWheelDragging: boolean = false;
+  private padViewportWidthVp: number = 366;
+  private padViewportHeightVp: number = 800;
+  private wheelDragTimer: number = -1;
+  private wheelDragFingerId: number = -1;
+  private wheelDragLastFingerId: number = -1;
+  private wheelDragLastUpMs: number = 0;
+  private wheelDragStartX: number = 0;
+  private wheelDragStartY: number = 0;
+  private wheelDragStartRightVp: number = 0;
+  private wheelDragStartTopVp: number = 122;
   private opticalWheelLastY: number = 0;
   private opticalWheelStartY: number = 0;
   private opticalWheelMoved: number = 0;
@@ -2565,6 +2578,100 @@ struct Index {
     }
   }
 
+  private cancelPortraitWheelDrag(): void {
+    if (this.wheelDragTimer !== -1) {
+      clearTimeout(this.wheelDragTimer);
+      this.wheelDragTimer = -1;
+    }
+    this.portraitWheelDragging = false;
+    this.wheelDragFingerId = -1;
+  }
+
+  private handlePortraitWheelDragTouch(ev: TouchEvent): void {
+    ev.stopPropagation();
+    const touches: TouchObject[] = ev.touches ? ev.touches : [];
+    const changed: TouchObject | undefined = (ev.changedTouches && ev.changedTouches.length > 0)
+      ? ev.changedTouches[0]
+      : (touches.length > 0 ? touches[0] : undefined);
+    if (ev.type === TouchType.Down) {
+      if (this.wheelDragFingerId === -1 && changed) {
+        this.wheelDragFingerId = changed.id;
+        this.wheelDragStartX = changed.windowX;
+        this.wheelDragStartY = changed.windowY;
+        this.wheelDragStartRightVp = this.portraitWheelRightVp;
+        this.wheelDragStartTopVp = this.portraitWheelTopVp;
+        this.portraitWheelDragging = false;
+        if (this.wheelDragTimer !== -1) {
+          clearTimeout(this.wheelDragTimer);
+        }
+        const fid: number = changed.id;
+        this.wheelDragTimer = setTimeout(() => {
+          this.wheelDragTimer = -1;
+          if (this.wheelDragFingerId === fid) {
+            this.portraitWheelDragging = true;
+            this.hapticBubble('click');
+            this.showPadHud('拖动调整滚轮位置');
+          }
+        }, 260);
+      }
+      return;
+    }
+    if (ev.type === TouchType.Move) {
+      if (this.wheelDragFingerId === -1) {
+        return;
+      }
+      let activeTouch: TouchObject | undefined = undefined;
+      for (let i = 0; i < touches.length; i++) {
+        if (touches[i].id === this.wheelDragFingerId) {
+          activeTouch = touches[i];
+          break;
+        }
+      }
+      if (!activeTouch) {
+        return;
+      }
+      const dx: number = activeTouch.windowX - this.wheelDragStartX;
+      const dy: number = activeTouch.windowY - this.wheelDragStartY;
+      if (!this.portraitWheelDragging) {
+        if (Math.hypot(dx, dy) > 14 && this.wheelDragTimer !== -1) {
+          clearTimeout(this.wheelDragTimer);
+          this.wheelDragTimer = -1;
+        }
+        return;
+      }
+      const maxRight: number = Math.max(0, this.padViewportWidthVp - 52);
+      const nextRight: number = Math.max(0, Math.min(maxRight, this.wheelDragStartRightVp - dx));
+      const minTop: number = Math.max(10, px2vp(this.statusBarHeightPx) + 6);
+      const maxTop: number = Math.max(minTop, this.padViewportHeightVp - 336 - 76);
+      const nextTop: number = Math.max(minTop, Math.min(maxTop, this.wheelDragStartTopVp + dy));
+      this.portraitWheelRightVp = Math.round(nextRight);
+      this.portraitWheelTopVp = Math.round(nextTop);
+      return;
+    }
+    if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+      let matched: boolean = ev.type === TouchType.Cancel;
+      if (!matched) {
+        const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+        if (chList.length === 0) {
+          matched = true;
+        } else {
+          for (let i = 0; i < chList.length; i++) {
+            if (chList[i].id === this.wheelDragFingerId) {
+              matched = true;
+              break;
+            }
+          }
+        }
+      }
+      if (!matched) {
+        return;
+      }
+      this.wheelDragLastFingerId = this.wheelDragFingerId;
+      this.wheelDragLastUpMs = Date.now();
+      this.cancelPortraitWheelDrag();
+    }
+  }
+
   private setPcMirrorMode(enable: boolean): void {
     this.pcMirrorMenuOpen = false;
     if (enable) {
@@ -3004,6 +3111,7 @@ struct Index {
 
   private releaseAllTouchpadInputs(): void {
     this.stopKeyRepeat();
+    this.cancelPortraitWheelDrag();
     if (this.padHudTimer !== -1) {
       clearTimeout(this.padHudTimer);
       this.padHudTimer = -1;
@@ -3191,10 +3299,13 @@ struct Index {
   }
 
   private isMouseBtnFinger(id: number): boolean {
+    const now: number = Date.now();
     return (this.leftBtnDrag.fingerId !== -1 && id === this.leftBtnDrag.fingerId) ||
       (this.rightBtnDrag.fingerId !== -1 && id === this.rightBtnDrag.fingerId) ||
       (this.opticalWheelFingerId !== -1 && id === this.opticalWheelFingerId) ||
-      (this.lastOpticalWheelFingerId !== -1 && id === this.lastOpticalWheelFingerId && (Date.now() - this.lastOpticalWheelUpMs) < 120);
+      (this.lastOpticalWheelFingerId !== -1 && id === this.lastOpticalWheelFingerId && (now - this.lastOpticalWheelUpMs) < 120) ||
+      (this.wheelDragFingerId !== -1 && id === this.wheelDragFingerId) ||
+      (this.wheelDragLastFingerId !== -1 && id === this.wheelDragLastFingerId && (now - this.wheelDragLastUpMs) < 120);
   }
 
   private handlePadTouch(event: TouchEvent): void {
@@ -3887,52 +3998,89 @@ struct Index {
             .hitTestBehavior(HitTestMode.Transparent)
           }
 
-          // Flush-Right Upper 3/4 Mouse Middle-Button Scroll Wheel (Both Portrait & Landscape; hides when keyboard bar is open to prevent occluding right-side buttons)
+          // Flush-Right Mouse Middle-Button Scroll Wheel (Portrait: thick black drag bar on top + 310vp body; Landscape: upper 3/4)
           if (!this.showKbBar) {
             Stack({ alignContent: Alignment.TopEnd }) {
-              Column({ space: 8 }) {
-                Text('▲')
-                  .fontSize(10)
-                  .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
-                Column({ space: 8 }) {
-                  ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
+              Column({ space: 4 }) {
+                if (this.padIsPortrait) {
+                  Column() {
                     Row()
-                      .width(idx % 2 === 0 ? 28 : 18)
-                      .height(3)
-                      .borderRadius(1.5)
-                      .backgroundColor(this.opticalWheelActive ? this.signalColor() : this.lineStrong())
-                  })
+                      .width(36)
+                      .height(6)
+                      .borderRadius(3)
+                      .backgroundColor(this.portraitWheelDragging ? this.signalColor() : '#000000')
+                      .border({
+                        width: 1,
+                        color: this.portraitWheelDragging ? this.signalColor() : (this.darkMode ? '#5A6475' : '#000000')
+                      })
+                  }
+                  .width(52)
+                  .height(22)
+                  .justifyContent(FlexAlign.Center)
+                  .alignItems(HorizontalAlign.Center)
+                  .onTouch((ev: TouchEvent) => this.handlePortraitWheelDragTouch(ev))
+                  .hitTestBehavior(HitTestMode.Block)
                 }
-                .translate({ y: this.opticalWheelOffset * 0.35 })
-                Column({ space: 2 }) {
-                  Text('滚轮')
-                    .fontSize(10.5)
-                    .fontWeight(FontWeight.Medium)
-                    .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgSub())
-                  Text('中键')
-                    .fontSize(9.5)
+
+                Column({ space: 8 }) {
+                  Text('▲')
+                    .fontSize(10)
+                    .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
+                  Column({ space: 8 }) {
+                    ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
+                      Row()
+                        .width(idx % 2 === 0 ? 28 : 18)
+                        .height(3)
+                        .borderRadius(1.5)
+                        .backgroundColor(this.opticalWheelActive ? this.signalColor() : this.lineStrong())
+                    })
+                  }
+                  .translate({ y: this.opticalWheelOffset * 0.35 })
+                  Column({ space: 2 }) {
+                    Text('滚轮')
+                      .fontSize(10.5)
+                      .fontWeight(FontWeight.Medium)
+                      .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgSub())
+                    Text('中键')
+                      .fontSize(9.5)
+                      .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  Text('▼')
+                    .fontSize(10)
                     .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
                 }
+                .width(52)
+                .height(this.padIsPortrait ? 310 : '75%')
+                .justifyContent(FlexAlign.SpaceBetween)
                 .alignItems(HorizontalAlign.Center)
-                Text('▼')
-                  .fontSize(10)
-                  .fontColor(this.opticalWheelActive ? this.signalColor() : this.fgMuted())
+                .padding({ top: 14, bottom: 14, left: 4, right: 2 })
+                .backgroundColor(this.opticalWheelActive ? this.signalSoft() : this.bgInset())
+                .borderRadius(this.padIsPortrait && this.portraitWheelRightVp > 4
+                  ? (this.portraitWheelRightVp >= Math.max(0, this.padViewportWidthVp - 56)
+                    ? { topLeft: 0, bottomLeft: 0, topRight: 24, bottomRight: 24 }
+                    : { topLeft: 24, bottomLeft: 24, topRight: 24, bottomRight: 24 })
+                  : { topLeft: 24, bottomLeft: 24, topRight: 0, bottomRight: 0 })
+                .border({
+                  width: this.padIsPortrait && this.portraitWheelRightVp > 4
+                    ? (this.portraitWheelRightVp >= Math.max(0, this.padViewportWidthVp - 56)
+                      ? { top: 1, left: 0, bottom: 1, right: 1 }
+                      : { top: 1, left: 1, bottom: 1, right: 1 })
+                    : { top: 1, left: 1, bottom: 1, right: 0 },
+                  color: this.portraitWheelDragging
+                    ? this.signalColor()
+                    : (this.opticalWheelActive ? this.signalColor() : this.lineStrong())
+                })
+                .clip(true)
+                .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
+                .hitTestBehavior(HitTestMode.Block)
               }
               .width(52)
-              .height(this.padIsPortrait ? 310 : '75%')
-              .justifyContent(FlexAlign.SpaceBetween)
-              .alignItems(HorizontalAlign.Center)
-              .padding({ top: 14, bottom: 14, left: 4, right: 2 })
-              .margin({ top: this.padIsPortrait ? '18%' : 10, right: 0 })
-              .backgroundColor(this.opticalWheelActive ? this.signalSoft() : this.bgInset())
-              .borderRadius({ topLeft: 24, bottomLeft: 24, topRight: 0, bottomRight: 0 })
-              .border({
-                width: { top: 1, left: 1, bottom: 1, right: 0 },
-                color: this.opticalWheelActive ? this.signalColor() : this.lineStrong()
+              .margin({
+                top: this.padIsPortrait ? this.portraitWheelTopVp : 10,
+                right: this.padIsPortrait ? this.portraitWheelRightVp : 0
               })
-              .clip(true)
-              .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
-              .hitTestBehavior(HitTestMode.Block)
+              .hitTestBehavior(HitTestMode.Transparent)
             }
             .width('100%')
             .height('100%')
@@ -4368,6 +4516,8 @@ struct Index {
       const w: number = Number(cur.width);
       const h: number = Number(cur.height);
       if (w > 0 && h > 0) {
+        this.padViewportWidthVp = w;
+        this.padViewportHeightVp = h;
         const nextPortrait: boolean = this.detectWindowPortrait(w, h);
         if (this.padIsPortrait !== nextPortrait) {
           this.padIsPortrait = nextPortrait;
