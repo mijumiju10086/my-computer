@@ -793,7 +793,9 @@
     font-size: 13px; color: var(--text); line-height: 1.5;
     white-space: pre-wrap; word-break: break-word; max-height: 92px; overflow: hidden;
   }
-  .file-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; color: var(--text); }
+  .file-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .file-name { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .file-meta { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); font-size: 12px; }
   .empty { text-align: center; padding: 26px 20px; color: var(--muted); font-size: 12.5px; }
 
@@ -2667,6 +2669,24 @@ function setFileDeviceFilter(key) {
   renderFileList();
 }
 
+function formatFileSentTime(raw) {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return { short: '', full: '' };
+  const ms = n < 1e12 ? n * 1000 : n;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return { short: '', full: '' };
+  const pad = (v) => String(v).padStart(2, '0');
+  const y = d.getFullYear();
+  const mo = pad(d.getMonth() + 1);
+  const da = pad(d.getDate());
+  const hh = pad(d.getHours());
+  const mm = pad(d.getMinutes());
+  const ss = pad(d.getSeconds());
+  const nowY = new Date().getFullYear();
+  const short = (y === nowY ? `${mo}-${da}` : `${y}-${mo}-${da}`) + ` ${hh}:${mm}`;
+  return { short, full: `${y}-${mo}-${da} ${hh}:${mm}:${ss}` };
+}
+
 function renderFileList() {
   const list = activeFileDeviceFilter === 'all'
     ? allFilesCache
@@ -2696,10 +2716,15 @@ function renderFileList() {
       const actionBtn = loc === 'phone'
         ? `<button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}" title="复制到电脑（保留源文件）">复制到电脑</button>`
         : `<button class="btn sm" data-file-action="open_dir" data-file-name="${escapeHtml(f.name)}">打开目录</button>`;
+      const sizeText = f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB';
+      const sent = formatFileSentTime(f.mtime || f.sentAt || f.time || f.ts);
+      const timeHtml = sent.short ? ` · <span class="file-time" title="发送时间：${escapeHtml(sent.full)}">${escapeHtml(sent.short)}</span>` : '';
       return `
         <div class="list-item">
-          <div class="file-name">${escapeHtml(f.name)}</div>
-          <span class="muted">${f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB'}</span>
+          <div class="file-main">
+            <div class="file-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</div>
+            <div class="file-meta">${sizeText}${timeHtml}</div>
+          </div>
           ${actionBtn}
           <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}" data-file-location="${escapeHtml(loc)}">删除</button>
         </div>

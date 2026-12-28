@@ -5841,7 +5841,16 @@
           nm.textContent = String(item.name || '');
           var meta = document.createElement('div');
           meta.style.cssText = 'font-size:11px;color:var(--muted);margin-top:2px;';
-          meta.textContent = fmtPhoneFileBytes(item.size);
+          var rawTs = Number(item.mtime || item.sentAt || item.time || 0);
+          var tsStr = '';
+          if (rawTs > 0 && isFinite(rawTs)) {
+            var d = new Date(rawTs < 1e12 ? rawTs * 1000 : rawTs);
+            if (!isNaN(d.getTime())) {
+              var p2 = function(v) { return String(v).padStart(2, '0'); };
+              tsStr = ' · ' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+            }
+          }
+          meta.textContent = fmtPhoneFileBytes(item.size) + tsStr;
           info.appendChild(nm);
           info.appendChild(meta);
           var dlBtn = document.createElement('button');
