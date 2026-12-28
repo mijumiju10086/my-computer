@@ -535,6 +535,8 @@ class AppState:
         self._last_rediscover_ts: float = 0.0
         self.clip_history: List[Dict[str, Any]] = []
         self.logs: List[str] = []
+        self._transfer_seq: int = 0
+        self.transfers: List[Dict[str, Any]] = []
         self.load_config()
         self._load_known_phone_files()
 
@@ -556,6 +558,72 @@ class AppState:
         with self.lock:
             self.logs.insert(0, f"[{ts}] {msg}")
             self.logs = self.logs[:50]
+
+    def start_transfer(
+        self,
+        filename: str,
+        total_bytes: int,
+        target: str = "手机",
+        source: str = "manual",
+    ) -> str:
+        now_s = time.strftime("%H:%M:%S")
+        with self.lock:
+            self._transfer_seq += 1
+            tid = f"tx_{int(time.time() * 1000)}_{self._transfer_seq}"
+            rec: Dict[str, Any] = {
+                "id": tid,
+                "name": filename,
+                "totalBytes": max(0, int(total_bytes)),
+                "sentBytes": 0,
+                "percent": 0,
+                "phase": "buffering",
+                "target": target or "手机",
+                "source": source,
+                "remoteVerified": False,
+                "savedName": "",
+                "error": "",
+                "speedBps": 0,
+                "elapsedMs": 0,
+                "startedAt": now_s,
+                "updatedAt": now_s,
+                "_t0": time.perf_counter(),
+                "_send_t0": 0.0,
+            }
+            self.transfers.insert(0, rec)
+            self.transfers = self.transfers[:12]
+            return tid
+
+    def update_transfer(self, tid: str, **fields: Any) -> None:
+        now_s = time.strftime("%H:%M:%S")
+        now_p = time.perf_counter()
+        with self.lock:
+            for rec in self.transfers:
+                if rec.get("id") != tid:
+                    continue
+                for k, v in fields.items():
+                    rec[k] = v
+                total = int(rec.get("totalBytes") or 0)
+                sent = int(rec.get("sentBytes") or 0)
+                if "percent" not in fields:
+                    if total > 0:
+                        rec["percent"] = max(0, min(100, int(round(sent * 100 / total))))
+                    elif rec.get("phase") == "success":
+                        rec["percent"] = 100
+                t0 = float(rec.get("_t0") or now_p)
+                rec["elapsedMs"] = max(0, int((now_p - t0) * 1000))
+                send_t0 = float(rec.get("_send_t0") or 0.0)
+                if send_t0 > 0 and sent > 0 and rec.get("phase") in ("sending", "verifying", "success"):
+                    dt_send = max(0.05, now_p - send_t0)
+                    rec["speedBps"] = int(sent / dt_send)
+                rec["updatedAt"] = now_s
+                break
+
+    def get_transfers(self) -> List[Dict[str, Any]]:
+        with self.lock:
+            return [
+                {k: v for k, v in rec.items() if not k.startswith("_")}
+                for rec in self.transfers[:12]
+            ]
 
     def add_clip_history(self, direction: str, text: str, device_name: str = "", device_type: str = "") -> None:
         orig_len = len(text)
@@ -765,15 +833,36 @@ class AppState:
             c = self.client()
             if not c or not c.token:
                 return
+            target_label = self.device_name or "手机"
             for p in batch:
+                name = os.path.basename(p)
+                tid = ""
                 try:
-                    name = os.path.basename(p)
                     size = os.path.getsize(p)
-                    res = c.upload_file(p, remote_name=name)
-                    if res.get("ok"):
-                        self.log(f"复制的文件已自动秒传到手机: {name} ({size / 1024:.1f} KB)")
+                    tid = self.start_transfer(name, size, target=target_label, source="auto_copy")
+                    self.update_transfer(tid, phase="sending", sentBytes=0, _send_t0=time.perf_counter())
+                    last_tick = [0.0]
+
+                    def _on_prog(sent: int, total: int, _tid: str = tid, _lt: List[float] = last_tick) -> None:
+                        now = time.perf_counter()
+                        if sent >= total or (now - _lt[0]) >= 0.12:
+                            _lt[0] = now
+                            ph = "verifying" if (total > 0 and sent >= total) else "sending"
+                            self.update_transfer(_tid, phase=ph, sentBytes=sent)
+
+                    res = c.upload_file(p, remote_name=name, on_progress=_on_prog)
+                    if res.get("ok") and res.get("_http_status") == 200:
+                        saved = str(res.get("name") or name)
+                        self.update_transfer(tid, phase="success", sentBytes=size, percent=100, remoteVerified=True, savedName=saved)
+                        self.log(f"复制的文件已确认送达手机: {name} ({size / 1024:.1f} KB)")
+                    else:
+                        err = str(res.get("error") or f"手机未确认接收 (HTTP {res.get('_http_status', 0)})")
+                        self.update_transfer(tid, phase="failed", remoteVerified=False, error=err)
+                        self.log(f"自动传文件失败 ({name}): {err}")
                 except Exception as e:
-                    self.log(f"自动传文件失败 ({os.path.basename(p)}): {e}")
+                    if tid:
+                        self.update_transfer(tid, phase="failed", remoteVerified=False, error=str(e))
+                    self.log(f"自动传文件失败 ({name}): {e}")
 
         threading.Thread(target=_upload_batch, name="FilePushWorker", daemon=True).start()
 
@@ -1383,6 +1472,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "tabletPeerCount": len(tablet_peers),
                     "connectedTablets": tablet_peers,
                     "bgTheme": load_bg_theme(),
+                    "transfers": STATE.get_transfers(),
                     "logs": list(STATE.logs[:25]),
                 }
             self._send_json(200, state_payload)
@@ -1888,25 +1978,67 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 return
             raw_name = self.headers.get("X-Filename") or f"upload_{int(time.time())}.bin"
             filename = urllib.parse.unquote(raw_name)
+            tid = STATE.start_transfer(filename, length, target=STATE.device_name or "手机", source="manual")
             tmp_fd, tmp_path = tempfile.mkstemp(prefix="pivotlink_")
             try:
                 remaining = length
+                received = 0
+                last_buf_tick = 0.0
                 with os.fdopen(tmp_fd, "wb") as f:
                     while remaining > 0:
-                        chunk = self.rfile.read(min(65536, remaining))
+                        chunk = self.rfile.read(min(262144, remaining))
                         if not chunk:
                             break
                         f.write(chunk)
                         remaining -= len(chunk)
+                        received += len(chunk)
+                        now_p = time.perf_counter()
+                        if remaining == 0 or (now_p - last_buf_tick) >= 0.15:
+                            last_buf_tick = now_p
+                            STATE.update_transfer(tid, phase="buffering", sentBytes=received)
                 if remaining != 0:
-                    self._send_json(400, {"ok": False, "error": f"incomplete upload body ({length - remaining}/{length})"})
+                    err_msg = f"本地上传中断 ({length - remaining}/{length})"
+                    STATE.update_transfer(tid, phase="failed", remoteVerified=False, error=err_msg)
+                    STATE.log(f"发送到手机失败: {filename} ({err_msg})")
+                    self._send_json(400, {"ok": False, "error": err_msg, "transferId": tid, "remoteVerified": False})
                     return
-                res = cli.upload_file(tmp_path, remote_name=filename)
-                if res.get("ok"):
-                    STATE.log(f"已发送文件到手机: {filename} ({length / 1024:.1f} KB)")
-                self._send_json(200 if res.get("ok") else 502, res)
+
+                STATE.update_transfer(tid, phase="sending", sentBytes=0, percent=0, _send_t0=time.perf_counter())
+                last_send_tick = [0.0]
+
+                def _on_prog(sent: int, total: int) -> None:
+                    now_p = time.perf_counter()
+                    if sent >= total or (now_p - last_send_tick[0]) >= 0.12:
+                        last_send_tick[0] = now_p
+                        ph = "verifying" if (total > 0 and sent >= total) else "sending"
+                        STATE.update_transfer(tid, phase=ph, sentBytes=sent)
+
+                res = cli.upload_file(tmp_path, remote_name=filename, on_progress=_on_prog)
+                verified = bool(res.get("ok")) and res.get("_http_status") == 200
+                res["transferId"] = tid
+                res["remoteVerified"] = verified
+                if verified:
+                    saved_name = str(res.get("name") or filename)
+                    STATE.update_transfer(
+                        tid,
+                        phase="success",
+                        sentBytes=length,
+                        percent=100,
+                        remoteVerified=True,
+                        savedName=saved_name,
+                    )
+                    STATE.log(f"已发送并确认手机接收: {filename} ({length / 1024:.1f} KB)")
+                    self._send_json(200, res)
+                else:
+                    err_msg = str(res.get("error") or f"手机未确认接收 (HTTP {res.get('_http_status', 0)})")
+                    STATE.update_transfer(tid, phase="failed", remoteVerified=False, error=err_msg)
+                    STATE.log(f"发送到手机失败: {filename} ({err_msg})")
+                    self._send_json(502, res)
             except Exception as e:
-                self._send_json(502, {"ok": False, "error": str(e)})
+                err_msg = str(e)
+                STATE.update_transfer(tid, phase="failed", remoteVerified=False, error=err_msg)
+                STATE.log(f"发送到手机失败: {filename} ({err_msg})")
+                self._send_json(502, {"ok": False, "error": err_msg, "transferId": tid, "remoteVerified": False})
             finally:
                 try:
                     os.unlink(tmp_path)

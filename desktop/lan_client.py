@@ -150,11 +150,13 @@ class PivotLinkClient:
         remote_name: Optional[str] = None,
         on_progress: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
-        """Stream a local file of arbitrary size to /api/files/upload in 64KB chunks."""
+        """Stream a local file of arbitrary size to /api/files/upload in 256KB chunks."""
         size = os.path.getsize(local_path)
         filename = remote_name or os.path.basename(local_path)
         encoded_name = urllib.parse.quote(filename)
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=60.0)
+        # Scale timeout for large files over slower Wi-Fi/hotspot links (60s–600s)
+        upload_timeout = max(60.0, min(600.0, size / (256 * 1024) + 30.0))
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=upload_timeout)
         try:
             conn.putrequest("POST", "/api/files/upload")
             conn.putheader("Host", f"{self.host}:{self.port}")
@@ -169,7 +171,7 @@ class PivotLinkClient:
             sent = 0
             with open(local_path, "rb") as f:
                 while True:
-                    chunk = f.read(65536)
+                    chunk = f.read(262144)
                     if not chunk:
                         break
                     conn.send(chunk)

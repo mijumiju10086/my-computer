@@ -684,6 +684,89 @@
   .dropzone-title { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 8px; }
   .dropzone-sub { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
 
+  /* Real-time File Transfer Status Panel */
+  .transfer-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .transfer-row {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--inset);
+    border: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .transfer-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .transfer-name {
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex: 1;
+  }
+  .transfer-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .transfer-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .transfer-badge.busy {
+    background: rgba(37, 99, 235, 0.12);
+    color: #2563eb;
+  }
+  .transfer-badge.ok {
+    background: rgba(22, 163, 74, 0.12);
+    color: #15803d;
+  }
+  .transfer-badge.err {
+    background: rgba(220, 38, 38, 0.12);
+    color: #dc2626;
+  }
+  .transfer-bar {
+    height: 4px;
+    width: 100%;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .transfer-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--theme-accent, #2563eb);
+    transition: width 0.2s ease;
+  }
+  .transfer-err-msg {
+    font-size: 11.5px;
+    color: #dc2626;
+    word-break: break-all;
+  }
+
   /* Inputs & Unified 2-Tier Button Hierarchy */
   .row { display: flex; gap: 8px; align-items: center; }
   input[type="text"], textarea {
@@ -1342,6 +1425,7 @@
             <div id="uploadStatus" class="dropzone-sub"></div>
             <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
           </div>
+          <div id="homeTransferList" class="transfer-list" style="display:none"></div>
         </div>
 
         <div class="card home-card-clip">
@@ -1451,6 +1535,7 @@
         <button class="btn primary" onclick="refreshFiles()">刷新列表</button>
       </div>
     </div>
+    <div id="filesTransferList" class="transfer-list" style="display:none;margin-top:0;margin-bottom:12px"></div>
     <div id="fileDevicePills" class="geek-device-pills"></div>
     <div id="fileList" class="dev-sections">
       <div class="empty">点击右上角「刷新列表」加载各设备文件。</div>
@@ -2416,6 +2501,7 @@ async function refreshState() {
     if (upSt && !upSt.dataset.busy) {
       upSt.textContent = onlineTotal === 0 ? '请先在右侧扫码或输入 6 位配对码连接手机/平板' : '';
     }
+    renderTransferList(Array.isArray(d.transfers) ? d.transfers : []);
     const clipPaused = !!d.clipboardPaused;
     const clipRem = Number(d.clipboardPausedRemainingSec || 0);
     const fmtRem = (sec) => {
@@ -2611,25 +2697,142 @@ async function triggerRing(action) {
   refreshState();
 }
 
-async function uploadFiles(files) {
-  const status = document.getElementById('uploadStatus');
-  for (const file of files) {
-    status.textContent = `正在流式秒传：${file.name} (${(file.size / 1024 / 1024).toFixed(2)} MB)...`;
-    const r = await fetch('/api/upload', {
-      method: 'POST',
-      headers: { 'X-Filename': encodeURIComponent(file.name) },
-      body: file
-    });
-    const d = await r.json();
-    if (d.ok) {
-      status.textContent = `已完成秒传：${file.name}`;
-      toast(`已发送到手机：${file.name}`);
-    } else {
-      status.textContent = `传输失败：${d.error || '未知错误'}`;
-      toast(d.error || '传输失败', true);
-    }
+function formatTransferBytes(b) {
+  const n = Number(b || 0);
+  if (n >= 1024 * 1024 * 1024) return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`;
+  if (n >= 1024 * 1024) return `${(n / 1024 / 1024).toFixed(2)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function renderTransferList(transfers) {
+  const items = (Array.isArray(transfers) ? transfers : []).slice(0, 4);
+  const targets = [
+    document.getElementById('homeTransferList'),
+    document.getElementById('filesTransferList'),
+  ].filter(Boolean);
+  if (!targets.length) return;
+  if (!items.length) {
+    targets.forEach(el => { el.style.display = 'none'; el.innerHTML = ''; });
+    return;
   }
-  refreshState();
+  const html = items.map(t => {
+    const phase = t.phase || 'sending';
+    const pct = Math.max(0, Math.min(100, Number(t.percent || 0)));
+    const totalStr = formatTransferBytes(t.totalBytes);
+    const sentStr = formatTransferBytes(t.sentBytes);
+    const speedBps = Number(t.speedBps || 0);
+    const speedStr = speedBps >= 1024 * 1024
+      ? `${(speedBps / 1024 / 1024).toFixed(1)} MB/s`
+      : (speedBps >= 1024 ? `${(speedBps / 1024).toFixed(0)} KB/s` : '');
+    const elapsedSec = t.elapsedMs ? `${(Number(t.elapsedMs) / 1000).toFixed(1)}s` : '';
+    let badgeCls = 'busy';
+    let badgeTxt = `传输中 ${pct}%`;
+    let showBar = true;
+    if (phase === 'buffering') {
+      badgeTxt = `本地缓冲 ${pct}%`;
+    } else if (phase === 'sending') {
+      badgeTxt = `发送中 ${pct}%${speedStr ? ' · ' + speedStr : ''}`;
+    } else if (phase === 'verifying') {
+      badgeTxt = '等待手机写入确认…';
+    } else if (phase === 'success' && t.remoteVerified) {
+      badgeCls = 'ok';
+      badgeTxt = `✓ 手机已确认接收${elapsedSec ? ' · ' + elapsedSec : ''}`;
+      showBar = false;
+    } else if (phase === 'failed') {
+      badgeCls = 'err';
+      badgeTxt = '✕ 传输失败';
+      showBar = false;
+    }
+    const metaRight = showBar
+      ? `${sentStr} / ${totalStr}`
+      : `${totalStr} · ${escapeHtml(t.updatedAt || t.startedAt || '')}`;
+    const errLine = (phase === 'failed' && t.error)
+      ? `<div class="transfer-err-msg">原因：${escapeHtml(t.error)}</div>`
+      : '';
+    const barLine = showBar
+      ? `<div class="transfer-bar"><div class="transfer-bar-fill" style="width:${pct}%"></div></div>`
+      : '';
+    return `<div class="transfer-row">
+      <div class="transfer-top">
+        <span class="transfer-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</span>
+        <span class="transfer-meta">${metaRight}</span>
+        <span class="transfer-badge ${badgeCls}">${badgeTxt}</span>
+      </div>
+      ${barLine}
+      ${errLine}
+    </div>`;
+  }).join('');
+  targets.forEach(el => {
+    el.style.display = 'flex';
+    el.innerHTML = html;
+  });
+}
+
+window.__uploadingFiles = window.__uploadingFiles || new Set();
+window.__uploadStatusTimer = null;
+
+async function uploadFiles(files) {
+  const list = Array.from(files || []);
+  const status = document.getElementById('uploadStatus');
+  const fp = document.getElementById('filePicker');
+  if (!list.length) return;
+  if (window.__uploadStatusTimer) {
+    clearTimeout(window.__uploadStatusTimer);
+    window.__uploadStatusTimer = null;
+  }
+  status.dataset.busy = '1';
+  const pollId = setInterval(() => { refreshState(); }, 350);
+  let lastMsg = '';
+  try {
+    for (const file of list) {
+      const key = `${file.name}::${file.size}`;
+      if (window.__uploadingFiles.has(key)) {
+        toast(`「${file.name}」正在传输中，请勿重复发送`, true);
+        continue;
+      }
+      window.__uploadingFiles.add(key);
+      status.textContent = `正在发送：${file.name} (${formatTransferBytes(file.size)})，等待手机确认…`;
+      try {
+        const r = await fetch('/api/upload', {
+          method: 'POST',
+          headers: { 'X-Filename': encodeURIComponent(file.name) },
+          body: file
+        });
+        let d = {};
+        try { d = await r.json(); } catch (_) { d = { ok: false, error: `HTTP ${r.status}` }; }
+        if (r.ok && d.ok && d.remoteVerified !== false) {
+          lastMsg = `✓ 手机已确认接收：${file.name}`;
+          status.textContent = lastMsg;
+          toast(`手机已确认接收：${file.name}`);
+        } else {
+          const err = d.error || `手机未确认接收 (HTTP ${r.status})`;
+          lastMsg = `✕ 传输失败：${file.name}（${err}）`;
+          status.textContent = lastMsg;
+          toast(`传输失败：${err}`, true);
+        }
+      } catch (e) {
+        const err = (e && e.message) ? e.message : '网络中断';
+        lastMsg = `✕ 传输失败：${file.name}（${err}）`;
+        status.textContent = lastMsg;
+        toast(`传输失败：${err}`, true);
+      } finally {
+        window.__uploadingFiles.delete(key);
+      }
+    }
+  } finally {
+    clearInterval(pollId);
+    if (fp) fp.value = '';
+    await refreshState();
+    if (typeof refreshFiles === 'function') {
+      try { refreshFiles(); } catch (_) {}
+    }
+    window.__uploadStatusTimer = setTimeout(() => {
+      if (status && status.textContent === lastMsg) {
+        delete status.dataset.busy;
+      }
+    }, 4500);
+  }
 }
 
 let allFilesCache = [];
