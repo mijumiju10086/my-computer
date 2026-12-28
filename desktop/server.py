@@ -1487,7 +1487,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 if res.get("ok") and os.path.isfile(tmp_dest):
                     os.replace(tmp_dest, dest)
                     res["path"] = dest
-                    STATE.log(f"已保存到电脑: {dest}")
+                    res["copied"] = True
+                    res["sourcePreserved"] = True
+                    STATE.log(f"已复制到电脑（保留源文件）: {dest}")
                 else:
                     try:
                         if os.path.exists(tmp_dest):

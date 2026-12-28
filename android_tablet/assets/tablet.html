@@ -3239,7 +3239,7 @@
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
           '</div>' +
-          '<button class="btn sm row-act" data-dl="' + escHtml(f.name) + '">下载</button>' +
+          '<button class="btn sm row-act" data-dl="' + escHtml(f.name) + '" title="复制到本机（保留源文件）">复制到本机</button>' +
         '</div>';
       }).join('');
       list.querySelectorAll('[data-dl]').forEach((b) => {
@@ -3256,7 +3256,7 @@
             const resp = await fetch(dlUrl, {
               headers: { 'X-Tablet-Token': token }
             });
-            if (!resp.ok) { showToast('下载失败 (HTTP ' + resp.status + ')'); return; }
+            if (!resp.ok) { showToast('复制失败 (HTTP ' + resp.status + ')'); return; }
             const blob = await resp.blob();
             const objUrl = URL.createObjectURL(blob);
             const a = document.createElement('a');
@@ -3266,9 +3266,9 @@
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
-            showToast('已开始下载: ' + fname);
+            showToast('已复制到本机（源文件保留）: ' + fname);
           } catch (_) {
-            showToast('下载失败，请检查网络连接');
+            showToast('复制失败，请检查网络连接');
           }
         });
       });
@@ -5847,7 +5847,8 @@
           var dlBtn = document.createElement('button');
           dlBtn.className = 'btn sm';
           dlBtn.style.cssText = 'height:28px;padding:0 10px;font-size:11.5px;flex-shrink:0;';
-          dlBtn.textContent = '下载';
+          dlBtn.textContent = '复制到本机';
+          dlBtn.title = '复制到本机（保留源文件）';
           dlBtn.addEventListener('click', function() {
             if (window.AndroidBridge && window.AndroidBridge.downloadPhoneFileNative) {
               window.AndroidBridge.downloadPhoneFileNative(String(item.name || ''));

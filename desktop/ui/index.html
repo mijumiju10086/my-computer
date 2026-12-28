@@ -2694,7 +2694,7 @@ function renderFileList() {
     const rows = files.map(f => {
       const loc = f.location || 'phone';
       const actionBtn = loc === 'phone'
-        ? `<button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}">拉取到电脑</button>`
+        ? `<button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}" title="复制到电脑（保留源文件）">复制到电脑</button>`
         : `<button class="btn sm" data-file-action="open_dir" data-file-name="${escapeHtml(f.name)}">打开目录</button>`;
       return `
         <div class="list-item">
@@ -2729,8 +2729,12 @@ async function refreshFiles() {
 async function downloadFile(name) {
   const r = await fetch('/api/download?name=' + encodeURIComponent(name));
   const d = await r.json();
-  if (d.ok) toast(`已保存到电脑：${name}`);
-  else toast(d.error || '下载失败', true);
+  if (d.ok) {
+    toast(`已复制到电脑（源文件保留）：${name}`);
+    refreshFiles();
+  } else {
+    toast(d.error || '复制失败', true);
+  }
   refreshState();
 }
 
