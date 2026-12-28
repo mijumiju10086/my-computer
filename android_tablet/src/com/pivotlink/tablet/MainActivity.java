@@ -597,25 +597,58 @@ public class MainActivity extends Activity {
         return String.format(java.util.Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0));
     }
 
+    private static int computeTransferReadTimeoutMs(long totalBytes) {
+        long mb = Math.max(0L, totalBytes) / (1024L * 1024L);
+        long ms = 60000L + mb * 4000L;
+        if (ms < 60000L) ms = 60000L;
+        if (ms > 600000L) ms = 600000L;
+        return (int) ms;
+    }
+
+    private void notifyWebUploadProgress(final String text) {
+        if (webView == null) return;
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "window.__onSharedUploadProgress && window.__onSharedUploadProgress(" + JSONObject.quote(text) + ")",
+                        null);
+            }
+        });
+    }
+
     private void startSharedUploadBatch(final String base, final String tok, final List<Uri> batch) {
         Toast.makeText(this, "正在发送 " + batch.size() + " 个文件到电脑...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             int okCount = 0;
             String lastName = "";
+            String lastErr = "";
+            int idx = 0;
             for (Uri uri : batch) {
+                idx++;
                 String fname = resolveDisplayName(uri);
                 lastName = fname;
-                if (uploadSharedUri(base, tok, uri, fname)) {
+                String prefix = batch.size() > 1 ? ("[" + idx + "/" + batch.size() + "] ") : "";
+                notifyWebUploadProgress(prefix + "准备上传: " + fname + "...");
+                String err = uploadSharedUri(base, tok, uri, fname, prefix);
+                if (err == null) {
                     okCount++;
+                } else {
+                    lastErr = err;
                 }
             }
             final int fOk = okCount;
             final int fTotal = batch.size();
             final String fLast = lastName;
+            final String fErr = lastErr;
             runOnUiThread(() -> {
-                String msg = fOk == fTotal
-                        ? (fTotal == 1 ? "已发送到电脑：" + fLast : "已发送 " + fOk + " 个文件到电脑")
-                        : "发送完成：成功 " + fOk + "/" + fTotal + " 个";
+                String msg;
+                if (fOk == fTotal) {
+                    msg = fTotal == 1 ? "已发送到电脑：" + fLast : "已发送 " + fOk + " 个文件到电脑";
+                } else if (fOk == 0) {
+                    msg = "发送失败：" + (fErr.isEmpty() ? fLast : fErr);
+                } else {
+                    msg = "发送完成：成功 " + fOk + "/" + fTotal + " 个" + (fErr.isEmpty() ? "" : "（" + fErr + "）");
+                }
                 Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
                 if (webView != null) {
                     String safeMsg = JSONObject.quote(msg);
@@ -625,15 +658,14 @@ public class MainActivity extends Activity {
         }, "SharedFileUploader").start();
     }
 
-    private boolean uploadSharedUri(String baseUrl, String tok, Uri uri, String filename) {
+    private String uploadSharedUri(String baseUrl, String tok, Uri uri, String filename, String progressPrefix) {
         HttpURLConnection conn = null;
         try {
             String encName = URLEncoder.encode(filename, "UTF-8").replace("+", "%20");
             URL url = new URL(baseUrl + "/api/upload?name=" + encName);
             conn = openDirectConnection(url);
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(60000);
+            conn.setConnectTimeout(8000);
             conn.setDoOutput(true);
             conn.setRequestProperty("X-MyComputer-Token", tok);
             conn.setRequestProperty("X-Tablet-Token", tok);
@@ -645,32 +677,49 @@ public class MainActivity extends Activity {
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      OutputStream fos = new FileOutputStream(tmp)) {
                     if (in == null) {
-                        return false;
+                        return "无法读取文件: " + filename;
                     }
-                    byte[] buf = new byte[65536];
+                    byte[] buf = new byte[262144];
                     int n;
                     while ((n = in.read(buf)) > 0) {
                         fos.write(buf, 0, n);
                         totalLen += n;
                     }
                 }
+                conn.setReadTimeout(computeTransferReadTimeoutMs(totalLen));
                 conn.setFixedLengthStreamingMode(totalLen);
+                long sent = 0;
+                long lastReportMs = 0;
+                int lastPct = -1;
                 try (InputStream fis = new java.io.FileInputStream(tmp);
                      OutputStream out = conn.getOutputStream()) {
-                    byte[] buf = new byte[65536];
+                    byte[] buf = new byte[262144];
                     int n;
                     while ((n = fis.read(buf)) > 0) {
                         out.write(buf, 0, n);
+                        sent += n;
+                        long now = System.currentTimeMillis();
+                        int pct = totalLen > 0 ? (int) ((sent * 100L) / totalLen) : 100;
+                        if (pct >= 100 || (now - lastReportMs >= 250 && pct != lastPct)) {
+                            lastReportMs = now;
+                            lastPct = pct;
+                            notifyWebUploadProgress(progressPrefix + "正在上传 " + filename + " (" + pct + "% · " + formatByteSize(sent) + "/" + formatByteSize(totalLen) + ")");
+                        }
                     }
                     out.flush();
                 }
+                notifyWebUploadProgress(progressPrefix + "等待电脑写入确认: " + filename + "...");
             } finally {
                 if (tmp.exists()) tmp.delete();
             }
             int code = conn.getResponseCode();
-            return code >= 200 && code < 300;
-        } catch (Exception ignored) {
-            return false;
+            if (code >= 200 && code < 300) {
+                return null;
+            }
+            return "HTTP " + code + " (" + filename + ")";
+        } catch (Exception e) {
+            String em = e.getMessage();
+            return (em != null && !em.trim().isEmpty()) ? em.trim() : e.getClass().getSimpleName();
         } finally {
             if (conn != null) conn.disconnect();
         }
@@ -963,8 +1012,15 @@ public class MainActivity extends Activity {
                         startSharedUploadBatch(upUrl, upTok, uris);
                     } else {
                         Toast.makeText(this, "请先配对局域网电脑后再上传文件", Toast.LENGTH_SHORT).show();
+                        if (webView != null) {
+                            webView.evaluateJavascript("window.__onSharedUpload && window.__onSharedUpload(\"\",false)", null);
+                        }
                     }
+                } else if (webView != null) {
+                    webView.evaluateJavascript("window.__onSharedUpload && window.__onSharedUpload(\"\",false)", null);
                 }
+            } else if (webView != null) {
+                webView.evaluateJavascript("window.__onSharedUpload && window.__onSharedUpload(\"\",false)", null);
             }
             pendingNativeUploadUrl = "";
             pendingNativeUploadToken = "";
@@ -1228,8 +1284,8 @@ public class MainActivity extends Activity {
                 conn = openDirectConnection(url);
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(30000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(120000);
                 if (token != null && !token.isEmpty()) {
                     conn.setRequestProperty("X-Tablet-Token", token);
                 }
@@ -1272,7 +1328,7 @@ public class MainActivity extends Activity {
                     }
                     if (os == null) throw new Exception("OutputStream unavailable");
                     try (OutputStream out = os) {
-                        byte[] buf = new byte[32768];
+                        byte[] buf = new byte[262144];
                         int n;
                         while ((n = is.read(buf)) > 0) {
                             out.write(buf, 0, n);
@@ -2450,8 +2506,7 @@ public class MainActivity extends Activity {
             URL url = new URL("http://" + host + ":19810/api/files/upload");
             conn = openDirectConnection(url);
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(60000);
+            conn.setConnectTimeout(8000);
             conn.setDoOutput(true);
             conn.setRequestProperty("X-MyComputer-Token", tok);
             conn.setRequestProperty("X-Filename", encName);
@@ -2463,17 +2518,18 @@ public class MainActivity extends Activity {
                 try (InputStream in = getContentResolver().openInputStream(uri);
                      OutputStream fos = new FileOutputStream(tmp)) {
                     if (in == null) return false;
-                    byte[] buf = new byte[65536];
+                    byte[] buf = new byte[262144];
                     int n;
                     while ((n = in.read(buf)) > 0) {
                         fos.write(buf, 0, n);
                         totalLen += n;
                     }
                 }
+                conn.setReadTimeout(computeTransferReadTimeoutMs(totalLen));
                 conn.setFixedLengthStreamingMode(totalLen);
                 try (InputStream fis = new java.io.FileInputStream(tmp);
                      OutputStream out = conn.getOutputStream()) {
-                    byte[] buf = new byte[65536];
+                    byte[] buf = new byte[262144];
                     int n;
                     while ((n = fis.read(buf)) > 0) {
                         out.write(buf, 0, n);
@@ -2506,8 +2562,8 @@ public class MainActivity extends Activity {
                 conn = openDirectConnection(url);
                 conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("GET");
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(30000);
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(120000);
                 conn.setRequestProperty("X-MyComputer-Token", tok);
                 int code = conn.getResponseCode();
                 if (code != 200) {
@@ -2528,14 +2584,27 @@ public class MainActivity extends Activity {
                         if (insertedUri == null) throw new Exception("MediaStore insert failed");
                         os = cr.openOutputStream(insertedUri);
                     } else {
-                        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
+                        File dir;
+                        boolean canWritePublic = (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                == android.content.pm.PackageManager.PERMISSION_GRANTED);
+                        if (canWritePublic) {
+                            dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "MyComputer");
+                        } else {
+                            File appDl = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                            dir = new File(appDl != null ? appDl : getFilesDir(), "MyComputer");
+                        }
                         if (!dir.exists()) dir.mkdirs();
                         outFile = new File(dir, safeName);
+                        String canonDir = dir.getCanonicalPath();
+                        String canonOut = outFile.getCanonicalPath();
+                        if (!canonOut.startsWith(canonDir + File.separator)) {
+                            throw new SecurityException("invalid download path");
+                        }
                         os = new FileOutputStream(outFile);
                     }
                     if (os == null) throw new Exception("OutputStream unavailable");
                     try (OutputStream out = os) {
-                        byte[] buf = new byte[32768];
+                        byte[] buf = new byte[262144];
                         int n;
                         while ((n = is.read(buf)) > 0) {
                             out.write(buf, 0, n);

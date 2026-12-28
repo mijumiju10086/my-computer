@@ -1007,7 +1007,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             for fn in files:
                 if not fn.endswith(".ets"):
                     continue
-                lines = open(os.path.join(dirpath, fn), "r", encoding="utf-8").read().splitlines()
+                with open(os.path.join(dirpath, fn), "r", encoding="utf-8") as f:
+                    lines = f.read().splitlines()
                 for i, ln in enumerate(lines):
                     if ".request(" in ln:
                         req_count += 1
@@ -1036,7 +1037,9 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             for fn in files:
                 if not fn.endswith(".java"):
                     continue
-                for i, ln in enumerate(open(os.path.join(dirpath, fn), "r", encoding="utf-8").read().splitlines(), 1):
+                with open(os.path.join(dirpath, fn), "r", encoding="utf-8") as f:
+                    java_lines = f.read().splitlines()
+                for i, ln in enumerate(java_lines, 1):
                     if "openConnection(" in ln:
                         conn_count += 1
                         self.assertIn("Proxy.NO_PROXY", ln, f"{fn}:L{i} missing Proxy.NO_PROXY")
@@ -1052,8 +1055,10 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("code == 401", tpr_java)
         self.assertIn("code == 503", tpr_java)
 
-        t1 = open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb").read()
-        t2 = open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb").read()
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb") as f1:
+            t1 = f1.read()
+        with open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb") as f2:
+            t2 = f2.read()
         self.assertEqual(t1, t2)
         self.assertIn(b"btnHmBackspace", t1)
         self.assertIn(b"submitHmText", t1)

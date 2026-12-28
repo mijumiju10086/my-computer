@@ -113,6 +113,38 @@ class TestP1Hardening(unittest.TestCase):
             self.assertIn(token, idx_src)
         self.assertNotIn("esc(t.name)", idx_src)
 
+    def test_android_and_web_transfer_hardening(self):
+        repo_root = os.path.abspath(os.path.join(DESKTOP_DIR, ".."))
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            java_src = f.read()
+        for token in (
+            "computeTransferReadTimeoutMs(",
+            "notifyWebUploadProgress(",
+            "window.__onSharedUploadProgress",
+            "new byte[262144]",
+            "setReadTimeout(120000)",
+        ):
+            self.assertIn(token, java_src)
+        self.assertGreaterEqual(java_src.count("new byte[262144]"), 6)
+        self.assertGreaterEqual(java_src.count("canonOut.startsWith(canonDir + File.separator)"), 2)
+
+        with open(os.path.join(DESKTOP_DIR, "ui", "tablet.html"), "r", encoding="utf-8") as f:
+            tab_src = f.read()
+        for token in (
+            "let __uploadingToPc = false;",
+            "uploadSingleFileXhr",
+            "xhr.upload.onprogress",
+            "window.__onSharedUploadProgress",
+            "上传失败（0/",
+            "电脑已确认保存",
+        ):
+            self.assertIn(token, tab_src)
+
+        with open(os.path.join(DESKTOP_DIR, "tablet_server.py"), "r", encoding="utf-8") as f:
+            ts_src = f.read()
+        self.assertIn("self.rfile.read(min(262144, remaining))", ts_src)
+        self.assertIn('"remoteVerified": True', ts_src)
+
 
 if __name__ == "__main__":
     unittest.main()

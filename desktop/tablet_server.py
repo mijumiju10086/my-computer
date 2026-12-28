@@ -1632,7 +1632,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 with open(part_path, "wb") as out:
                     while remaining > 0:
-                        chunk = self.rfile.read(min(65536, remaining))
+                        chunk = self.rfile.read(min(262144, remaining))
                         if not chunk:
                             break
                         out.write(chunk)
@@ -1658,7 +1658,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(500, {"ok": False, "error": str(e)})
                 return
-            self._send_json(200, {"ok": True, "saved": clean})
+            self._send_json(200, {"ok": True, "saved": clean, "bytes": length, "remoteVerified": True})
             return
 
         if path == "/api/screen/ticket":

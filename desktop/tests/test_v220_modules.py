@@ -516,16 +516,19 @@ class TestV220Modules(unittest.TestCase):
     def test_multi_platform_harmony_and_android_phone_support(self):
         import os
         repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        mod_json = open(os.path.join(repo_root, "harmony", "entry", "src", "main", "module.json5"), encoding="utf-8").read()
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "module.json5"), encoding="utf-8") as f:
+            mod_json = f.read()
         self.assertIn('"phone"', mod_json)
         self.assertIn('"tablet"', mod_json)
         self.assertIn('"2in1"', mod_json)
 
-        ability_ets = open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "entryability", "EntryAbility.ets"), encoding="utf-8").read()
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "entryability", "EntryAbility.ets"), encoding="utf-8") as f:
+            ability_ets = f.read()
         self.assertIn("isPc2in1", ability_ets)
         self.assertIn("if (!isPc2in1)", ability_ets)
 
-        index_ets = open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), encoding="utf-8").read()
+        with open(os.path.join(repo_root, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), encoding="utf-8") as f:
+            index_ets = f.read()
         self.assertIn("isHarmonyPc()", index_ets)
         self.assertIn("isHarmonyTablet()", index_ets)
         self.assertIn("currentHarmonyDeviceType()", index_ets)
@@ -534,15 +537,18 @@ class TestV220Modules(unittest.TestCase):
         self.assertIn("if (!this.isHarmonyTablet())", index_ets)
         self.assertIn("无虚拟屏", index_ets)
 
-        ui_tablet = open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb").read()
-        apk_tablet = open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb").read()
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "rb") as f:
+            ui_tablet = f.read()
+        with open(os.path.join(repo_root, "android_tablet", "assets", "tablet.html"), "rb") as f:
+            apk_tablet = f.read()
         self.assertEqual(ui_tablet, apk_tablet)
         ui_text = ui_tablet.decode("utf-8", errors="replace")
         self.assertIn("isAndroidPhoneClient", ui_text)
         self.assertIn("android_phone", ui_text)
         self.assertIn("android_tablet", ui_text)
 
-        ts_py = open(os.path.join(repo_root, "desktop", "tablet_server.py"), encoding="utf-8").read()
+        with open(os.path.join(repo_root, "desktop", "tablet_server.py"), encoding="utf-8") as f:
+            ts_py = f.read()
         self.assertIn('"harmony_pc"', ts_py)
         self.assertIn('"harmony_tablet"', ts_py)
 
@@ -663,6 +669,7 @@ class TestV220Modules(unittest.TestCase):
                 conn.request(method, path, body=data, headers=h)
                 resp = conn.getresponse()
                 raw = resp.read()
+                resp.close()
                 conn.close()
                 try:
                     js = json.loads(raw.decode("utf-8"))
@@ -693,6 +700,7 @@ class TestV220Modules(unittest.TestCase):
                     resp_s = conn_s.getresponse()
                     self.assertEqual(resp_s.status, 200)
                     chunk = resp_s.read(128)
+                    resp_s.close()
                     conn_s.close()
                     self.assertIn(b"Content-Type: image/jpeg", chunk)
 

@@ -3276,42 +3276,89 @@
   };
   $('btnRefreshFiles').addEventListener('click', () => { vib(10); loadFiles(); });
 
-  const uploadFiles = async (files) => {
-    if (!files || !files.length) return;
-    if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
-    let okCnt = 0;
-    for (const f of files) {
-      $('uploadLog').textContent = '正在上传: ' + f.name + '...';
-      const path = '/api/upload?name=' + encodeURIComponent(f.name);
-      const targetUrl = apiUrl(path);
-      if (!isAllowedLanUrl(targetUrl)) {
-        $('uploadLog').textContent = '安全拦截：仅允许上传至局域网电脑';
+  let __uploadingToPc = false;
+  const uploadSingleFileXhr = (targetUrl, file, idx, total) => new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    const prefix = total > 1 ? `[${idx}/${total}] ` : '';
+    const sizeMb = (file.size || 0) / (1024 * 1024);
+    xhr.open('POST', targetUrl, true);
+    xhr.timeout = Math.min(600000, Math.max(60000, Math.round(30000 + sizeMb * 4000)));
+    xhr.setRequestHeader('X-Tablet-Token', token);
+    xhr.setRequestHeader('X-MyComputer-Token', token);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+        $('uploadLog').textContent = `${prefix}正在上传 ${file.name} (${pct}% · ${fmtSize(ev.loaded)}/${fmtSize(ev.total)})`;
+      } else {
+        $('uploadLog').textContent = `${prefix}正在上传 ${file.name}...`;
+      }
+    };
+    xhr.upload.onload = () => {
+      $('uploadLog').textContent = `${prefix}等待电脑写入确认: ${file.name}...`;
+    };
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        resolve({ ok: false, error: `HTTP ${xhr.status}（${file.name}）` });
         return;
       }
       try {
-        const r = await fetch(targetUrl, {
-          method: 'POST',
-          headers: { 'X-Tablet-Token': token },
-          body: f
-        });
-        if (!r.ok) {
-          $('uploadLog').textContent = `上传失败（HTTP ${r.status}）：${f.name}`;
-          showToast(`文件上传失败：${f.name}`);
-          continue;
+        const j = JSON.parse(xhr.responseText || '{}');
+        if (j && j.ok) {
+          resolve({ ok: true, remoteVerified: j.remoteVerified !== false });
+        } else {
+          resolve({ ok: false, error: (j && j.error) ? `${j.error}（${file.name}）` : `服务端拒绝（${file.name}）` });
         }
-        const j = await r.json();
-        if (j.ok) okCnt++;
-        else {
-          $('uploadLog').textContent = `上传失败：${j.error || f.name}`;
-        }
-      } catch (uploadErr) {
-        $('uploadLog').textContent = `上传失败（网络或 TLS 校验异常，未降级明文）：${f.name}`;
-        showToast('安全传输失败，请检查局域网连接后重试');
+      } catch (_) {
+        resolve({ ok: false, error: `响应解析失败（${file.name}）` });
       }
+    };
+    xhr.onerror = () => resolve({ ok: false, error: `网络或 TLS 校验异常，未降级明文（${file.name}）` });
+    xhr.ontimeout = () => resolve({ ok: false, error: `传输超时（${file.name}）` });
+    xhr.onabort = () => resolve({ ok: false, error: `传输已取消（${file.name}）` });
+    xhr.send(file);
+  });
+
+  const uploadFiles = async (files) => {
+    if (!files || !files.length) return;
+    if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
+    if (__uploadingToPc) { showToast('已有文件正在上传，请等待当前传输完成'); return; }
+    __uploadingToPc = true;
+    let okCnt = 0;
+    const failedReasons = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const path = '/api/upload?name=' + encodeURIComponent(f.name);
+        const targetUrl = apiUrl(path);
+        if (!isAllowedLanUrl(targetUrl)) {
+          $('uploadLog').textContent = '安全拦截：仅允许上传至局域网电脑';
+          showToast('安全拦截：仅允许上传至局域网电脑');
+          return;
+        }
+        $('uploadLog').textContent = (files.length > 1 ? `[${i + 1}/${files.length}] ` : '') + '准备上传: ' + f.name + '...';
+        const res = await uploadSingleFileXhr(targetUrl, f, i + 1, files.length);
+        if (res.ok) {
+          okCnt++;
+        } else {
+          failedReasons.push(res.error || f.name);
+        }
+      }
+      if (okCnt === files.length) {
+        $('uploadLog').textContent = `已完成 ${okCnt}/${files.length} 个文件传输（电脑已确认保存）`;
+        showToast(`已发送 ${okCnt} 个文件到电脑`);
+      } else if (okCnt === 0) {
+        const firstErr = failedReasons[0] || '未知错误';
+        $('uploadLog').textContent = `上传失败（0/${files.length}）：${firstErr}`;
+        showToast(`上传失败：${firstErr}`);
+      } else {
+        const firstErr = failedReasons[0] || '部分失败';
+        $('uploadLog').textContent = `传输完成：成功 ${okCnt}/${files.length} 个（失败：${firstErr}）`;
+        showToast(`已发送 ${okCnt}/${files.length} 个文件，${files.length - okCnt} 个失败`);
+      }
+      loadFiles();
+    } finally {
+      __uploadingToPc = false;
     }
-    $('uploadLog').textContent = `已完成 ${okCnt}/${files.length} 个文件传输`;
-    showToast(`已发送 ${okCnt} 个文件到电脑`);
-    loadFiles();
   };
   $('btnPickPhoto').addEventListener('click', () => {
     if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
@@ -5334,7 +5381,13 @@
     try { new ResizeObserver(applyFormFactor).observe(document.documentElement); } catch (_) {}
   }
   window.__onViewportChange = () => setTimeout(applyFormFactor, 60);
+  window.__onSharedUploadProgress = (text) => {
+    const el = $('uploadLog');
+    if (el) el.textContent = text || '';
+  };
   window.__onSharedUpload = (msg, ok) => {
+    const el = $('uploadLog');
+    if (el) el.textContent = msg || '';
     if (msg) showToast(msg);
     if (ok && authed) loadFiles();
   };
