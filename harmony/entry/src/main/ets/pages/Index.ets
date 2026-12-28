@@ -187,6 +187,7 @@ struct Index {
   @State mouseMoreRingProgress: number = 0;
   @State mouseVolKeyReady: boolean = false;
   @State mouseVolKeyHint: string = '';
+  @State mouseBtnsCollapsed: boolean = false;
   @State padIsPortrait: boolean = false;
   @State padPortraitTextInput: string = '';
   private accelTracker: AccelMouseTracker = new AccelMouseTracker();
@@ -437,9 +438,11 @@ struct Index {
       this.opticalPausedByBg = false;
       this.startActiveMouseEngine(this.opticalEngine);
     }
+    this.syncVolumeMouseKeys();
   }
 
   onPageHide(): void {
+    this.stopVolumeMouseKeys();
     this.releaseAllTouchpadInputs();
     this.releaseOpticalButtons();
     if (this.opticalMouseOpen) {
@@ -483,9 +486,11 @@ struct Index {
       this.opticalPausedByBg = false;
       this.startActiveMouseEngine(this.opticalEngine);
     }
+    this.syncVolumeMouseKeys();
   }
 
   aboutToDisappear(): void {
+    this.stopVolumeMouseKeys();
     this.stopInputHeartbeat();
     if (this.bgSyncTimer >= 0) {
       clearInterval(this.bgSyncTimer);
@@ -1029,6 +1034,7 @@ struct Index {
       }
     }
     this.applyWindowTheme();
+    this.syncVolumeMouseKeys();
   }
 
   private detectWindowPortrait(areaW: number, areaH: number): boolean {
@@ -2181,98 +2187,156 @@ struct Index {
       } catch (_e) {
       }
       this.applyWindowTheme();
+      this.syncVolumeMouseKeys();
     }
   }
 
-  private startGyroVolumeKeys(): void {
-    this.stopGyroVolumeKeys();
+  private setMouseBtnsCollapsed(collapsed: boolean): void {
+    if (this.mouseBtnsCollapsed === collapsed) {
+      this.syncVolumeMouseKeys();
+      return;
+    }
+    this.releaseAllTouchpadInputs();
+    this.releaseOpticalButtons();
+    this.mouseBtnsCollapsed = collapsed;
+    this.hapticBubble('key');
+    this.syncVolumeMouseKeys();
+    if (this.landscapePadOpen) {
+      this.showPadHud(collapsed ? '已折叠左右键 · 音量−左 / 音量+右' : '已展开触屏左右键');
+    }
+  }
+
+  private syncVolumeMouseKeys(): void {
+    const needVolKeys: boolean = this.mouseBtnsCollapsed && (this.landscapePadOpen || this.opticalMouseOpen);
+    if (!needVolKeys) {
+      this.stopVolumeMouseKeys();
+      return;
+    }
+    if (this.gyroVolKeysBound) {
+      return;
+    }
+    this.startVolumeMouseKeys();
+  }
+
+  private handleVolumeMouseAction(button: 'left' | 'right', ev: InputKeyEvent): void {
+    if (!this.mouseBtnsCollapsed || (!this.landscapePadOpen && !this.opticalMouseOpen)) {
+      return;
+    }
+    if (this.mouseMoreMenuOpen || this.showSettings || this.showAddPcModal) {
+      return;
+    }
+    const isOptical: boolean = this.opticalMouseOpen;
+    if (ev && ev.action === 1) {
+      if (isOptical) {
+        if (button === 'left') {
+          this.opticalLeftDown = true;
+        } else {
+          this.opticalRightDown = true;
+        }
+      } else {
+        if (button === 'left') {
+          this.leftBtnDown = true;
+        } else {
+          this.rightBtnDown = true;
+        }
+      }
+      this.hapticBubble('click');
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: button, state: 'down' }));
+    } else if (ev && (ev.action === 2 || ev.action === 0)) {
+      if (isOptical) {
+        if (button === 'left') {
+          this.opticalLeftDown = false;
+        } else {
+          this.opticalRightDown = false;
+        }
+      } else {
+        if (button === 'left') {
+          this.leftBtnDown = false;
+        } else {
+          this.rightBtnDown = false;
+        }
+      }
+      this.hapticBubble('release');
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: button, state: 'up' }));
+    } else {
+      this.hapticBubble('click');
+      this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: button }));
+    }
+  }
+
+  private startVolumeMouseKeys(): void {
+    this.stopVolumeMouseKeys();
     this.mouseVolKeyReady = false;
     this.mouseVolKeyHint = '';
-    const onVolUp = (ev: InputKeyEvent): void => {
-      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
-        return;
-      }
-      if (ev && ev.action === 1) {
-        this.opticalLeftDown = true;
-        this.hapticBubble('click');
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
-      } else if (ev && (ev.action === 2 || ev.action === 0)) {
-        this.opticalLeftDown = false;
-        this.hapticBubble('release');
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
-      } else {
-        this.hapticBubble('click');
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
-      }
-    };
+    // Unified mapping everywhere: Volume Down = Left Click, Volume Up = Right Click
     const onVolDown = (ev: InputKeyEvent): void => {
-      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+      this.handleVolumeMouseAction('left', ev);
+    };
+    const onVolUp = (ev: InputKeyEvent): void => {
+      this.handleVolumeMouseAction('right', ev);
+    };
+    const onVolDownClick = (_ev: InputKeyEvent): void => {
+      if (!this.mouseBtnsCollapsed || (!this.landscapePadOpen && !this.opticalMouseOpen)) {
         return;
       }
-      if (ev && ev.action === 1) {
-        this.opticalRightDown = true;
-        this.hapticBubble('click');
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
-      } else if (ev && (ev.action === 2 || ev.action === 0)) {
-        this.opticalRightDown = false;
-        this.hapticBubble('release');
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
-      } else {
-        this.hapticBubble('click');
-        this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
-      }
-    };
-    const onVolUpClick = (_ev: InputKeyEvent): void => {
-      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+      if (this.mouseMoreMenuOpen || this.showSettings || this.showAddPcModal) {
         return;
       }
       this.hapticBubble('click');
       this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
     };
-    const onVolDownClick = (_ev: InputKeyEvent): void => {
-      if (!this.opticalMouseOpen || this.opticalEngine !== 'gyro' || this.mouseMoreMenuOpen) {
+    const onVolUpClick = (_ev: InputKeyEvent): void => {
+      if (!this.mouseBtnsCollapsed || (!this.landscapePadOpen && !this.opticalMouseOpen)) {
+        return;
+      }
+      if (this.mouseMoreMenuOpen || this.showSettings || this.showAddPcModal) {
         return;
       }
       this.hapticBubble('click');
       this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
     };
     try {
-      // API 21+: action=2 subscribes to both DOWN and UP (supports press-and-hold drag!)
-      inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_UP, action: 2, isRepeat: false }, onVolUp);
+      // API 21+: action=2 subscribes to both DOWN and UP (supports press-and-hold drag)
       inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_DOWN, action: 2, isRepeat: false }, onVolDown);
-      this.gyroVolUpCb = onVolUp;
+      inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_UP, action: 2, isRepeat: false }, onVolUp);
       this.gyroVolDownCb = onVolDown;
+      this.gyroVolUpCb = onVolUp;
       this.gyroVolKeysBound = true;
       this.mouseVolKeyReady = true;
-      this.mouseVolKeyHint = '音量+ 左键（可长按拖拽） · 音量− 右键';
+      this.mouseVolKeyHint = '音量− 左键 · 音量+ 右键 · 支持长按拖拽';
     } catch (_e2) {
       try {
-        inputConsumer.off('keyPressed', onVolUp);
+        inputConsumer.off('keyPressed', onVolDown);
       } catch (_eClean) {
       }
       try {
         // API 16~20 fallback: action=1 subscribes to press event (click)
-        inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_UP, action: 1, isRepeat: false }, onVolUpClick);
         inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_DOWN, action: 1, isRepeat: false }, onVolDownClick);
-        this.gyroVolUpCb = onVolUpClick;
+        inputConsumer.on('keyPressed', { key: KeyCode.KEYCODE_VOLUME_UP, action: 1, isRepeat: false }, onVolUpClick);
         this.gyroVolDownCb = onVolDownClick;
+        this.gyroVolUpCb = onVolUpClick;
         this.gyroVolKeysBound = true;
         this.mouseVolKeyReady = true;
-        this.mouseVolKeyHint = '音量+ 左键单击 · 音量− 右键单击';
+        this.mouseVolKeyHint = '音量− 左键单击 · 音量+ 右键单击';
       } catch (_e1) {
         try {
-          inputConsumer.off('keyPressed', onVolUpClick);
+          inputConsumer.off('keyPressed', onVolDownClick);
         } catch (_eClean1) {
         }
         this.gyroVolKeysBound = false;
         this.mouseVolKeyReady = false;
-        this.mouseVolKeyHint = '当前系统版本不支持拦截音量键，已自动启用下方触屏左右键';
+        this.mouseVolKeyHint = '当前系统不支持拦截音量键，可展开触屏左右键';
       }
     }
   }
 
-  private stopGyroVolumeKeys(): void {
+  private stopVolumeMouseKeys(): void {
     this.releaseOpticalButtons();
+    if (this.leftBtnDown || this.rightBtnDown) {
+      this.leftBtnDown = false;
+      this.rightBtnDown = false;
+      this.server.enqueuePcCommand('{"type":"release_all"}');
+    }
     if (this.gyroVolKeysBound) {
       try {
         if (this.gyroVolUpCb) {
@@ -2295,7 +2359,7 @@ struct Index {
 
   private async stopAllMouseEngines(): Promise<void> {
     this.releaseOpticalButtons();
-    this.stopGyroVolumeKeys();
+    this.stopVolumeMouseKeys();
     this.accelTracker.stop();
     this.gyroTracker.stop();
     this.opticalRunning = false;
@@ -2342,6 +2406,7 @@ struct Index {
         this.opticalStatusText = '启动失败';
       } else {
         this.opticalRunning = true;
+        this.syncVolumeMouseKeys();
       }
       return;
     }
@@ -2373,7 +2438,7 @@ struct Index {
       this.opticalStatusText = '启动失败';
     } else {
       this.opticalRunning = true;
-      this.startGyroVolumeKeys();
+      this.syncVolumeMouseKeys();
     }
   }
 
@@ -3838,82 +3903,117 @@ struct Index {
           .backgroundColor(this.bgInset())
           .border({ width: { bottom: 0.5 }, color: this.lineColor() })
         } else if (this.showKbBar && this.padIsPortrait) {
-          Column({ space: 8 }) {
-            Row({ space: 6 }) {
-              TextInput({
-                text: this.padPortraitTextInput,
-                placeholder: '使用手机键盘输入，回车直接发送到电脑...'
-              })
-                .layoutWeight(1)
-                .height(38)
-                .fontSize(14)
-                .fontColor(this.fgInk())
-                .placeholderColor(this.fgMuted())
-                .backgroundColor(this.bgSurface())
-                .borderRadius(10)
-                .border({ width: 0.5, color: this.lineStrong() })
-                .enterKeyType(EnterKeyType.Send)
-                .defaultFocus(true)
-                .onChange((val: string) => {
-                  this.padPortraitTextInput = val;
+          Column({ space: 0 }) {
+            Column({ space: 8 }) {
+              Row({ space: 6 }) {
+                TextInput({
+                  text: this.padPortraitTextInput,
+                  placeholder: '使用手机键盘输入，回车直接发送到电脑...'
                 })
-                .onSubmit(() => {
-                  this.hapticBubble('key');
-                  this.sendPortraitPadText();
-                })
+                  .id('pad_portrait_kb_input')
+                  .layoutWeight(1)
+                  .height(38)
+                  .fontSize(14)
+                  .fontColor(this.fgInk())
+                  .placeholderColor(this.fgMuted())
+                  .backgroundColor(this.bgSurface())
+                  .borderRadius(10)
+                  .border({ width: 0.5, color: this.lineStrong() })
+                  .enterKeyType(EnterKeyType.Send)
+                  .focusable(true)
+                  .defaultFocus(true)
+                  .enableKeyboardOnFocus(true)
+                  .onAppear(() => {
+                    try {
+                      this.getUIContext().getFocusController().requestFocus('pad_portrait_kb_input');
+                    } catch (_) {
+                      try { focusControl.requestFocus('pad_portrait_kb_input'); } catch (_e) {}
+                    }
+                  })
+                  .onChange((val: string) => {
+                    this.padPortraitTextInput = val;
+                  })
+                  .onSubmit(() => {
+                    this.hapticBubble('key');
+                    this.sendPortraitPadText();
+                  })
 
-              Button('发送')
-                .height(38)
-                .padding({ left: 12, right: 12 })
-                .fontSize(13)
+                Button('发送')
+                  .height(38)
+                  .padding({ left: 12, right: 12 })
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .backgroundColor(this.bgBtnActive())
+                  .fontColor(this.fgBtnActive())
+                  .borderRadius(10)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.sendPortraitPadText();
+                  })
+              }
+              .width('100%')
+
+              Row({ space: 6 }) {
+                Button('退格')
+                  .layoutWeight(1).height(30).fontSize(12)
+                  .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 8, mods: [] }));
+                  })
+                Button('回车')
+                  .layoutWeight(1).height(30).fontSize(12)
+                  .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 13, mods: [] }));
+                  })
+                Button('Esc')
+                  .layoutWeight(1).height(30).fontSize(12)
+                  .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
+                  .onClick(() => {
+                    this.hapticBubble('key');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 27, mods: [] }));
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 8 })
+            .backgroundColor(this.bgInset())
+            .border({ width: { bottom: 0.5 }, color: this.lineColor() })
+
+            // Protruding centered collapse-keyboard tab directly beneath 退格 / 回车 / Esc
+            Row({ space: 4 }) {
+              Text('⌃')
+                .fontSize(12)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(this.fgSub())
+              Text('收起键盘')
+                .fontSize(12)
                 .fontWeight(FontWeight.Medium)
-                .backgroundColor(this.bgBtnActive())
-                .fontColor(this.fgBtnActive())
-                .borderRadius(10)
-                .onClick(() => {
-                  this.hapticBubble('key');
-                  this.sendPortraitPadText();
-                })
+                .fontColor(this.fgSub())
             }
-            .width('100%')
-
-            Row({ space: 6 }) {
-              Button('退格')
-                .layoutWeight(1).height(30).fontSize(12)
-                .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
-                .onClick(() => {
-                  this.hapticBubble('key');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 8, mods: [] }));
-                })
-              Button('回车')
-                .layoutWeight(1).height(30).fontSize(12)
-                .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
-                .onClick(() => {
-                  this.hapticBubble('key');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 13, mods: [] }));
-                })
-              Button('Esc')
-                .layoutWeight(1).height(30).fontSize(12)
-                .backgroundColor(this.bgBtn()).fontColor(this.fgInk()).borderRadius(8)
-                .onClick(() => {
-                  this.hapticBubble('key');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'key', vk: 27, mods: [] }));
-                })
-              Button('收起键盘')
-                .layoutWeight(1).height(30).fontSize(12)
-                .backgroundColor(this.bgSurface()).fontColor(this.fgSub()).borderRadius(8)
-                .border({ width: 0.5, color: this.lineStrong() })
-                .onClick(() => {
-                  this.hapticBubble('key');
-                  this.showKbBar = false;
-                })
-            }
-            .width('100%')
+            .height(26)
+            .padding({ left: 18, right: 18 })
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+            .backgroundColor(this.bgInset())
+            .borderRadius({ topLeft: 0, topRight: 0, bottomLeft: 14, bottomRight: 14 })
+            .border({
+              width: { top: 0, left: 0.5, right: 0.5, bottom: 0.5 },
+              color: this.lineStrong()
+            })
+            .margin({ top: -0.5 })
+            .shadow({ radius: 6, color: this.darkMode ? '#40000000' : '#18000000', offsetX: 0, offsetY: 2 })
+            .onClick(() => {
+              this.hapticBubble('key');
+              this.showKbBar = false;
+            })
+            .hitTestBehavior(HitTestMode.Block)
           }
           .width('100%')
-          .padding({ left: 12, right: 12, top: Math.max(12, px2vp(this.statusBarHeightPx) + 6), bottom: 8 })
-          .backgroundColor(this.bgInset())
-          .border({ width: { bottom: 0.5 }, color: this.lineColor() })
+          .alignItems(HorizontalAlign.Center)
         }
 
         // Full-Screen Immersive Touchpad Area below keyboard (matches Home light/dark theme)
@@ -4087,45 +4187,96 @@ struct Index {
             .hitTestBehavior(HitTestMode.Transparent)
           }
 
-          // Embedded Bottom-Center Left/Right Buttons when keyboard is closed (or always in portrait mode!)
+          // Embedded Bottom-Center Left/Right Buttons (collapsible; collapsed => Volume- = Left, Volume+ = Right)
           if (!this.showKbBar || this.padIsPortrait) {
             Column() {
-              Row({ space: 3 }) {
-                Text('左键')
-                  .layoutWeight(1)
-                  .height(42)
-                  .textAlign(TextAlign.Center)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .backgroundColor(this.leftBtnDown ? this.bgBtnActive() : this.bgBtn())
-                  .fontColor(this.leftBtnDown ? this.fgBtnActive() : this.fgInk())
-                  .borderRadius({ topLeft: 10, bottomLeft: 10, topRight: 3, bottomRight: 3 })
-                  .onTouch((ev: TouchEvent) => {
-                    this.handleMouseBtnTouch('left', ev);
-                  })
-                  .hitTestBehavior(HitTestMode.Block)
+              if (!this.mouseBtnsCollapsed) {
+                Row({ space: 3 }) {
+                  Text('左键')
+                    .layoutWeight(1)
+                    .height(42)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .backgroundColor(this.leftBtnDown ? this.bgBtnActive() : this.bgBtn())
+                    .fontColor(this.leftBtnDown ? this.fgBtnActive() : this.fgInk())
+                    .borderRadius({ topLeft: 10, bottomLeft: 10, topRight: 3, bottomRight: 3 })
+                    .onTouch((ev: TouchEvent) => {
+                      this.handleMouseBtnTouch('left', ev);
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
 
-                Text('右键')
-                  .layoutWeight(1)
-                  .height(42)
-                  .textAlign(TextAlign.Center)
-                  .fontSize(13)
-                  .fontWeight(FontWeight.Medium)
-                  .backgroundColor(this.rightBtnDown ? this.bgBtnActive() : this.bgBtn())
-                  .fontColor(this.rightBtnDown ? this.fgBtnActive() : this.fgInk())
-                  .borderRadius({ topLeft: 3, bottomLeft: 3, topRight: 10, bottomRight: 10 })
-                  .onTouch((ev: TouchEvent) => {
-                    this.handleMouseBtnTouch('right', ev);
-                  })
-                  .hitTestBehavior(HitTestMode.Block)
+                  Text('右键')
+                    .layoutWeight(1)
+                    .height(42)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Medium)
+                    .backgroundColor(this.rightBtnDown ? this.bgBtnActive() : this.bgBtn())
+                    .fontColor(this.rightBtnDown ? this.fgBtnActive() : this.fgInk())
+                    .borderRadius({ topLeft: 3, bottomLeft: 3, topRight: 3, bottomRight: 3 })
+                    .onTouch((ev: TouchEvent) => {
+                      this.handleMouseBtnTouch('right', ev);
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+
+                  Text('▾')
+                    .width(38)
+                    .height(42)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(14)
+                    .fontWeight(FontWeight.Bold)
+                    .backgroundColor(this.bgSurface())
+                    .fontColor(this.fgSub())
+                    .borderRadius({ topLeft: 3, bottomLeft: 3, topRight: 10, bottomRight: 10 })
+                    .onClick(() => {
+                      this.setMouseBtnsCollapsed(true);
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+                }
+                .width('70%')
+                .padding(3)
+                .margin({ bottom: 14 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(13)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .hitTestBehavior(HitTestMode.Default)
+              } else {
+                Row({ space: 8 }) {
+                  Text('音量−左')
+                    .fontSize(11.5)
+                    .fontWeight(this.leftBtnDown ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.leftBtnDown ? this.signalColor() : this.fgSub())
+                    .maxLines(1)
+                  Text('·')
+                    .fontSize(11.5)
+                    .fontColor(this.fgMuted())
+                  Text('音量+右')
+                    .fontSize(11.5)
+                    .fontWeight(this.rightBtnDown ? FontWeight.Bold : FontWeight.Medium)
+                    .fontColor(this.rightBtnDown ? this.signalColor() : this.fgSub())
+                    .maxLines(1)
+                  Text('展开 ▴')
+                    .fontSize(11.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.fgInk())
+                    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                    .backgroundColor(this.bgBtn())
+                    .borderRadius(9)
+                    .maxLines(1)
+                }
+                .height(34)
+                .padding({ left: 12, right: 6 })
+                .margin({ bottom: 14 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(this.bgInset())
+                .borderRadius(17)
+                .border({ width: 0.5, color: (this.leftBtnDown || this.rightBtnDown) ? this.signalColor() : this.lineStrong() })
+                .onClick(() => {
+                  this.setMouseBtnsCollapsed(false);
+                })
+                .hitTestBehavior(HitTestMode.Block)
               }
-              .width('64%')
-              .padding(3)
-              .margin({ bottom: 14 })
-              .backgroundColor(this.bgInset())
-              .borderRadius(13)
-              .border({ width: 0.5, color: this.lineStrong() })
-              .hitTestBehavior(HitTestMode.Default)
             }
             .width('100%')
             .height('100%')
@@ -4209,46 +4360,89 @@ struct Index {
             .hitTestBehavior(HitTestMode.Transparent)
           }
 
-          // Embedded Far-Right Left/Right Buttons when landscape keyboard is open
+          // Embedded Far-Right Left/Right Buttons when landscape keyboard is open (collapsible)
           if (this.showKbBar && !this.padIsPortrait) {
             Column() {
-              Column({ space: 2 }) {
-                Text('左键')
-                  .width('100%')
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.Center)
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .backgroundColor(this.leftBtnDown ? this.bgBtnActive() : this.bgBtn())
-                  .fontColor(this.leftBtnDown ? this.fgBtnActive() : this.fgInk())
-                  .borderRadius({ topLeft: 9, topRight: 9, bottomLeft: 2, bottomRight: 2 })
-                  .onTouch((ev: TouchEvent) => {
-                    this.handleMouseBtnTouch('left', ev);
-                  })
-                  .hitTestBehavior(HitTestMode.Block)
+              if (!this.mouseBtnsCollapsed) {
+                Column({ space: 2 }) {
+                  Text('左键')
+                    .width('100%')
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .backgroundColor(this.leftBtnDown ? this.bgBtnActive() : this.bgBtn())
+                    .fontColor(this.leftBtnDown ? this.fgBtnActive() : this.fgInk())
+                    .borderRadius({ topLeft: 9, topRight: 9, bottomLeft: 2, bottomRight: 2 })
+                    .onTouch((ev: TouchEvent) => {
+                      this.handleMouseBtnTouch('left', ev);
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
 
-                Text('右键')
-                  .width('100%')
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.Center)
-                  .fontSize(12)
-                  .fontWeight(FontWeight.Medium)
-                  .backgroundColor(this.rightBtnDown ? this.bgBtnActive() : this.bgBtn())
-                  .fontColor(this.rightBtnDown ? this.fgBtnActive() : this.fgInk())
-                  .borderRadius({ topLeft: 2, topRight: 2, bottomLeft: 9, bottomRight: 9 })
-                  .onTouch((ev: TouchEvent) => {
-                    this.handleMouseBtnTouch('right', ev);
-                  })
-                  .hitTestBehavior(HitTestMode.Block)
+                  Text('右键')
+                    .width('100%')
+                    .layoutWeight(1)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .backgroundColor(this.rightBtnDown ? this.bgBtnActive() : this.bgBtn())
+                    .fontColor(this.rightBtnDown ? this.fgBtnActive() : this.fgInk())
+                    .borderRadius({ topLeft: 2, topRight: 2, bottomLeft: 2, bottomRight: 2 })
+                    .onTouch((ev: TouchEvent) => {
+                      this.handleMouseBtnTouch('right', ev);
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+
+                  Text('收起')
+                    .width('100%')
+                    .height(24)
+                    .textAlign(TextAlign.Center)
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Medium)
+                    .backgroundColor(this.bgSurface())
+                    .fontColor(this.fgSub())
+                    .borderRadius({ topLeft: 2, topRight: 2, bottomLeft: 9, bottomRight: 9 })
+                    .onClick(() => {
+                      this.setMouseBtnsCollapsed(true);
+                    })
+                    .hitTestBehavior(HitTestMode.Block)
+                }
+                .width(64)
+                .height('84%')
+                .padding(3)
+                .margin({ top: 8, bottom: 8, right: 8 })
+                .backgroundColor(this.bgInset())
+                .borderRadius(11)
+                .border({ width: 0.5, color: this.lineStrong() })
+                .hitTestBehavior(HitTestMode.Default)
+              } else {
+                Column({ space: 4 }) {
+                  Text('音−左')
+                    .fontSize(10)
+                    .fontColor(this.leftBtnDown ? this.signalColor() : this.fgSub())
+                  Text('音+右')
+                    .fontSize(10)
+                    .fontColor(this.rightBtnDown ? this.signalColor() : this.fgSub())
+                  Text('展开')
+                    .fontSize(10.5)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.fgInk())
+                    .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+                    .backgroundColor(this.bgBtn())
+                    .borderRadius(7)
+                }
+                .width(44)
+                .padding({ top: 8, bottom: 8 })
+                .margin({ right: 8 })
+                .alignItems(HorizontalAlign.Center)
+                .backgroundColor(this.bgInset())
+                .borderRadius(11)
+                .border({ width: 0.5, color: (this.leftBtnDown || this.rightBtnDown) ? this.signalColor() : this.lineStrong() })
+                .onClick(() => {
+                  this.setMouseBtnsCollapsed(false);
+                })
+                .hitTestBehavior(HitTestMode.Block)
               }
-              .width(64)
-              .height('84%')
-              .padding(3)
-              .margin({ top: 8, bottom: 8, right: 8 })
-              .backgroundColor(this.bgInset())
-              .borderRadius(11)
-              .border({ width: 0.5, color: this.lineStrong() })
-              .hitTestBehavior(HitTestMode.Default)
             }
             .width('100%')
             .height('100%')
@@ -4381,6 +4575,13 @@ struct Index {
               this.releaseAllTouchpadInputs();
               this.showMoreMenu = false;
               this.showKbBar = true;
+              setTimeout(() => {
+                try {
+                  this.getUIContext().getFocusController().requestFocus('pad_portrait_kb_input');
+                } catch (_) {
+                  try { focusControl.requestFocus('pad_portrait_kb_input'); } catch (_e) {}
+                }
+              }, 60);
             })
             .hitTestBehavior(HitTestMode.Block)
 
@@ -6230,219 +6431,336 @@ struct Index {
         }
 
         if (this.opticalEngine === 'accel') {
-          // DISPLACEMENT MOUSE: Left | Scroll Wheel | Right FLUSH AT THE VERY TOP (zero top bar!)
-          Row({ space: 10 }) {
-            // Left Mouse Button (supports hold-to-drag while sliding phone)
-            Column({ space: 6 }) {
-              Text('左键')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#E2E8F0')
-                .maxLines(1)
-              Text('长按可拖拽')
-                .fontSize(11)
-                .fontColor(this.opticalLeftDown ? '#BAE6FD' : '#64748B')
-                .maxLines(1)
-            }
-            .layoutWeight(1)
-            .height('100%')
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#161D2B')
-            .borderRadius(20)
-            .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
-            .clip(true)
-            .onTouch((ev: TouchEvent) => {
-              const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
-              const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
-              if (ev.type === TouchType.Down) {
-                if (!this.opticalLeftDown && ch) {
-                  this.opticalLeftFingerId = ch.id;
-                  this.opticalLeftDown = true;
-                  this.hapticBubble('click');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+          // DISPLACEMENT MOUSE: Collapsible Left/Right buttons; collapsed => Volume- = Left, Volume+ = Right
+          Column({ space: 10 }) {
+            Row({ space: 10 }) {
+              if (!this.mouseBtnsCollapsed) {
+                // Left Mouse Button (supports hold-to-drag while sliding phone)
+                Column({ space: 6 }) {
+                  Text('左键')
+                    .fontSize(20)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#E2E8F0')
+                    .maxLines(1)
+                  Text('长按可拖拽')
+                    .fontSize(11)
+                    .fontColor(this.opticalLeftDown ? '#BAE6FD' : '#64748B')
+                    .maxLines(1)
                 }
-              } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-                let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
-                for (let i = 0; !matched && i < chList.length; i++) {
-                  if (chList[i].id === this.opticalLeftFingerId) {
-                    matched = true;
+                .layoutWeight(1)
+                .height('100%')
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#161D2B')
+                .borderRadius(20)
+                .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
+                .clip(true)
+                .onTouch((ev: TouchEvent) => {
+                  const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+                  const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
+                  if (ev.type === TouchType.Down) {
+                    if (!this.opticalLeftDown && ch) {
+                      this.opticalLeftFingerId = ch.id;
+                      this.opticalLeftDown = true;
+                      this.hapticBubble('click');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+                    }
+                  } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                    let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+                    for (let i = 0; !matched && i < chList.length; i++) {
+                      if (chList[i].id === this.opticalLeftFingerId) {
+                        matched = true;
+                      }
+                    }
+                    if (this.opticalLeftDown && matched) {
+                      this.opticalLeftFingerId = -1;
+                      this.opticalLeftDown = false;
+                      this.hapticBubble('release');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+                    }
                   }
-                }
-                if (this.opticalLeftDown && matched) {
-                  this.opticalLeftFingerId = -1;
-                  this.opticalLeftDown = false;
-                  this.hapticBubble('release');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
-                }
-              }
-            })
-
-            // Center Scrollable Wheel Strip
-            Column({ space: 8 }) {
-              Text('▲')
-                .fontSize(10)
-                .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
-              Column({ space: 9 }) {
-                ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
-                  Row()
-                    .width(idx % 2 === 0 ? 34 : 24)
-                    .height(3)
-                    .borderRadius(1.5)
-                    .backgroundColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
                 })
               }
-              .translate({ y: this.opticalWheelOffset * 0.35 })
-              Text('滚轮')
-                .fontSize(10.5)
-                .fontWeight(FontWeight.Medium)
-                .fontColor(this.opticalWheelActive ? '#BAE6FD' : '#64748B')
-              Text('▼')
-                .fontSize(10)
-                .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
-            }
-            .width(72)
-            .height('100%')
-            .justifyContent(FlexAlign.SpaceBetween)
-            .padding({ top: 18, bottom: 18 })
-            .backgroundColor(this.opticalWheelActive ? '#13243A' : '#111722')
-            .borderRadius(20)
-            .border({ width: 1, color: this.opticalWheelActive ? '#38BDF8' : '#263145', radius: 20 })
-            .clip(true)
-            .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
 
-            // Right Mouse Button
-            Column({ space: 6 }) {
-              Text('右键')
-                .fontSize(20)
-                .fontWeight(FontWeight.Bold)
-                .fontColor(this.opticalRightDown ? '#FFFFFF' : '#E2E8F0')
-                .maxLines(1)
-              Text('菜单 / 辅助')
-                .fontSize(11)
-                .fontColor(this.opticalRightDown ? '#DDD6FE' : '#64748B')
-                .maxLines(1)
-            }
-            .layoutWeight(1)
-            .height('100%')
-            .justifyContent(FlexAlign.Center)
-            .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#161D2B')
-            .borderRadius(20)
-            .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
-            .clip(true)
-            .onTouch((ev: TouchEvent) => {
-              const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
-              const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
-              if (ev.type === TouchType.Down) {
-                if (!this.opticalRightDown && ch) {
-                  this.opticalRightFingerId = ch.id;
-                  this.opticalRightDown = true;
-                  this.hapticBubble('click');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+              // Center Scrollable Wheel Strip
+              Column({ space: 8 }) {
+                Text('▲')
+                  .fontSize(10)
+                  .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+                Column({ space: 9 }) {
+                  ForEach([0, 1, 2, 3, 4, 5, 6, 7], (idx: number) => {
+                    Row()
+                      .width(idx % 2 === 0 ? 34 : 24)
+                      .height(3)
+                      .borderRadius(1.5)
+                      .backgroundColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
+                  })
                 }
-              } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
-                let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
-                for (let i = 0; !matched && i < chList.length; i++) {
-                  if (chList[i].id === this.opticalRightFingerId) {
-                    matched = true;
-                  }
-                }
-                if (this.opticalRightDown && matched) {
-                  this.opticalRightFingerId = -1;
-                  this.opticalRightDown = false;
-                  this.hapticBubble('release');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
-                }
+                .translate({ y: this.opticalWheelOffset * 0.35 })
+                Text('滚轮')
+                  .fontSize(10.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(this.opticalWheelActive ? '#BAE6FD' : '#64748B')
+                Text('▼')
+                  .fontSize(10)
+                  .fontColor(this.opticalWheelActive ? '#38BDF8' : '#475569')
               }
+              .width(this.mouseBtnsCollapsed ? 120 : 72)
+              .height('100%')
+              .justifyContent(FlexAlign.SpaceBetween)
+              .padding({ top: 18, bottom: 18 })
+              .backgroundColor(this.opticalWheelActive ? '#13243A' : '#111722')
+              .borderRadius(20)
+              .border({ width: 1, color: this.opticalWheelActive ? '#38BDF8' : '#263145', radius: 20 })
+              .clip(true)
+              .onTouch((ev: TouchEvent) => this.handleOpticalWheelTouch(ev))
+
+              if (!this.mouseBtnsCollapsed) {
+                // Right Mouse Button
+                Column({ space: 6 }) {
+                  Text('右键')
+                    .fontSize(20)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.opticalRightDown ? '#FFFFFF' : '#E2E8F0')
+                    .maxLines(1)
+                  Text('菜单 / 辅助')
+                    .fontSize(11)
+                    .fontColor(this.opticalRightDown ? '#DDD6FE' : '#64748B')
+                    .maxLines(1)
+                }
+                .layoutWeight(1)
+                .height('100%')
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#161D2B')
+                .borderRadius(20)
+                .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
+                .clip(true)
+                .onTouch((ev: TouchEvent) => {
+                  const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+                  const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
+                  if (ev.type === TouchType.Down) {
+                    if (!this.opticalRightDown && ch) {
+                      this.opticalRightFingerId = ch.id;
+                      this.opticalRightDown = true;
+                      this.hapticBubble('click');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+                    }
+                  } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                    let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+                    for (let i = 0; !matched && i < chList.length; i++) {
+                      if (chList[i].id === this.opticalRightFingerId) {
+                        matched = true;
+                      }
+                    }
+                    if (this.opticalRightDown && matched) {
+                      this.opticalRightFingerId = -1;
+                      this.opticalRightDown = false;
+                      this.hapticBubble('release');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+                    }
+                  }
+                })
+              }
+            }
+            .width('100%')
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+
+            // Unified collapse/expand toggle pill for Displacement Mouse
+            Row({ space: 8 }) {
+              if (this.mouseBtnsCollapsed) {
+                Text('音量−左')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#38BDF8')
+                Text('·')
+                  .fontSize(12)
+                  .fontColor('#64748B')
+                Text('音量+右')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor(this.opticalRightDown ? '#FFFFFF' : '#A78BFA')
+                Text('展开左右键 ▴')
+                  .fontSize(12)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor('#E2E8F0')
+                  .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+                  .backgroundColor('#1E293B')
+                  .borderRadius(10)
+              } else {
+                Text('▾ 折叠左右键（改用音量键：下左 / 上右）')
+                  .fontSize(12)
+                  .fontColor('#94A3B8')
+              }
+            }
+            .height(34)
+            .padding({ left: 14, right: 10 })
+            .alignItems(VerticalAlign.Center)
+            .backgroundColor('#131B2A')
+            .borderRadius(17)
+            .border({ width: 1, color: (this.mouseBtnsCollapsed && (this.opticalLeftDown || this.opticalRightDown)) ? '#38BDF8' : '#263145', radius: 17 })
+            .onClick(() => {
+              this.setMouseBtnsCollapsed(!this.mouseBtnsCollapsed);
             })
           }
           .width('100%')
           .layoutWeight(52)
+          .alignItems(HorizontalAlign.Center)
           .padding({ left: 12, right: 12, top: Math.max(10, px2vp(this.statusBarHeightPx) + 6), bottom: 10 })
           .backgroundColor('#0B0F17')
           .clip(true)
         } else {
-          // GYRO AIR MOUSE: On-screen Left/Right buttons REMOVED; hardware Volume Up = Left, Volume Down = Right!
+          // GYRO AIR MOUSE: Unified collapsible/expandable Left & Right buttons; collapsed => Volume- = Left, Volume+ = Right!
           Column({ space: 12 }) {
             Column({ space: 4 }) {
-              Text('空中飞鼠 · 音量键操控')
+              Text(this.mouseBtnsCollapsed ? '空中飞鼠 · 音量键操控' : '空中飞鼠 · 触屏左右键')
                 .fontSize(17)
                 .fontWeight(FontWeight.Bold)
                 .fontColor('#F8FAFC')
                 .maxLines(1)
-              Text(this.mouseVolKeyHint.length > 0 ? this.mouseVolKeyHint : '音量+ 左键 · 音量− 右键')
-                .fontSize(12)
-                .fontColor(this.mouseVolKeyReady ? '#38BDF8' : '#F59E0B')
+              Text(this.mouseBtnsCollapsed
+                ? (this.mouseVolKeyHint.length > 0 ? this.mouseVolKeyHint : '音量− 左键 · 音量+ 右键 · 支持长按拖拽')
+                : '触屏左/右键可长按拖拽 · 可折叠改用音量键')
+                .fontSize(11)
+                .fontColor(this.mouseBtnsCollapsed ? (this.mouseVolKeyReady ? '#38BDF8' : '#F59E0B') : '#94A3B8')
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .width('100%')
             .alignItems(HorizontalAlign.Center)
 
-            Row({ space: 12 }) {
-              Row({ space: 6 }) {
-                Text(this.mouseVolKeyReady ? '音量 +' : '左键')
-                  .fontSize(this.mouseVolKeyReady ? 13 : 16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#38BDF8')
-                  .maxLines(1)
-                Text(this.mouseVolKeyReady ? '左键' : '触屏兜底')
-                  .fontSize(12.5)
-                  .fontColor(this.opticalLeftDown ? '#E0F2FE' : '#94A3B8')
-                  .maxLines(1)
-              }
-              .layoutWeight(this.mouseVolKeyReady ? 0 : 1)
-              .height(this.mouseVolKeyReady ? 40 : 58)
-              .justifyContent(FlexAlign.Center)
-              .padding({ left: 14, right: 14 })
-              .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#131B2A')
-              .borderRadius(14)
-              .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 14 })
-              .onTouch((ev: TouchEvent) => {
-                if (this.mouseMoreMenuOpen) return;
-                if (ev.type === TouchType.Down && !this.opticalLeftDown) {
-                  this.opticalLeftDown = true;
-                  this.hapticBubble('click');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
-                } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalLeftDown) {
-                  this.opticalLeftDown = false;
-                  this.hapticBubble('release');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+            if (!this.mouseBtnsCollapsed) {
+              Row({ space: 12 }) {
+                Column({ space: 4 }) {
+                  Text('左键')
+                    .fontSize(17)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#E2E8F0')
+                    .maxLines(1)
+                  Text('长按精瞄拖拽')
+                    .fontSize(10.5)
+                    .fontColor(this.opticalLeftDown ? '#BAE6FD' : '#64748B')
+                    .maxLines(1)
                 }
-              })
+                .layoutWeight(1)
+                .height(64)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#161D2B')
+                .borderRadius(16)
+                .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 16 })
+                .onTouch((ev: TouchEvent) => {
+                  if (this.mouseMoreMenuOpen) return;
+                  if (ev.type === TouchType.Down && !this.opticalLeftDown) {
+                    this.opticalLeftDown = true;
+                    this.hapticBubble('click');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+                  } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalLeftDown) {
+                    this.opticalLeftDown = false;
+                    this.hapticBubble('release');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+                  }
+                })
+
+                Column({ space: 4 }) {
+                  Text('右键')
+                    .fontSize(17)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.opticalRightDown ? '#FFFFFF' : '#E2E8F0')
+                    .maxLines(1)
+                  Text('菜单 / 辅助')
+                    .fontSize(10.5)
+                    .fontColor(this.opticalRightDown ? '#DDD6FE' : '#64748B')
+                    .maxLines(1)
+                }
+                .layoutWeight(1)
+                .height(64)
+                .justifyContent(FlexAlign.Center)
+                .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#161D2B')
+                .borderRadius(16)
+                .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 16 })
+                .onTouch((ev: TouchEvent) => {
+                  if (this.mouseMoreMenuOpen) return;
+                  if (ev.type === TouchType.Down && !this.opticalRightDown) {
+                    this.opticalRightDown = true;
+                    this.hapticBubble('click');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+                  } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalRightDown) {
+                    this.opticalRightDown = false;
+                    this.hapticBubble('release');
+                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+                  }
+                })
+              }
+              .width('88%')
+              .justifyContent(FlexAlign.Center)
 
               Row({ space: 6 }) {
-                Text(this.mouseVolKeyReady ? '音量 −' : '右键')
-                  .fontSize(this.mouseVolKeyReady ? 13 : 16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor(this.opticalRightDown ? '#FFFFFF' : '#A78BFA')
-                  .maxLines(1)
-                Text(this.mouseVolKeyReady ? '右键' : '触屏兜底')
-                  .fontSize(12.5)
-                  .fontColor(this.opticalRightDown ? '#EDE9FE' : '#94A3B8')
-                  .maxLines(1)
+                Text('▾ 折叠左右键（改用音量键：下左 / 上右）')
+                  .fontSize(12)
+                  .fontColor('#94A3B8')
               }
-              .layoutWeight(this.mouseVolKeyReady ? 0 : 1)
-              .height(this.mouseVolKeyReady ? 40 : 58)
-              .justifyContent(FlexAlign.Center)
+              .height(32)
               .padding({ left: 14, right: 14 })
-              .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#131B2A')
-              .borderRadius(14)
-              .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 14 })
-              .onTouch((ev: TouchEvent) => {
-                if (this.mouseMoreMenuOpen) return;
-                if (ev.type === TouchType.Down && !this.opticalRightDown) {
-                  this.opticalRightDown = true;
-                  this.hapticBubble('click');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
-                } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalRightDown) {
-                  this.opticalRightDown = false;
-                  this.hapticBubble('release');
-                  this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
-                }
+              .alignItems(VerticalAlign.Center)
+              .backgroundColor('#131B2A')
+              .borderRadius(16)
+              .border({ width: 1, color: '#263145', radius: 16 })
+              .onClick(() => {
+                this.setMouseBtnsCollapsed(true);
               })
+            } else {
+              Row({ space: 10 }) {
+                Row({ space: 6 }) {
+                  Text('音量 −')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.opticalLeftDown ? '#FFFFFF' : '#38BDF8')
+                    .maxLines(1)
+                  Text('左键')
+                    .fontSize(12.5)
+                    .fontColor(this.opticalLeftDown ? '#E0F2FE' : '#94A3B8')
+                    .maxLines(1)
+                }
+                .height(38)
+                .padding({ left: 14, right: 14 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(this.opticalLeftDown ? '#0284C7' : '#131B2A')
+                .borderRadius(14)
+                .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 14 })
+
+                Row({ space: 6 }) {
+                  Text('音量 +')
+                    .fontSize(13)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(this.opticalRightDown ? '#FFFFFF' : '#A78BFA')
+                    .maxLines(1)
+                  Text('右键')
+                    .fontSize(12.5)
+                    .fontColor(this.opticalRightDown ? '#EDE9FE' : '#94A3B8')
+                    .maxLines(1)
+                }
+                .height(38)
+                .padding({ left: 14, right: 14 })
+                .alignItems(VerticalAlign.Center)
+                .backgroundColor(this.opticalRightDown ? '#6D28D9' : '#131B2A')
+                .borderRadius(14)
+                .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 14 })
+
+                Text('展开 ▴')
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#F8FAFC')
+                  .height(38)
+                  .padding({ left: 14, right: 14 })
+                  .textAlign(TextAlign.Center)
+                  .backgroundColor('#1E293B')
+                  .borderRadius(14)
+                  .border({ width: 1, color: '#334155', radius: 14 })
+                  .onClick(() => {
+                    this.setMouseBtnsCollapsed(false);
+                  })
+              }
+              .justifyContent(FlexAlign.Center)
             }
-            .width(this.mouseVolKeyReady ? 'auto' : '88%')
-            .justifyContent(FlexAlign.Center)
 
             // Optional center scroll strip for easy thumb scrolling in air-mouse mode
             Column({ space: 6 }) {

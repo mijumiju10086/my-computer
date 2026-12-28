@@ -35,11 +35,13 @@ import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -146,6 +148,9 @@ public class MainActivity extends Activity {
     private final ExecutorService hmCmdPool = Executors.newSingleThreadExecutor();
     private volatile String cachedSslFp = null;
     private volatile SSLSocketFactory cachedSslSocketFactory = null;
+    private volatile boolean volumeMouseMode = false;
+    private boolean volLeftHeld = false;
+    private boolean volRightHeld = false;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
 
     private void dispatchPhoneTouchpadStatusToWeb(final String statusJson) {
@@ -860,12 +865,74 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        releaseHeldVolumeMouseButtons();
         stopPcDiscovery();
         if (webView != null) {
             webView.evaluateJavascript("window.__onNativePause && window.__onNativePause()", null);
         }
         // Safety fallback: immediately prioritize release_all at head of queue when app backgrounds
         dispatchReleaseNow();
+    }
+
+    private void releaseHeldVolumeMouseButtons() {
+        final boolean relL = volLeftHeld;
+        final boolean relR = volRightHeld;
+        volLeftHeld = false;
+        volRightHeld = false;
+        if (!relL && !relR) return;
+        runOnUiThread(() -> {
+            if (webView != null) {
+                try {
+                    if (relL) {
+                        webView.evaluateJavascript("if(window.__onHardwareVolumeMouse){window.__onHardwareVolumeMouse('left','up');}", null);
+                    }
+                    if (relR) {
+                        webView.evaluateJavascript("if(window.__onHardwareVolumeMouse){window.__onHardwareVolumeMouse('right','up');}", null);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (volumeMouseMode && event != null) {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_UP) {
+                final String btn = (code == KeyEvent.KEYCODE_VOLUME_DOWN) ? "left" : "right";
+                int action = event.getAction();
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        if (code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                            volLeftHeld = true;
+                        } else {
+                            volRightHeld = true;
+                        }
+                        if (webView != null) {
+                            webView.evaluateJavascript(
+                                    "if(window.__onHardwareVolumeMouse){window.__onHardwareVolumeMouse('" + btn + "','down');}",
+                                    null);
+                        }
+                    }
+                    return true;
+                } else if (action == KeyEvent.ACTION_UP) {
+                    if (code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                        volLeftHeld = false;
+                    } else {
+                        volRightHeld = false;
+                    }
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "if(window.__onHardwareVolumeMouse){window.__onHardwareVolumeMouse('" + btn + "','up');}",
+                                null);
+                    }
+                    return true;
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -1666,6 +1733,43 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setVolumeMouseMode(final boolean enabled) {
+            volumeMouseMode = enabled;
+            if (!enabled) {
+                releaseHeldVolumeMouseButtons();
+            }
+        }
+
+        @JavascriptInterface
+        public void showSoftKeyboard() {
+            runOnUiThread(() -> {
+                try {
+                    if (webView != null) {
+                        webView.requestFocus();
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void hideSoftKeyboard() {
+            runOnUiThread(() -> {
+                try {
+                    if (webView != null) {
+                        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
         public void setPinnedFingerprint(final String fp) {
             savePinnedFp(fp);
         }
@@ -1997,29 +2101,39 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void vibrate(int ms) {
-            final long dur = Math.max(18, Math.min(90, ms));
-            runOnUiThread(() -> {
-                try {
-                    if (webView != null) {
-                        webView.performHapticFeedback(
-                                HapticFeedbackConstants.KEYBOARD_TAP,
-                                HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
-                    }
-                } catch (Exception ignored) {
-                }
-            });
-            if (vibrator == null || !vibrator.hasVibrator()) return;
+            final long dur = Math.max(8, Math.min(60, ms));
+            if (vibrator == null || !vibrator.hasVibrator()) {
+                runOnUiThread(() -> {
+                    try {
+                        if (webView != null) {
+                            webView.performHapticFeedback(
+                                    HapticFeedbackConstants.KEYBOARD_TAP,
+                                    HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
+                        }
+                    } catch (Exception ignored) {}
+                });
+                return;
+            }
             try {
+                VibrationEffect eff;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && dur <= 10) {
+                    eff = VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && dur <= 18) {
+                    eff = VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    int amp = (dur <= 10) ? 105 : (dur <= 18 ? 160 : 210);
+                    eff = VibrationEffect.createOneShot(Math.max(12, dur), amp);
+                } else {
+                    vibrator.vibrate(Math.max(12, dur));
+                    return;
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    VibrationEffect eff = VibrationEffect.createOneShot(dur, 255);
                     VibrationAttributes attrs = new VibrationAttributes.Builder()
                             .setUsage(VibrationAttributes.USAGE_TOUCH)
                             .build();
                     vibrator.vibrate(eff, attrs);
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(dur, 255));
                 } else {
-                    vibrator.vibrate(dur);
+                    vibrator.vibrate(eff);
                 }
             } catch (Exception ignored) {
             }

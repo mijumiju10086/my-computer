@@ -517,44 +517,71 @@
   .key.shift-on .sub { color: var(--signal); font-weight: 700; font-size: 11px; }
   .key.hint { background: var(--signal-soft); color: var(--signal); border-color: var(--signal-border); font-weight: 600; }
 
-  .pad-deck { flex: 44; min-height: 0; display: flex; flex-direction: row; align-items: stretch; gap: 14px; padding: 0 12px; }
-  .pad-deck.expanded { flex: 1; padding-top: 6px; }
+  .pad-deck {
+    position: relative; flex: 44; min-height: 0; width: 100%;
+    display: flex; flex-direction: row; align-items: stretch; justify-content: center;
+    gap: 0; padding: 0;
+  }
+  .pad-deck.expanded { flex: 1; padding: 0; }
   .palm-rest {
-    flex: 1; min-width: 0; display: flex; flex-direction: column;
-    justify-content: flex-end; gap: 8px; padding: 4px 2px; touch-action: none;
+    position: absolute; bottom: 8px; z-index: 24;
+    flex: none; width: auto; min-width: 0;
+    display: flex; flex-direction: row; align-items: center; gap: 6px;
+    padding: 0; touch-action: none; pointer-events: auto;
   }
-  .palm-rest.left { align-items: flex-start; }
-  .palm-rest.right { align-items: flex-end; justify-content: space-between; }
-  .palm-hint { font-size: 11px; color: var(--muted); line-height: 1.45; opacity: 0.85; pointer-events: none; }
-  .trackpad-shell {
-    width: min(700px, 56%); height: 100%; flex-shrink: 0;
+  .palm-rest.left { left: 10px; }
+  .palm-rest.right { left: 88px; }
+  .palm-hint { display: none; }
+  .trackpad-shell,
+  .pad-deck.expanded .trackpad-shell {
+    width: 100% !important; max-width: 100%; height: 100%; flex: 1; min-width: 0;
     display: flex; flex-direction: column;
-    background: var(--inset); border: 1.5px solid var(--line-strong);
-    border-radius: 16px; overflow: hidden;
+    background: var(--surface); border: 0;
+    border-radius: 0; overflow: hidden;
   }
-  .pad-deck.expanded .trackpad-shell { width: min(980px, 80%); }
   .pill-btn {
     border: 1px solid var(--line-strong); background: var(--inset); color: var(--ink);
-    font-size: 12px; font-weight: 500; padding: 7px 14px; border-radius: 999px; cursor: pointer;
+    font-size: 12px; font-weight: 500; height: 30px; padding: 0 12px; border-radius: 15px;
+    display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+    white-space: nowrap;
   }
   .pill-btn.active { background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active); }
   .pad-surface { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; position: relative; touch-action: none; }
   .pad-hud { font-size: 12px; color: var(--muted); pointer-events: none; text-align: center; padding: 0 16px; }
-  .pad-hud.accent { color: var(--signal); font-weight: 600; }
-  .mouse-btns { display: flex; height: 40px; flex-shrink: 0; border-top: 1px solid var(--line-strong); background: var(--btn); }
+  .pad-hud.accent { color: var(--theme-accent); font-weight: 600; }
+  .mouse-btns {
+    display: flex; height: 38px; width: min(310px, 50%); margin: 0 auto 8px;
+    flex-shrink: 0; border: 1px solid var(--line-strong); border-radius: 12px;
+    background: var(--inset); padding: 3px; gap: 3px; overflow: hidden;
+  }
   .mbtn {
-    flex: 1; height: 100%; border: none; background: transparent; color: var(--sub);
+    flex: 1; height: 100%; border: none; border-radius: 8px; background: var(--btn); color: var(--ink);
     font-size: 12.5px; font-weight: 500; display: flex; align-items: center; justify-content: center; touch-action: none;
   }
-  .mbtn + .mbtn { border-left: 1px solid var(--line-strong); }
+  .mbtn + .mbtn { border-left: none; }
   .mbtn.active { background: var(--btn-active); color: var(--btn-active-fg); }
-  .zoom-slider-v {
-    width: 44px; flex: 1; min-height: 112px; max-height: 196px;
-    display: flex; flex-direction: column; align-items: center; gap: 5px;
-    padding: 5px 4px; border-radius: 22px;
-    border: 1px solid var(--line-strong); background: var(--inset);
-    user-select: none; touch-action: none;
+  .mbtn-collapse {
+    flex: 0 0 36px; width: 36px; height: 100%; border: none; border-radius: 8px;
+    background: var(--surface); color: var(--sub); font-size: 13px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center; cursor: pointer; touch-action: manipulation;
   }
+  .mbtn-collapse:active { background: var(--btn-active); color: var(--btn-active-fg); }
+  .mouse-btns-collapsed-pill {
+    display: none; align-items: center; justify-content: center; gap: 8px;
+    height: 32px; padding: 0 6px 0 12px; margin: 0 auto 8px;
+    border-radius: 16px; border: 1px solid var(--line-strong); background: var(--inset);
+    color: var(--sub); font-size: 11.5px; font-weight: 500; cursor: pointer; flex-shrink: 0;
+    user-select: none; touch-action: manipulation;
+  }
+  .mouse-btns-collapsed-pill.vol-active { border-color: var(--signal); }
+  .mouse-btns-collapsed-pill .vol-lbl.active { color: var(--signal); font-weight: 700; }
+  .mouse-btns-collapsed-pill .vol-expand-tag {
+    padding: 3px 8px; border-radius: 10px; background: var(--btn); color: var(--ink);
+    font-size: 11px; font-weight: 700;
+  }
+  body.mouse-btns-collapsed .mouse-btns { display: none !important; }
+  body.mouse-btns-collapsed .mouse-btns-collapsed-pill { display: inline-flex; }
+  .zoom-slider-v { display: none !important; }
   .zoom-step {
     width: 32px; height: 28px; border-radius: 14px; display: flex; align-items: center; justify-content: center;
     font-size: 16px; font-weight: 700; color: var(--sub); background: var(--btn);
@@ -588,10 +615,7 @@
   body.form-compact .cards-grid { grid-template-columns: 1fr; grid-template-rows: auto; flex: none; min-height: 0; }
   body.form-compact .cta-row { grid-template-columns: 1fr; gap: 8px; }
   body.form-compact .cta-card, body.form-compact .cta-secondary { height: 52px; padding: 0 12px; }
-  body.form-compact .pad-deck { padding: 0 8px; gap: 6px; }
-  body.form-compact .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
-  body.form-compact .palm-rest.right { flex: 0 0 46px; justify-content: flex-start; gap: 8px; }
-  body.form-compact .trackpad-shell, body.form-compact .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; min-width: 0; }
+  body.form-compact .pad-deck { padding: 0; gap: 0; }
   body.form-compact .kb-row.fn-row { display: none; }
   body.form-compact .key { font-size: clamp(9px, 2.5vw, 13px); border-radius: 6px; padding: 0 1px; }
   body.form-compact .gp-main { flex-direction: column; padding: 8px 12px 12px; gap: 10px; }
@@ -641,18 +665,182 @@
   body.force-landscape .gp-trig { width: 64px; height: 30px; font-size: 11px; }
 
   .portrait-kb-bar { display: none; }
+  .portrait-left-stack { display: none; }
+  .landscape-top-bar { display: none; }
+  .deck-wheel-wrap { display: none; }
+
+  /* Landscape top-center Keyboard + Portrait bar (matches HarmonyOS) */
+  #screen-deck.active { position: relative; }
+  body:not(.deck-portrait) #screen-deck.active .landscape-top-bar {
+    position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+    z-index: 24; display: flex; align-items: center; gap: 6px;
+    pointer-events: auto;
+  }
+  body:not(.deck-portrait).deck-kb-open #screen-deck.active .landscape-top-bar {
+    top: auto; left: auto; right: 10px; bottom: 8px; transform: none;
+  }
+  @media (max-width: 560px) {
+    body:not(.deck-portrait):not(.deck-kb-open) .palm-rest.left { top: 8px; bottom: auto; left: 10px; }
+    body:not(.deck-portrait):not(.deck-kb-open) .palm-rest.right { top: 8px; bottom: auto; left: 82px; }
+    body:not(.deck-portrait):not(.deck-kb-open) #screen-deck.active .landscape-top-bar {
+      top: 8px; left: auto; right: 58px; transform: none;
+    }
+    body:not(.deck-portrait).deck-kb-open .palm-rest.left { top: auto; bottom: 8px; left: 10px; }
+    body:not(.deck-portrait).deck-kb-open .palm-rest.right { top: auto; bottom: 8px; left: 81px; }
+    body:not(.deck-portrait).deck-kb-open #screen-deck.active .landscape-top-bar {
+      top: auto; left: auto; right: 10px; bottom: 8px; transform: none; gap: 4px;
+    }
+    body:not(.deck-portrait).deck-kb-open .deck-top-pill { padding: 0 9px; font-size: 11.5px; }
+    body:not(.deck-portrait).deck-kb-open .mouse-btns,
+    body:not(.deck-portrait).deck-kb-open .mouse-btns-collapsed-pill { margin-bottom: 48px; }
+  }
+  .deck-top-pill {
+    height: 30px; padding: 0 12px; border-radius: 15px;
+    background: var(--inset); border: 1px solid var(--line-strong);
+    color: var(--ink); font-size: 12px; font-weight: 500;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer; white-space: nowrap; user-select: none;
+  }
+  .deck-top-pill.active {
+    background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
+  }
+
+  /* Flush-Right Mouse Middle-Button Scroll Wheel (Landscape upper 3/4; Portrait 310px + thick black top drag bar) */
+  #screen-deck.active .deck-wheel-wrap {
+    position: absolute; right: 0; top: 10px; width: 52px; height: 75%;
+    z-index: 24; display: flex; flex-direction: column; align-items: center;
+    pointer-events: none; user-select: none; -webkit-user-select: none;
+  }
+  body:not(.deck-portrait).deck-kb-open #screen-deck.active .deck-wheel-wrap {
+    display: none !important;
+  }
+  body.deck-portrait.portrait-kb-open #screen-deck.active .deck-wheel-wrap {
+    display: none !important;
+  }
+  .wheel-drag-hit {
+    display: none; width: 52px; height: 22px; flex: 0 0 22px;
+    align-items: center; justify-content: center;
+    pointer-events: auto; touch-action: none; cursor: grab;
+  }
+  .wheel-drag-bar {
+    width: 36px; height: 6px; border-radius: 3px;
+    background: #000000; border: 1px solid #000000;
+    transition: background 0.12s, border-color 0.12s, transform 0.12s;
+  }
+  html[data-theme="dark"] .wheel-drag-bar {
+    border-color: #5A6475;
+  }
+  .wheel-drag-bar.dragging {
+    background: var(--signal); border-color: var(--signal); transform: scaleX(1.08);
+  }
+  .deck-wheel-body {
+    width: 52px; flex: 1; min-height: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 14px 2px 14px 4px;
+    background: var(--inset); border: 1px solid var(--line-strong); border-right: 0;
+    border-radius: 24px 0 0 24px;
+    pointer-events: auto; touch-action: none; overflow: hidden;
+    box-shadow: -2px 4px 14px rgba(0,0,0,0.08);
+    transition: border-color 0.12s, background 0.12s;
+  }
+  .deck-wheel-body.active {
+    background: var(--accent-soft, rgba(59,130,246,0.14));
+    border-color: var(--signal);
+  }
+  .deck-wheel-body.dragging {
+    border-color: var(--signal);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.22);
+  }
+  .deck-wheel-body.wheel-floating {
+    border-radius: 24px; border: 1px solid var(--line-strong);
+  }
+  .deck-wheel-body.wheel-left-flush {
+    border-radius: 0 24px 24px 0; border: 1px solid var(--line-strong); border-left: 0;
+  }
+  .deck-wheel-body.wheel-floating.active,
+  .deck-wheel-body.wheel-floating.dragging,
+  .deck-wheel-body.wheel-left-flush.active,
+  .deck-wheel-body.wheel-left-flush.dragging {
+    border-color: var(--signal);
+  }
+  .wheel-arrow { font-size: 10px; color: var(--muted); line-height: 1; pointer-events: none; }
+  .deck-wheel-body.active .wheel-arrow { color: var(--signal); }
+  .wheel-ticks {
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    pointer-events: none; will-change: transform;
+  }
+  .wheel-tick { height: 3px; border-radius: 1.5px; background: var(--line-strong); }
+  .wheel-tick.w-lg { width: 28px; }
+  .wheel-tick.w-sm { width: 18px; }
+  .deck-wheel-body.active .wheel-tick { background: var(--signal); }
+  .wheel-lbl { display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; }
+  .wheel-lbl-main { font-size: 10.5px; font-weight: 600; color: var(--sub); line-height: 1.1; }
+  .wheel-lbl-sub { font-size: 9.5px; color: var(--muted); line-height: 1.1; }
+  .deck-wheel-body.active .wheel-lbl-main,
+  .deck-wheel-body.active .wheel-lbl-sub { color: var(--signal); }
+
+  /* Portrait Touchpad: Flush-Left 3-Button Column (键盘 -> 横屏 ↻ -> 更多) + Draggable Right Wheel */
   body.deck-portrait #screen-deck.active {
-    display: flex; flex-direction: column; padding: 8px 10px 12px; gap: 8px;
+    display: flex; flex-direction: column; padding: 0; gap: 0; position: relative;
   }
   body.deck-portrait .kb-wrap { display: none !important; }
-  body.deck-portrait .portrait-kb-bar {
-    display: flex; flex-direction: column; gap: 6px; width: 100%; flex: 0 0 auto;
+  body.deck-portrait .portrait-left-stack {
+    position: absolute; left: 0; top: 12px; z-index: 25;
+    display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+    pointer-events: auto;
   }
-  body.deck-portrait .portrait-kb-top {
-    display: flex; align-items: center; gap: 6px; width: 100%;
+  body.deck-portrait.portrait-kb-open .portrait-left-stack { display: none !important; }
+  .p-edge-btn {
+    height: 30px; padding: 0 12px 0 10px;
+    border-radius: 0 15px 15px 0;
+    background: var(--inset); color: var(--ink);
+    border: 1px solid var(--line-strong); border-left: 0;
+    font-size: 12px; font-weight: 500;
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    cursor: pointer; white-space: nowrap; user-select: none;
+    box-shadow: 2px 2px 8px rgba(0,0,0,0.08);
+  }
+  .p-edge-btn.active {
+    background: var(--btn-active); color: var(--btn-active-fg); border-color: var(--btn-active);
+  }
+  body.deck-portrait .deck-wheel-wrap {
+    top: 122px; right: 0; width: 52px; height: auto; gap: 4px;
+  }
+  body.deck-portrait .wheel-drag-hit { display: flex; }
+  body.deck-portrait .deck-wheel-body { height: 310px; flex: 0 0 310px; }
+
+  body.deck-portrait.portrait-kb-open .portrait-kb-bar {
+    display: flex; flex-direction: column; align-items: center; gap: 0; width: 100%; flex: 0 0 auto;
+    padding: 0; background: transparent; border-bottom: none;
+    position: relative; z-index: 26; overflow: visible;
+  }
+  body.deck-portrait .portrait-kb-panel {
+    display: flex; flex-direction: column; gap: 8px; width: 100%;
+    padding: 10px 12px 8px; background: var(--inset); border-bottom: 1px solid var(--line);
+  }
+  body.deck-portrait .portrait-kb-close-tab {
+    position: absolute; top: 100%; left: 50%; transform: translateX(-50%);
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 26px; padding: 0 18px; margin-top: -1px;
+    background: var(--inset); color: var(--sub);
+    border: 1px solid var(--line-strong); border-top: none;
+    border-radius: 0 0 14px 14px;
+    font-size: 12px; font-weight: 500; line-height: 1;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.14);
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    z-index: 27;
+  }
+  body.deck-portrait .portrait-kb-close-tab:active {
+    background: var(--btn); color: var(--ink);
   }
   body.deck-portrait .portrait-kb-input-row {
     display: flex; align-items: center; gap: 6px; width: 100%;
+  }
+  body.deck-portrait .portrait-kb-quick-row {
+    display: flex; align-items: center; gap: 6px; width: 100%;
+  }
+  body.deck-portrait .portrait-kb-quick-row .pill-btn {
+    flex: 1; height: 30px; padding: 0 6px; font-size: 12px; border-radius: 8px;
   }
   body.deck-portrait .portrait-kb-input {
     flex: 1; min-width: 0; height: 38px; border-radius: 10px;
@@ -665,14 +853,20 @@
   body.deck-portrait .palm-rest { display: none !important; }
   body.deck-portrait .trackpad-shell,
   body.deck-portrait .pad-deck.expanded .trackpad-shell {
-    width: 100% !important; flex: 1; min-width: 0; height: 100%; border-radius: 16px;
+    width: 100% !important; flex: 1; min-width: 0; height: 100%; border-radius: 0; border: 0;
   }
-  body.deck-portrait .mouse-btns { height: 48px; }
-  body.deck-portrait .mbtn { font-size: 14px; }
+  body.deck-portrait .mouse-btns {
+    height: 46px; width: 70%; margin: 0 auto 14px; border-radius: 13px; overflow: hidden;
+    border: 1px solid var(--line-strong); background: var(--inset); padding: 3px; gap: 3px;
+  }
+  body.deck-portrait .mbtn { font-size: 13.5px; border-radius: 9px; border-left: none !important; background: var(--btn); color: var(--ink); }
+  body.deck-portrait .mbtn.active { background: var(--btn-active); color: var(--btn-active-fg); }
+  body.deck-portrait .mbtn-collapse { border-radius: 9px; border-left: none !important; }
+  body.deck-portrait .mouse-btns-collapsed-pill { height: 34px; margin: 0 auto 14px; border-radius: 17px; }
 
   @media (orientation: landscape) and (max-height: 520px) {
-    #screen-deck { padding: 3px 4px 4px; gap: 4px; }
-    .kb-wrap { flex: 58; padding: 4px 3px; gap: 3px; overflow: hidden; }
+    #screen-deck { padding: 0; gap: 0; }
+    .kb-wrap { flex: 56; padding: 4px 3px; gap: 3px; overflow: hidden; }
     .kb-row { gap: 3px; }
     .kb-row.fn-row { display: none; }
     .key {
@@ -682,14 +876,12 @@
     }
     .key.fn, .key.fn-key { font-size: clamp(8.5px, 2.4vh, 11.5px); }
     .key .sub, .key .sub-lbl { top: 1px; left: 3px; font-size: 8px; }
-    .pad-deck { flex: 42; padding: 0 4px; gap: 6px; min-height: 0; }
-    .palm-rest.left { display: flex; flex: 0 0 auto; justify-content: flex-end; }
-    .palm-rest.right { flex: 0 0 auto; flex-direction: row; align-items: flex-end; gap: 6px; }
-    .pill-btn { padding: 5px 10px; font-size: 11px; white-space: nowrap; }
-    .trackpad-shell, .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; min-width: 0; border-radius: 10px; }
-    .mouse-btns { height: 30px; }
+    .pad-deck { flex: 44; padding: 0; gap: 0; min-height: 0; }
+    .pill-btn { height: 28px; padding: 0 10px; font-size: 11px; white-space: nowrap; }
+    .mouse-btns { height: 32px; width: min(260px, 44%); margin: 0 auto 6px; }
     .mbtn { font-size: 11.5px; }
-    .zoom-slider-v { display: none; }
+    .mbtn-collapse { flex: 0 0 32px; width: 32px; }
+    .mouse-btns-collapsed-pill { height: 28px; margin: 0 auto 6px; font-size: 11px; }
     .gp-bar { padding: 4px 10px; }
     .gp-main { flex-direction: row; padding: 6px 14px 8px; gap: 12px; }
     .stick-base { width: 112px; height: 112px; }
@@ -701,9 +893,6 @@
 
   body.form-medium .home-header { padding: 12px 20px 8px; }
   body.form-medium .home-scroll { padding: 4px 20px 24px; }
-  body.form-medium .palm-rest.left { flex: 0.4; }
-  body.form-medium .palm-rest.right { flex: 0 0 58px; }
-  body.form-medium .trackpad-shell { width: auto; flex: 1.6; }
   body.form-medium .pad-deck.expanded .trackpad-shell { width: auto; flex: 1; }
   body.form-medium .key { font-size: 14px; }
 
@@ -900,7 +1089,7 @@
         <span class="cta-card-main">
           <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg></span>
           <span class="cta-card-txt">
-            <span class="cta-card-title">全屏键盘与触控板</span>
+            <span class="cta-card-title">触控板</span>
             <span class="cta-card-sub">外接键鼠实时操控</span>
           </span>
         </span>
@@ -937,15 +1126,15 @@
           <span>剪贴板同步</span>
           <div class="card-title-actions">
             <button class="btn sm" id="btnCopyClip" style="display:none;">复制</button>
-            <button class="btn sm" id="btnClipHistory">历史记录</button>
+            <button class="btn sm" id="btnClipHistory" style="display:none !important;">历史记录</button>
           </div>
         </div>
         <div class="card-toolbar">
-          <button class="btn primary" id="btnPullClip" style="flex:1.15;" disabled>↓ 获取文本</button>
-          <button class="btn" id="btnPushClip" style="flex:1.15;">↑ 发送文本</button>
-          <span class="clip-tb-sep" aria-hidden="true"></span>
-          <button class="btn subtle" id="btnPullImgClip" style="flex:0.9;">获取图片</button>
-          <button class="btn subtle" id="btnPushImgClip" style="flex:0.9;">发送图片</button>
+          <button class="btn primary" id="btnPullClip" style="flex:1;" disabled>↓ 获取文本</button>
+          <button class="btn" id="btnPushClip" style="flex:1;">↑ 发送文本</button>
+          <span class="clip-tb-sep" aria-hidden="true" style="display:none !important;"></span>
+          <button class="btn subtle" id="btnPullImgClip" style="display:none !important;">获取图片</button>
+          <button class="btn subtle" id="btnPushImgClip" style="display:none !important;">发送图片</button>
           <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
         </div>
         <div class="clip-box is-empty" id="clipPreview">连接电脑后即可同步剪贴板</div>
@@ -968,7 +1157,7 @@
         <div id="uploadLog" style="font-size:12.5px;color:var(--muted);"></div>
         <div id="filesList" class="files-tray" data-empty-text="连接电脑后可互传照片与文件"></div>
       </div>
-      <details class="fold-panel" id="quickCtrlFold">
+      <details class="fold-panel" id="quickCtrlFold" style="display:none !important;">
         <summary>更多电脑快捷控制（媒体 / 演示 / 锁屏）</summary>
         <div class="fold-body">
           <button class="btn sm" data-act="ime_switch">切换中英</button>
@@ -988,18 +1177,29 @@
 </div>
 
 <div class="screen" id="screen-deck">
+  <div class="portrait-left-stack" id="portraitLeftStack">
+    <button class="p-edge-btn" id="btnPortraitKbToggle">⌨ 键盘</button>
+    <button class="p-edge-btn" id="btnPortraitLandscape">横屏 ↻</button>
+    <button class="p-edge-btn" id="btnDeckMorePortrait">⋯ 更多</button>
+  </div>
+  <div class="landscape-top-bar" id="landscapeTopBar">
+    <button class="deck-top-pill" id="btnLandscapeKbToggle">⌨ 键盘</button>
+    <button class="deck-top-pill" id="btnLandscapePortrait">竖屏</button>
+  </div>
   <div class="portrait-kb-bar" id="portraitKbBar">
-    <div class="portrait-kb-top">
-      <button class="pill-btn" id="btnDeckBackPortrait">← 返回</button>
-      <button class="pill-btn" id="btnPortraitKbToggle" style="flex:1;">⌨ 手机键盘</button>
-      <button class="pill-btn" id="btnPortraitBksp">退格</button>
-      <button class="pill-btn" id="btnPortraitEnter">回车</button>
-      <button class="pill-btn" id="btnDeckMorePortrait">⋯ 更多</button>
+    <div class="portrait-kb-panel">
+      <button class="pill-btn" id="btnDeckBackPortrait" style="display:none;">← 返回</button>
+      <div class="portrait-kb-input-row" id="portraitKbInputRow">
+        <input type="text" class="portrait-kb-input" id="portraitKbInput" placeholder="使用手机键盘输入，回车直接发送到电脑..." autocomplete="off" />
+        <button class="pill-btn" id="btnPortraitKbSend" style="background:var(--accent);color:#fff;border-color:var(--accent);">发送</button>
+      </div>
+      <div class="portrait-kb-quick-row">
+        <button class="pill-btn" id="btnPortraitBksp">退格</button>
+        <button class="pill-btn" id="btnPortraitEnter">回车</button>
+        <button class="pill-btn" id="btnPortraitEsc">Esc</button>
+      </div>
     </div>
-    <div class="portrait-kb-input-row" id="portraitKbInputRow" style="display:none;">
-      <input type="text" class="portrait-kb-input" id="portraitKbInput" placeholder="使用手机输入法打字，回车直接发送到电脑..." autocomplete="off" />
-      <button class="pill-btn" id="btnPortraitKbSend" style="background:var(--accent);color:#fff;border-color:var(--accent);">发送</button>
-    </div>
+    <button class="portrait-kb-close-tab" id="btnPortraitKbClose" type="button">⌃ 收起键盘</button>
   </div>
   <div class="kb-wrap" id="kbWrap"></div>
   <div class="pad-deck" id="padDeck">
@@ -1008,9 +1208,16 @@
     </div>
     <div class="trackpad-shell">
       <div class="pad-surface" id="padSurface"><div class="pad-hud" id="padHud">精准触控板 · 轻点左键 · 双指轻点右键</div></div>
-      <div class="mouse-btns">
+      <div class="mouse-btns" id="mouseBtnsBar">
         <div class="mbtn" id="mBtnLeft">左键</div>
         <div class="mbtn" id="mBtnRight">右键</div>
+        <button type="button" class="mbtn-collapse" id="btnCollapseMouseBtns" title="折叠左右键（改用音量键：下左/上右）">▾</button>
+      </div>
+      <div class="mouse-btns-collapsed-pill" id="mouseBtnsCollapsedPill" title="点击展开触屏左右键">
+        <span class="vol-lbl" id="volLeftLbl">音量−左</span>
+        <span>·</span>
+        <span class="vol-lbl" id="volRightLbl">音量+右</span>
+        <span class="vol-expand-tag">展开 ▴</span>
       </div>
     </div>
     <div class="palm-rest right">
@@ -1020,6 +1227,29 @@
         <div class="zoom-track-v" id="zoomTrack"><div class="zoom-knob" id="zoomKnob"></div></div>
         <div class="zoom-step" id="zoomOutBtn">−</div>
       </div>
+    </div>
+  </div>
+  <div class="deck-wheel-wrap" id="deckWheelWrap">
+    <div class="wheel-drag-hit" id="wheelDragHit" title="长按上下左右拖动滚轮位置">
+      <div class="wheel-drag-bar" id="wheelDragBar"></div>
+    </div>
+    <div class="deck-wheel-body" id="deckWheelBody" title="上下滑动滚轮，轻点鼠标中键">
+      <span class="wheel-arrow">▲</span>
+      <div class="wheel-ticks" id="deckWheelTicks">
+        <div class="wheel-tick w-lg"></div>
+        <div class="wheel-tick w-sm"></div>
+        <div class="wheel-tick w-lg"></div>
+        <div class="wheel-tick w-sm"></div>
+        <div class="wheel-tick w-lg"></div>
+        <div class="wheel-tick w-sm"></div>
+        <div class="wheel-tick w-lg"></div>
+        <div class="wheel-tick w-sm"></div>
+      </div>
+      <div class="wheel-lbl">
+        <span class="wheel-lbl-main">滚轮</span>
+        <span class="wheel-lbl-sub">中键</span>
+      </div>
+      <span class="wheel-arrow">▼</span>
     </div>
   </div>
 </div>
@@ -1065,7 +1295,7 @@
       <option value="60">60 FPS</option>
     </select>
     <button class="disp-pill active" id="btnDispProto" title="切换传输模式（零缓冲画布 / MJPEG / 逐帧）">零缓冲流</button>
-    <button class="disp-pill" id="btnDispUsb" title="切换 USB 有线超低延迟通道 (127.0.0.1)">USB 极速</button>
+    <button class="disp-pill" id="btnDispUsb" style="display:none !important;" title="切换 USB 有线超低延迟通道 (127.0.0.1)">USB 极速</button>
     <button class="disp-pill active" id="btnDispMode">触屏直点</button>
     <button class="disp-pill" id="btnDispFit" title="切换自适应或铺满画面">自适应</button>
     <button class="disp-pill" id="btnDispShortcuts" title="展开常用组合键与文字输入">快捷键</button>
@@ -1119,20 +1349,20 @@
       <button class="btn primary" id="btnScanQr" style="height:28px;padding:0 10px;font-size:12px;">扫码配对</button>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
-      <div style="padding:9px 10px;border-radius:10px;background:rgba(23,120,67,0.12);border:1px solid rgba(52,211,153,0.32);">
-        <div style="display:inline-block;font-size:11px;font-weight:700;color:#34d399;background:rgba(23,120,67,0.22);padding:2px 7px;border-radius:6px;margin-bottom:4px;">Wi-Fi 局域网 / HTTPS（推荐）</div>
+      <div style="padding:9px 10px;border-radius:10px;background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.34);">
+        <div style="display:inline-block;font-size:11px;font-weight:700;color:#047857;background:rgba(16,185,129,0.18);padding:2px 7px;border-radius:6px;margin-bottom:4px;">Wi-Fi 局域网（推荐）</div>
         <div style="font-size:11.5px;color:var(--sub);line-height:1.45;">支持全功能：键鼠触控、剪贴板、文件互传、无线副屏与投屏反控。</div>
       </div>
-      <div style="padding:9px 10px;border-radius:10px;background:rgba(99,102,241,0.12);border:1px solid rgba(129,140,248,0.32);">
-        <div style="display:inline-block;font-size:11px;font-weight:700;color:#a5b4fc;background:rgba(99,102,241,0.24);padding:2px 7px;border-radius:6px;margin-bottom:4px;">蓝牙无网直连（SPP）</div>
-        <div style="font-size:11.5px;color:var(--sub);line-height:1.45;">无 Wi-Fi 应急可用：仅支持键鼠触控、手柄与剪贴板。<br><span style="color:#fbbf24;font-weight:600;">⚠ 蓝牙连接不支持投屏反控</span></div>
+      <div style="padding:9px 10px;border-radius:10px;background:rgba(79,70,229,0.08);border:1px solid rgba(79,70,229,0.28);">
+        <div style="display:inline-block;font-size:11px;font-weight:700;color:#4338CA;background:rgba(79,70,229,0.16);padding:2px 7px;border-radius:6px;margin-bottom:4px;">蓝牙无网直连（SPP）</div>
+        <div style="font-size:11.5px;color:var(--sub);line-height:1.45;">无 Wi-Fi 应急可用：仅支持键鼠触控、手柄与剪贴板。<br><span style="color:#B45309;font-weight:600;">⚠ 蓝牙不支持投屏反控</span></div>
       </div>
     </div>
     <div id="selectedPcHint" style="font-size:12.5px;color:var(--sub);margin-bottom:10px;line-height:1.5;">打开电脑端 My Computer，会自动搜索附近电脑；扫码或输入电脑上显示的 6 位配对码即可永久免密重连。</div>
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
-    <div class="row" style="margin-bottom:10px;">
-      <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位数字配对码" style="flex:1;letter-spacing:4px;text-align:center;font-weight:700;font-size:16px;">
-      <button class="btn primary" id="btnPairSubmit">立即连接</button>
+    <div class="row" style="margin-bottom:10px;width:100%;">
+      <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位配对码" style="flex:1;min-width:0;width:0;letter-spacing:3px;text-align:center;font-weight:700;font-size:15px;">
+      <button class="btn primary" id="btnPairSubmit" style="flex-shrink:0;white-space:nowrap;">立即连接</button>
     </div>
     <div style="margin-bottom:8px;">
       <button type="button" id="btnToggleManualUrl" style="background:none;border:none;padding:2px 0;color:var(--muted);font-size:12px;cursor:pointer;">没自动搜到？手动输入电脑地址 ▾</button>
@@ -1213,6 +1443,7 @@
       <button class="btn" data-act="vol_mute" style="height:38px;font-size:12.5px;">静音</button>
       <button class="btn" data-act="lock" style="height:38px;font-size:12.5px;color:var(--signal);">锁屏</button>
     </div>
+    <button class="btn primary" id="btnDeckExitFromMore" style="width:100%;height:38px;margin-top:10px;font-size:13px;">退出触控板</button>
   </div>
 </div>
 <div class="modal-bg" id="settingsModal">
@@ -1233,12 +1464,14 @@
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">每台设备只需配对一次即可自动免密重连。</div>
     <div id="peersList" style="margin-bottom:18px;"></div>
-    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">连接自检与 USB 有线直连</div>
-    <div class="row" style="gap:8px;margin-bottom:10px;">
-      <button class="btn" id="btnRunDiag" style="flex:1;height:36px;font-size:12.5px;">一键自检</button>
-      <button class="btn" id="btnUseUsb" style="flex:1;height:36px;font-size:12.5px;">切 USB 有线隧道</button>
+    <div id="settingsDiagSection" style="display:none !important;">
+      <div style="font-size:14px;font-weight:600;margin-bottom:6px;">连接自检与 USB 有线直连</div>
+      <div class="row" style="gap:8px;margin-bottom:10px;">
+        <button class="btn" id="btnRunDiag" style="flex:1;height:36px;font-size:12.5px;">一键自检</button>
+        <button class="btn" id="btnUseUsb" style="flex:1;height:36px;font-size:12.5px;">切 USB 有线隧道</button>
+      </div>
+      <div id="diagResultBox" style="display:none;font-size:12px;line-height:1.6;padding:10px;border-radius:10px;background:var(--inset);border:1px solid var(--line);margin-bottom:16px;"></div>
     </div>
-    <div id="diagResultBox" style="display:none;font-size:12px;line-height:1.6;padding:10px;border-radius:10px;background:var(--inset);border:1px solid var(--line);margin-bottom:16px;"></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:8px;">隐私声明</div>
     <div class="card" style="margin-bottom:0;font-size:12.5px;line-height:1.65;color:var(--sub);">
       <div><strong>1. 纯局域网直连：</strong>所有键盘、触控、手柄、剪贴板与文件均仅在当前局域网或本地隧道直连电脑，不经过云端，无需账号。</div>
@@ -1436,16 +1669,37 @@
     localStorage.setItem(KEY_SAVED_PCS, JSON.stringify(list));
   };
 
-  const vib = (ms = 26) => {
-    const strong = Math.max(20, Math.min(80, Math.round(ms * 2)));
+  let _lastVibTs = 0;
+  const vib = (ms = 12) => {
+    const now = Date.now();
+    if (now - _lastVibTs < 30) return;
+    _lastVibTs = now;
+    const dur = Math.max(8, Math.min(60, Math.round(ms)));
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.vibrate === 'function') {
-        window.AndroidBridge.vibrate(strong);
+        window.AndroidBridge.vibrate(dur);
       } else if (navigator.vibrate) {
-        navigator.vibrate(strong);
+        navigator.vibrate(dur);
       }
     } catch (_) {}
   };
+
+  // Unified global haptic feedback so every interactive control has consistent tactile response
+  document.addEventListener('pointerdown', (e) => {
+    try {
+      const target = e.target && e.target.closest
+        ? e.target.closest('button, .btn, .icon-btn, .pill-btn, .p-edge-btn, .deck-top-pill, .mbtn, .mbtn-collapse, .mouse-btns-collapsed-pill, .portrait-kb-close-tab, .cta-card, .cta-secondary, .key, .gp-btn, .gp-trig, .dpad-btn, summary')
+        : null;
+      if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
+      if (target.classList.contains('key')) {
+        vib(10);
+      } else if (target.classList.contains('mbtn') || target.classList.contains('gp-btn') || target.classList.contains('gp-trig')) {
+        vib(14);
+      } else {
+        vib(12);
+      }
+    } catch (_) {}
+  }, true);
 
   let toastTimer = null;
   const showToast = (msg) => {
@@ -1488,13 +1742,15 @@
         activeMods.clear();
         if (typeof refreshModStyles === 'function') refreshModStyles();
       }
-      const pRow = $('portraitKbInputRow');
+      document.body.classList.remove('portrait-kb-open');
+      document.body.classList.remove('deck-kb-open');
+      if (typeof window.__resetDeckOrient === 'function') window.__resetDeckOrient();
       const pInput = $('portraitKbInput');
-      const pToggle = $('btnPortraitKbToggle');
-      if (pRow) pRow.style.display = 'none';
       if (pInput) { pInput.value = ''; pInput.blur(); }
-      if (pToggle) pToggle.textContent = '⌨ 手机键盘';
       sendCmd({ type: 'release_all' });
+    }
+    if (name === 'deck' && typeof window.__setLandscapeKbOpen === 'function') {
+      window.__setLandscapeKbOpen(false);
     }
     if (currentScreen === 'display' && name !== 'display' && typeof stopDisplayStream === 'function') {
       stopDisplayStream();
@@ -1511,6 +1767,7 @@
       }
     } catch (_) {}
     if (typeof syncForceLandscape === 'function') syncForceLandscape();
+    if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
     if (name === 'display' && typeof startDisplayStream === 'function') {
       startDisplayStream();
     }
@@ -3268,15 +3525,46 @@
     kbWrap.appendChild(rEl);
   });
 
-  $('btnToggleKb').addEventListener('click', () => {
-    vib(10);
-    kbExpanded = !kbExpanded;
+  const setLandscapeKbOpen = (open) => {
+    kbExpanded = !!open;
     kbWrap.classList.toggle('hidden', !kbExpanded);
     $('padDeck').classList.toggle('expanded', !kbExpanded);
-    $('btnToggleKb').textContent = kbExpanded ? '纯触控板' : '展开键盘';
-    $('btnToggleKb').classList.toggle('primary', !kbExpanded);
+    document.body.classList.toggle('deck-kb-open', kbExpanded);
+    const tBtn = $('btnToggleKb');
+    if (tBtn) {
+      tBtn.textContent = kbExpanded ? '纯触控板' : '展开键盘';
+      tBtn.classList.toggle('primary', !kbExpanded);
+    }
+    const lBtn = $('btnLandscapeKbToggle');
+    if (lBtn) {
+      lBtn.textContent = kbExpanded ? '⌃ 收起键盘' : '⌨ 键盘';
+      lBtn.classList.toggle('active', kbExpanded);
+    }
+  };
+  window.__setLandscapeKbOpen = setLandscapeKbOpen;
+  setLandscapeKbOpen(false);
+
+  $('btnToggleKb').addEventListener('click', () => {
+    vib(10);
+    setLandscapeKbOpen(!kbExpanded);
     $('deckMoreModal').classList.remove('show');
   });
+  const btnLandscapeKbToggle = $('btnLandscapeKbToggle');
+  if (btnLandscapeKbToggle) {
+    btnLandscapeKbToggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      vib(10);
+      setLandscapeKbOpen(!kbExpanded);
+    });
+  }
+  const btnDeckExitFromMore = $('btnDeckExitFromMore');
+  if (btnDeckExitFromMore) {
+    btnDeckExitFromMore.addEventListener('click', () => {
+      vib(10);
+      $('deckMoreModal').classList.remove('show');
+      showScreen('home');
+    });
+  }
 
   // Precision Trackpad
   const pad = $('padSurface');
@@ -3398,6 +3686,63 @@
   };
   bindMouseBtn($('mBtnLeft'), 'left');
   bindMouseBtn($('mBtnRight'), 'right');
+
+  let mouseBtnsCollapsed = false;
+  let volLeftActive = false;
+  let volRightActive = false;
+  const syncVolumeMouseBridge = () => {
+    const active = (currentScreen === 'deck' && mouseBtnsCollapsed);
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setVolumeMouseMode === 'function') {
+        window.AndroidBridge.setVolumeMouseMode(active);
+      }
+    } catch (_) {}
+  };
+  const setMouseBtnsCollapsed = (collapsed) => {
+    mouseBtnsCollapsed = !!collapsed;
+    document.body.classList.toggle('mouse-btns-collapsed', mouseBtnsCollapsed);
+    volLeftActive = false;
+    volRightActive = false;
+    const vl = $('volLeftLbl');
+    const vr = $('volRightLbl');
+    const pill = $('mouseBtnsCollapsedPill');
+    if (vl) vl.classList.remove('active');
+    if (vr) vr.classList.remove('active');
+    if (pill) pill.classList.remove('vol-active');
+    vib(10);
+    syncVolumeMouseBridge();
+    setHud(mouseBtnsCollapsed ? '已折叠左右键 · 音量−左 / 音量+右' : '已展开触屏左右键', true);
+  };
+  if ($('btnCollapseMouseBtns')) {
+    $('btnCollapseMouseBtns').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setMouseBtnsCollapsed(true);
+    });
+  }
+  if ($('mouseBtnsCollapsedPill')) {
+    $('mouseBtnsCollapsedPill').addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setMouseBtnsCollapsed(false);
+    });
+  }
+  window.__onHardwareVolumeMouse = (btn, state) => {
+    if (currentScreen !== 'deck' || !mouseBtnsCollapsed) return;
+    const isLeft = (btn === 'left');
+    const isDown = (state === 'down');
+    if (isLeft) volLeftActive = isDown;
+    else volRightActive = isDown;
+    const vl = $('volLeftLbl');
+    const vr = $('volRightLbl');
+    const pill = $('mouseBtnsCollapsedPill');
+    if (vl) vl.classList.toggle('active', volLeftActive);
+    if (vr) vr.classList.toggle('active', volRightActive);
+    if (pill) pill.classList.toggle('vol-active', volLeftActive || volRightActive);
+    vib(isDown ? 12 : 6);
+    sendCmd({ type: 'mouse_btn', button: isLeft ? 'left' : 'right', state: isDown ? 'down' : 'up' });
+    if (isDown) setHud(isLeft ? '音量− · 左键按下' : '音量+ · 右键按下', true);
+  };
 
   // Dedicated vertical zoom slider on right side (slide up = zoom in, slide down = zoom out, spring-return)
   (() => {
@@ -4654,43 +4999,76 @@
 
   // Adaptive form-factor detector (phone / folded cover / unfolded foldable / tablet)
   const isDevicePortrait = (w, h) => {
-    try {
-      if (window.screen && window.screen.orientation && typeof window.screen.orientation.type === 'string') {
-        const t = window.screen.orientation.type;
-        if (t.indexOf('portrait') === 0) return true;
-        if (t.indexOf('landscape') === 0) return false;
-      }
-    } catch (_) {}
-    if (typeof window.orientation === 'number') {
-      return window.orientation === 0 || window.orientation === 180;
-    }
     const active = document.activeElement;
     if (active && active.id === 'portraitKbInput' && document.body.classList.contains('deck-portrait')) {
       return true;
     }
-    return h > w;
+    if (h > w) return true;
+    if (w < 560) {
+      try {
+        if (window.screen && window.screen.orientation && typeof window.screen.orientation.type === 'string') {
+          if (window.screen.orientation.type.indexOf('portrait') === 0) return true;
+        }
+      } catch (_) {}
+      if (typeof window.orientation === 'number') {
+        return window.orientation === 0 || window.orientation === 180;
+      }
+    }
+    return false;
   };
+  let deckManualOrient = 'auto';
+  window.__resetDeckOrient = () => { deckManualOrient = 'auto'; };
   const syncForceLandscape = () => {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
     const h = window.innerHeight || document.documentElement.clientHeight || 800;
     const portrait = isDevicePortrait(w, h);
     const isForceLand = (currentScreen === 'gamepad' || currentScreen === 'display');
+    const deckPortrait = (currentScreen === 'deck') && (deckManualOrient === 'portrait' ? true : (deckManualOrient === 'landscape' ? false : portrait));
     document.body.classList.toggle('force-landscape', isForceLand && portrait && w < 700);
-    document.body.classList.toggle('deck-portrait', currentScreen === 'deck' && portrait);
+    document.body.classList.toggle('deck-portrait', deckPortrait);
+    if (typeof window.__syncDeckWheelLayout === 'function') window.__syncDeckWheelLayout();
   };
   (() => {
     const pBack = $('btnDeckBackPortrait');
     const pMore = $('btnDeckMorePortrait');
     const pToggle = $('btnPortraitKbToggle');
-    const pRow = $('portraitKbInputRow');
+    const pClose = $('btnPortraitKbClose');
+    const pLand = $('btnPortraitLandscape');
+    const lPort = $('btnLandscapePortrait');
     const pInput = $('portraitKbInput');
     const pSend = $('btnPortraitKbSend');
     const pBksp = $('btnPortraitBksp');
     const pEnter = $('btnPortraitEnter');
+    const pEsc = $('btnPortraitEsc');
     if (pBack) pBack.addEventListener('click', () => { vib(10); showScreen('home'); });
-    if (pMore) pMore.addEventListener('click', () => { vib(10); $('deckMoreModal').classList.add('show'); });
+    if (pMore) pMore.addEventListener('click', (e) => { e.stopPropagation(); vib(10); $('deckMoreModal').classList.add('show'); });
     if (pBksp) pBksp.addEventListener('click', () => { vib(8); sendCmd({ type: 'key', vk: 8, mods: [] }); });
     if (pEnter) pEnter.addEventListener('click', () => { vib(8); sendCmd({ type: 'key', vk: 13, mods: [] }); });
+    if (pEsc) pEsc.addEventListener('click', () => { vib(8); sendCmd({ type: 'key', vk: 27, mods: [] }); });
+    if (pLand) pLand.addEventListener('click', (e) => {
+      e.stopPropagation();
+      vib(10);
+      deckManualOrient = 'landscape';
+      document.body.classList.remove('portrait-kb-open');
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.setOrientation === 'function') {
+          window.AndroidBridge.setOrientation('landscape');
+        }
+      } catch (_) {}
+      syncForceLandscape();
+    });
+    if (lPort) lPort.addEventListener('click', (e) => {
+      e.stopPropagation();
+      vib(10);
+      deckManualOrient = 'portrait';
+      if (typeof window.__setLandscapeKbOpen === 'function') window.__setLandscapeKbOpen(false);
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.setOrientation === 'function') {
+          window.AndroidBridge.setOrientation('portrait');
+        }
+      } catch (_) {}
+      syncForceLandscape();
+    });
     let portraitComposing = false;
     const flushPortraitText = () => {
       if (!pInput) return;
@@ -4715,15 +5093,189 @@
         }
       });
     }
-    if (pToggle && pRow && pInput) {
-      pToggle.addEventListener('click', () => {
-        vib(10);
-        const show = pRow.style.display === 'none';
-        pRow.style.display = show ? 'flex' : 'none';
-        pToggle.textContent = show ? '⌃ 收起键盘' : '⌨ 手机键盘';
-        if (show) { setTimeout(() => pInput.focus(), 40); } else { pInput.blur(); }
+    const setPortraitKb = (show) => {
+      document.body.classList.toggle('portrait-kb-open', !!show);
+      if (show && pInput) {
+        void pInput.offsetWidth;
+        try { pInput.focus({ preventScroll: true }); } catch (_) { try { pInput.focus(); } catch (_e) {} }
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.showSoftKeyboard === 'function') {
+            window.AndroidBridge.showSoftKeyboard();
+          }
+        } catch (_) {}
+        requestAnimationFrame(() => {
+          if (document.body.classList.contains('portrait-kb-open') && document.activeElement !== pInput) {
+            try { pInput.focus({ preventScroll: true }); } catch (_) { try { pInput.focus(); } catch (_e) {} }
+          }
+        });
+      } else {
+        if (pInput) { try { pInput.blur(); } catch (_) {} }
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.hideSoftKeyboard === 'function') {
+            window.AndroidBridge.hideSoftKeyboard();
+          }
+        } catch (_) {}
+      }
+    };
+    if (pToggle) pToggle.addEventListener('click', (e) => { e.stopPropagation(); vib(10); setPortraitKb(true); });
+    if (pClose) pClose.addEventListener('click', (e) => { e.stopPropagation(); vib(10); setPortraitKb(false); });
+
+    // Flush-Right Mouse Middle-Button Scroll Wheel + Portrait 260ms Long-Press Free 2D Drag Bar
+    const wheelWrap = $('deckWheelWrap');
+    const wheelBody = $('deckWheelBody');
+    const wheelTicks = $('deckWheelTicks');
+    const dragHit = $('wheelDragHit');
+    const dragBar = $('wheelDragBar');
+    let portraitWheelTop = 122;
+    let portraitWheelRight = 0;
+    try {
+      const savedPos = JSON.parse(localStorage.getItem('mc_portrait_wheel_pos') || 'null');
+      if (savedPos && typeof savedPos.top === 'number' && typeof savedPos.right === 'number') {
+        portraitWheelTop = savedPos.top;
+        portraitWheelRight = savedPos.right;
+      }
+    } catch (_) {}
+
+    const applyPortraitWheelPos = () => {
+      if (!wheelWrap || !wheelBody) return;
+      const isPort = document.body.classList.contains('deck-portrait');
+      if (!isPort) {
+        wheelWrap.style.top = '';
+        wheelWrap.style.right = '';
+        wheelBody.classList.remove('wheel-floating', 'wheel-left-flush');
+        return;
+      }
+      const deckEl = $('screen-deck');
+      const vw = (deckEl && deckEl.clientWidth) ? deckEl.clientWidth : (window.innerWidth || 390);
+      const vh = (deckEl && deckEl.clientHeight) ? deckEl.clientHeight : (window.innerHeight || 800);
+      const maxTop = Math.max(10, vh - 344);
+      const maxRight = Math.max(0, vw - 52);
+      portraitWheelTop = Math.max(10, Math.min(maxTop, Math.round(portraitWheelTop)));
+      portraitWheelRight = Math.max(0, Math.min(maxRight, Math.round(portraitWheelRight)));
+      wheelWrap.style.top = portraitWheelTop + 'px';
+      wheelWrap.style.right = portraitWheelRight + 'px';
+      const isLeftFlush = portraitWheelRight >= Math.max(0, maxRight - 4) && maxRight > 8;
+      const isFloating = !isLeftFlush && portraitWheelRight > 4;
+      wheelBody.classList.toggle('wheel-left-flush', isLeftFlush);
+      wheelBody.classList.toggle('wheel-floating', isFloating);
+    };
+    window.__syncDeckWheelLayout = applyPortraitWheelPos;
+
+    if (wheelBody) {
+      let wPid = null, wStartY = 0, wLastY = 0, wDownTs = 0, wMoved = 0, wAcc = 0, wTickOff = 0;
+      const resetWheel = () => {
+        wPid = null; wAcc = 0; wTickOff = 0;
+        wheelBody.classList.remove('active');
+        if (wheelTicks) wheelTicks.style.transform = 'translateY(0px)';
+      };
+      wheelBody.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try { wheelBody.setPointerCapture(e.pointerId); } catch (_) {}
+        wPid = e.pointerId;
+        wStartY = e.clientY;
+        wLastY = e.clientY;
+        wDownTs = Date.now();
+        wMoved = 0;
+        wAcc = 0;
+        wTickOff = 0;
+        wheelBody.classList.add('active');
       });
+      wheelBody.addEventListener('pointermove', (e) => {
+        if (wPid !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dy = e.clientY - wLastY;
+        wLastY = e.clientY;
+        wMoved += Math.abs(dy);
+        wAcc += dy;
+        wTickOff = Math.max(-18, Math.min(18, wTickOff + dy * 0.35));
+        if (wheelTicks) wheelTicks.style.transform = 'translateY(' + Math.round(wTickOff) + 'px)';
+        if (Math.abs(wAcc) >= 10) {
+          const step = Math.trunc(wAcc * 4);
+          wAcc = 0;
+          if (step !== 0) {
+            vib(8);
+            sendCmd({ type: 'scroll', delta: step });
+            setHud(step > 0 ? '滚轮上滑' : '滚轮下滑', true);
+          }
+        }
+      });
+      const onWheelUp = (e) => {
+        if (wPid !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dt = Date.now() - wDownTs;
+        const wasTap = (dt < 240 && wMoved < 10);
+        resetWheel();
+        if (wasTap) {
+          vib(12);
+          sendCmd({ type: 'click', button: 'middle' });
+          setHud('滚轮中键', true);
+        }
+      };
+      wheelBody.addEventListener('pointerup', onWheelUp);
+      wheelBody.addEventListener('pointercancel', (e) => { if (wPid === e.pointerId) { e.stopPropagation(); resetWheel(); } });
+      wheelBody.addEventListener('lostpointercapture', () => { if (wPid !== null) resetWheel(); });
     }
+
+    if (dragHit && dragBar && wheelBody) {
+      let dPid = null, dTimer = null, dActive = false;
+      let dStartX = 0, dStartY = 0, dOriginTop = 122, dOriginRight = 0;
+      const stopDrag = (save) => {
+        if (dTimer) { clearTimeout(dTimer); dTimer = null; }
+        const wasActive = dActive;
+        dPid = null;
+        dActive = false;
+        dragBar.classList.remove('dragging');
+        wheelBody.classList.remove('dragging');
+        if (save && wasActive) {
+          try { localStorage.setItem('mc_portrait_wheel_pos', JSON.stringify({ top: portraitWheelTop, right: portraitWheelRight })); } catch (_) {}
+        }
+      };
+      dragHit.addEventListener('pointerdown', (e) => {
+        if (!document.body.classList.contains('deck-portrait')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { dragHit.setPointerCapture(e.pointerId); } catch (_) {}
+        dPid = e.pointerId;
+        dActive = false;
+        dStartX = e.clientX;
+        dStartY = e.clientY;
+        dOriginTop = portraitWheelTop;
+        dOriginRight = portraitWheelRight;
+        if (dTimer) clearTimeout(dTimer);
+        dTimer = setTimeout(() => {
+          if (dPid === null) return;
+          dActive = true;
+          vib(16);
+          dragBar.classList.add('dragging');
+          wheelBody.classList.add('dragging');
+          setHud('自由拖动滚轮位置', true);
+        }, 260);
+      });
+      dragHit.addEventListener('pointermove', (e) => {
+        if (dPid !== e.pointerId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dx = e.clientX - dStartX;
+        const dy = e.clientY - dStartY;
+        if (!dActive) {
+          if (Math.hypot(dx, dy) > 12 && dTimer) {
+            clearTimeout(dTimer);
+            dTimer = null;
+          }
+          return;
+        }
+        portraitWheelTop = dOriginTop + dy;
+        portraitWheelRight = dOriginRight - dx;
+        applyPortraitWheelPos();
+      });
+      dragHit.addEventListener('pointerup', (e) => { if (dPid === e.pointerId) { e.stopPropagation(); stopDrag(true); } });
+      dragHit.addEventListener('pointercancel', (e) => { if (dPid === e.pointerId) { e.stopPropagation(); stopDrag(false); } });
+      dragHit.addEventListener('lostpointercapture', () => { if (dPid !== null) stopDrag(true); });
+    }
+    applyPortraitWheelPos();
   })();
   const applyFormFactor = () => {
     const w = window.innerWidth || document.documentElement.clientWidth || 1280;
