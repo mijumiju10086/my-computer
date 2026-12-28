@@ -428,8 +428,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "TabletPointerReceiver.java")))
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "2.0.0"', ha)
-        self.assertIn('"versionCode": 1000200', ha)
+        self.assertIn('"versionName": "2.2.0"', ha)
+        self.assertIn('"versionCode": 1000220', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
