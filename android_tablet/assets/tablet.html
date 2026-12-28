@@ -1472,6 +1472,11 @@
       </div>
       <div id="diagResultBox" style="display:none;font-size:12px;line-height:1.6;padding:10px;border-radius:10px;background:var(--inset);border:1px solid var(--line);margin-bottom:16px;"></div>
     </div>
+    <div style="font-size:14px;font-weight:600;margin-bottom:6px;">连接诊断与版本</div>
+    <div class="card" id="connDiagCard" style="margin-bottom:16px;font-size:12.5px;line-height:1.6;color:var(--sub);">
+      <div id="connDiagLine">链路：检测中 · 延迟：— · 服务端：—</div>
+      <div id="connVersionHint" style="display:none;margin-top:4px;font-size:12px;color:var(--accent);"></div>
+    </div>
     <div style="font-size:14px;font-weight:600;margin-bottom:8px;">隐私声明</div>
     <div class="card" style="margin-bottom:0;font-size:12.5px;line-height:1.65;color:var(--sub);">
       <div><strong>1. 纯局域网直连：</strong>所有键盘、触控、手柄、剪贴板与文件均仅在当前局域网或本地隧道直连电脑，不经过云端，无需账号。</div>
@@ -2266,15 +2271,20 @@
       if (r.status === 200) {
         _lastPingRttMs = Math.max(1, Math.round((t1 - t0) * 10) / 10);
         const j = await r.json();
+        if (j && j.serverVersion) {
+          _serverVersion = String(j.serverVersion).trim();
+        }
         if (j && j.bgTheme && typeof syncTabletBgTheme === 'function') {
           syncTabletBgTheme(j.bgTheme);
         }
+        if (typeof renderConnDiagSummary === 'function') renderConnDiagSummary();
         return {
           ok: true,
           reachable: true,
           authed: true,
           pcName: j.pcName || '',
           base: b,
+          serverVersion: _serverVersion,
           tlsEnabled: !!j.tlsEnabled,
           httpsPort: Number(j.httpsPort || 0),
           tlsFingerprint: String(j.tlsFingerprint || '').trim()
@@ -3379,7 +3389,33 @@
       list.innerHTML = '<div style="font-size:12.5px;color:var(--muted);">读取设备列表失败</div>';
     }
   };
-  $('btnSettings').addEventListener('click', () => { vib(10); $('settingsModal').classList.add('show'); loadPeers(); });
+  const CLIENT_UI_VERSION = '2.2.0';
+  let _serverVersion = '';
+  const renderConnDiagSummary = () => {
+    const lineEl = $('connDiagLine');
+    const hintEl = $('connVersionHint');
+    if (!lineEl) return;
+    let channel = '未连接';
+    if (typeof btSppConnected !== 'undefined' && btSppConnected) {
+      channel = '蓝牙 SPP';
+    } else if (authed && serverBase) {
+      if (serverBase.includes('127.0.0.1')) channel = 'USB 有线隧道';
+      else if (serverBase.startsWith('https://')) channel = '局域网 HTTPS';
+      else channel = '局域网 HTTP';
+    }
+    const rttText = (_lastPingRttMs !== null && isFinite(_lastPingRttMs)) ? (_lastPingRttMs + ' ms') : '—';
+    const svText = _serverVersion ? ('v' + _serverVersion) : '—';
+    lineEl.textContent = `链路：${channel} · 延迟：${rttText} · 服务端：${svText}（客户端 v${CLIENT_UI_VERSION}）`;
+    if (hintEl) {
+      if (_serverVersion && _serverVersion !== CLIENT_UI_VERSION) {
+        hintEl.textContent = `提示：电脑端版本 (v${_serverVersion}) 与客户端 (v${CLIENT_UI_VERSION}) 不一致，建议保持同步更新。`;
+        hintEl.style.display = 'block';
+      } else {
+        hintEl.style.display = 'none';
+      }
+    }
+  };
+  $('btnSettings').addEventListener('click', () => { vib(10); $('settingsModal').classList.add('show'); renderConnDiagSummary(); loadPeers(); });
   $('btnCloseSettings').addEventListener('click', () => $('settingsModal').classList.remove('show'));
   $('settingsModal').addEventListener('click', (e) => { if (e.target === $('settingsModal')) $('settingsModal').classList.remove('show'); });
 

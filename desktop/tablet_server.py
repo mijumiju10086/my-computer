@@ -49,6 +49,7 @@ from screen_stream import (
     revoke_screen_tickets_for_peer,
     verify_screen_ticket,
 )
+from http_utils import GzipFileCache, SlidingWindowRateLimiter, read_app_version
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 from usb_tunnel import UsbTunnelManager, detect_virtual_displays
 from vdd_manager import (
@@ -63,6 +64,9 @@ from vdd_manager import (
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SERVER_VERSION = read_app_version(BASE_DIR)
+_HTML_GZIP_CACHE = GzipFileCache(compresslevel=6, min_bytes=1024)
+PAIR_RATE_LIMITER = SlidingWindowRateLimiter(max_requests=12, window_sec=60.0)
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
 _UI_ICON_FILE = os.path.join(BASE_DIR, "ui", "icon.png")
 _LEGACY_ICON_FILE = os.path.abspath(
@@ -724,13 +728,17 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(TABLET_UI_FILE):
                 self._send_json(404, {"ok": False, "error": "tablet ui missing"})
                 return
-            with open(TABLET_UI_FILE, "rb") as f:
-                data = f.read()
+            data, is_gz = _HTML_GZIP_CACHE.get(
+                TABLET_UI_FILE, self.headers.get("Accept-Encoding", "")
+            )
             self.send_response(200)
             self._send_cors()
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Vary", "Accept-Encoding")
+            if is_gz:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -930,6 +938,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "service": "mycomputer",
+                    "serverVersion": SERVER_VERSION,
                     "pcName": socket.gethostname(),
                     "port": TABLET_PORT,
                     "httpsPort": TABLET_HTTPS_PORT,
@@ -1179,6 +1188,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 200,
                 {
                     "ok": True,
+                    "serverVersion": SERVER_VERSION,
                     "pcName": socket.gethostname(),
                     "httpsPort": TABLET_HTTPS_PORT,
                     "tlsEnabled": TLS_ENABLED,
@@ -1381,6 +1391,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/pair":
             body = self._read_json()
             client_ip = str(self.client_address[0] if self.client_address else "global")
+            allowed, retry_after = PAIR_RATE_LIMITER.allow(client_ip)
+            if not allowed:
+                self._send_json(
+                    429,
+                    {"ok": False, "error": f"配对请求过于频繁，请 {retry_after} 秒后重试", "retryAfter": retry_after},
+                )
+                return
             client_id = str(body.get("clientId", "") or body.get("client_id", ""))
             token, peer_id = TABLET_PEERS.pair_with_id(
                 str(body.get("pin", "")),
@@ -1389,8 +1406,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 client_id=client_id,
             )
             if not token:
-                self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
+                err_msg = TABLET_PEERS.last_pin_error()
+                status_code = 429 if ("锁定" in err_msg or "次数过多" in err_msg) else 403
+                self._send_json(status_code, {"ok": False, "error": err_msg})
                 return
+            PAIR_RATE_LIMITER.reset(client_ip)
             try:
                 DEVICE_MANAGER.register_or_touch(
                     device_id=peer_id,
@@ -1406,6 +1426,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     "ok": True,
                     "token": token,
                     "deviceId": peer_id,
+                    "serverVersion": SERVER_VERSION,
                     "pcName": socket.gethostname(),
                     "httpsPort": TABLET_HTTPS_PORT,
                     "tlsEnabled": TLS_ENABLED,
@@ -1415,6 +1436,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/pair_harmony":
+            client_ip = str(self.client_address[0] if self.client_address else "").strip()
+            allowed, retry_after = PAIR_RATE_LIMITER.allow(client_ip or "global")
+            if not allowed:
+                self._send_json(
+                    429,
+                    {"ok": False, "error": f"配对请求过于频繁，请 {retry_after} 秒后重试", "retryAfter": retry_after},
+                )
+                return
             body = self._read_json()
             pin = str(body.get("pin", "")).strip()
             token = str(body.get("token", "")).strip()
@@ -1427,7 +1456,6 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             )
             device_name = str(body.get("deviceName", "")).strip() or default_label
             raw_ip = str(body.get("phoneIp", "")).strip()
-            client_ip = str(self.client_address[0] if self.client_address else "").strip()
             if raw_ip and raw_ip not in ("0.0.0.0", "127.0.0.1") and _is_private_or_loopback_ip(raw_ip):
                 phone_ip = raw_ip
             else:
@@ -1444,8 +1472,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"ok": False, "error": "设备凭证、端口或局域网地址无效"})
                 return
             if not TABLET_PEERS.verify_and_consume_pin(pin, client_ip=client_ip or "global"):
-                self._send_json(403, {"ok": False, "error": TABLET_PEERS.last_pin_error()})
+                err_msg = TABLET_PEERS.last_pin_error()
+                status_code = 429 if ("锁定" in err_msg or "次数过多" in err_msg) else 403
+                self._send_json(status_code, {"ok": False, "error": err_msg})
                 return
+            PAIR_RATE_LIMITER.reset(client_ip or "global")
             try:
                 DEVICE_MANAGER.register_or_touch(
                     device_id=f"harmony:{phone_ip}",

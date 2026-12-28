@@ -1,0 +1,87 @@
+import gzip
+import os
+import sys
+import tempfile
+import unittest
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+DESKTOP_DIR = os.path.join(REPO_ROOT, "desktop")
+if DESKTOP_DIR not in sys.path:
+    sys.path.insert(0, DESKTOP_DIR)
+
+from http_utils import GzipFileCache, SlidingWindowRateLimiter, read_app_version
+
+
+class TestP1Hardening(unittest.TestCase):
+    def test_gzip_file_cache_compression_and_invalidation(self):
+        cache = GzipFileCache(min_bytes=128)
+        with tempfile.TemporaryDirectory() as td:
+            fp = os.path.join(td, "sample.html")
+            payload1 = ("<html><body>" + "hello pivotlink " * 200 + "</body></html>").encode("utf-8")
+            with open(fp, "wb") as f:
+                f.write(payload1)
+
+            raw1, gz1 = cache.get(fp, "gzip, deflate")
+            self.assertTrue(gz1)
+            self.assertLess(len(raw1), len(payload1))
+            self.assertEqual(gzip.decompress(raw1), payload1)
+
+            # Respect q=0 opt-out
+            raw_no, gz_no = cache.get(fp, "gzip;q=0, identity")
+            self.assertFalse(gz_no)
+            self.assertEqual(raw_no, payload1)
+
+            # Invalidate automatically when file content/size changes
+            payload2 = ("<html><body>" + "updated content " * 260 + "</body></html>").encode("utf-8")
+            with open(fp, "wb") as f:
+                f.write(payload2)
+            raw2, gz2 = cache.get(fp, "gzip")
+            self.assertTrue(gz2)
+            self.assertEqual(gzip.decompress(raw2), payload2)
+
+    def test_sliding_window_rate_limiter_429_and_reset(self):
+        limiter = SlidingWindowRateLimiter(max_requests=3, window_sec=60.0)
+        t = 1000.0
+
+        for _ in range(3):
+            ok, retry = limiter.allow("10.0.0.5", now=t)
+            self.assertTrue(ok)
+            self.assertEqual(retry, 0)
+
+        ok4, retry4 = limiter.allow("10.0.0.5", now=t)
+        self.assertFalse(ok4)
+        self.assertGreater(retry4, 0)
+
+        # Different IP is unaffected
+        ok_other, _ = limiter.allow("10.0.0.6", now=t)
+        self.assertTrue(ok_other)
+
+        # Reset clears bucket (used on successful pair)
+        limiter.reset("10.0.0.5")
+        ok_after_reset, _ = limiter.allow("10.0.0.5", now=t)
+        self.assertTrue(ok_after_reset)
+
+        # Advance window past expiry
+        for _ in range(2):
+            limiter.allow("10.0.0.5", now=t)
+        ok_block, _ = limiter.allow("10.0.0.5", now=t)
+        self.assertFalse(ok_block)
+        ok_expired, _ = limiter.allow("10.0.0.5", now=t + 61.0)
+        self.assertTrue(ok_expired)
+
+    def test_read_app_version_matches_server(self):
+        ver = read_app_version(DESKTOP_DIR)
+        self.assertRegex(ver, r"^\d+\.\d+\.\d+")
+
+    def test_tablet_server_wires_gzip_rate_limit_and_version(self):
+        with open(os.path.join(DESKTOP_DIR, "tablet_server.py"), "r", encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("_HTML_GZIP_CACHE", src)
+        self.assertIn("PAIR_RATE_LIMITER", src)
+        self.assertIn('"serverVersion": SERVER_VERSION', src)
+        self.assertIn("Content-Encoding", src)
+        self.assertIn("429", src)
+
+
+if __name__ == "__main__":
+    unittest.main()

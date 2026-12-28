@@ -1,9 +1,13 @@
+param(
+    [switch]$NoSyncInstalled
+)
+
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
 
-Write-Host "[1/4] Syncing tablet.html single source of truth..."
+Write-Host "[1/5] Syncing tablet.html single source of truth..."
 $SrcTablet = Join-Path $Root "desktop\ui\tablet.html"
 $DstTablet = Join-Path $Root "android_tablet\assets\tablet.html"
 Copy-Item -Path $SrcTablet -Destination $DstTablet -Force
@@ -15,7 +19,15 @@ if ($h1 -ne $h2) {
 }
 Write-Host "  tablet.html SHA256: $h1"
 
-Write-Host "[2/4] Building My Computer.exe tray binary..."
+$ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
+if (Test-Path $ApkPath) {
+    Copy-Item -Path $ApkPath -Destination (Join-Path $Root "desktop\ui\MyComputerTablet.apk") -Force
+    Copy-Item -Path $ApkPath -Destination (Join-Path $Root "MyComputerTablet.apk") -Force
+    $apkHash = (Get-FileHash $ApkPath -Algorithm SHA256).Hash
+    Write-Host "  MyComputerTablet.apk SHA256: $apkHash"
+}
+
+Write-Host "[2/5] Building My Computer.exe tray binary..."
 $Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $Csc)) {
     $Csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
@@ -83,10 +95,10 @@ if (Test-Path (Join-Path $Root "desktop\ui\icon.png")) {
     Copy-Item (Join-Path $Root "desktop\ui\icon.png") (Join-Path $StageDir "desktop\ui")
 }
 
-$ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
 if (Test-Path $ApkPath) {
     New-Item -ItemType Directory -Path (Join-Path $StageDir "android_tablet\build") -Force | Out-Null
     Copy-Item $ApkPath (Join-Path $StageDir "android_tablet\build")
+    Copy-Item $ApkPath (Join-Path $StageDir "desktop\ui\MyComputerTablet.apk")
 }
 
 $EmbedRuntime = Join-Path $Root "runtime_cache\python-embed"
@@ -123,3 +135,18 @@ if ($LASTEXITCODE -ne 0) {
     throw "Installer csc.exe build failed with exit code $LASTEXITCODE"
 }
 Write-Host "  Setup installer ready: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
+
+$InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
+if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
+    Write-Host "[Sync] Updating installed app directory: $InstalledDir"
+    New-Item -ItemType Directory -Path (Join-Path $InstalledDir "desktop\ui") -Force | Out-Null
+    Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | Copy-Item -Destination (Join-Path $InstalledDir "desktop") -Force
+    Copy-Item (Join-Path $Root "desktop\ui\index.html") (Join-Path $InstalledDir "desktop\ui") -Force
+    Copy-Item (Join-Path $Root "desktop\ui\tablet.html") (Join-Path $InstalledDir "desktop\ui") -Force
+    if (Test-Path $ApkPath) {
+        New-Item -ItemType Directory -Path (Join-Path $InstalledDir "android_tablet\build") -Force | Out-Null
+        Copy-Item $ApkPath (Join-Path $InstalledDir "android_tablet\build\MyComputerTablet.apk") -Force
+        Copy-Item $ApkPath (Join-Path $InstalledDir "desktop\ui\MyComputerTablet.apk") -Force
+    }
+    Write-Host "  Installed directory synced successfully."
+}

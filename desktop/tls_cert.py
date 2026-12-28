@@ -139,7 +139,7 @@ def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> N
                 user = os.environ.get("USERNAME", "")
                 if user:
                     subprocess.run(
-                        ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(R,W)"],
+                        ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(F)"],
                         capture_output=True,
                         timeout=5,
                         creationflags=0x08000000,
