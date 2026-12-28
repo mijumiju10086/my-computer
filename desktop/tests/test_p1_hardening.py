@@ -82,6 +82,37 @@ class TestP1Hardening(unittest.TestCase):
         self.assertIn("Content-Encoding", src)
         self.assertIn("429", src)
 
+    def test_upload_streaming_and_transfer_status_invariants(self):
+        with open(os.path.join(DESKTOP_DIR, "lan_client.py"), "r", encoding="utf-8") as f:
+            lan_src = f.read()
+        self.assertIn("f.read(262144)", lan_src)
+        self.assertIn("upload_timeout = max(60.0", lan_src)
+
+        with open(os.path.join(DESKTOP_DIR, "server.py"), "r", encoding="utf-8") as f:
+            srv_src = f.read()
+        for token in (
+            "def start_transfer(",
+            "def update_transfer(",
+            "def get_transfers(",
+            '"transfers": STATE.get_transfers()',
+            '"remoteVerified"',
+            "on_progress=_on_prog",
+        ):
+            self.assertIn(token, srv_src)
+
+        with open(os.path.join(DESKTOP_DIR, "ui", "index.html"), "r", encoding="utf-8") as f:
+            idx_src = f.read()
+        for token in (
+            "function renderTransferList(",
+            "status.dataset.busy = '1'",
+            "homeTransferList",
+            "filesTransferList",
+            "手机已确认接收",
+            "escapeHtml(t.name)",
+        ):
+            self.assertIn(token, idx_src)
+        self.assertNotIn("esc(t.name)", idx_src)
+
 
 if __name__ == "__main__":
     unittest.main()
