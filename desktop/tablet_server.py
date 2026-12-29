@@ -827,7 +827,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "if(!window.ReadableStream||typeof createImageBitmap!=='function'){fallbackMjpeg(gen);return;}"
                 "useCanvas=true;cvs.style.display='block';img.style.display='none';stat.textContent='连接中...';"
                 "const ac=new AbortController();streamAbort=ac;"
-                "try{const res=await fetch(buildStreamUrl(curMode),{signal:ac.signal,cache:'no-store'});if(!res.ok||!res.body){fallbackMjpeg(gen);return;}"
+                "try{const res=await fetch(buildStreamUrl(curMode),{signal:ac.signal,cache:'no-store'});if(res.status===401||res.status===403){stat.textContent='会话重连中...';return;}if(!res.ok||!res.body){fallbackMjpeg(gen);return;}"
                 "const reader=res.body.getReader();let buf=new Uint8Array(0);const dec=new TextDecoder('ascii');"
                 "const findSeq=(arr,seq,from)=>{for(let i=from;i<=arr.length-seq.length;i++){let ok=true;for(let j=0;j<seq.length;j++){if(arr[i+j]!==seq[j]){ok=false;break;}}if(ok)return i;}return -1;};"
                 "const CRLF2=new Uint8Array([13,10,13,10]),SOI=new Uint8Array([0xff,0xd8]),EOI=new Uint8Array([0xff,0xd9]);"
@@ -1071,8 +1071,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     try:
                         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-                        # 256KB buffer fits 1-2 hi-res JPEG frames cleanly without false hotspot backpressure
-                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
+                        # 512KB buffer for 1920p hi-res frames (200-450KB), 256KB for standard modes
+                        sndbuf = 524288 if max_w >= 1600 else 262144
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, sndbuf)
                     except OSError:
                         pass
                     b_sep = f"--{boundary}\r\n".encode("ascii")

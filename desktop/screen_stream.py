@@ -513,19 +513,22 @@ def capture_jpeg(
             out_w = src_w
             out_h = src_h
 
-        global _gdi_hdc_screen, _gdi_hdc_mem
+        global _gdi_hdc_mem
+        hdc_screen = None
         old_bmp = None
         gp_bmp = ctypes.c_void_p(0)
         istream = ctypes.c_void_p(0)
         jpeg_bytes: Optional[bytes] = None
         err = ""
         try:
-            if not _gdi_hdc_screen or not _gdi_hdc_mem:
+            # Win32 GetDC(None) is thread-affine; acquire/release per call so exited
+            # ThreadingHTTPServer worker threads never leave a dead HDC in cache.
+            hdc_screen = user32.GetDC(None)
+            if not hdc_screen:
+                return None, {"error": "get_dc_failed"}
+            if not _gdi_hdc_mem:
                 _release_gdi_cache()
-                _gdi_hdc_screen = user32.GetDC(None)
-                if not _gdi_hdc_screen:
-                    return None, {"error": "get_dc_failed"}
-                _gdi_hdc_mem = gdi32.CreateCompatibleDC(_gdi_hdc_screen)
+                _gdi_hdc_mem = gdi32.CreateCompatibleDC(hdc_screen)
                 if not _gdi_hdc_mem:
                     _release_gdi_cache()
                     return None, {"error": "create_dc_failed"}
@@ -541,12 +544,12 @@ def capture_jpeg(
                             gdi32.DeleteObject(old_cached)
                         except Exception:
                             pass
-                hbmp = gdi32.CreateCompatibleBitmap(_gdi_hdc_screen, out_w, out_h)
+                hbmp = gdi32.CreateCompatibleBitmap(hdc_screen, out_w, out_h)
                 if not hbmp:
+                    _release_gdi_cache()
                     return None, {"error": "create_bitmap_failed"}
                 _gdi_hbmp_cache[size_key] = hbmp
 
-            hdc_screen = _gdi_hdc_screen
             hdc_mem = _gdi_hdc_mem
             old_bmp = gdi32.SelectObject(hdc_mem, hbmp)
 
@@ -624,6 +627,8 @@ def capture_jpeg(
                 gdiplus.GdipDisposeImage(gp_bmp)
             if old_bmp and _gdi_hdc_mem:
                 gdi32.SelectObject(_gdi_hdc_mem, old_bmp)
+            if hdc_screen:
+                user32.ReleaseDC(None, hdc_screen)
 
         if not jpeg_bytes:
             return None, {"error": err or "capture_failed"}

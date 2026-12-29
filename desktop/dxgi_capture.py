@@ -548,21 +548,38 @@ class DxgiDuplicator:
             _com_release(dev)
 
     def _ensure_gdi_surface_unlocked(self, dst_w: int, dst_h: int) -> bool:
-        if self._hdc_screen is None:
-            self._hdc_screen = self._user32.GetDC(None)
-        if self._hdc_mem is None:
-            self._hdc_mem = self._gdi32.CreateCompatibleDC(self._hdc_screen)
-        if getattr(self, "_hdc_clean", None) is None:
-            self._hdc_clean = self._gdi32.CreateCompatibleDC(self._hdc_screen)
-        if self._hbmp is None or getattr(self, "_hbmp_clean", None) is None or self._hbmp_size != (dst_w, dst_h):
-            if self._hbmp:
-                self._gdi32.DeleteObject(self._hbmp)
-            if getattr(self, "_hbmp_clean", None):
-                self._gdi32.DeleteObject(self._hbmp_clean)
-            self._hbmp = self._gdi32.CreateCompatibleBitmap(self._hdc_screen, dst_w, dst_h)
-            self._hbmp_clean = self._gdi32.CreateCompatibleBitmap(self._hdc_screen, dst_w, dst_h)
-            self._hbmp_size = (dst_w, dst_h)
-            self._has_clean_frame = False
+        need_dc = self._hdc_mem is None or getattr(self, "_hdc_clean", None) is None
+        need_bmp = (
+            self._hbmp is None
+            or getattr(self, "_hbmp_clean", None) is None
+            or self._hbmp_size != (dst_w, dst_h)
+        )
+        if not need_dc and not need_bmp:
+            return True
+        # Win32 GetDC(None) is thread-affine: when a ThreadingHTTPServer worker exits,
+        # its cached screen HDC is invalidated by Windows. Always acquire/release on
+        # the current thread when creating compatible DCs or bitmaps.
+        hdc_screen = self._user32.GetDC(None)
+        if not hdc_screen:
+            return False
+        try:
+            if self._hdc_mem is None:
+                self._hdc_mem = self._gdi32.CreateCompatibleDC(hdc_screen)
+            if getattr(self, "_hdc_clean", None) is None:
+                self._hdc_clean = self._gdi32.CreateCompatibleDC(hdc_screen)
+            if need_bmp:
+                if self._hbmp:
+                    self._gdi32.DeleteObject(self._hbmp)
+                    self._hbmp = None
+                if getattr(self, "_hbmp_clean", None):
+                    self._gdi32.DeleteObject(self._hbmp_clean)
+                    self._hbmp_clean = None
+                self._hbmp = self._gdi32.CreateCompatibleBitmap(hdc_screen, dst_w, dst_h)
+                self._hbmp_clean = self._gdi32.CreateCompatibleBitmap(hdc_screen, dst_w, dst_h)
+                self._hbmp_size = (dst_w, dst_h) if (self._hbmp and self._hbmp_clean) else None
+                self._has_clean_frame = False
+        finally:
+            self._user32.ReleaseDC(None, hdc_screen)
         return bool(self._hdc_mem and self._hbmp and self._hdc_clean and self._hbmp_clean)
 
     def _cursor_state_unlocked(self) -> Optional[Tuple[int, int, int, int]]:

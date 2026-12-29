@@ -2946,6 +2946,8 @@ struct Index {
   private switchPcMirrorQuality(mode: string): void {
     const nextMode: string = mode === 'sharp' ? 'sharp' : (mode === 'turbo' ? 'turbo' : 'fast');
     this.pcMirrorQuality = nextMode;
+    this.pcMirrorReconnectAttempts = 0;
+    this.clearPcMirrorReconnectTimer();
     try {
       this.pcMirrorWebCtrl.runJavaScript(`window.setMirrorMode && window.setMirrorMode('${nextMode}')`);
     } catch (_e) {
@@ -6373,16 +6375,23 @@ struct Index {
           })
           .onErrorReceive((ev) => {
             if (ev && ev.request) {
-              const reqUrl: string = ev.request.getRequestUrl();
-              if (ev.request.isMainFrame() || reqUrl.indexOf('/api/screen/') >= 0) {
+              const errCode: number = ev.error ? ev.error.getErrorCode() : 0;
+              const errInfo: string = ev.error ? ev.error.getErrorInfo() : '';
+              // Ignore intentional stream aborts (e.g., JS AbortController.abort() on quality switch / restart)
+              if (errCode === -3 || errInfo.indexOf('ERR_ABORTED') >= 0) {
+                return;
+              }
+              if (ev.request.isMainFrame()) {
                 this.schedulePcMirrorReconnect('Wi-Fi 抖动，自动重连中');
               }
             }
           })
           .onHttpErrorReceive((ev) => {
-            if (ev && ev.request && ev.response && ev.response.getResponseCode() >= 400) {
+            if (ev && ev.request && ev.response) {
+              const code: number = ev.response.getResponseCode();
               const reqUrl: string = ev.request.getRequestUrl();
-              if (ev.request.isMainFrame() || reqUrl.indexOf('/api/screen/') >= 0) {
+              if ((ev.request.isMainFrame() && code >= 400) ||
+                (reqUrl.indexOf('/api/screen/') >= 0 && (code === 401 || code === 403))) {
                 this.schedulePcMirrorReconnect('投屏会话重连中');
               }
             }
