@@ -371,6 +371,8 @@ class DxgiDuplicator:
         self._staging_valid = False
         if hasattr(self, "_static_jpeg_cache"):
             self._static_jpeg_cache.clear()
+        if hasattr(self, "_clean_sizes"):
+            self._clean_sizes.clear()
 
     def _release_gdi_unlocked(self) -> None:
         if not self._dlls_loaded:
@@ -402,6 +404,8 @@ class DxgiDuplicator:
                 self._hdc_screen = None
             self._hbmp_size = (0, 0)
             self._has_clean_frame = False
+            if hasattr(self, "_clean_sizes"):
+                self._clean_sizes.clear()
         except Exception:
             pass
 
@@ -673,6 +677,11 @@ class DxgiDuplicator:
                     mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
                 )
                 self._has_clean_frame = True
+                clean_sizes = getattr(self, "_clean_sizes", None)
+                if clean_sizes is None:
+                    clean_sizes = set()
+                    self._clean_sizes = clean_sizes
+                clean_sizes.add((dst_w, dst_h))
             finally:
                 if old_clean:
                     self._gdi32.SelectObject(self._hdc_clean, old_clean)
@@ -801,6 +810,17 @@ class DxgiDuplicator:
                 if scache is None:
                     scache = {}
                     self._static_jpeg_cache = scache
+                clean_sizes = getattr(self, "_clean_sizes", None)
+                if clean_sizes is None:
+                    clean_sizes = set()
+                    self._clean_sizes = clean_sizes
+                size_key = (dst_w, dst_h)
+                pool = getattr(self, "_hbmp_pool", None)
+                if isinstance(pool, dict) and size_key in pool:
+                    self._hbmp, self._hbmp_clean = pool[size_key]
+                    self._hbmp_size = size_key
+                    self._has_clean_frame = size_key in clean_sizes
+
                 if self._last_key != cache_key:
                     cached_entry = scache.get(cache_key)
                     if cached_entry is not None:
@@ -809,12 +829,37 @@ class DxgiDuplicator:
                         if (not show_cursor) or (cur_now is not None and cur_now == c_cur):
                             meta_out = dict(c_meta)
                             meta_out["reused"] = True
+                            meta_out["cursorRedrawn"] = False
                             meta_out["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
                             self._last_jpeg = c_jpg
                             self._last_meta = meta_out
                             self._last_key = cache_key
                             self._last_cursor_state = cur_now
                             return c_jpg, meta_out
+                        # Cursor moved since this resolution was cached: redraw live cursor on clean surface
+                        if (
+                            show_cursor
+                            and callable(cursor_drawer)
+                            and self._has_clean_frame
+                            and self._hbmp_size == size_key
+                            and self._hdc_mem is not None
+                            and self._hdc_clean is not None
+                        ):
+                            jpg_cur = self._compose_cursor_and_encode_unlocked(
+                                dst_w, dst_h, quality, True, cursor_drawer
+                            )
+                            if jpg_cur:
+                                meta_out = dict(c_meta)
+                                meta_out["bytes"] = len(jpg_cur)
+                                meta_out["reused"] = True
+                                meta_out["cursorRedrawn"] = True
+                                meta_out["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                                self._last_jpeg = jpg_cur
+                                self._last_meta = meta_out
+                                self._last_key = cache_key
+                                self._last_cursor_state = cur_now
+                                scache[cache_key] = (jpg_cur, dict(meta_out), cur_now)
+                                return jpg_cur, meta_out
                     # Resolution/quality/cursor changed on a static desktop: re-encode directly from GPU staging
                     # instead of falling back to slow GDI StretchBlt (cuts p95 tail latency by ~3-4x).
                     if self._staging is not None and self._staging_valid:
@@ -827,12 +872,7 @@ class DxgiDuplicator:
                             scache[cache_key] = (jpg_st, dict(meta_st), self._last_cursor_state)
                             return jpg_st, meta_st
                     return None
-                if (
-                    show_cursor
-                    and callable(cursor_drawer)
-                    and getattr(self, "_has_clean_frame", False)
-                    and self._hbmp_size == (dst_w, dst_h)
-                ):
+                if show_cursor and callable(cursor_drawer):
                     cur_state = self._cursor_state_unlocked()
                     if (
                         self._last_jpeg is not None
@@ -844,20 +884,34 @@ class DxgiDuplicator:
                         meta["cursorRedrawn"] = False
                         meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
                         return self._last_jpeg, meta
-                    jpg_cur = self._compose_cursor_and_encode_unlocked(
-                        dst_w, dst_h, quality, True, cursor_drawer
-                    )
-                    if jpg_cur:
-                        meta = dict(self._last_meta)
-                        meta["bytes"] = len(jpg_cur)
-                        meta["reused"] = True
-                        meta["cursorRedrawn"] = True
-                        meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
-                        self._last_jpeg = jpg_cur
-                        self._last_meta = meta
-                        self._last_cursor_state = cur_state
-                        scache[cache_key] = (jpg_cur, dict(meta), cur_state)
-                        return jpg_cur, meta
+                    if (
+                        getattr(self, "_has_clean_frame", False)
+                        and self._hbmp_size == size_key
+                        and self._hdc_mem is not None
+                        and self._hdc_clean is not None
+                    ):
+                        jpg_cur = self._compose_cursor_and_encode_unlocked(
+                            dst_w, dst_h, quality, True, cursor_drawer
+                        )
+                        if jpg_cur:
+                            meta = dict(self._last_meta)
+                            meta["bytes"] = len(jpg_cur)
+                            meta["reused"] = True
+                            meta["cursorRedrawn"] = True
+                            meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                            self._last_jpeg = jpg_cur
+                            self._last_meta = meta
+                            self._last_cursor_state = cur_state
+                            scache[cache_key] = (jpg_cur, dict(meta), cur_state)
+                            return jpg_cur, meta
+                    # Clean surface missing for moved cursor: re-encode from staging rather than returning stale cursor
+                    if self._staging is not None and self._staging_valid:
+                        jpg_st, meta_st = self._encode_from_staging_unlocked(
+                            dst_w, dst_h, quality, show_cursor, cursor_drawer, cache_key, t0, reused=True
+                        )
+                        if jpg_st:
+                            scache[cache_key] = (jpg_st, dict(meta_st), self._last_cursor_state)
+                            return jpg_st, meta_st
                 if self._last_jpeg is not None:
                     meta = dict(self._last_meta)
                     meta["reused"] = True
@@ -924,6 +978,8 @@ class DxgiDuplicator:
                 self._staging_valid = True
                 if hasattr(self, "_static_jpeg_cache"):
                     self._static_jpeg_cache.clear()
+                if hasattr(self, "_clean_sizes"):
+                    self._clean_sizes.clear()
                 jpg_new, meta_new = self._encode_from_staging_unlocked(
                     dst_w, dst_h, quality, show_cursor, cursor_drawer, cache_key, t0, reused=False
                 )
