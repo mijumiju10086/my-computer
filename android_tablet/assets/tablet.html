@@ -4249,11 +4249,12 @@
       });
     };
 
+    const firstFrameTimeoutMs = w >= 1600 ? 4500 : 3200;
     const stallTimer = setTimeout(() => {
       if (!gotAnyFrame && dispCanvasAbort === ctrl) {
         scheduleCanvasReconnect('首帧超时重连中');
       }
-    }, 3200);
+    }, firstFrameTimeoutMs);
 
     // Mid-stream Wi-Fi stall watchdog: recover frozen TCP streams within 4s automatically
     dispCanvasWatchdog = setInterval(() => {
@@ -4265,6 +4266,12 @@
 
     try {
       const resp = await fetch(streamUrl, { signal: ctrl.signal, cache: 'no-store' });
+      if (resp.status === 401 || resp.status === 403) {
+        clearTimeout(stallTimer);
+        dispTicket = '';
+        scheduleCanvasReconnect('会话票据已刷新，重连中');
+        return;
+      }
       if (!resp.ok || !resp.body) {
         clearTimeout(stallTimer);
         fallbackToMjpeg('自动切换 MJPEG 流...');
@@ -4445,6 +4452,7 @@
     };
     img.onerror = () => {
       if (!dispRunning || dispStreamMode !== 'mjpeg') return;
+      dispTicket = '';
       stopMjpegStream();
       dispStreamMode = 'frame';
       dispUseMjpeg = false;
