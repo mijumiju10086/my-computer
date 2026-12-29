@@ -6372,13 +6372,19 @@ struct Index {
             this.clearPcMirrorReconnectTimer();
           })
           .onErrorReceive((ev) => {
-            if (ev && ev.request && ev.request.isMainFrame()) {
-              this.schedulePcMirrorReconnect('Wi-Fi 抖动，自动重连中');
+            if (ev && ev.request) {
+              const reqUrl: string = ev.request.getRequestUrl();
+              if (ev.request.isMainFrame() || reqUrl.indexOf('/api/screen/') >= 0) {
+                this.schedulePcMirrorReconnect('Wi-Fi 抖动，自动重连中');
+              }
             }
           })
           .onHttpErrorReceive((ev) => {
-            if (ev && ev.request && ev.request.isMainFrame() && ev.response && ev.response.getResponseCode() >= 400) {
-              this.schedulePcMirrorReconnect('投屏会话重连中');
+            if (ev && ev.request && ev.response && ev.response.getResponseCode() >= 400) {
+              const reqUrl: string = ev.request.getRequestUrl();
+              if (ev.request.isMainFrame() || reqUrl.indexOf('/api/screen/') >= 0) {
+                this.schedulePcMirrorReconnect('投屏会话重连中');
+              }
             }
           })
           .onRenderExited(() => {
