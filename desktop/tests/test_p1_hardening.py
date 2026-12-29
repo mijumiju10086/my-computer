@@ -142,8 +142,29 @@ class TestP1Hardening(unittest.TestCase):
 
         with open(os.path.join(DESKTOP_DIR, "tablet_server.py"), "r", encoding="utf-8") as f:
             ts_src = f.read()
-        self.assertIn("self.rfile.read(min(262144, remaining))", ts_src)
+        self.assertIn("self.rfile.read(min(524288, remaining))", ts_src)
+        self.assertIn("chunk = f.read(524288)", ts_src)
         self.assertIn('"remoteVerified": True', ts_src)
+
+    def test_latency_optimization_invariants(self):
+        repo_root = os.path.abspath(os.path.join(DESKTOP_DIR, ".."))
+        with open(os.path.join(DESKTOP_DIR, "dxgi_capture.py"), "r", encoding="utf-8") as f:
+            dxgi_src = f.read()
+        self.assertIn("SetStretchBltMode(self._hdc_clean, 3)", dxgi_src)
+        self.assertNotIn("HALFTONE if quality >= 75", dxgi_src)
+        self.assertIn("_cursor_state_unlocked", dxgi_src)
+        self.assertIn("self._last_cursor_state", dxgi_src)
+
+        with open(os.path.join(DESKTOP_DIR, "screen_stream.py"), "r", encoding="utf-8") as f:
+            ss_src = f.read()
+        self.assertIn("SetStretchBltMode(hdc_mem, COLORONCOLOR)", ss_src)
+        self.assertNotIn("HALFTONE if qual >= 75", ss_src)
+        self.assertIn("dx_timeout = 0 if", ss_src)
+
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            java_src = f.read()
+        self.assertIn("serializeCmdTask", java_src)
+        self.assertIn('batchSb.append("{\\"cmds\\":[")', java_src)
 
 
 if __name__ == "__main__":

@@ -454,11 +454,12 @@ def capture_jpeg(
                     (int(rect["left"]), int(rect["top"]), int(rect["left"]) + int(rect["width"]), int(rect["top"]) + int(rect["height"]))
                     if rect else None
                 )
+                dx_timeout = 0 if (_last_frame_bytes and _last_frame_key == key) else 6
                 dx_jpg, dx_meta = capture_jpeg_dxgi(
                     monitor_idx=mon_idx,
                     max_width=max_w,
                     quality=qual,
-                    timeout_ms=8,
+                    timeout_ms=dx_timeout,
                     target_rect=t_rect,
                     show_cursor=show_cursor,
                     cursor_drawer=_draw_cursor_on_dc,
@@ -555,9 +556,8 @@ def capture_jpeg(
                     hdc_screen, src_l, src_t, SRCCOPY,
                 )
             else:
-                gdi32.SetStretchBltMode(hdc_mem, HALFTONE if qual >= 75 else COLORONCOLOR)
-                if qual >= 75:
-                    gdi32.SetBrushOrgEx(hdc_mem, 0, 0, None)
+                # Use COLORONCOLOR for real-time low-latency downscaling (avoids HALFTONE ~130ms CPU stall)
+                gdi32.SetStretchBltMode(hdc_mem, COLORONCOLOR)
                 ok_blt = gdi32.StretchBlt(
                     hdc_mem, 0, 0, out_w, out_h,
                     hdc_screen, src_l, src_t, src_w, src_h, SRCCOPY,

@@ -4258,8 +4258,10 @@
           chunks.length = 0;
           totalLen = 0;
         } else {
-          chunks[0] = flat.subarray(n);
-          totalLen = chunks[0].length;
+          const rem = flat.length - n;
+          // Copy small trailing remainder into a fresh buffer so the old large JPEG buffer can be GC'd immediately
+          chunks[0] = rem <= 65536 ? flat.slice(n) : flat.subarray(n);
+          totalLen = rem;
         }
       };
 

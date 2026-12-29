@@ -204,6 +204,19 @@ def _hr_u32(hr: int) -> int:
     return int(hr) & 0xFFFFFFFF
 
 
+class _CursorPoint(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+
+class _CursorInfo(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", ctypes.c_uint32),
+        ("flags", ctypes.c_uint32),
+        ("hCursor", ctypes.c_void_p),
+        ("ptScreenPos", _CursorPoint),
+    ]
+
+
 class DxgiDuplicator:
     """Thread-safe DXGI Desktop Duplication capturer with GDI+ JPEG encoder."""
 
@@ -227,6 +240,7 @@ class DxgiDuplicator:
         self._last_jpeg: Optional[bytes] = None
         self._last_meta: Dict[str, Any] = {}
         self._last_key: Tuple[int, int, int, bool] = (-1, 0, 0, False)
+        self._last_cursor_state: Optional[Tuple[int, int, int, int]] = None
         self._last_error: str = ""
         self._dlls_loaded: bool = False
         self._d3d11: Any = None
@@ -263,6 +277,8 @@ class DxgiDuplicator:
             self._user32.GetDC.restype = ctypes.c_void_p
             self._user32.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             self._user32.ReleaseDC.restype = ctypes.c_int
+            self._user32.GetCursorInfo.argtypes = [ctypes.POINTER(_CursorInfo)]
+            self._user32.GetCursorInfo.restype = ctypes.c_int
 
             self._gdi32.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
             self._gdi32.CreateCompatibleDC.restype = ctypes.c_void_p
@@ -547,6 +563,21 @@ class DxgiDuplicator:
             self._has_clean_frame = False
         return bool(self._hdc_mem and self._hbmp and self._hdc_clean and self._hbmp_clean)
 
+    def _cursor_state_unlocked(self) -> Optional[Tuple[int, int, int, int]]:
+        try:
+            ci = _CursorInfo()
+            ci.cbSize = ctypes.sizeof(_CursorInfo)
+            if self._user32 and self._user32.GetCursorInfo(ctypes.byref(ci)):
+                return (
+                    int(ci.flags),
+                    int(ci.hCursor or 0),
+                    int(ci.ptScreenPos.x),
+                    int(ci.ptScreenPos.y),
+                )
+        except Exception:
+            pass
+        return None
+
     def _compose_cursor_and_encode_unlocked(
         self, dst_w: int, dst_h: int, quality: int, show_cursor: bool, cursor_drawer: Any
     ) -> Optional[bytes]:
@@ -648,6 +679,17 @@ class DxgiDuplicator:
                     and getattr(self, "_has_clean_frame", False)
                     and self._hbmp_size == (dst_w, dst_h)
                 ):
+                    cur_state = self._cursor_state_unlocked()
+                    if (
+                        self._last_jpeg is not None
+                        and cur_state is not None
+                        and cur_state == self._last_cursor_state
+                    ):
+                        meta = dict(self._last_meta)
+                        meta["reused"] = True
+                        meta["cursorRedrawn"] = False
+                        meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                        return self._last_jpeg, meta
                     jpg_cur = self._compose_cursor_and_encode_unlocked(
                         dst_w, dst_h, quality, True, cursor_drawer
                     )
@@ -659,6 +701,7 @@ class DxgiDuplicator:
                         meta["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
                         self._last_jpeg = jpg_cur
                         self._last_meta = meta
+                        self._last_cursor_state = cur_state
                         return jpg_cur, meta
                 if self._last_jpeg is not None:
                     meta = dict(self._last_meta)
@@ -745,7 +788,8 @@ class DxgiDuplicator:
 
                 old_clean = self._gdi32.SelectObject(self._hdc_clean, self._hbmp_clean)
                 try:
-                    self._gdi32.SetStretchBltMode(self._hdc_clean, HALFTONE if quality >= 75 else 3)
+                    # COLORONCOLOR (3) avoids Win32 GDI HALFTONE's ~130-240ms CPU stall on hi-DPI downscales
+                    self._gdi32.SetStretchBltMode(self._hdc_clean, 3)
                     self._gdi32.StretchDIBits(
                         self._hdc_clean,
                         0, 0, dst_w, dst_h,
@@ -757,6 +801,7 @@ class DxgiDuplicator:
                     if old_clean:
                         self._gdi32.SelectObject(self._hdc_clean, old_clean)
 
+                cur_state = self._cursor_state_unlocked() if show_cursor else None
                 jpg = self._compose_cursor_and_encode_unlocked(
                     dst_w, dst_h, quality, show_cursor, cursor_drawer
                 )
@@ -776,6 +821,7 @@ class DxgiDuplicator:
                 self._last_jpeg = jpg
                 self._last_meta = meta
                 self._last_key = cache_key
+                self._last_cursor_state = cur_state
                 return jpg, meta
             finally:
                 if mapped_ok:

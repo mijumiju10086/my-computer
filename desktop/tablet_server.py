@@ -1315,9 +1315,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(size))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
+            try:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
+            except OSError:
+                pass
             with open(fp, "rb") as f:
                 while True:
-                    chunk = f.read(65536)
+                    chunk = f.read(524288)
                     if not chunk:
                         break
                     self.wfile.write(chunk)
@@ -1630,9 +1634,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             part_path = f"{dest}.{secrets.token_hex(4)}.part"
             remaining = length
             try:
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
+            except OSError:
+                pass
+            try:
                 with open(part_path, "wb") as out:
                     while remaining > 0:
-                        chunk = self.rfile.read(min(262144, remaining))
+                        chunk = self.rfile.read(min(524288, remaining))
                         if not chunk:
                             break
                         out.write(chunk)

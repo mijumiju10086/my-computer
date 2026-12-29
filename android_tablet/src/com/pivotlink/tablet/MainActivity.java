@@ -1138,12 +1138,18 @@ public class MainActivity extends Activity {
         });
     }
 
+    private static String serializeCmdTask(final CmdTask task) {
+        return task.isMove
+                ? ("{\"type\":\"move\",\"dx\":" + Math.round(task.dx) + ",\"dy\":" + Math.round(task.dy) + "}")
+                : task.body;
+    }
+
     private void startCmdWorker() {
         cmdWorkerThread = new Thread(new Runnable() {
             @Override
             public void run() {
                 while (cmdWorkerRunning) {
-                    CmdTask task;
+                    CmdTask task = null;
                     synchronized (cmdQueueLock) {
                         while (cmdQueue.isEmpty() && cmdWorkerRunning) {
                             try {
@@ -1153,7 +1159,40 @@ public class MainActivity extends Activity {
                             }
                         }
                         if (!cmdWorkerRunning) return;
-                        task = cmdQueue.pollFirst();
+                        CmdTask first = cmdQueue.pollFirst();
+                        if (first != null) {
+                            String firstBody = serializeCmdTask(first);
+                            boolean firstIsBatch = firstBody != null && firstBody.trim().startsWith("{\"cmds\":");
+                            if (!firstIsBatch && !cmdQueue.isEmpty()) {
+                                StringBuilder batchSb = null;
+                                int batchCount = 1;
+                                while (batchCount < 8 && !cmdQueue.isEmpty()) {
+                                    CmdTask next = cmdQueue.peekFirst();
+                                    if (next == null || !first.url.equals(next.url) || !first.token.equals(next.token)) {
+                                        break;
+                                    }
+                                    String nextBody = serializeCmdTask(next);
+                                    if (nextBody == null || nextBody.trim().startsWith("{\"cmds\":")) {
+                                        break;
+                                    }
+                                    cmdQueue.pollFirst();
+                                    if (batchSb == null) {
+                                        batchSb = new StringBuilder(256);
+                                        batchSb.append("{\"cmds\":[").append(firstBody);
+                                    }
+                                    batchSb.append(',').append(nextBody);
+                                    batchCount++;
+                                }
+                                if (batchSb != null) {
+                                    batchSb.append("]}");
+                                    task = new CmdTask(first.url, first.token, batchSb.toString(), false, true, 0, 0);
+                                } else {
+                                    task = first;
+                                }
+                            } else {
+                                task = first;
+                            }
+                        }
                     }
                     if (task != null) {
                         executeHttpCmd(task);
