@@ -206,7 +206,8 @@ class FusionAhrsLite {
     allowCorrection: boolean,
     magTol: number = 0.25,
     recoverGyroLimit: number = 0.25,
-    recoverTimeS: number = 0.35
+    recoverTimeS: number = 0.35,
+    recoverMagCap: number = 0.25
   ): boolean {
     this.lastFuseApplied = false;
     this.lastErrX = 0;
@@ -223,7 +224,7 @@ class FusionAhrsLite {
     const azu: number = az / aNorm;
     const magErr: number = Math.abs(aNorm - gMag0);
     const magOk: boolean = magErr < magTol;
-    const recoverMagOk: boolean = magErr < Math.min(magTol, 0.25);
+    const recoverMagOk: boolean = magErr < Math.min(magTol, recoverMagCap);
     const dotG: number = axu * this.gx + ayu * this.gy + azu * this.gz;
 
     if (!magOk) {
@@ -256,6 +257,27 @@ class FusionAhrsLite {
     this.lastFuseApplied = true;
     this.integrateQuaternion(this.kp * ex, this.kp * ey, this.kp * ez, dt);
     return false;
+  }
+
+  /** Smoothly pull g_hat toward resting measured acceleration without 16-deg rejection deadlock. */
+  public pullGravity(ax: number, ay: number, az: number, rate: number, dt: number): void {
+    const aNorm: number = Math.sqrt(ax * ax + ay * ay + az * az);
+    if (aNorm < 2.0) {
+      return;
+    }
+    const axu: number = ax / aNorm;
+    const ayu: number = ay / aNorm;
+    const azu: number = az / aNorm;
+    const dotG: number = axu * this.gx + ayu * this.gy + azu * this.gz;
+    if (dotG < 0.70 || rate * dt >= 0.80) {
+      this.setGravity(axu, ayu, azu);
+      return;
+    }
+    const ex: number = ayu * this.gz - azu * this.gy;
+    const ey: number = azu * this.gx - axu * this.gz;
+    const ez: number = axu * this.gy - ayu * this.gx;
+    this.integrateQuaternion(rate * ex, rate * ey, rate * ez, dt);
+    this.rejectTimerS = 0;
   }
 
   private integrateQuaternion(wx: number, wy: number, wz: number, dt: number): void {
@@ -330,136 +352,123 @@ class FusionAhrsLite {
  *    after landing still for >=110ms, gravity + gyro bias + filter are re-anchored at the new spot.
  */
 export class AccelMouseTracker {
-  private readonly CALIB_SAMPLES: number = 50;
-  private readonly WIN_LEN: number = 12; // 120ms sliding window @100Hz
-  private readonly BASE_PX_PER_METER: number = 10000.0; // 100 px/cm at 1.0x (125 px/cm at default 1.25x)
-  private readonly MAX_SPEED_MPS: number = 2.5;
-  private readonly LPF_TAU_S: number = 0.013; // 2-pole unity-DC-gain LPF
+  private readonly CALIB_SAMPLES: number = 45;
+  private readonly PX_PER_METER: number = 10800.0;     // ~108 px/cm @1x, 135 px/cm @dpi 1.25
+  private readonly MAX_SPEED_MPS: number = 2.2;
+  private readonly LPF_TAU_S: number = 0.006;          // crisp 2-pole LPF (~12ms lag, zero mushy rebound tail)
+  private readonly WIN_N: number = 12;                 // 120ms variance window
 
   private running: boolean = false;
   private paused: boolean = false;
   private dpiScale: number = 1.25;
   private invertAxes: boolean = false;
+  private clutch: boolean = false;
 
-  // Calibration accumulators (raw accelerometer + gyroscope)
+  // Calibration
   private calibrating: boolean = true;
-  private calibCount: number = 0;
-  private sumAx: number = 0;
-  private sumAy: number = 0;
-  private sumAz: number = 0;
-  private sumSqX: number = 0;
-  private sumSqY: number = 0;
-  private minAx: number = 999;
-  private maxAx: number = -999;
-  private minAy: number = 999;
-  private maxAy: number = -999;
-  private minAz: number = 999;
-  private maxAz: number = -999;
+  private calibTimeS: number = 0;
+  private aCalibCount: number = 0;
+  private sumAx: number = 0; private sumAy: number = 0; private sumAz: number = 0;
+  private sumAxx: number = 0; private sumAyy: number = 0; private sumAzz: number = 0;
+  private minAx: number = 999; private maxAx: number = -999;
+  private minAy: number = 999; private maxAy: number = -999;
+  private minAz: number = 999; private maxAz: number = -999;
+  private gCalibCount: number = 0;
+  private sumWx: number = 0; private sumWy: number = 0; private sumWz: number = 0;
+  private minWx: number = 999; private maxWx: number = -999;
+  private minWy: number = 999; private maxWy: number = -999;
+  private minWz: number = 999; private maxWz: number = -999;
+  private noiseStd: number = 0.04;
 
-  private wCalibCount: number = 0;
-  private sumWx: number = 0;
-  private sumWy: number = 0;
-  private sumWz: number = 0;
-  private minWx: number = 999;
-  private maxWx: number = -999;
-  private minWy: number = 999;
-  private maxWy: number = -999;
-  private minWz: number = 999;
-  private maxWz: number = -999;
-
-  // Measured resting gravity magnitude, unit gravity in initial body frame & tangent basis (ex, ey)
+  // Gravity & bias (body-frame gravity up_hat maintained by acceleration-rejected AHRS)
   private gMag0: number = 9.80665;
-  private noiseStd: number = 0.035;
-  private u0x: number = 0;
-  private u0y: number = 0;
-  private u0z: number = 1;
-  private exX: number = 1;
-  private exY: number = 0;
-  private exZ: number = 0;
-  private eyX: number = 0;
-  private eyY: number = 1;
-  private eyZ: number = 0;
+  private accBiasX: number = 0; private accBiasY: number = 0; private accBiasZ: number = 0;
+  private gyroBiasX: number = 0; private gyroBiasY: number = 0; private gyroBiasZ: number = 0;
+  private ahrs: FusionAhrsLite = new FusionAhrsLite(0.65, 16.0);
+  private upX: number = 0; private upY: number = 0; private upZ: number = 1;
+  private lastGyroMag: number = 0;
+  private lastYawRate: number = 0;
+  private lastTiltRate: number = 0;
+  private yawCooldownS: number = 0;
+  private lpWz: number = 0;
 
-  // Body -> initial-frame quaternion (4 components, kept in local vars for ArkTS friendliness)
-  private qw: number = 1;
-  private qx: number = 0;
-  private qy: number = 0;
-  private qz: number = 0;
-
-  // Gyro bias & freshness tracking
-  private gyroBiasX: number = 0;
-  private gyroBiasY: number = 0;
-  private gyroBiasZ: number = 0;
-  private prevWx: number = 0;
-  private prevWy: number = 0;
-  private prevWz: number = 0;
-  private hasPrevW: boolean = false;
+  // Filters & independent sensor timestamps
+  private euroX: OneEuroFilter1D = new OneEuroFilter1D(2.6, 1.35, 1.6);
+  private gyroStillStreak: number = 0;
+  private xActive: boolean = false;
+  private xWakeS: number = 0;
+  private xQuietS: number = 0;
   private lastGyroTsNs: number = 0;
+  private lastAccelTsNs: number = 0;
   private lastGyroMs: number = 0;
-  private gyroFresh: boolean = false;
-  private gyroNeedsInitBias: boolean = false;
+  private hzWindowStart: number = 0;
+  private sampleCount: number = 0;
+  private currentHz: number = 0;
 
-  // 2-pole LPF linear accel in initial frame
-  private f1x: number = 0;
-  private f1y: number = 0;
-  private f1z: number = 0;
-  private f2x: number = 0;
-  private f2y: number = 0;
-  private f2z: number = 0;
+  // 2-pole LPF on linear acceleration components in body frame (projected onto d_b after filtering)
+  private f1x: number = 0; private f1y: number = 0; private f1z: number = 0;
+  private f2x: number = 0; private f2y: number = 0; private f2z: number = 0;
   private hasFilt: boolean = false;
 
-  // Sliding windows for variance-based stillness detection
-  private winAx: Float32Array = new Float32Array(12);
-  private winAy: Float32Array = new Float32Array(12);
-  private winAz: Float32Array = new Float32Array(12);
+  // Variance windows for stillness
+  private winSx: Float32Array = new Float32Array(12);
+  private winSy: Float32Array = new Float32Array(12);
+  private winSz: Float32Array = new Float32Array(12);
+  private winSIdx: number = 0;
+  private winSCount: number = 0;
+
+  // Stroke state: impulse integration with strict post-brake parking & impulse-based restart.
+  private moving: boolean = false;
+  private velY: number = 0;
+  private prevAY: number = 0;
+  private clockS: number = 0;
+  private pendAY: number = 0; private pendT: number = 0; private pendSign: number = 0;
+  private pendIntV: number = 0; private pendPosM: number = 0;
+  private rotTimerS: number = 0;
+  private yawEnvS: number = 0; private tiltEnvS: number = 0;
+  private prevYawRate: number = 0;
+  private lpYawAccel: number = 0;
+  private lowAccelS: number = 0;
+  private strokeDurS: number = 0;
+  private restHoldS: number = 0;
+  private peakVelYMag: number = 0;
+  private brakeDvY: number = 0;
+  private hasBraked: boolean = false;
+  private postBrakeGuardS: number = 0;
+  private postBrakeBlockSign: number = 0;
+  private postBrakeQuietS: number = 0;
+  private tapGuardS: number = 0;
+  private ayOffset: number = 0;
+  private dcBuf: Float32Array = new Float32Array(55);
+  private dcIdx: number = 0;
+  private dcCount: number = 0;
+  private ayHist: Float32Array = new Float32Array(30);
+  private ayHistIdx: number = 0;
+  private ayHistCount: number = 0;
+  private lastStrokeLogMs: number = 0;
+
+  // Gyro ZUPT ring buffer (180ms) & slow X/Y thermal drift compensator (1.5s)
+  private winWx: Float32Array = new Float32Array(18);
+  private winWy: Float32Array = new Float32Array(18);
+  private winWz: Float32Array = new Float32Array(18);
   private winIdx: number = 0;
   private winCount: number = 0;
-  private winWx: Float32Array = new Float32Array(12);
-  private winWy: Float32Array = new Float32Array(12);
-  private winWz: Float32Array = new Float32Array(12);
-  private wWinIdx: number = 0;
-  private wWinCount: number = 0;
+  private slowDriftX: number = 0;
+  private slowDriftY: number = 0;
+  private slowWx: Float32Array = new Float32Array(150);
+  private slowWy: Float32Array = new Float32Array(150);
+  private slowWIdx: number = 0;
+  private slowWCount: number = 0;
 
-  // Motion integration state
-  private moving: boolean = false;
-  private vx: number = 0;
-  private vy: number = 0;
-  private prevAx: number = 0;
-  private prevAy: number = 0;
-  private peakSpeed: number = 0;
-  private lowAccelTime: number = 0;
-  private parkTime: number = 0;
-  private parkProgM: number = 0;
-  private stopConfirmS: number = 0;
-  private stillTime: number = 0;
-  private stillHoldS: number = 0;
-  private steadyBiasTime: number = 0;
-  private liftCandTime: number = 0;
-  private lifted: boolean = false;
-  private touchdownHold: number = 0;
-  private clockS: number = 0;
-  private lockUntilX: number = 0;
-  private lockSignX: number = 0;
-  private lockUntilY: number = 0;
-  private lockSignY: number = 0;
-
-  // Telemetry accumulators
-  private strokeX: number = 0;
-  private strokeY: number = 0;
-  private totalDistM: number = 0;
   private accDx: number = 0;
   private accDy: number = 0;
-  private lastTsNs: number = 0;
-
-  private sampleCount: number = 0;
-  private hzWindowStart: number = 0;
-  private currentHz: number = 0;
+  private strokeY: number = 0;
   private lastTelemetryMs: number = 0;
 
   private onDelta: ((dx: number, dy: number) => void) | null = null;
   private onTelemetry: ((t: ImuMouseTelemetry) => void) | null = null;
-  private boundAccelCb: ((data: sensor.AccelerometerResponse) => void) | null = null;
   private boundGyroCb: ((data: sensor.GyroscopeResponse) => void) | null = null;
+  private boundAccelCb: ((data: sensor.AccelerometerResponse) => void) | null = null;
 
   public setCallbacks(
     onDelta: (dx: number, dy: number) => void,
@@ -476,7 +485,22 @@ export class AccelMouseTracker {
   public setInvertAxes(inv: boolean): void {
     if (this.invertAxes !== inv) {
       this.invertAxes = inv;
-      this.hasFilt = false;
+      this.euroX.reset();
+      this.euroX.filter(0, 0.01);
+      this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
+      this.haltMotion();
+      this.postBrakeGuardS = 0;
+      this.postBrakeBlockSign = 0;
+      this.postBrakeQuietS = 0;
+    }
+  }
+
+  public setClutch(on: boolean): void {
+    if (this.clutch !== on) {
+      this.clutch = on;
+      this.euroX.reset();
+      this.euroX.filter(0, 0.01);
+      this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
       this.haltMotion();
     }
   }
@@ -486,82 +510,74 @@ export class AccelMouseTracker {
     this.paused = p;
     if (p) {
       this.haltMotion();
+      this.accDx = 0;
+      this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
+      this.postBrakeGuardS = 0;
+      this.postBrakeBlockSign = 0;
+      this.postBrakeQuietS = 0;
     } else if (wasPaused) {
       this.hasFilt = false;
-      this.hasPrevW = false;
+      this.winSCount = 0;
+      this.winSIdx = 0;
       this.winIdx = 0;
       this.winCount = 0;
-      this.wWinIdx = 0;
-      this.wWinCount = 0;
-      this.stillTime = 0;
-      this.stillHoldS = 0;
-      this.steadyBiasTime = 0;
-      this.liftCandTime = 0;
-      this.lifted = false;
-      this.touchdownHold = 0;
+      this.slowWIdx = 0; this.slowWCount = 0;
+      this.slowDriftX = 0; this.slowDriftY = 0;
+      this.restHoldS = 0;
+      this.ayHistIdx = 0;
+      this.ayHistCount = 0;
+      this.yawCooldownS = 0.25;
+      this.lpWz = 0;
+      this.gyroStillStreak = 0;
+      this.euroX.reset();
+      this.euroX.filter(0, 0.01);
+      this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
       this.haltMotion();
     }
   }
 
   public recalibrate(): void {
     this.calibrating = true;
-    this.calibCount = 0;
-    this.sumAx = 0;
-    this.sumAy = 0;
-    this.sumAz = 0;
-    this.sumSqX = 0;
-    this.sumSqY = 0;
-    this.minAx = 999;
-    this.maxAx = -999;
-    this.minAy = 999;
-    this.maxAy = -999;
-    this.minAz = 999;
-    this.maxAz = -999;
-    this.wCalibCount = 0;
-    this.sumWx = 0;
-    this.sumWy = 0;
-    this.sumWz = 0;
-    this.minWx = 999;
-    this.maxWx = -999;
-    this.minWy = 999;
-    this.maxWy = -999;
-    this.minWz = 999;
-    this.maxWz = -999;
-    this.gyroBiasX = 0;
-    this.gyroBiasY = 0;
-    this.gyroBiasZ = 0;
-    this.hasPrevW = false;
+    this.resetCalibAccumulators();
+    this.gyroBiasX = 0; this.gyroBiasY = 0; this.gyroBiasZ = 0;
+    this.accBiasX = 0; this.accBiasY = 0; this.accBiasZ = 0;
     this.lastGyroTsNs = 0;
+    this.lastAccelTsNs = 0;
     this.lastGyroMs = 0;
-    this.gyroFresh = false;
-    this.gyroNeedsInitBias = false;
-    this.lastTsNs = 0;
+    this.lastGyroMag = 0;
+    this.lastYawRate = 0;
+    this.lastTiltRate = 0;
+    this.euroX.reset();
+    this.euroX.filter(0, 0.01);
+    this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
+    this.winIdx = 0; this.winCount = 0;
+    this.winSIdx = 0; this.winSCount = 0;
+    this.slowWIdx = 0; this.slowWCount = 0;
+    this.slowDriftX = 0; this.slowDriftY = 0;
+    this.ayOffset = 0;
+    this.ayHistIdx = 0;
+    this.ayHistCount = 0;
+    this.restHoldS = 0;
+    this.yawCooldownS = 0.25;
+    this.lpWz = 0;
+    this.rotTimerS = 0;
+    this.yawEnvS = 0;
+    this.tiltEnvS = 0;
+    this.prevYawRate = 0;
+    this.lpYawAccel = 0;
+    this.postBrakeGuardS = 0;
+    this.postBrakeBlockSign = 0;
+    this.postBrakeQuietS = 0;
+    this.tapGuardS = 0;
+    this.gyroStillStreak = 0;
+    this.ahrs.reset();
+    this.upX = 0; this.upY = 0; this.upZ = 1;
     this.hasFilt = false;
-    this.f1x = 0;
-    this.f1y = 0;
-    this.f1z = 0;
-    this.f2x = 0;
-    this.f2y = 0;
-    this.f2z = 0;
-    this.winIdx = 0;
-    this.winCount = 0;
-    this.wWinIdx = 0;
-    this.wWinCount = 0;
     this.haltMotion();
-    this.lifted = false;
-    this.liftCandTime = 0;
-    this.stillTime = 0;
-    this.stillHoldS = 0;
-    this.steadyBiasTime = 0;
-    this.touchdownHold = 0;
-    this.clockS = 0;
-    this.strokeX = 0;
-    this.strokeY = 0;
-    this.totalDistM = 0;
     this.accDx = 0;
-    this.accDy = 0;
+    this.strokeY = 0;
     if (this.running) {
-      this.emitTelemetry('静放手机 0.5 秒校准 6 轴零偏...', '校准 0%', false, 0, 0, true);
+      this.emitTelemetry('位移飞鼠归零中...', '请保持静止 0.5 秒（拿起或平放均可）', false, 0, 0, true);
     }
   }
 
@@ -570,230 +586,90 @@ export class AccelMouseTracker {
       return '';
     }
     this.recalibrate();
-    this.gMag0 = 9.80665;
-    this.u0x = 0;
-    this.u0y = 0;
-    this.u0z = 1;
-    this.buildNeutralBasis(this.u0x, this.u0y, this.u0z);
-    this.qw = 1;
-    this.qx = 0;
-    this.qy = 0;
-    this.qz = 0;
     this.sampleCount = 0;
     this.hzWindowStart = Date.now();
     this.currentHz = 0;
 
-    // 1) 100Hz gyroscope: midpoint quaternion integration (body -> initial frame)
-    this.boundGyroCb = (d: sensor.GyroscopeResponse) => {
-      if (!this.running) {
-        return;
-      }
-      if (!Number.isFinite(d.x) || !Number.isFinite(d.y) || !Number.isFinite(d.z) ||
-        !Number.isFinite(d.timestamp) || d.timestamp < 0) {
-        return;
-      }
-      let gDt: number = 0.01;
-      if (d.timestamp > 0) {
-        if (this.lastGyroTsNs > 0) {
-          if (d.timestamp <= this.lastGyroTsNs) {
-            // Timestamp went backwards (sleep/wake, NTP/sensor-hub resync, or handover):
-            // re-baseline on any rollback > 50ms instead of stalling or dropping samples.
-            if (this.lastGyroTsNs - d.timestamp > 5e7) {
-              this.lastGyroTsNs = d.timestamp;
-              this.hasPrevW = false;
-            }
-            return;
-          }
-          const dSec: number = (d.timestamp - this.lastGyroTsNs) / 1e9;
-          if (dSec <= 0.0002) {
-            return;
-          }
-          if (dSec <= 0.08) {
-            gDt = dSec;
-          } else {
-            // Genuine long gap (GC / scheduling / wake): clamp to a sane interval and restart the
-            // midpoint integrator so the segment is neither under-integrated nor smeared.
-            gDt = 0.05;
-            this.hasPrevW = false;
-            this.hasFilt = false;
-          }
-        }
-        this.lastGyroTsNs = d.timestamp;
-      } else if (this.lastGyroTsNs > 0) {
-        return;
-      }
-      this.lastGyroMs = Date.now();
-      this.gyroFresh = true;
-
-      if (this.calibrating) {
-        this.sumWx += d.x;
-        this.sumWy += d.y;
-        this.sumWz += d.z;
-        if (d.x < this.minWx) this.minWx = d.x;
-        if (d.x > this.maxWx) this.maxWx = d.x;
-        if (d.y < this.minWy) this.minWy = d.y;
-        if (d.y > this.maxWy) this.maxWy = d.y;
-        if (d.z < this.minWz) this.minWz = d.z;
-        if (d.z > this.maxWz) this.maxWz = d.z;
-        this.wCalibCount++;
-        return;
-      }
-
-      this.winWx[this.wWinIdx] = d.x;
-      this.winWy[this.wWinIdx] = d.y;
-      this.winWz[this.wWinIdx] = d.z;
-      this.wWinIdx = (this.wWinIdx + 1) % this.WIN_LEN;
-      if (this.wWinCount < this.WIN_LEN) {
-        this.wWinCount++;
-      }
-
-      const wx: number = d.x - this.gyroBiasX;
-      const wy: number = d.y - this.gyroBiasY;
-      const wz: number = d.z - this.gyroBiasZ;
-
-      const mx: number = this.hasPrevW ? 0.5 * (this.prevWx + wx) : wx;
-      const my: number = this.hasPrevW ? 0.5 * (this.prevWy + wy) : wy;
-      const mz: number = this.hasPrevW ? 0.5 * (this.prevWz + wz) : wz;
-      this.prevWx = wx;
-      this.prevWy = wy;
-      this.prevWz = wz;
-      this.hasPrevW = true;
-
-      this.integrateQuaternion(mx, my, mz, gDt);
+    this.boundGyroCb = (data: sensor.GyroscopeResponse): void => {
+      this.onGyro(data);
     };
     try {
       sensor.on(sensor.SensorId.GYROSCOPE, this.boundGyroCb, { interval: 10000000 });
-    } catch (_e) {
+    } catch (e) {
       this.boundGyroCb = null;
+      hilog.error(DOMAIN, TAG, 'AccelMouseTracker gyro on failed: %{public}s', JSON.stringify(e));
     }
 
-    // 2) Primary 100Hz accelerometer
-    this.boundAccelCb = (data: sensor.AccelerometerResponse) => {
-      this.onSample(data);
+    this.boundAccelCb = (data: sensor.AccelerometerResponse): void => {
+      this.onAccel(data);
     };
     try {
       sensor.on(sensor.SensorId.ACCELEROMETER, this.boundAccelCb, { interval: 10000000 });
-      this.running = true;
     } catch (e) {
-      this.stopGyroHelper();
       this.boundAccelCb = null;
-      hilog.error(DOMAIN, TAG, 'AccelMouseTracker failed: %{public}s', JSON.stringify(e));
+      this.stopGyroHelper();
+      this.running = false;
+      hilog.error(DOMAIN, TAG, 'AccelMouseTracker accel on failed: %{public}s', JSON.stringify(e));
       return `加速度传感器启动失败: ${JSON.stringify(e)}`;
     }
-    this.emitTelemetry('静放手机 0.5 秒校准 6 轴零偏...', '校准 0%', false, 0, 0, true);
-    hilog.info(DOMAIN, TAG, 'AccelMouseTracker started (Fixed-Frame Impulse + Rest Anchor + Lift Reset)');
+
+    if (this.boundGyroCb === null) {
+      this.stopAccelHelper();
+      this.running = false;
+      return '陀螺仪启动失败';
+    }
+
+    this.running = true;
+    this.emitTelemetry('位移飞鼠归零中...', '左右螺旋 / 上下位移', false, 0, 0, true);
+    hilog.info(DOMAIN, TAG, 'AccelMouseTracker started (Decoupled ZUPT Yaw X + Long-Term Stable Y)');
     return '';
   }
 
   private stopGyroHelper(): void {
     if (this.boundGyroCb) {
-      try {
-        sensor.off(sensor.SensorId.GYROSCOPE, this.boundGyroCb);
-      } catch (_e) {
-      }
+      try { sensor.off(sensor.SensorId.GYROSCOPE, this.boundGyroCb); } catch (_e) {}
       this.boundGyroCb = null;
     }
   }
 
-  public stop(): void {
-    if (!this.running) {
-      this.stopGyroHelper();
-      if (this.boundAccelCb) {
-        try {
-          sensor.off(sensor.SensorId.ACCELEROMETER, this.boundAccelCb);
-        } catch (_e) {
-        }
-        this.boundAccelCb = null;
-      }
-      return;
-    }
-    this.running = false;
-    this.stopGyroHelper();
+  private stopAccelHelper(): void {
     if (this.boundAccelCb) {
-      try {
-        sensor.off(sensor.SensorId.ACCELEROMETER, this.boundAccelCb);
-      } catch (_e) {
-      }
+      try { sensor.off(sensor.SensorId.ACCELEROMETER, this.boundAccelCb); } catch (_e) {}
       this.boundAccelCb = null;
     }
+  }
+
+  public stop(): void {
+    this.running = false;
+    this.stopGyroHelper();
+    this.stopAccelHelper();
     this.calibrating = true;
-    this.calibCount = 0;
-    this.sumAx = 0;
-    this.sumAy = 0;
-    this.sumAz = 0;
-    this.sumSqX = 0;
-    this.sumSqY = 0;
-    this.minAx = 999;
-    this.maxAx = -999;
-    this.minAy = 999;
-    this.maxAy = -999;
-    this.minAz = 999;
-    this.maxAz = -999;
-    this.wCalibCount = 0;
-    this.sumWx = 0;
-    this.sumWy = 0;
-    this.sumWz = 0;
-    this.minWx = 999;
-    this.maxWx = -999;
-    this.minWy = 999;
-    this.maxWy = -999;
-    this.minWz = 999;
-    this.maxWz = -999;
-    this.gyroBiasX = 0;
-    this.gyroBiasY = 0;
-    this.gyroBiasZ = 0;
-    this.prevWx = 0;
-    this.prevWy = 0;
-    this.prevWz = 0;
-    this.hasPrevW = false;
-    this.lastGyroTsNs = 0;
-    this.lastGyroMs = 0;
-    this.gyroFresh = false;
-    this.gyroNeedsInitBias = false;
-    this.gMag0 = 9.80665;
-    this.noiseStd = 0.035;
-    this.u0x = 0;
-    this.u0y = 0;
-    this.u0z = 1;
-    this.buildNeutralBasis(this.u0x, this.u0y, this.u0z);
-    this.qw = 1;
-    this.qx = 0;
-    this.qy = 0;
-    this.qz = 0;
-    this.f1x = 0;
-    this.f1y = 0;
-    this.f1z = 0;
-    this.f2x = 0;
-    this.f2y = 0;
-    this.f2z = 0;
+    this.euroX.reset();
+    this.euroX.filter(0, 0.01);
+    this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
+    this.winIdx = 0; this.winCount = 0;
+    this.winSIdx = 0; this.winSCount = 0;
+    this.slowWIdx = 0; this.slowWCount = 0;
+    this.slowDriftX = 0; this.slowDriftY = 0;
+    this.lastGyroTsNs = 0; this.lastAccelTsNs = 0; this.lastGyroMs = 0;
+    this.lastGyroMag = 0;
+    this.ayOffset = 0;
+    this.restHoldS = 0;
+    this.yawCooldownS = 0;
+    this.lpWz = 0;
+    this.rotTimerS = 0;
+    this.yawEnvS = 0;
+    this.tiltEnvS = 0;
+    this.prevYawRate = 0;
+    this.lpYawAccel = 0;
+    this.postBrakeGuardS = 0;
+    this.postBrakeBlockSign = 0;
+    this.postBrakeQuietS = 0;
+    this.gyroStillStreak = 0;
     this.hasFilt = false;
-    this.winIdx = 0;
-    this.winCount = 0;
-    this.wWinIdx = 0;
-    this.wWinCount = 0;
     this.haltMotion();
-    this.lifted = false;
-    this.liftCandTime = 0;
-    this.stillTime = 0;
-    this.stillHoldS = 0;
-    this.steadyBiasTime = 0;
-    this.touchdownHold = 0;
-    this.clockS = 0;
-    this.lockUntilX = 0;
-    this.lockSignX = 0;
-    this.lockUntilY = 0;
-    this.lockSignY = 0;
-    this.strokeX = 0;
-    this.strokeY = 0;
-    this.totalDistM = 0;
     this.accDx = 0;
-    this.accDy = 0;
-    this.lastTsNs = 0;
-    this.sampleCount = 0;
-    this.hzWindowStart = 0;
-    this.currentHz = 0;
-    this.lastTelemetryMs = 0;
-    this.calibrating = false;
+    this.strokeY = 0;
     try {
       this.emitTelemetry('已停止', '0Hz', false, 0, 0, true);
     } finally {
@@ -801,226 +677,96 @@ export class AccelMouseTracker {
     }
   }
 
-  private haltMotion(keepBrakeLock: boolean = false): void {
-    this.vx = 0;
-    this.vy = 0;
-    this.prevAx = 0;
-    this.prevAy = 0;
+  private haltMotion(): void {
     this.moving = false;
-    this.lowAccelTime = 0;
-    this.parkTime = 0;
-    this.parkProgM = 0;
-    this.peakSpeed = 0;
-    this.accDx = 0;
+    this.velY = 0;
+    this.prevAY = 0;
     this.accDy = 0;
-    if (!keepBrakeLock) {
-      this.lockUntilX = 0;
-      this.lockSignX = 0;
-      this.lockUntilY = 0;
-      this.lockSignY = 0;
-    }
+    this.lowAccelS = 0;
+    this.strokeDurS = 0;
+    this.peakVelYMag = 0;
+    this.brakeDvY = 0;
+    this.hasBraked = false;
+    this.pendT = 0;
+    this.pendIntV = 0;
+    this.pendPosM = 0;
+    this.dcIdx = 0;
+    this.dcCount = 0;
   }
 
-  /** Build orthonormal tangent basis (ex, ey) perpendicular to unit gravity (ux,uy,uz). */
-  private buildNeutralBasis(ux: number, uy: number, uz: number): void {
-    // Exact double cross product g0 x (+X x g0) = (uy^2 + uz^2, -ux*uy, -ux*uz)
-    const rx: number = uy * uy + uz * uz;
-    const ry: number = -ux * uy;
-    const rz: number = -ux * uz;
-    const rLen: number = Math.sqrt(rx * rx + ry * ry + rz * rz);
-    if (rLen > 1e-6) {
-      this.exX = rx / rLen;
-      this.exY = ry / rLen;
-      this.exZ = rz / rLen;
-    } else {
-      this.exX = 0;
-      this.exY = 0;
-      this.exZ = ux >= 0 ? -1 : 1;
-    }
-    this.eyX = uy * this.exZ - uz * this.exY;
-    this.eyY = uz * this.exX - ux * this.exZ;
-    this.eyZ = ux * this.exY - uy * this.exX;
-    const yLen: number = Math.sqrt(this.eyX * this.eyX + this.eyY * this.eyY + this.eyZ * this.eyZ);
-    if (yLen > 1e-4) {
-      this.eyX /= yLen;
-      this.eyY /= yLen;
-      this.eyZ /= yLen;
-    }
+  private resetCalibAccumulators(): void {
+    this.calibTimeS = 0;
+    this.aCalibCount = 0;
+    this.sumAx = 0; this.sumAy = 0; this.sumAz = 0;
+    this.sumAxx = 0; this.sumAyy = 0; this.sumAzz = 0;
+    this.minAx = 999; this.maxAx = -999;
+    this.minAy = 999; this.maxAy = -999;
+    this.minAz = 999; this.maxAz = -999;
+    this.gCalibCount = 0;
+    this.sumWx = 0; this.sumWy = 0; this.sumWz = 0;
+    this.minWx = 999; this.maxWx = -999;
+    this.minWy = 999; this.maxWy = -999;
+    this.minWz = 999; this.maxWz = -999;
   }
 
-  private normalizeQuaternion(): void {
-    const n: number = Math.sqrt(this.qw * this.qw + this.qx * this.qx + this.qy * this.qy + this.qz * this.qz);
-    if (n > 1e-6) {
-      const inv: number = 1.0 / n;
-      this.qw *= inv;
-      this.qx *= inv;
-      this.qy *= inv;
-      this.qz *= inv;
-    } else {
-      this.qw = 1;
-      this.qx = 0;
-      this.qy = 0;
-      this.qz = 0;
-    }
+  private sumFloat32(arr: Float32Array, n: number): number {
+    let s: number = 0;
+    for (let i = 0; i < n; i++) s += arr[i];
+    return s;
   }
 
-  /** Right-multiply q by small rotation dq (body-frame angular velocity). */
-  private integrateQuaternion(wx: number, wy: number, wz: number, dt: number): void {
-    const wLen: number = Math.sqrt(wx * wx + wy * wy + wz * wz);
-    const theta: number = wLen * dt;
-    if (theta < 1e-8) {
-      return;
-    }
-    const half: number = 0.5 * theta;
-    const s: number = Math.sin(half) / wLen;
-    const dw: number = Math.cos(half);
-    const dx: number = wx * s;
-    const dy: number = wy * s;
-    const dz: number = wz * s;
-
-    const w: number = this.qw;
-    const x: number = this.qx;
-    const y: number = this.qy;
-    const z: number = this.qz;
-    this.qw = w * dw - x * dx - y * dy - z * dz;
-    this.qx = w * dx + x * dw + y * dz - z * dy;
-    this.qy = w * dy - x * dz + y * dw + z * dx;
-    this.qz = w * dz + x * dy - y * dx + z * dw;
-    this.normalizeQuaternion();
+  private stdFloat32(arr: Float32Array, n: number, mean: number): number {
+    let sq: number = 0;
+    for (let i = 0; i < n; i++) { const d: number = arr[i] - mean; sq += d * d; }
+    return Math.sqrt(sq / (n > 1 ? n - 1 : 1));
   }
 
-  /** Rotate vector v by quaternion q (v_out = R(q) * v). */
-  private rotateVec(vx: number, vy: number, vz: number): number[] {
-    const w: number = this.qw;
-    const x: number = this.qx;
-    const y: number = this.qy;
-    const z: number = this.qz;
-    const tx: number = 2.0 * (y * vz - z * vy);
-    const ty: number = 2.0 * (z * vx - x * vz);
-    const tz: number = 2.0 * (x * vy - y * vx);
-    return [
-      vx + w * tx + (y * tz - z * ty),
-      vy + w * ty + (z * tx - x * tz),
-      vz + w * tz + (x * ty - y * tx)
-    ];
+  private computeDownBody(): number[] {
+    const ux: number = this.upX, uy: number = this.upY, uz: number = this.upZ;
+    const dx: number = uy * ux, dy: number = uy * uy - 1.0, dz: number = uy * uz;
+    const l: number = Math.sqrt(dx * dx + dy * dy + dz * dz);
+    if (l > 1e-4) return [dx / l, dy / l, dz / l];
+    return [0, -1, 0];
   }
 
-  /**
-   * Shortest-arc quaternion qe mapping unit vector a -> unit vector b.
-   * Returns [w, x, y, z].
-   */
-  private alignQuat(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number[] {
-    const aL: number = Math.sqrt(ax * ax + ay * ay + az * az);
-    const bL: number = Math.sqrt(bx * bx + by * by + bz * bz);
-    if (aL < 1e-6 || bL < 1e-6) {
-      return [1, 0, 0, 0];
-    }
-    const ux: number = ax / aL;
-    const uy: number = ay / aL;
-    const uz: number = az / aL;
-    const vx: number = bx / bL;
-    const vy: number = by / bL;
-    const vz: number = bz / bL;
-    const dot: number = ux * vx + uy * vy + uz * vz;
-    if (dot > 0.999999) {
-      return [1, 0, 0, 0];
-    }
-    if (dot < -0.999999) {
-      let cx: number = -uy;
-      let cy: number = ux;
-      let cz: number = 0;
-      let cl: number = Math.sqrt(cx * cx + cy * cy + cz * cz);
-      if (cl < 1e-4) {
-        cx = 1;
-        cy = 0;
-        cz = 0;
-        cl = 1;
-      }
-      return [0, cx / cl, cy / cl, cz / cl];
-    }
-    const cw: number = 1.0 + dot;
-    const cx: number = uy * vz - uz * vy;
-    const cy: number = uz * vx - ux * vz;
-    const cz: number = ux * vy - uy * vx;
-    const n: number = Math.sqrt(cw * cw + cx * cx + cy * cy + cz * cz) || 1.0;
-    return [cw / n, cx / n, cy / n, cz / n];
-  }
-
-  /**
-   * Re-anchor tilt of q so measured resting gravity maps to u0. Yaw is preserved:
-   * a real wrist twist is real orientation, and clearing it would rotate the fixed
-   * horizontal axes and mis-project the next push.
-   */
-  private reanchorGravity(amx: number, amy: number, amz: number): void {
-    const mL: number = Math.sqrt(amx * amx + amy * amy + amz * amz);
-    if (mL < 5.0) {
-      return;
-    }
-    const aI: number[] = this.rotateVec(amx / mL, amy / mL, amz / mL);
-    const qe: number[] = this.alignQuat(aI[0], aI[1], aI[2], this.u0x, this.u0y, this.u0z);
-    const ew: number = qe[0], ex: number = qe[1], ey: number = qe[2], ez: number = qe[3];
-    const qw0: number = this.qw, qx0: number = this.qx, qy0: number = this.qy, qz0: number = this.qz;
-    this.qw = ew * qw0 - ex * qx0 - ey * qy0 - ez * qz0;
-    this.qx = ew * qx0 + ex * qw0 + ey * qz0 - ez * qy0;
-    this.qy = ew * qy0 - ex * qz0 + ey * qw0 + ez * qx0;
-    this.qz = ew * qz0 + ex * qy0 - ey * qx0 + ez * qw0;
-    this.normalizeQuaternion();
-    this.gMag0 = this.gMag0 * 0.9 + mL * 0.1;
-  }
-
-  private emitDispMeters(dxM: number, dyM: number): number[] {
-    this.strokeX += dxM;
-    this.strokeY += dyM;
-    this.totalDistM += Math.sqrt(dxM * dxM + dyM * dyM);
-    const scale: number = this.BASE_PX_PER_METER * this.dpiScale;
-    this.accDx += dxM * scale;
-    this.accDy += dyM * scale;
-    const sx: number = Math.round(this.accDx);
-    const sy: number = Math.round(this.accDy);
-    this.accDx -= sx;
-    this.accDy -= sy;
-    return [sx, sy];
-  }
-
-  private onSample(data: sensor.AccelerometerResponse): void {
-    if (!this.running) {
-      return;
-    }
-    if (!Number.isFinite(data.x) || !Number.isFinite(data.y) || !Number.isFinite(data.z) ||
+  private onGyro(data: sensor.GyroscopeResponse): void {
+    if (!this.running || !Number.isFinite(data.x) || !Number.isFinite(data.y) || !Number.isFinite(data.z) ||
       !Number.isFinite(data.timestamp) || data.timestamp < 0) {
       return;
     }
-
     let dt: number = 0.01;
     if (data.timestamp > 0) {
-      if (this.lastTsNs > 0) {
-        if (data.timestamp <= this.lastTsNs) {
-          // Sensor clock restarted or rolled back > 50ms: re-baseline instead of stalling.
-          if (this.lastTsNs - data.timestamp > 5e7) {
-            this.lastTsNs = data.timestamp;
-            this.hasFilt = false;
-            this.hasPrevW = false;
+      if (this.lastGyroTsNs > 0) {
+        if (data.timestamp <= this.lastGyroTsNs) {
+          if (this.lastGyroTsNs - data.timestamp > 5e7) {
+            this.lastGyroTsNs = data.timestamp;
+            this.ahrs.clearPrevGyro();
+            this.euroX.reset();
+            this.euroX.filter(0, 0.01);
+            this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
           }
           return;
         }
-        const dSec: number = (data.timestamp - this.lastTsNs) / 1e9;
+        const dSec: number = (data.timestamp - this.lastGyroTsNs) / 1e9;
         if (dSec <= 0.0005) {
           return;
         }
-        if (dSec <= 0.1) {
-          dt = dSec;
-        } else {
-          dt = 0.05;
-          this.hasFilt = false;
-          this.hasPrevW = false;
+        dt = dSec < 0.1 ? dSec : 0.01;
+        if (dSec >= 0.1) {
+          this.ahrs.clearPrevGyro();
+          this.euroX.reset();
+          this.euroX.filter(0, 0.01);
+          this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
+          this.accDx = 0;
         }
       }
-      this.lastTsNs = data.timestamp;
-    } else if (this.lastTsNs > 0) {
+      this.lastGyroTsNs = data.timestamp;
+    } else if (this.lastGyroTsNs > 0) {
       return;
     }
 
     const now: number = Date.now();
+    this.lastGyroMs = now;
     this.sampleCount++;
     if (now < this.hzWindowStart) {
       this.hzWindowStart = now;
@@ -1031,133 +777,276 @@ export class AccelMouseTracker {
       this.hzWindowStart = now;
     }
 
+    this.gCalibCount++;
+    this.sumWx += data.x; this.sumWy += data.y; this.sumWz += data.z;
+    if (data.x < this.minWx) this.minWx = data.x;
+    if (data.x > this.maxWx) this.maxWx = data.x;
+    if (data.y < this.minWy) this.minWy = data.y;
+    if (data.y > this.maxWy) this.maxWy = data.y;
+    if (data.z < this.minWz) this.minWz = data.z;
+    if (data.z > this.maxWz) this.maxWz = data.z;
+    if (this.gCalibCount > 200) {
+      this.sumWx *= 0.5; this.sumWy *= 0.5; this.sumWz *= 0.5;
+      this.gCalibCount = Math.floor(this.gCalibCount * 0.5);
+      this.minWx = data.x - 0.08; this.maxWx = data.x + 0.08;
+      this.minWy = data.y - 0.08; this.maxWy = data.y + 0.08;
+      this.minWz = data.z - 0.08; this.maxWz = data.z + 0.08;
+    }
+
     if (this.calibrating) {
-      this.calibCount++;
-      this.sumAx += data.x;
-      this.sumAy += data.y;
-      this.sumAz += data.z;
-      this.sumSqX += data.x * data.x;
-      this.sumSqY += data.y * data.y;
+      this.calibTimeS += dt;
+      this.tryFinishCalibration();
+      if (this.calibrating) {
+        this.emitTelemetry('位移飞鼠归零中...', '左右螺旋 / 上下位移', false, 0, 0, false);
+      }
+      return;
+    }
+
+    const wx: number = data.x - this.gyroBiasX;
+    const wy: number = data.y - this.gyroBiasY;
+    const wz: number = data.z - this.gyroBiasZ;
+
+    if (this.paused) {
+      const compWxP: number = wx - this.slowDriftX;
+      const compWyP: number = wy - this.slowDriftY;
+      this.lastGyroMag = Math.sqrt(compWxP * compWxP + compWyP * compWyP + wz * wz);
+      this.ahrs.updateGyro(compWxP, compWyP, wz, dt);
+      this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+      this.emitTelemetry('已暂停', `位移飞鼠 · ${this.currentHz}Hz`, false, 0, 0, false);
+      return;
+    }
+
+    this.winWx[this.winIdx] = data.x;
+    this.winWy[this.winIdx] = data.y;
+    this.winWz[this.winIdx] = data.z;
+    this.winIdx = (this.winIdx + 1) % 18;
+    if (this.winCount < 18) this.winCount++;
+
+    this.slowWx[this.slowWIdx] = data.x;
+    this.slowWy[this.slowWIdx] = data.y;
+    this.slowWIdx = (this.slowWIdx + 1) % 150;
+    if (this.slowWCount < 150) this.slowWCount++;
+
+    // Protect active yaw rotations & slow-pan plateaus from ZUPT absorption
+    this.lpWz += (1.0 - Math.exp(-dt / 0.06)) * (wz - this.lpWz);
+    if (Math.abs(this.lpWz) > 0.090) {
+      this.yawCooldownS = 0.25;
+    } else if (this.yawCooldownS > 0) {
+      this.yawCooldownS = Math.max(0, this.yawCooldownS - dt);
+    }
+
+    // Per-axis slow pitch/roll thermal-drift compensator for AHRS orientation stability
+    if (this.slowWCount >= 150) {
+      const mX: number = this.sumFloat32(this.slowWx, 150) / 150;
+      const mY: number = this.sumFloat32(this.slowWy, 150) / 150;
+      const stdX150: number = this.stdFloat32(this.slowWx, 150, mX);
+      const stdY150: number = this.stdFloat32(this.slowWy, 150, mY);
+      const alphaD: number = 1.0 - Math.exp(-dt / 2.2);
+      if (stdX150 < 0.085) {
+        this.slowDriftX += alphaD * ((mX - this.gyroBiasX) - this.slowDriftX);
+        this.slowDriftX = Math.max(-0.28, Math.min(0.28, this.slowDriftX));
+      }
+      if (stdY150 < 0.085) {
+        this.slowDriftY += alphaD * ((mY - this.gyroBiasY) - this.slowDriftY);
+        this.slowDriftY = Math.max(-0.28, Math.min(0.28, this.slowDriftY));
+      }
+    }
+
+    const compWx: number = wx - this.slowDriftX;
+    const compWy: number = wy - this.slowDriftY;
+    this.ahrs.updateGyro(compWx, compWy, wz, dt);
+    this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+
+    this.lastGyroMag = Math.sqrt(compWx * compWx + compWy * compWy + wz * wz);
+    this.lastYawRate = wx * this.upX + wy * this.upY + wz * this.upZ;
+    const tx: number = compWx - (compWx * this.upX + compWy * this.upY + wz * this.upZ) * this.upX;
+    const ty: number = compWy - (compWx * this.upX + compWy * this.upY + wz * this.upZ) * this.upY;
+    const tz: number = wz - (compWx * this.upX + compWy * this.upY + wz * this.upZ) * this.upZ;
+    this.lastTiltRate = Math.sqrt(tx * tx + ty * ty + tz * tz);
+
+    // ---- X = gyro world-yaw (spiral) with decoupled per-axis ZUPT ----
+    if (this.winCount >= 18) {
+      let sX: number = 0, sY: number = 0, sZ: number = 0;
+      let sqX: number = 0, sqY: number = 0, sqZ: number = 0;
+      for (let i = 0; i < 18; i++) {
+        const vx: number = this.winWx[i];
+        const vy: number = this.winWy[i];
+        const vz: number = this.winWz[i];
+        sX += vx; sY += vy; sZ += vz;
+        sqX += vx * vx; sqY += vy * vy; sqZ += vz * vz;
+      }
+      const invN: number = 1.0 / 18;
+      const invB: number = 1.0 / 17;
+      const meanX: number = sX * invN, meanY: number = sY * invN, meanZ: number = sZ * invN;
+      const stdX: number = Math.sqrt(Math.max(0, (sqX - sX * sX * invN) * invB));
+      const stdY: number = Math.sqrt(Math.max(0, (sqY - sY * sY * invN) * invB));
+      const stdZ: number = Math.sqrt(Math.max(0, (sqZ - sZ * sZ * invN) * invB));
+      const stdXY: number = Math.max(stdX, stdY);
+      const resXY: number = Math.max(Math.abs(meanX - this.gyroBiasX), Math.abs(meanY - this.gyroBiasY));
+      const resZ: number = Math.abs(meanZ - this.gyroBiasZ);
+
+      if (Math.max(stdXY, stdZ) < 0.048 && Math.max(resXY, resZ) < 0.085) {
+        this.gyroStillStreak++;
+      } else {
+        this.gyroStillStreak = 0;
+      }
+      const gentleHoldXY: boolean = stdXY < 0.048 && resXY < 0.085 && this.gyroStillStreak >= 20;
+      const gentleHoldZ: boolean = stdZ < 0.048 && resZ < 0.085 && this.gyroStillStreak >= 20;
+      const lockXY: boolean = (stdXY < 0.035 && resXY < 0.12) || gentleHoldXY;
+      const lockZ: boolean = this.yawCooldownS === 0 && ((stdZ < 0.035 && resZ < 0.105) || gentleHoldZ);
+
+      if (lockXY) {
+        const dBX: number = meanX - this.gyroBiasX;
+        const dBY: number = meanY - this.gyroBiasY;
+        if (gentleHoldXY && resXY >= 0.020) {
+          this.gyroBiasX += 0.15 * dBX;
+          this.gyroBiasY += 0.15 * dBY;
+          this.slowDriftX -= 0.15 * dBX;
+          this.slowDriftY -= 0.15 * dBY;
+        } else {
+          this.gyroBiasX = meanX;
+          this.gyroBiasY = meanY;
+          this.slowDriftX -= dBX;
+          this.slowDriftY -= dBY;
+        }
+      }
+      if (lockZ) {
+        if (gentleHoldZ && resZ >= 0.020) {
+          this.gyroBiasZ = this.gyroBiasZ * 0.85 + meanZ * 0.15;
+        } else {
+          this.gyroBiasZ = meanZ;
+        }
+      }
+
+      if (lockXY && lockZ) {
+        this.lastGyroMag = 0;
+        this.ahrs.resetPrevGyroZero();
+        this.euroX.reset();
+        this.euroX.filter(0, 0.01);
+        this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
+        this.accDx = 0;
+        this.emitTelemetry('位移飞鼠 · 静止归零锁', `Yaw 0.00 · ${this.currentHz}Hz`, true, 0, 0, false);
+        return;
+      }
+    }
+
+    const omegaYaw: number = this.lastYawRate;
+    let rawDx: number = -omegaYaw;
+    if (this.invertAxes) rawDx = -rawDx;
+    const filtDx: number = this.euroX.filter(rawDx, dt);
+    const speed: number = Math.abs(filtDx);
+    const wakeDeadzone: number = 0.042;
+    const sustainDeadzone: number = 0.022;
+    let sendX: number = 0;
+
+    if (!this.xActive) {
+      if (speed > wakeDeadzone) {
+        this.xWakeS += dt;
+        if (this.xWakeS >= 0.015 || speed > 0.12) {
+          this.xActive = true;
+          this.xWakeS = 0;
+          this.xQuietS = 0;
+        }
+      } else {
+        this.xWakeS = 0;
+      }
+    } else {
+      if (speed <= sustainDeadzone) {
+        this.xQuietS += dt;
+        if (this.xQuietS >= 0.040) {
+          this.xActive = false;
+          this.xQuietS = 0;
+          this.accDx = 0;
+        }
+      } else {
+        this.xQuietS = 0;
+      }
+    }
+
+    if (this.xActive && speed > sustainDeadzone) {
+      const effective: number = (speed - sustainDeadzone) / speed;
+      const dpi: number = this.dpiScale;
+      const slowGain: number = Math.pow(dpi, 0.75) * 0.90;
+      const fastGain: number = dpi * 1.40;
+      const tCurve: number = Math.min(1.0, Math.max(0.0, (speed - 0.08) / 1.15));
+      const curve: number = tCurve * tCurve * (3.0 - 2.0 * tCurve);
+      const dynGain: number = slowGain * (1.0 - curve) + fastGain * curve;
+      const speedBoost: number = 0.55 + 0.55 * Math.min(1.3, speed * 1.05);
+      const gain: number = 820.0 * dynGain * speedBoost * dt * (this.clutch ? 0.35 : 1.0);
+      this.accDx += filtDx * effective * gain;
+      sendX = Math.round(this.accDx);
+      this.accDx -= sendX;
+      const maxXStep: number = Math.round(28 * dpi);
+      if (sendX > maxXStep) { this.accDx = 0; sendX = maxXStep; }
+      if (sendX < -maxXStep) { this.accDx = 0; sendX = -maxXStep; }
+      if (sendX !== 0 && this.onDelta) this.onDelta(sendX, 0);
+    } else {
+      this.accDx = 0;
+    }
+
+    this.emitTelemetry(
+      this.clutch ? '位移飞鼠 · 微动精瞄' : '位移飞鼠 · 左右螺旋 / 上下位移',
+      `Yaw ${(-omegaYaw).toFixed(2)} · ${this.currentHz}Hz`,
+      true,
+      sendX,
+      0,
+      false
+    );
+  }
+
+  private onAccel(data: sensor.AccelerometerResponse): void {
+    if (!this.running || !Number.isFinite(data.x) || !Number.isFinite(data.y) || !Number.isFinite(data.z) ||
+      !Number.isFinite(data.timestamp) || data.timestamp < 0) {
+      return;
+    }
+    let dt: number = 0.01;
+    if (data.timestamp > 0) {
+      if (this.lastAccelTsNs > 0) {
+        if (data.timestamp <= this.lastAccelTsNs) {
+          if (this.lastAccelTsNs - data.timestamp > 5e7) {
+            this.lastAccelTsNs = data.timestamp;
+            this.hasFilt = false;
+            this.winSCount = 0;
+          }
+          return;
+        }
+        const dSec: number = (data.timestamp - this.lastAccelTsNs) / 1e9;
+        if (dSec <= 0.0005) {
+          return;
+        }
+        dt = dSec < 0.12 ? dSec : 0.05;
+        if (dSec >= 0.12) {
+          this.hasFilt = false;
+          this.winSCount = 0;
+          this.restHoldS = 0;
+          this.rotTimerS = 0;
+          this.haltMotion();
+        }
+      }
+      this.lastAccelTsNs = data.timestamp;
+    } else if (this.lastAccelTsNs > 0) {
+      return;
+    }
+
+    if (this.calibrating) {
+      this.aCalibCount++;
+      this.sumAx += data.x; this.sumAy += data.y; this.sumAz += data.z;
+      this.sumAxx += data.x * data.x; this.sumAyy += data.y * data.y; this.sumAzz += data.z * data.z;
       if (data.x < this.minAx) this.minAx = data.x;
       if (data.x > this.maxAx) this.maxAx = data.x;
       if (data.y < this.minAy) this.minAy = data.y;
       if (data.y > this.maxAy) this.maxAy = data.y;
       if (data.z < this.minAz) this.minAz = data.z;
       if (data.z > this.maxAz) this.maxAz = data.z;
-
-      const aSpread: number = Math.max(
-        this.maxAx - this.minAx,
-        Math.max(this.maxAy - this.minAy, this.maxAz - this.minAz)
-      );
-      const wSpread: number = this.wCalibCount > 0 ? Math.max(
-        this.maxWx - this.minWx,
-        Math.max(this.maxWy - this.minWy, this.maxWz - this.minWz)
-      ) : 0;
-      const wMaxAbs: number = this.wCalibCount > 0 ? Math.max(
-        Math.max(Math.abs(this.minWx), Math.abs(this.maxWx)),
-        Math.max(
-          Math.max(Math.abs(this.minWy), Math.abs(this.maxWy)),
-          Math.max(Math.abs(this.minWz), Math.abs(this.maxWz))
-        )
-      ) : 0;
-      if (aSpread > 0.65 || wSpread > 0.18 || wMaxAbs > 0.25) {
-        this.calibCount = 0;
-        this.sumAx = 0;
-        this.sumAy = 0;
-        this.sumAz = 0;
-        this.sumSqX = 0;
-        this.sumSqY = 0;
-        this.minAx = 999;
-        this.maxAx = -999;
-        this.minAy = 999;
-        this.maxAy = -999;
-        this.minAz = 999;
-        this.maxAz = -999;
-        this.wCalibCount = 0;
-        this.sumWx = 0;
-        this.sumWy = 0;
-        this.sumWz = 0;
-        this.minWx = 999;
-        this.maxWx = -999;
-        this.minWy = 999;
-        this.maxWy = -999;
-        this.minWz = 999;
-        this.maxWz = -999;
-        this.emitTelemetry('检测到晃动，请保持手机静止...', '等待静止', false, 0, 0, false);
-        return;
+      if (this.aCalibCount > 200) {
+        this.sumAx *= 0.5; this.sumAy *= 0.5; this.sumAz *= 0.5;
+        this.sumAxx *= 0.5; this.sumAyy *= 0.5; this.sumAzz *= 0.5;
+        this.aCalibCount = Math.floor(this.aCalibCount * 0.5);
+        this.minAx = data.x - 0.2; this.maxAx = data.x + 0.2;
+        this.minAy = data.y - 0.2; this.maxAy = data.y + 0.2;
+        this.minAz = data.z - 0.2; this.maxAz = data.z + 0.2;
       }
-
-      const pct: number = Math.min(100, Math.round((this.calibCount * 100) / this.CALIB_SAMPLES));
-      if (this.calibCount >= this.CALIB_SAMPLES) {
-        const n: number = this.calibCount;
-        const mx: number = this.sumAx / n;
-        const my: number = this.sumAy / n;
-        const mz: number = this.sumAz / n;
-        const gm: number = Math.sqrt(mx * mx + my * my + mz * mz);
-        // A usable gravity reading is mandatory: without it u0 stays at the flat-phone default and
-        // every subsequent projection is wrong (phone on its side would fly off immediately).
-        // Keep waiting instead of declaring ready.
-        if (gm <= 2.0) {
-          this.calibCount = 0;
-          this.sumAx = 0;
-          this.sumAy = 0;
-          this.sumAz = 0;
-          this.sumSqX = 0;
-          this.sumSqY = 0;
-          this.minAx = 999;
-          this.maxAx = -999;
-          this.minAy = 999;
-          this.maxAy = -999;
-          this.minAz = 999;
-          this.maxAz = -999;
-          this.emitTelemetry('未检测到重力 · 请平放手机', '等待重力读数', false, 0, 0, false);
-          return;
-        }
-        this.gMag0 = gm;
-        this.u0x = mx / gm;
-        this.u0y = my / gm;
-        this.u0z = mz / gm;
-        this.buildNeutralBasis(this.u0x, this.u0y, this.u0z);
-        const varX: number = Math.max(0, this.sumSqX / n - mx * mx);
-        const varY: number = Math.max(0, this.sumSqY / n - my * my);
-        this.noiseStd = Math.max(0.025, Math.min(0.12, Math.sqrt(Math.max(varX, varY))));
-        if (this.wCalibCount > 0) {
-          this.gyroBiasX = this.sumWx / this.wCalibCount;
-          this.gyroBiasY = this.sumWy / this.wCalibCount;
-          this.gyroBiasZ = this.sumWz / this.wCalibCount;
-          this.gyroNeedsInitBias = false;
-        } else if (this.boundGyroCb !== null) {
-          this.gyroNeedsInitBias = true;
-        }
-        this.qw = 1;
-        this.qx = 0;
-        this.qy = 0;
-        this.qz = 0;
-        this.hasPrevW = false;
-        this.hasFilt = false;
-        this.f1x = 0;
-        this.f1y = 0;
-        this.f1z = 0;
-        this.f2x = 0;
-        this.f2y = 0;
-        this.f2z = 0;
-        this.winIdx = 0;
-        this.winCount = 0;
-        this.wWinIdx = 0;
-        this.wWinCount = 0;
-        this.stillTime = 0;
-        this.liftCandTime = 0;
-        this.lifted = false;
-        this.touchdownHold = 0;
-        this.calibrating = false;
-        hilog.info(DOMAIN, TAG,
-          'Accel calibrated: |g|=%{public}s u0=(%{public}s,%{public}s,%{public}s) std=%{public}s',
-          this.gMag0.toFixed(3), this.u0x.toFixed(3), this.u0y.toFixed(3), this.u0z.toFixed(3),
-          this.noiseStd.toFixed(4));
-        this.emitTelemetry('位移飞鼠就绪 · 推拉即动 / 抬起重置', `噪底 ${this.noiseStd.toFixed(3)} · ${this.currentHz}Hz`, true, 0, 0, true);
-      } else {
-        this.emitTelemetry(`静放校准中 ${pct}%...`, '请勿移动手机', false, 0, 0, false);
-      }
+      this.tryFinishCalibration();
       return;
     }
 
@@ -1168,427 +1057,429 @@ export class AccelMouseTracker {
     }
 
     this.clockS += dt;
-    this.gyroFresh = this.boundGyroCb !== null && (now >= this.lastGyroMs && now - this.lastGyroMs < 250);
+    const now: number = Date.now();
+    const gyroFresh: boolean = this.boundGyroCb !== null &&
+      ((this.lastGyroTsNs > 0 && data.timestamp >= this.lastGyroTsNs && data.timestamp - this.lastGyroTsNs < 250000000) ||
+       (now >= this.lastGyroMs && now - this.lastGyroMs < 250));
 
-    // ---- 1. Transform body accel into FIXED initial frame, subtract fixed gravity ----
-    const aI: number[] = this.rotateVec(data.x, data.y, data.z);
-    const linX: number = aI[0] - this.gMag0 * this.u0x;
-    const linY: number = aI[1] - this.gMag0 * this.u0y;
-    const linZ: number = aI[2] - this.gMag0 * this.u0z;
+    const lx: number = data.x - this.accBiasX;
+    const ly: number = data.y - this.accBiasY;
+    const lz: number = data.z - this.accBiasZ;
+    const aMag: number = Math.sqrt(lx * lx + ly * ly + lz * lz);
+    const gyroMag: number = gyroFresh ? this.lastGyroMag : 0.0;
 
-    // 2-pole critically damped unity-DC-gain LPF (~13ms/stage)
+    this.winSx[this.winSIdx] = lx;
+    this.winSy[this.winSIdx] = ly;
+    this.winSz[this.winSIdx] = lz;
+    this.winSIdx = (this.winSIdx + 1) % this.WIN_N;
+    if (this.winSCount < this.WIN_N) this.winSCount++;
+    let aStd: number = 999;
+    let wmx: number = lx, wmy: number = ly, wmz: number = lz, wMeanMag: number = aMag;
+    if (this.winSCount >= this.WIN_N) {
+      let sx: number = 0, sy: number = 0, sz: number = 0;
+      let sxx: number = 0, syy: number = 0, szz: number = 0;
+      for (let i = 0; i < this.WIN_N; i++) {
+        const vx: number = this.winSx[i], vy: number = this.winSy[i], vz: number = this.winSz[i];
+        sx += vx; sy += vy; sz += vz;
+        sxx += vx * vx; syy += vy * vy; szz += vz * vz;
+      }
+      const invN: number = 1.0 / this.WIN_N;
+      const invB: number = 1.0 / (this.WIN_N - 1);
+      const vxVar: number = Math.max(0, (sxx - sx * sx * invN) * invB);
+      const vyVar: number = Math.max(0, (syy - sy * sy * invN) * invB);
+      const vzVar: number = Math.max(0, (szz - sz * sz * invN) * invB);
+      aStd = Math.sqrt(Math.max(vxVar, Math.max(vyVar, vzVar)));
+      wmx = sx * invN; wmy = sy * invN; wmz = sz * invN;
+      wMeanMag = Math.sqrt(wmx * wmx + wmy * wmy + wmz * wmz);
+    }
+
+    const isGenuineRest: boolean = this.winSCount >= this.WIN_N &&
+      aStd < Math.min(0.14, Math.max(0.075, this.noiseStd * 1.9)) &&
+      (!gyroFresh || gyroMag < 0.12) && wMeanMag > 5.0 && wMeanMag < 15.0;
+    if (isGenuineRest) {
+      this.restHoldS += dt;
+    } else {
+      this.restHoldS = 0;
+    }
+    const allowGravityUpdate: boolean = !this.moving || isGenuineRest || this.lowAccelS >= 0.12;
+    let flatSpan20: boolean = false;
+    if (this.ayHistCount >= 20) {
+      let mn20: number = 999, mx20: number = -999;
+      for (let i = 10; i < 30; i++) { const v: number = this.ayHist[(this.ayHistIdx + i) % 30]; if (v < mn20) mn20 = v; if (v > mx20) mx20 = v; }
+      flatSpan20 = (mx20 - mn20) < 0.13;
+    }
+    if (!this.moving && this.pendT === 0 && this.restHoldS >= 0.30 && (Math.abs(this.prevAY) < 0.16 || flatSpan20)) {
+      if (aStd < this.noiseStd) {
+        this.noiseStd += (1.0 - Math.exp(-dt / 1.5)) * (Math.max(0.03, aStd) - this.noiseStd);
+      }
+      if (wMeanMag > 8.5 && wMeanMag < 10.9) {
+        this.gMag0 += (1.0 - Math.exp(-dt / 0.50)) * (wMeanMag - this.gMag0);
+      }
+      this.ahrs.pullGravity(wmx, wmy, wmz, 5.0, dt);
+      this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+    } else if (gyroFresh) {
+      const near1g: boolean = Math.abs(aMag - this.gMag0) < 0.14;
+      const fuseDt: number = (isGenuineRest && !this.moving && near1g) ? dt * 2.2 : dt;
+      const reSnapped: boolean = this.ahrs.fuseAccel(
+        lx, ly, lz, this.gMag0, gyroMag, fuseDt, allowGravityUpdate,
+        isGenuineRest ? 0.55 : 0.24, 0.32, isGenuineRest ? 0.30 : 0.30, isGenuineRest ? 0.55 : 0.25
+      );
+      this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+      if (reSnapped) {
+        this.ayOffset = 0;
+        this.hasFilt = false;
+        this.haltMotion();
+        this.emitMotionTelemetry(0);
+        return;
+      }
+    } else if (allowGravityUpdate && Math.abs(aMag - this.gMag0) < 0.45) {
+      const k: number = 1.0 - Math.exp(-dt / 0.10);
+      this.upX += k * (lx / aMag - this.upX);
+      this.upY += k * (ly / aMag - this.upY);
+      this.upZ += k * (lz / aMag - this.upZ);
+      const ul: number = Math.sqrt(this.upX * this.upX + this.upY * this.upY + this.upZ * this.upZ) || 1;
+      this.upX /= ul; this.upY /= ul; this.upZ /= ul;
+    }
+
     if (!this.hasFilt) {
-      this.f1x = linX;
-      this.f1y = linY;
-      this.f1z = linZ;
-      this.f2x = linX;
-      this.f2y = linY;
-      this.f2z = linZ;
+      this.f1x = lx; this.f1y = ly; this.f1z = lz;
+      this.f2x = lx; this.f2y = ly; this.f2z = lz;
       this.hasFilt = true;
     } else {
       const alpha: number = 1.0 - Math.exp(-dt / this.LPF_TAU_S);
-      this.f1x += alpha * (linX - this.f1x);
-      this.f1y += alpha * (linY - this.f1y);
-      this.f1z += alpha * (linZ - this.f1z);
+      this.f1x += alpha * (lx - this.f1x);
+      this.f1y += alpha * (ly - this.f1y);
+      this.f1z += alpha * (lz - this.f1z);
       this.f2x += alpha * (this.f1x - this.f2x);
       this.f2y += alpha * (this.f1y - this.f2y);
       this.f2z += alpha * (this.f1z - this.f2z);
     }
 
-    // Project onto fixed initial tangent basis (+X right, +Y cursor-down)
-    let ax: number = this.f2x * this.exX + this.f2y * this.exY + this.f2z * this.exZ;
-    let ay: number = -(this.f2x * this.eyX + this.f2y * this.eyY + this.f2z * this.eyZ);
-    const az: number = this.f2x * this.u0x + this.f2y * this.u0y + this.f2z * this.u0z;
-    if (this.invertAxes) {
-      ax = -ax;
-      ay = -ay;
+    const d: number[] = this.computeDownBody();
+    const rawAY: number = (this.f2x - this.gMag0 * this.upX) * d[0] +
+      (this.f2y - this.gMag0 * this.upY) * d[1] +
+      (this.f2z - this.gMag0 * this.upZ) * d[2];
+
+    const preAY: number = this.invertAxes ? -(rawAY - this.ayOffset) : (rawAY - this.ayOffset);
+    // Rest bias tracking only when quiet (<0.14) OR sustained flat DC over 300ms (never eats gentle push onset!)
+    if (!this.moving && this.pendT === 0 && this.restHoldS >= 0.15 && (Math.abs(preAY) < 0.14 || flatSpan20)) {
+      const targetOff: number = Math.max(-0.75, Math.min(0.75, rawAY));
+      this.ayOffset += (1.0 - Math.exp(-dt / 0.08)) * (targetOff - this.ayOffset);
     }
 
-    // ---- 2. Sliding windows (raw body accel & gyro) for variance-based stillness ----
-    this.winAx[this.winIdx] = data.x;
-    this.winAy[this.winIdx] = data.y;
-    this.winAz[this.winIdx] = data.z;
-    this.winIdx = (this.winIdx + 1) % this.WIN_LEN;
-    if (this.winCount < this.WIN_LEN) {
-      this.winCount++;
-    }
+    const linAY: number = rawAY - this.ayOffset;
+    const ay: number = this.invertAxes ? -linAY : linAY;
+    const ay120MsAgo: number = this.ayHistCount >= 12 ? this.ayHist[(this.ayHistIdx + 18) % 30] : 0;
+    this.ayHist[this.ayHistIdx] = ay;
+    this.ayHistIdx = (this.ayHistIdx + 1) % 30;
+    if (this.ayHistCount < 30) this.ayHistCount++;
 
-    let aStd: number = 999;
-    let amx: number = data.x;
-    let amy: number = data.y;
-    let amz: number = data.z;
-    let aMagMean: number = Math.sqrt(data.x * data.x + data.y * data.y + data.z * data.z);
-    if (this.winCount >= this.WIN_LEN) {
-      let sx: number = 0, sy: number = 0, sz: number = 0;
-      let sxx: number = 0, syy: number = 0, szz: number = 0;
-      for (let i = 0; i < this.WIN_LEN; i++) {
-        const vxI: number = this.winAx[i];
-        const vyI: number = this.winAy[i];
-        const vzI: number = this.winAz[i];
-        sx += vxI;
-        sy += vyI;
-        sz += vzI;
-        sxx += vxI * vxI;
-        syy += vyI * vyI;
-        szz += vzI * vzI;
-      }
-      const invN: number = 1.0 / this.WIN_LEN;
-      const invB: number = 1.0 / (this.WIN_LEN - 1);
-      const varX: number = Math.max(0, (sxx - sx * sx * invN) * invB);
-      const varY: number = Math.max(0, (syy - sy * sy * invN) * invB);
-      const varZ: number = Math.max(0, (szz - sz * sz * invN) * invB);
-      aStd = Math.sqrt(Math.max(varX, Math.max(varY, varZ)));
-      amx = sx * invN;
-      amy = sy * invN;
-      amz = sz * invN;
-      aMagMean = Math.sqrt(amx * amx + amy * amy + amz * amz);
-    }
+    const startThresh: number = Math.max(0.15, this.noiseStd * 2.0);
+    const quietThresh: number = startThresh * 0.65;
+    const aMagY: number = Math.abs(ay);
+    const signA: number = ay >= 0 ? 1 : -1;
 
-    let wStd: number = 999;
-    let wMeanMag: number = 999;
-    let wmx: number = 0, wmy: number = 0, wmz: number = 0;
-    if (this.wWinCount >= this.WIN_LEN) {
-      let sx: number = 0, sy: number = 0, sz: number = 0;
-      let sxx: number = 0, syy: number = 0, szz: number = 0;
-      for (let i = 0; i < this.WIN_LEN; i++) {
-        const gxI: number = this.winWx[i];
-        const gyI: number = this.winWy[i];
-        const gzI: number = this.winWz[i];
-        sx += gxI;
-        sy += gyI;
-        sz += gzI;
-        sxx += gxI * gxI;
-        syy += gyI * gyI;
-        szz += gzI * gzI;
-      }
-      const invN: number = 1.0 / this.WIN_LEN;
-      const invB: number = 1.0 / (this.WIN_LEN - 1);
-      const varX: number = Math.max(0, (sxx - sx * sx * invN) * invB);
-      const varY: number = Math.max(0, (syy - sy * sy * invN) * invB);
-      const varZ: number = Math.max(0, (szz - sz * sz * invN) * invB);
-      wStd = Math.sqrt(Math.max(varX, Math.max(varY, varZ)));
-      wmx = sx * invN;
-      wmy = sy * invN;
-      wmz = sz * invN;
-      wMeanMag = Math.sqrt(
-        (wmx - this.gyroBiasX) * (wmx - this.gyroBiasX) +
-        (wmy - this.gyroBiasY) * (wmy - this.gyroBiasY) +
-        (wmz - this.gyroBiasZ) * (wmz - this.gyroBiasZ)
-      );
-    }
-
-    // Late gyro bias initialization
-    if (this.gyroNeedsInitBias && this.gyroFresh && this.wWinCount >= this.WIN_LEN &&
-      wStd < 0.06 && wMeanMag < 0.36 && aMagMean > 2.0 && Math.abs(aMagMean - this.gMag0) < 0.5) {
-      this.gyroBiasX = wmx;
-      this.gyroBiasY = wmy;
-      this.gyroBiasZ = wmz;
-      this.hasPrevW = false;
-      this.gyroNeedsInitBias = false;
-      this.hasFilt = false;
-      this.haltMotion();
-    }
-
-    // ---- Stillness classification ----
-    // A CONSTANT-VELOCITY glide also has near-zero acceleration variance, so variance can NEVER
-    // by itself mean "stopped" (that zeroed velocity mid-stroke -> cursor snapped back).
-    // A real stop additionally requires the phone to stop making PROGRESS: if the integrated step
-    // magnitude is still meaningful, the phone is moving and must keep its velocity.
-    // Sustained for 300ms so a brief quiet instant inside a stroke can never re-anchor.
-    const accelQuiet: boolean = this.winCount >= this.WIN_LEN && aStd < 0.09 &&
-      Math.abs(aMagMean - this.gMag0) < 0.35;
-    const gyroQuiet: boolean = !this.gyroFresh || (this.wWinCount >= this.WIN_LEN && wStd < 0.12 && wMeanMag < 0.30);
-    const accelStill: boolean = accelQuiet;
-    const motionLow: boolean = Math.sqrt(this.vx * this.vx + this.vy * this.vy) < 0.035;
-    const quietNow: boolean = accelQuiet && gyroQuiet && motionLow;
-    if (quietNow) {
-      this.stillHoldS += dt;
-    } else {
-      this.stillHoldS = 0;
-    }
-    const isStill: boolean = quietNow && this.stillHoldS >= 0.30;
-
-    // ---- 2b. Accel-only gravity fallback when gyro is absent or stalled ----
-    // Without gyro the quaternion cannot track tilt; re-anchor directly from the resting accel
-    // mean whenever the phone is quiet so an unpause after a stall never leaves stale gravity.
-    if (!this.gyroFresh && accelStill) {
-      this.reanchorGravity(amx, amy, amz);
-    }
-
-    // ---- 2c. Steady-gyro bias absorption (thermal drift / post-calibration bias shift) ----
-    // accelStill already proves the gravity direction in the body frame is NOT changing, i.e. the
-    // phone is not physically tilting. Therefore any steady non-zero body-frame rate measured
-    // under accelStill must be gyro bias, not real tilt rotation. Yaw is the exception: a flat
-    // phone spinning around vertical keeps gravity body-fixed, so yaw bias is absorbed only via a
-    // CLAMPED step (|Δz| <= 0.03 per event) that always makes progress and cannot stall.
-    // Requiring wStd < 0.015 keeps decaying camera-bump settling transients out.
-    //
-    // IMPORTANT: this block must NOT return. Returning here would skip lift detection /
-    // touchdown unlock below, and since the condition stays true every frame while resting with a
-    // constant yaw bias, `lifted` could never be released -> cursor permanently dead with no error.
-    // Absorption is a rate-limited event: reset steadyBiasTime after each absorption so at most
-    // one absorption happens per 0.15s and the motion pipeline below always runs.
-    if (this.gyroFresh && this.wWinCount >= this.WIN_LEN && accelStill &&
-      wStd < 0.015 && wMeanMag >= 0.02 && wMeanMag < 0.40) {
-      this.steadyBiasTime += dt;
-      if (this.steadyBiasTime >= 0.15) {
-        const bA2: number = 1.0 - Math.exp(-dt / 0.10);
-        this.gyroBiasX += (wmx - this.gyroBiasX) * bA2;
-        this.gyroBiasY += (wmy - this.gyroBiasY) * bA2;
-        // Clamped Z absorption: always moves toward the measured mean, never gated out entirely.
-        let dzStep: number = wmz - this.gyroBiasZ;
-        if (dzStep > 0.03) {
-          dzStep = 0.03;
-        } else if (dzStep < -0.03) {
-          dzStep = -0.03;
+    // Moving DC-leak rescue: snap immediately on >=0.55 m/s^2 steady bias, or after 450ms constant-band DC tilt (0.13..0.55 m/s^2)
+    if (this.moving) {
+      this.dcBuf[this.dcIdx] = ay;
+      this.dcIdx = (this.dcIdx + 1) % 55;
+      if (this.dcCount < 55) this.dcCount++;
+      let dcBandLeak: boolean = false;
+      if (this.dcCount >= 55 && this.restHoldS >= 0.30 && (!gyroFresh || gyroMag < 0.12)) {
+        let minDc: number = 999, maxDc: number = -999, sumDc: number = 0;
+        for (let i = 0; i < 55; i++) {
+          const v: number = this.dcBuf[i];
+          if (v < minDc) minDc = v;
+          if (v > maxDc) maxDc = v;
+          sumDc += v;
         }
-        this.gyroBiasZ += dzStep * bA2;
-        this.hasPrevW = false;
-        this.reanchorGravity(amx, amy, amz);
-        if (this.moving) {
-          this.haltMotion();
+        const meanDc: number = sumDc / 55;
+        if ((maxDc - minDc) < 0.16 && Math.abs(meanDc) >= 0.13) {
+          dcBandLeak = true;
         }
+      }
+      if ((this.restHoldS >= 0.14 && aMagY >= 0.55) || dcBandLeak) {
+        this.ahrs.setGravity(wmx, wmy, wmz);
+        this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+        this.ayOffset = 0;
         this.hasFilt = false;
-        this.steadyBiasTime = 0;
-        this.emitMotionTelemetry(0, 0);
-      }
-    } else {
-      this.steadyBiasTime = 0;
-    }
-
-    // ---- 3. Lift detection & touchdown re-anchor ----
-    const rawMag: number = Math.sqrt(data.x * data.x + data.y * data.y + data.z * data.z);
-    const rawDev: number = Math.abs(rawMag - this.gMag0);
-    if (!this.lifted) {
-      if (Math.abs(az) > 1.3 || rawDev > 1.2) {
-        this.liftCandTime += dt;
-        if (Math.abs(az) > 2.2 || this.liftCandTime >= 0.08) {
-          this.lifted = true;
-          this.liftCandTime = 0;
-          this.stillTime = 0;
-          this.stillHoldS = 0;
-          this.steadyBiasTime = 0;
-          this.haltMotion();
-          this.emitTelemetry('抬起重置 · 放回桌面自动对齐', `累计 ${(this.totalDistM * 100).toFixed(1)}cm · ${this.currentHz}Hz`, true, 0, 0, false);
-          return;
+        if (now - this.lastStrokeLogMs >= 400) {
+          this.lastStrokeLogMs = now;
+          hilog.info(DOMAIN, TAG, 'Y rescue: dc=%{public}s ay=%{public}s ayOff=%{public}s', String(dcBandLeak), ay.toFixed(2), this.ayOffset.toFixed(2));
         }
-      } else {
-        this.liftCandTime = 0;
-      }
-    } else {
-      this.haltMotion();
-      // Touchdown detection while lifted must NOT reuse `isStill` (which now demands 300ms of
-      // quiet + low speed). Landing simply needs the phone to be quiet and back at ~1g.
-      if (accelQuiet) {
-        this.stillTime += dt;
-        if (this.stillTime >= 0.10) {
-          this.reanchorGravity(amx, amy, amz);
-          if (this.gyroFresh && this.wWinCount >= this.WIN_LEN && wStd < 0.06 && wMeanMag < 0.30) {
-            this.gyroBiasX = wmx;
-            this.gyroBiasY = wmy;
-            this.gyroBiasZ = wmz;
-            this.hasPrevW = false;
-          }
-          this.lifted = false;
-          this.stillTime = 0;
-          this.stillHoldS = 0;
-          this.steadyBiasTime = 0;
-          this.touchdownHold = 0.08;
-          this.hasFilt = false;
-          return;
-        }
-      } else {
-        this.stillTime = 0;
-      }
-      this.emitTelemetry('抬起重置 · 放回桌面自动对齐', `累计 ${(this.totalDistM * 100).toFixed(1)}cm · ${this.currentHz}Hz`, true, 0, 0, false);
-      return;
-    }
-
-    const aMag: number = Math.sqrt(ax * ax + ay * ay);
-    const startThresh: number = Math.max(0.12, this.noiseStd * 3.5);
-    // activeThresh must exceed residual accel from camera-bump rocking (0.012 rad * g ~ 0.12 m/s^2)
-    // so a short pause with slight rocking still accumulates lowAccelTime and bleeds velocity to 0.
-    const activeThresh: number = Math.max(0.14, this.noiseStd * 3.0);
-
-    if (this.touchdownHold > 0) {
-      if (aMag < startThresh) {
-        this.touchdownHold = Math.max(0, this.touchdownHold - dt);
         this.haltMotion();
-        this.emitMotionTelemetry(0, 0);
+        this.emitMotionTelemetry(0);
         return;
       }
-      this.touchdownHold = 0;
     }
 
-    // ---- 4. Confirmed-stop anchoring ----
-    // Reached only on a genuine stop (quiet + low speed + 300ms sustained). Velocity is already
-    // essentially zero here, so halting cannot "snap back"; we re-level gravity to kill the
-    // accumulated tilt error before the next stroke begins.
-    if (isStill) {
-      if (this.moving) {
-        this.haltMotion();
+    if (this.postBrakeGuardS > 0) {
+      this.postBrakeGuardS = Math.max(0, this.postBrakeGuardS - dt);
+      if (aMagY < quietThresh) {
+        this.postBrakeQuietS += dt;
+        if (this.postBrakeQuietS >= 0.040) {
+          this.postBrakeGuardS = 0;
+          this.postBrakeQuietS = 0;
+        }
+      } else {
+        this.postBrakeQuietS = 0;
       }
-      this.stillTime += dt;
-      if (this.stillTime >= 0.05) {
-        // Re-level gravity only. Do NOT touch gyro bias here: a real slow yaw during a pause
-        // leaks a small body-X/Y component (camera-bump tilt), and absorbing it would corrupt
-        // the bias every cycle into a slow tilt-drift feedback loop.
-        this.reanchorGravity(amx, amy, amz);
-        this.stillTime = 0.02;
-      }
-      this.hasFilt = false;
-      this.emitMotionTelemetry(0, 0);
-      return;
     } else {
-      this.stillTime = 0;
+      this.postBrakeQuietS = 0;
     }
 
-    // ---- 5. Directional anti-rebound lock after zero-crossing ----
-    // Per-axis locks so an X-axis brake can never mask a simultaneous Y-axis brake.
-    if (this.clockS < this.lockUntilX && this.lockSignX !== 0) {
-      if (ax * this.lockSignX < 0 && Math.abs(ax) < 0.8) {
-        ax = 0;
-      } else {
-        this.lockUntilX = 0;
-        this.lockSignX = 0;
-      }
+    if (gyroFresh) {
+      const instYawAccel: number = (this.lastYawRate - this.prevYawRate) / dt;
+      this.prevYawRate = this.lastYawRate;
+      this.lpYawAccel += (1.0 - Math.exp(-dt / 0.025)) * (instYawAccel - this.lpYawAccel);
+      const ayR: number = Math.abs(this.lastYawRate);
+      this.yawEnvS += (ayR > this.yawEnvS ? (1.0 - Math.exp(-dt / 0.015)) : (1.0 - Math.exp(-dt / 0.105))) * (ayR - this.yawEnvS);
+      this.tiltEnvS += (this.lastTiltRate > this.tiltEnvS ? (1.0 - Math.exp(-dt / 0.015)) : (1.0 - Math.exp(-dt / 0.090))) * (this.lastTiltRate - this.tiltEnvS);
+    } else {
+      this.prevYawRate = 0;
+      this.lpYawAccel = 0;
     }
-    if (this.clockS < this.lockUntilY && this.lockSignY !== 0) {
-      if (ay * this.lockSignY < 0 && Math.abs(ay) < 0.8) {
-        ay = 0;
-      } else {
-        this.lockUntilY = 0;
-        this.lockSignY = 0;
-      }
+    const strongSpin: boolean = gyroFresh &&
+      (Math.abs(this.lastYawRate) > 1.35 || (this.yawEnvS > 0.85 && Math.abs(this.lastYawRate) > 0.90) ||
+       this.lastTiltRate > 1.40 || Math.abs(aMag - this.gMag0) > 25.0);
+    const tiltBlocked: boolean = this.lastTiltRate > (aMagY >= 5.0 ? 0.95 : 0.44) || this.tiltEnvS > (aMagY >= 5.0 ? 0.90 : 0.40);
+    const rotLaunchBlock: boolean = gyroFresh &&
+      (Math.abs(this.lastYawRate) > 0.72 || this.yawEnvS > 0.55 || tiltBlocked || Math.abs(aMag - this.gMag0) > 25.0);
+    if (strongSpin) {
+      this.rotTimerS = 0.08;
+    } else if (!this.moving && rotLaunchBlock) {
+      this.rotTimerS = 0.045;
+    } else if (this.rotTimerS > 0) {
+      this.rotTimerS = Math.max(0, this.rotTimerS - dt);
     }
 
-    // ---- 6. Velocity integration ----
+    if (this.rotTimerS > 0 && (strongSpin || !this.moving)) {
+      this.pendT = 0; this.pendIntV = 0; this.pendPosM = 0;
+      this.velY *= Math.exp(-dt / 0.035);
+      if (Math.abs(this.velY) < 0.01) {
+        this.haltMotion();
+      } else {
+        this.moving = true;
+      }
+      this.prevAY = ay;
+      this.emitMotionTelemetry(0);
+      return;
+    }
+
     if (!this.moving) {
-      if (aMag < startThresh) {
-        this.vx = 0;
-        this.vy = 0;
-        this.emitMotionTelemetry(0, 0);
+      this.velY = 0;
+      const yawGateActive: boolean = gyroFresh && (Math.abs(this.lastYawRate) > 0.35 || this.yawEnvS > 0.35);
+      const effStartThresh: number = startThresh + (yawGateActive ? (0.22 * this.yawEnvS * this.yawEnvS + 0.08 * Math.min(25.0, Math.abs(this.lpYawAccel))) : 0);
+      const inReboundGuard: boolean = this.postBrakeGuardS > 0 && signA === this.postBrakeBlockSign;
+      const isVerticalTap: boolean = Math.abs(aMag - this.gMag0) > 0.60 && aMagY < 1.20;
+      if (isVerticalTap) {
+        this.tapGuardS = 0.16;
+      } else if (this.tapGuardS > 0) {
+        this.tapGuardS = Math.max(0, this.tapGuardS - dt);
+      }
+      const notRisingFromRest: boolean = Math.abs(ay120MsAgo) >= 0.14 && aMagY <= Math.abs(ay120MsAgo) + 0.06;
+      const isFlatBias: boolean = (this.restHoldS >= 0.30 && flatSpan20 && Math.abs(rawAY) > 0.75) ||
+        (this.tapGuardS > 0 && aMagY < 0.70) ||
+        (this.winSCount >= this.WIN_N && aStd < Math.max(0.055, this.noiseStd * 1.4) &&
+        (!gyroFresh || gyroMag < 0.12) && aMagY < 0.60 && notRisingFromRest);
+      if (aMagY >= effStartThresh && !isFlatBias) {
+        if (this.pendT > 0 && signA !== this.pendSign) {
+          this.pendT = 0; this.pendIntV = 0; this.pendPosM = 0;
+        }
+        const p0: number = (this.pendT === 0 && this.prevAY * ay < 0) ? 0 : this.prevAY;
+        const oldPV: number = this.pendIntV;
+        const newPV: number = oldPV + 0.5 * (p0 + ay) * dt;
+        this.pendSign = signA;
+        this.pendAY = ay;
+        this.pendT += dt;
+        this.pendIntV = newPV;
+        this.pendPosM += 0.5 * (oldPV + newPV) * dt;
+      } else {
+        this.pendT = 0; this.pendIntV = 0; this.pendPosM = 0;
+        this.prevAY = ay;
+        this.emitMotionTelemetry(0);
         return;
       }
-      this.moving = true;
-      this.lowAccelTime = 0;
-      this.peakSpeed = 0;
-      // A new stroke begins: reset the per-stroke displacement readout (totalDistM keeps growing)
-      this.strokeX = 0;
-      this.strokeY = 0;
-      this.vx = 0.5 * ax * dt;
-      this.vy = 0.5 * ay * dt;
-      this.prevAx = ax;
-      this.prevAy = ay;
-      // First-frame displacement is 1/2 * a * dt^2 = 1/2 * vx * dt (vx already holds 1/2*a*dt).
-      const out0: number[] = this.emitDispMeters(0.5 * ax * dt * dt, 0.5 * ay * dt * dt);
-      this.dispatchDelta(out0[0], out0[1]);
+      const confirmOk: boolean = inReboundGuard
+        ? (this.pendT >= 0.055 && Math.abs(this.pendIntV) >= 0.095 && aMagY >= 1.10)
+        : (this.pendT >= 0.032 && Math.abs(this.pendIntV) >= 0.014);
+      if (confirmOk) {
+        this.moving = true;
+        this.lowAccelS = 0;
+        this.strokeDurS = this.pendT;
+        this.strokeY = 0;
+        this.peakVelYMag = Math.abs(this.pendIntV);
+        this.brakeDvY = 0;
+        this.hasBraked = false;
+        this.postBrakeGuardS = 0;
+        this.postBrakeQuietS = 0;
+        this.velY = this.pendIntV;
+        this.prevAY = ay;
+        const outM: number = this.pendPosM;
+        this.pendT = 0; this.pendIntV = 0; this.pendPosM = 0;
+        this.dispatchY(outM);
+      } else {
+        this.prevAY = ay;
+        this.emitMotionTelemetry(0);
+      }
       return;
     }
 
-    const oldVx: number = this.vx;
-    const oldVy: number = this.vy;
-    let nvx: number = oldVx + 0.5 * (this.prevAx + ax) * dt;
-    let nvy: number = oldVy + 0.5 * (this.prevAy + ay) * dt;
-    this.prevAx = ax;
-    this.prevAy = ay;
+    this.strokeDurS += dt;
+    const oldV: number = this.velY;
+    let nV: number = oldV + 0.5 * (this.prevAY + ay) * dt;
+    this.prevAY = ay;
 
-    // Exact zero-crossing clamp on braking (never overshoot into reverse)
-    // Independent per-axis locks: a simultaneous X+Y brake arms both, neither masks the other.
-    if (oldVx !== 0 && ax * oldVx < 0 && nvx * oldVx <= 0) {
-      nvx = 0;
-      this.lockSignX = oldVx > 0 ? 1 : -1;
-      this.lockUntilX = this.clockS + 0.10;
-    }
-    if (oldVy !== 0 && ay * oldVy < 0 && nvy * oldVy <= 0) {
-      nvy = 0;
-      this.lockSignY = oldVy > 0 ? 1 : -1;
-      this.lockUntilY = this.clockS + 0.10;
-    }
-
-    // ---- Velocity decay + stop ----
-    // KEY FIX for "cursor jumps back to origin while still moving":
-    // a constant-velocity hand glide produces acceleration ~0, so decaying/halting purely on
-    // "low accel" kills a live stroke. Velocity is therefore only bled out when the cursor has
-    // ALSO stopped making progress (`parkTime`, accumulated on a collapsed frame step).
-    const frameStepM: number = Math.sqrt(nvx * nvx + nvy * nvy) * dt;
-    const parked: boolean = frameStepM < 0.000012;
-    if (parked) {
-      this.parkTime += dt;
-    } else {
-      this.parkTime = 0;
-    }
-    if (aMag < activeThresh) {
-      this.lowAccelTime += dt;
-    } else {
-      this.lowAccelTime = 0;
-    }
-    // Bleed residual velocity only once genuinely parked (not during a live glide).
-    if (this.parkTime > 0.025) {
-      const decay: number = Math.exp(-dt / 0.012);
-      nvx *= decay;
-      nvy *= decay;
-    }
-    // Cut the decay tail: once velocity is small while parking, snap it to zero. This removes the
-    // residual 2-3mm of creep after release without touching real braking distance.
-    if (this.parkTime > 0.008 && Math.sqrt(nvx * nvx + nvy * nvy) < 0.035) {
-      nvx = 0;
-      nvy = 0;
-    }
-
-    let ns: number = Math.sqrt(nvx * nvx + nvy * nvy);
-    if (ns > this.MAX_SPEED_MPS) {
-      const sc: number = this.MAX_SPEED_MPS / ns;
-      nvx *= sc;
-      nvy *= sc;
-      ns = this.MAX_SPEED_MPS;
-    }
-    this.vx = nvx;
-    this.vy = nvy;
-    if (ns > this.peakSpeed) {
-      this.peakSpeed = ns;
-    }
-
-    // Hard stop on a genuine park, OR on a low-speed stall: a residual tilt error can keep
-    // feeding ~0.1 m/s^2 and hold a small velocity alive forever (parkTime never accumulates
-    // because the frame step stays above the park threshold). A real hand glide runs at
-    // 0.15-0.5 m/s, so capping "low accel + low speed" at 0.3s kills the stall without
-    // touching real strokes.
-    const stalled: boolean = this.lowAccelTime >= 0.30 && ns < 0.08;
-    if (this.parkTime >= 0.05 || ns < 0.002 || stalled) {
-      const hadBrakeLock: boolean = this.clockS < this.lockUntilX || this.clockS < this.lockUntilY;
-      this.haltMotion(hadBrakeLock);
-      this.parkTime = 0;
-      this.emitMotionTelemetry(0, 0);
+    // Exact braking zero-crossing: emit remaining travel up to stop, then halt & arm rebound guard
+    if (oldV !== 0 && ay * oldV < 0 && nV * oldV <= 0) {
+      const frac: number = Math.abs(oldV) / (Math.abs(oldV) + Math.abs(nV) || 1.0);
+      const tGood: number = dt * frac;
+      const vMid: number = oldV + (nV - oldV) * 0.5 * frac;
+      this.dispatchY(0.5 * (oldV + vMid) * tGood);
+      this.postBrakeBlockSign = oldV > 0 ? -1 : 1;
+      this.postBrakeGuardS = 0.17;
+      this.postBrakeQuietS = 0;
+      this.haltMotion();
+      this.prevAY = ay;
+      this.emitMotionTelemetry(0);
       return;
     }
 
-    const outPx: number[] = this.emitDispMeters(0.5 * (oldVx + nvx) * dt, 0.5 * (oldVy + nvy) * dt);
-    this.dispatchDelta(outPx[0], outPx[1]);
-  }
+    if (Math.abs(nV) > this.MAX_SPEED_MPS) {
+      nV = nV > 0 ? this.MAX_SPEED_MPS : -this.MAX_SPEED_MPS;
+    }
+    const absV: number = Math.abs(nV);
+    if (absV > this.peakVelYMag) {
+      this.peakVelYMag = absV;
+    }
+    if (oldV !== 0 && ay * oldV < 0) {
+      this.brakeDvY += Math.abs(ay) * dt;
+    }
+    if (this.brakeDvY >= 0.024 || (this.peakVelYMag > 0.06 && absV < this.peakVelYMag * 0.85)) {
+      this.hasBraked = true;
+    }
 
-  private dispatchDelta(dx: number, dy: number): void {
-    if ((dx !== 0 || dy !== 0) && this.onDelta) {
-      this.onDelta(dx, dy);
-      if (!this.running || this.calibrating || this.paused) {
+    if (aMagY < quietThresh) {
+      this.lowAccelS += dt;
+    } else if (aMagY >= startThresh) {
+      this.lowAccelS = 0;
+    } else {
+      this.lowAccelS = Math.max(0, this.lowAccelS - dt * 0.5);
+    }
+    const quietStopLimit: number = this.hasBraked ? 0.055 : (absV < 0.080 ? 0.24 : 0.85);
+    if (this.lowAccelS >= quietStopLimit || this.strokeDurS >= 2.20) {
+      nV *= Math.exp(-dt / 0.012);
+      if (Math.abs(nV) < 0.008 || this.lowAccelS >= quietStopLimit + 0.040) {
+        if (Math.abs(nV) >= 0.025) {
+          this.postBrakeBlockSign = nV > 0 ? -1 : 1;
+          this.postBrakeGuardS = 0.12;
+          this.postBrakeQuietS = 0;
+        }
+        if (Math.abs(this.strokeY) >= 0.003 && now - this.lastStrokeLogMs >= 400) {
+          this.lastStrokeLogMs = now;
+          hilog.info(DOMAIN, TAG, 'Y quiet-stop: cm=%{public}s dur=%{public}s braked=%{public}s', (this.strokeY * 100).toFixed(1), this.strokeDurS.toFixed(2), String(this.hasBraked));
+        }
+        this.haltMotion();
+        this.emitMotionTelemetry(0);
         return;
       }
     }
-    this.emitMotionTelemetry(dx, dy);
+    this.velY = nV;
+    this.moving = (nV !== 0);
+    if (nV === 0) {
+      this.emitMotionTelemetry(0);
+      return;
+    }
+    this.dispatchY(0.5 * (oldV + nV) * dt);
   }
 
-  private emitMotionTelemetry(dx: number, dy: number): void {
-    // Show the CURRENT stroke displacement (reset when a new stroke starts) instead of the
-    // session-cumulative sum, which grows to tens of metres and tells the user nothing.
-    const sxCm: string = (this.strokeX * 100).toFixed(1);
-    const syCm: string = (-this.strokeY * 100).toFixed(1);
-    const totCm: string = (this.totalDistM * 100).toFixed(1);
-    const status: string = this.moving ? '位移追踪中 · 推拉即动' : '静止锚定 · 抬起可重置';
+  private tryFinishCalibration(): void {
+    const aSpread: number = Math.max(
+      this.maxAx - this.minAx,
+      Math.max(this.maxAy - this.minAy, this.maxAz - this.minAz)
+    );
+    const wSpread: number = this.gCalibCount > 0 ? Math.max(
+      this.maxWx - this.minWx,
+      Math.max(this.maxWy - this.minWy, this.maxWz - this.minWz)
+    ) : 999;
+    const wMeanX: number = this.gCalibCount > 0 ? this.sumWx / this.gCalibCount : 0;
+    const wMeanY: number = this.gCalibCount > 0 ? this.sumWy / this.gCalibCount : 0;
+    const wMeanZ: number = this.gCalibCount > 0 ? this.sumWz / this.gCalibCount : 0;
+    const wMeanMag: number = Math.sqrt(wMeanX * wMeanX + wMeanY * wMeanY + wMeanZ * wMeanZ);
+
+    if (aSpread > 0.70 || (this.gCalibCount >= 10 && (wSpread > 0.18 || wMeanMag > 0.16))) {
+      this.resetCalibAccumulators();
+      this.emitTelemetry('检测到晃动，请保持手机静止...', '等待静止', false, 0, 0, false);
+      return;
+    }
+
+    const timeOk: boolean = this.calibTimeS >= 0.42 || this.aCalibCount >= this.CALIB_SAMPLES;
+    const samplesOk: boolean = this.aCalibCount >= 12 && this.gCalibCount >= 18;
+    if (!timeOk || !samplesOk) {
+      return;
+    }
+
+    const n: number = this.aCalibCount;
+    const mx: number = this.sumAx / n, my: number = this.sumAy / n, mz: number = this.sumAz / n;
+    const gm: number = Math.sqrt(mx * mx + my * my + mz * mz);
+    if (gm < 5.0 || gm > 15.0) {
+      this.resetCalibAccumulators();
+      this.emitTelemetry('未检测到重力 · 请拿稳手机', '等待重力读数', false, 0, 0, false);
+      return;
+    }
+
+    const varX: number = Math.max(0, this.sumAxx / n - mx * mx);
+    const varY: number = Math.max(0, this.sumAyy / n - my * my);
+    this.noiseStd = Math.max(0.03, Math.min(0.12, Math.sqrt(Math.max(varX, varY))));
+
+    this.gyroBiasX = this.sumWx / this.gCalibCount;
+    this.gyroBiasY = this.sumWy / this.gCalibCount;
+    this.gyroBiasZ = this.sumWz / this.gCalibCount;
+
+    this.gMag0 = gm;
+    this.ahrs.setGravity(mx / gm, my / gm, mz / gm);
+    this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+    this.accBiasX = 0; this.accBiasY = 0; this.accBiasZ = 0;
+
+    this.ahrs.resetPrevGyroZero();
+    this.calibrating = false;
+    this.hasFilt = false;
+    this.haltMotion();
+    this.winIdx = 0; this.winCount = 0;
+    this.winSIdx = 0; this.winSCount = 0;
+    this.slowWIdx = 0; this.slowWCount = 0;
+    this.slowDriftX = 0; this.slowDriftY = 0;
+    this.yawCooldownS = 0.25;
+    this.lpWz = 0;
+    hilog.info(DOMAIN, TAG, 'Accel calibrated: g=%{public}s noise=%{public}s wBias=(%{public}s,%{public}s,%{public}s)',
+      gm.toFixed(3), this.noiseStd.toFixed(3),
+      this.gyroBiasX.toFixed(3), this.gyroBiasY.toFixed(3), this.gyroBiasZ.toFixed(3));
+    this.emitTelemetry('位移飞鼠就绪 · 左右螺旋 / 上下位移', `${this.currentHz}Hz · 静止归零`, true, 0, 0, true);
+  }
+
+  private dispatchY(dyM: number): void {
+    this.strokeY += dyM;
+    const gain: number = this.PX_PER_METER * this.dpiScale * (this.clutch ? 0.35 : 1.0);
+    this.accDy += dyM * gain;
+    let sy: number = Math.round(this.accDy);
+    this.accDy -= sy;
+    const maxStep: number = Math.round(180 * this.dpiScale);
+    if (sy > maxStep) { this.accDy = 0; sy = maxStep; }
+    if (sy < -maxStep) { this.accDy = 0; sy = -maxStep; }
+    if (sy !== 0 && this.onDelta) {
+      this.onDelta(0, sy);
+    }
+    this.emitMotionTelemetry(sy);
+  }
+
+  private emitMotionTelemetry(dy: number): void {
+    const syCm: string = (this.strokeY * 100).toFixed(1);
+    const status: string = this.moving ? '上下位移追踪中 · 左右螺旋' : '位移飞鼠 · 左右螺旋 / 上下位移';
     this.emitTelemetry(
       status,
-      `本笔(${sxCm},${syCm})cm · 累计${totCm}cm · ${this.currentHz}Hz`,
+      `Y ${dy >= 0 ? '+' : ''}${dy} · 本笔 ${syCm}cm · ${this.currentHz}Hz`,
       true,
-      dx,
+      0,
       dy,
       false
     );
@@ -1613,7 +1504,7 @@ export class AccelMouseTracker {
     this.onTelemetry({
       running: this.running,
       calibrating: this.calibrating,
-      calibProgress: this.calibrating ? Math.min(100, Math.round((this.calibCount * 100) / this.CALIB_SAMPLES)) : 100,
+      calibProgress: this.calibrating ? Math.min(100, Math.round((this.calibTimeS * 100) / 0.45)) : 100,
       hz: this.currentHz,
       statusText: statusText,
       metricText: metricText,
@@ -1623,16 +1514,6 @@ export class AccelMouseTracker {
     });
   }
 }
-
-/**
- * Mode 2: World-Frame Fusion-AHRS + 1€ Filter Air-Mouse (空中飞鼠).
- * Borrows proven patterns from xioTechnologies/Fusion & tahamajs/AirMouse:
- * 1) FusionAhrsLite (100Hz gyro + 50Hz accel with acceleration rejection) tracks true world UP
- *    without linear-flick gravity distortion -> eliminates Yaw/Pitch cross-talk during rapid flicks.
- * 2) Audited double-cross-product basis projects angular velocity onto true world Yaw & Pitch.
- * 3) OneEuroFilter1D (casiez/OneEuroFilter) cuts low-speed hand tremor while preserving zero-lag flicks.
- * 4) Smooth continuous acceleration curve + 18-sample variance ZUPT auto-zero eliminates drift & speed kinks.
- */
 export class GyroMouseTracker {
   private readonly CALIB_SAMPLES: number = 25;
   private readonly WIN_LEN: number = 18; // ~180ms sliding window for stationary auto-zero
