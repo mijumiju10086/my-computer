@@ -234,6 +234,10 @@ struct Index {
   @State pcMirrorCtrlMode: string = 'direct';
   @State pcMirrorFitMode: string = 'contain';
   private pcMirrorWebCtrl: webview.WebviewController = new webview.WebviewController();
+  private pcMirrorReconnectTimer: number = -1;
+  private pcMirrorReconnectAttempts: number = 0;
+  private wifiConnChangeCb: ((state: number) => void) | null = null;
+  private wifiRecoverTimer: number = -1;
   @State gpLeftKnobX: number = 0;
   @State gpLeftKnobY: number = 0;
   @State gpRightKnobX: number = 0;
@@ -490,6 +494,8 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    this.clearPcMirrorReconnectTimer();
+    this.stopWifiNetMonitor();
     this.stopVolumeMouseKeys();
     this.stopInputHeartbeat();
     if (this.bgSyncTimer >= 0) {
@@ -544,6 +550,7 @@ struct Index {
       }
     });
     await this.discovery.start();
+    this.startWifiNetMonitor();
 
     this.keepAlive.setOnStateChange((active: boolean) => {
       this.keepAliveOn = active;
@@ -2737,10 +2744,90 @@ struct Index {
     }
   }
 
+  private clearPcMirrorReconnectTimer(): void {
+    if (this.pcMirrorReconnectTimer !== -1) {
+      clearTimeout(this.pcMirrorReconnectTimer);
+      this.pcMirrorReconnectTimer = -1;
+    }
+  }
+
+  private startWifiNetMonitor(): void {
+    this.stopWifiNetMonitor();
+    try {
+      const cb = (state: number): void => {
+        if (state !== 1) {
+          return;
+        }
+        if (this.wifiRecoverTimer !== -1) {
+          clearTimeout(this.wifiRecoverTimer);
+        }
+        this.wifiRecoverTimer = setTimeout(() => {
+          this.wifiRecoverTimer = -1;
+          this.lanIp = this.detectLanIp();
+          if (this.pcMirrorOpen && this.pcMirrorUrl.length > 0) {
+            this.pcMirrorReconnectAttempts = 0;
+            this.schedulePcMirrorReconnect('Wi-Fi 已恢复，重新连接投屏');
+          }
+        }, 500);
+      };
+      this.wifiConnChangeCb = cb;
+      wifiManager.on('wifiConnectionChange', cb);
+    } catch (_e) {
+      this.wifiConnChangeCb = null;
+    }
+  }
+
+  private stopWifiNetMonitor(): void {
+    if (this.wifiRecoverTimer !== -1) {
+      clearTimeout(this.wifiRecoverTimer);
+      this.wifiRecoverTimer = -1;
+    }
+    if (this.wifiConnChangeCb !== null) {
+      try {
+        wifiManager.off('wifiConnectionChange', this.wifiConnChangeCb);
+      } catch (_e) {
+      }
+      this.wifiConnChangeCb = null;
+    }
+  }
+
+  private schedulePcMirrorReconnect(reason: string): void {
+    if (!this.pcMirrorOpen || this.pcMirrorLoading) {
+      return;
+    }
+    this.clearPcMirrorReconnectTimer();
+    this.pcMirrorReconnectAttempts += 1;
+    if (this.pcMirrorReconnectAttempts > 4) {
+      this.pcMirrorReconnectAttempts = 0;
+      this.showBgToast('投屏连接多次中断，请检查 Wi-Fi 后重试');
+      return;
+    }
+    const baseDelay: number = 300 * Math.pow(2, this.pcMirrorReconnectAttempts - 1);
+    const jitter: number = Math.floor(Math.random() * 120);
+    const delayMs: number = Math.min(2500, baseDelay + jitter);
+    this.showBgToast(`${reason} (${this.pcMirrorReconnectAttempts}/4)...`);
+    this.pcMirrorReconnectTimer = setTimeout(() => {
+      this.pcMirrorReconnectTimer = -1;
+      if (!this.pcMirrorOpen) {
+        return;
+      }
+      if (this.pcMirrorIsTabletView) {
+        try {
+          this.pcMirrorWebCtrl.refresh();
+        } catch (_e) {
+        }
+      } else {
+        this.openPcMirror();
+      }
+    }, delayMs);
+  }
+
   private setPcMirrorMode(enable: boolean): void {
     this.pcMirrorMenuOpen = false;
+    this.clearPcMirrorReconnectTimer();
     if (enable) {
       this.pcMirrorOpen = true;
+      this.pcMirrorReconnectAttempts = 0;
       this.pcMirrorCtrlMode = 'direct';
       this.pcMirrorFitMode = 'contain';
       this.landscapePadOpen = false;
@@ -2791,40 +2878,68 @@ struct Index {
       return;
     }
     this.pcMirrorLoading = true;
-    const req: http.HttpRequest = http.createHttp();
     try {
       const hdrs: Record<string, string> = {
         'Content-Type': 'application/json',
         'X-MyComputer-Token': tok
       };
-      const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/screen/ticket`, {
-        method: http.RequestMethod.POST,
-        header: hdrs,
-        extraData: '{}',
-        usingProxy: false,
-        connectTimeout: 2500,
-        readTimeout: 3500
-      });
-      if (resp.responseCode === 200 && typeof resp.result === 'string') {
-        const parsed: Record<string, Object> = JSON.parse(resp.result) as Record<string, Object>;
-        const ticket: string = String(parsed['ticket'] ?? '').trim();
-        if (ticket.length > 0) {
-          this.pcMirrorQuality = 'fast';
-          this.pcMirrorIsTabletView = false;
-          this.pcMirrorUrl = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=fast&nativeDock=1`;
-          this.setPcMirrorMode(true);
-          return;
+      let lastCode: number = 0;
+      for (let attempt: number = 1; attempt <= 2; attempt++) {
+        const req: http.HttpRequest = http.createHttp();
+        try {
+          const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/screen/ticket`, {
+            method: http.RequestMethod.POST,
+            header: hdrs,
+            extraData: '{}',
+            usingProxy: false,
+            connectTimeout: 1800,
+            readTimeout: 2500
+          });
+          lastCode = resp.responseCode;
+          if (resp.responseCode === 200 && typeof resp.result === 'string') {
+            const parsed: Record<string, Object> = JSON.parse(resp.result) as Record<string, Object>;
+            const ticket: string = String(parsed['ticket'] ?? '').trim();
+            if (ticket.length > 0) {
+              const targetUrl: string = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=${this.pcMirrorQuality}&nativeDock=1`;
+              this.pcMirrorIsTabletView = false;
+              const wasOpen: boolean = this.pcMirrorOpen;
+              this.pcMirrorUrl = targetUrl;
+              if (wasOpen) {
+                try {
+                  this.pcMirrorWebCtrl.loadUrl(targetUrl);
+                } catch (_eLoad) {
+                }
+              } else {
+                this.pcMirrorQuality = 'fast';
+                this.setPcMirrorMode(true);
+              }
+              return;
+            }
+          }
+          if (resp.responseCode === 401 || resp.responseCode === 403) {
+            break;
+          }
+        } catch (_eReq) {
+          lastCode = 0;
+        } finally {
+          try {
+            req.destroy();
+          } catch (_e2) {
+          }
+        }
+        if (attempt < 2) {
+          await new Promise<void>((resolve) => {
+            setTimeout(() => resolve(), 200);
+          });
         }
       }
-      this.showBgToast(`无法启动电脑镜像 (HTTP ${resp.responseCode})，请确认电脑端已启动`);
-    } catch (_e) {
-      this.showBgToast('连接电脑镜像失败，请检查电脑与手机是否在同一 Wi-Fi');
+      if (lastCode > 0) {
+        this.showBgToast(`无法启动电脑镜像 (HTTP ${lastCode})，请确认电脑端已启动`);
+      } else {
+        this.showBgToast('连接电脑镜像失败，请检查电脑与手机是否在同一 Wi-Fi');
+      }
     } finally {
       this.pcMirrorLoading = false;
-      try {
-        req.destroy();
-      } catch (_e2) {
-      }
     }
   }
 
@@ -6247,7 +6362,28 @@ struct Index {
           .backgroundColor('#000000')
           .javaScriptAccess(true)
           .domStorageAccess(true)
+          .imageAccess(true)
+          .onlineImageAccess(true)
+          .mixedMode(MixedMode.All)
+          .cacheMode(CacheMode.Online)
           .zoomAccess(false)
+          .onPageEnd(() => {
+            this.pcMirrorReconnectAttempts = 0;
+            this.clearPcMirrorReconnectTimer();
+          })
+          .onErrorReceive((ev) => {
+            if (ev && ev.request && ev.request.isMainFrame()) {
+              this.schedulePcMirrorReconnect('Wi-Fi 抖动，自动重连中');
+            }
+          })
+          .onHttpErrorReceive((ev) => {
+            if (ev && ev.request && ev.request.isMainFrame() && ev.response && ev.response.getResponseCode() >= 400) {
+              this.schedulePcMirrorReconnect('投屏会话重连中');
+            }
+          })
+          .onRenderExited(() => {
+            this.schedulePcMirrorReconnect('渲染恢复中');
+          })
       }
 
       // Expanded Right-Side Drawer (all mirror buttons tucked into right-side "更多")

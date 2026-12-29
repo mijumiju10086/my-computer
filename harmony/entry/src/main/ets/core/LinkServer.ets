@@ -74,6 +74,7 @@ interface CtrlSession {
   udpNonce: string;
   udpSeq: number;
   udpVerified: boolean;
+  pingMissCount: number;
 }
 
 export interface ServerEvents {
@@ -109,6 +110,15 @@ export class LinkServer {
   private remoteHmMoveDx: number = 0;
   private remoteHmMoveDy: number = 0;
   private remoteHmMoveInFlight: boolean = false;
+  private remoteHmCmdQueue: string[] = [];
+  private remoteHmCmdInFlight: boolean = false;
+  private pendingMoveDx: number = 0;
+  private pendingMoveDy: number = 0;
+  private moveFlushTimer: number = -1;
+  private lastMoveSendMs: number = 0;
+  private pendingScrollDelta: number = 0;
+  private scrollFlushTimer: number = -1;
+  private lastScrollSendMs: number = 0;
   private baseDir: string = '';
   private deviceName: string = 'HarmonyOS Phone';
   private geekMode: boolean = false;
@@ -133,6 +143,8 @@ export class LinkServer {
     if (!this.remoteHmActive) {
       this.remoteHmMoveDx = 0;
       this.remoteHmMoveDy = 0;
+      this.remoteHmCmdQueue = [];
+      this.remoteHmCmdInFlight = false;
     }
   }
 
@@ -140,8 +152,9 @@ export class LinkServer {
     return this.remoteHmActive;
   }
 
-  private postRemoteHarmonyCmd(cmdJson: string, onDone?: () => void): void {
+  private postRemoteHarmonyCmd(cmdJson: string, onDone?: () => void, retriesLeft: number = 0): void {
     const req: http.HttpRequest = http.createHttp();
+    let shouldRetry: boolean = false;
     req.request(`http://${this.remoteHmHost}:${DEFAULT_HTTP_PORT}/api/cmd`, {
       method: http.RequestMethod.POST,
       header: {
@@ -150,15 +163,53 @@ export class LinkServer {
       },
       extraData: cmdJson,
       usingProxy: false,
-      connectTimeout: 1500,
-      readTimeout: 2000
+      connectTimeout: 1200,
+      readTimeout: 1500
+    }).then((resp: http.HttpResponse) => {
+      if (resp.responseCode >= 500 && retriesLeft > 0 && this.remoteHmActive) {
+        shouldRetry = true;
+      }
     }).catch(() => {
+      if (retriesLeft > 0 && this.remoteHmActive) {
+        shouldRetry = true;
+      }
     }).finally(() => {
       req.destroy();
-      if (onDone) {
+      if (shouldRetry) {
+        this.postRemoteHarmonyCmd(cmdJson, onDone, retriesLeft - 1);
+      } else if (onDone) {
         onDone();
       }
     });
+  }
+
+  private flushRemoteHarmonyCmdQueue(): void {
+    if (!this.remoteHmActive || this.remoteHmCmdInFlight || this.remoteHmCmdQueue.length === 0) {
+      return;
+    }
+    this.remoteHmCmdInFlight = true;
+    const first: string = this.remoteHmCmdQueue.shift() as string;
+    const isBatch: boolean = first.trim().startsWith('{"cmds":');
+    let payload: string = first;
+    if (!isBatch && this.remoteHmCmdQueue.length > 0) {
+      const merged: string[] = [first];
+      while (merged.length < 8 && this.remoteHmCmdQueue.length > 0) {
+        const next: string = this.remoteHmCmdQueue[0];
+        if (next.trim().startsWith('{"cmds":')) {
+          break;
+        }
+        merged.push(this.remoteHmCmdQueue.shift() as string);
+      }
+      if (merged.length > 1) {
+        payload = `{"cmds":[${merged.join(',')}]}`;
+      }
+    }
+    this.postRemoteHarmonyCmd(payload, () => {
+      this.remoteHmCmdInFlight = false;
+      if (this.remoteHmActive && this.remoteHmCmdQueue.length > 0) {
+        this.flushRemoteHarmonyCmdQueue();
+      }
+    }, 1);
   }
 
   private flushRemoteHarmonyMove(): void {
@@ -179,7 +230,7 @@ export class LinkServer {
       if (this.remoteHmActive && (Math.round(this.remoteHmMoveDx) !== 0 || Math.round(this.remoteHmMoveDy) !== 0)) {
         this.flushRemoteHarmonyMove();
       }
-    });
+    }, 0);
   }
 
   private forwardToRemoteHarmony(cmdJson: string): void {
@@ -203,7 +254,11 @@ export class LinkServer {
       } catch (_e) {
       }
     }
-    this.postRemoteHarmonyCmd(cmdJson);
+    this.remoteHmCmdQueue.push(cmdJson);
+    if (this.remoteHmCmdQueue.length > 32) {
+      this.remoteHmCmdQueue.splice(0, this.remoteHmCmdQueue.length - 32);
+    }
+    this.flushRemoteHarmonyCmdQueue();
   }
 
   constructor(pairing: PairingManager, ring: RingManager) {
@@ -256,13 +311,21 @@ export class LinkServer {
       const deadIds: string[] = [];
       this.ctrlSessions.forEach((sess: CtrlSession, pid: string) => {
         try {
-          sess.client.send({ data: '{"type":"ping"}\n' }).catch(() => {
+          sess.client.send({ data: '{"type":"ping"}\n' }).then(() => {
+            sess.pingMissCount = 0;
+          }).catch(() => {
             if (this.ctrlSessions.get(pid) === sess) {
-              this.removeCtrlSession(pid);
+              sess.pingMissCount += 1;
+              if (sess.pingMissCount >= 2) {
+                this.removeCtrlSession(pid);
+              }
             }
           });
         } catch (_e) {
-          deadIds.push(pid);
+          sess.pingMissCount += 1;
+          if (sess.pingMissCount >= 2) {
+            deadIds.push(pid);
+          }
         }
       });
       for (let i = 0; i < deadIds.length; i++) {
@@ -422,7 +485,11 @@ export class LinkServer {
     }
   }
 
-  public sendFastMove(dx: number, dy: number): void {
+  private emitFastMoveNow(dx: number, dy: number): void {
+    if (dx === 0 && dy === 0) {
+      return;
+    }
+    this.lastMoveSendMs = Date.now();
     const active: CtrlSession | null = this.getActiveCtrlSession();
     if (active !== null && this.sendSignedUdp(active, `M ${dx} ${dy}`)) {
       return;
@@ -430,12 +497,79 @@ export class LinkServer {
     this.enqueuePcCommand(`{"type":"move","dx":${dx},"dy":${dy}}`);
   }
 
-  public sendFastScroll(delta: number): void {
+  private emitFastScrollNow(delta: number): void {
+    if (delta === 0) {
+      return;
+    }
+    this.lastScrollSendMs = Date.now();
     const active: CtrlSession | null = this.getActiveCtrlSession();
     if (active !== null && this.sendSignedUdp(active, `S ${delta}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"scroll","delta":${delta}}`);
+  }
+
+  private flushPendingTouchStreams(): void {
+    if (this.moveFlushTimer !== -1) {
+      clearTimeout(this.moveFlushTimer);
+      this.moveFlushTimer = -1;
+    }
+    const mdx: number = Math.round(this.pendingMoveDx);
+    const mdy: number = Math.round(this.pendingMoveDy);
+    if (mdx !== 0 || mdy !== 0) {
+      this.pendingMoveDx = 0;
+      this.pendingMoveDy = 0;
+      this.emitFastMoveNow(mdx, mdy);
+    }
+    if (this.scrollFlushTimer !== -1) {
+      clearTimeout(this.scrollFlushTimer);
+      this.scrollFlushTimer = -1;
+    }
+    const sd: number = Math.round(this.pendingScrollDelta);
+    if (sd !== 0) {
+      this.pendingScrollDelta = 0;
+      this.emitFastScrollNow(sd);
+    }
+  }
+
+  public sendFastMove(dx: number, dy: number): void {
+    const now: number = Date.now();
+    if (this.moveFlushTimer === -1 && (now - this.lastMoveSendMs) >= 8 &&
+      this.pendingMoveDx === 0 && this.pendingMoveDy === 0) {
+      this.emitFastMoveNow(dx, dy);
+      return;
+    }
+    this.pendingMoveDx += dx;
+    this.pendingMoveDy += dy;
+    if (this.moveFlushTimer === -1) {
+      const waitMs: number = Math.max(2, 8 - (now - this.lastMoveSendMs));
+      this.moveFlushTimer = setTimeout(() => {
+        this.moveFlushTimer = -1;
+        const outDx: number = Math.round(this.pendingMoveDx);
+        const outDy: number = Math.round(this.pendingMoveDy);
+        this.pendingMoveDx = 0;
+        this.pendingMoveDy = 0;
+        this.emitFastMoveNow(outDx, outDy);
+      }, waitMs);
+    }
+  }
+
+  public sendFastScroll(delta: number): void {
+    const now: number = Date.now();
+    if (this.scrollFlushTimer === -1 && (now - this.lastScrollSendMs) >= 8 && this.pendingScrollDelta === 0) {
+      this.emitFastScrollNow(delta);
+      return;
+    }
+    this.pendingScrollDelta += delta;
+    if (this.scrollFlushTimer === -1) {
+      const waitMs: number = Math.max(2, 8 - (now - this.lastScrollSendMs));
+      this.scrollFlushTimer = setTimeout(() => {
+        this.scrollFlushTimer = -1;
+        const outDelta: number = Math.round(this.pendingScrollDelta);
+        this.pendingScrollDelta = 0;
+        this.emitFastScrollNow(outDelta);
+      }, waitMs);
+    }
   }
 
   public sendFastHScroll(delta: number): void {
@@ -542,6 +676,9 @@ export class LinkServer {
   }
 
   public enqueuePcCommand(cmdJson: string): void {
+    if (!this.isLowPriorityCmd(cmdJson)) {
+      this.flushPendingTouchStreams();
+    }
     if (this.remoteHmActive) {
       this.forwardToRemoteHarmony(cmdJson);
       return;
@@ -817,7 +954,8 @@ export class LinkServer {
               udpTokenPrefix: '',
               udpNonce: '',
               udpSeq: 0,
-              udpVerified: false
+              udpVerified: false,
+              pingMissCount: 0
             };
             boundSess = sess;
             this.ctrlSessions.set(peer.id, sess);
@@ -936,6 +1074,19 @@ export class LinkServer {
 
   public stop(): void {
     this.stopCtrlHeartbeat();
+    if (this.moveFlushTimer !== -1) {
+      clearTimeout(this.moveFlushTimer);
+      this.moveFlushTimer = -1;
+    }
+    if (this.scrollFlushTimer !== -1) {
+      clearTimeout(this.scrollFlushTimer);
+      this.scrollFlushTimer = -1;
+    }
+    this.pendingMoveDx = 0;
+    this.pendingMoveDy = 0;
+    this.pendingScrollDelta = 0;
+    this.remoteHmCmdQueue = [];
+    this.remoteHmCmdInFlight = false;
     if (this.udpCtrl !== null) {
       try {
         this.udpCtrl.close();
