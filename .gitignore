@@ -39,8 +39,10 @@ dist/
 release/
 runtime_cache/
 
-# OS / IDE junk
+# OS / IDE / local test scratch junk
 .DS_Store
 Thumbs.db
 *.tmp
 *.bak
+tmp_*/
+tmp_mate80_test/

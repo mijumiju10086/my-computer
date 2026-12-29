@@ -168,13 +168,13 @@ BT_STATUS_PROVIDER = None
 
 MAX_STREAM_CLIENTS = 3
 _ACTIVE_STREAMS_LOCK = threading.Lock()
-_ACTIVE_STREAMS: Dict[str, Tuple[str, threading.Event, threading.Event]] = {}
+_ACTIVE_STREAMS: Dict[str, Tuple[str, threading.Event, threading.Event, Any]] = {}
 
 
 def _notify_screen_dirty() -> None:
-    """Wake active screen streams immediately after tablet input so reaction frames flush with minimal latency."""
+    """Wake all active MJPEG stream threads immediately after input events so next frame ships with 0ms wait."""
     with _ACTIVE_STREAMS_LOCK:
-        for _okey, _stop_ev, dirty_ev in _ACTIVE_STREAMS.values():
+        for _okey, _stop_ev, dirty_ev, _conn in _ACTIVE_STREAMS.values():
             dirty_ev.set()
 
 _VDD_CACHE_LOCK = threading.Lock()
@@ -1021,16 +1021,24 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             stop_ev = threading.Event()
             dirty_ev = threading.Event()
             too_many = False
+            preempted_conns: List[Any] = []
             with _ACTIVE_STREAMS_LOCK:
-                for sid, (okey, old_ev, old_dirty) in list(_ACTIVE_STREAMS.items()):
+                for sid, (okey, old_ev, old_dirty, old_conn) in list(_ACTIVE_STREAMS.items()):
                     if okey == owner_key:
                         old_ev.set()
                         old_dirty.set()
+                        if old_conn is not None and old_conn is not self.connection:
+                            preempted_conns.append(old_conn)
                         _ACTIVE_STREAMS.pop(sid, None)
                 if len(_ACTIVE_STREAMS) >= MAX_STREAM_CLIENTS:
                     too_many = True
                 else:
-                    _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev, dirty_ev)
+                    _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev, dirty_ev, self.connection)
+            for old_conn in preempted_conns:
+                try:
+                    old_conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
             if too_many:
                 self._send_json(
                     429,
@@ -1110,6 +1118,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                                 and (t0 - last_send_ts) < 0.8
                             )
                             if not reused_same:
+                                if stop_ev.is_set():
+                                    break
                                 hdr = (
                                     f"Content-Type: image/jpeg\r\n"
                                     f"Content-Length: {len(jpeg_bytes)}\r\n\r\n"

@@ -369,20 +369,31 @@ class DxgiDuplicator:
         self._src_w = 0
         self._src_h = 0
         self._staging_valid = False
+        if hasattr(self, "_static_jpeg_cache"):
+            self._static_jpeg_cache.clear()
 
     def _release_gdi_unlocked(self) -> None:
         if not self._dlls_loaded:
             return
         try:
-            if getattr(self, "_hbmp_clean", None):
-                self._gdi32.DeleteObject(self._hbmp_clean)
-                self._hbmp_clean = None
+            pool = getattr(self, "_hbmp_pool", None)
+            if isinstance(pool, dict):
+                for bmp, bmp_clean in list(pool.values()):
+                    if bmp:
+                        self._gdi32.DeleteObject(bmp)
+                    if bmp_clean:
+                        self._gdi32.DeleteObject(bmp_clean)
+                pool.clear()
+            else:
+                if getattr(self, "_hbmp_clean", None):
+                    self._gdi32.DeleteObject(self._hbmp_clean)
+                if self._hbmp:
+                    self._gdi32.DeleteObject(self._hbmp)
+            self._hbmp = None
+            self._hbmp_clean = None
             if getattr(self, "_hdc_clean", None):
                 self._gdi32.DeleteDC(self._hdc_clean)
                 self._hdc_clean = None
-            if self._hbmp:
-                self._gdi32.DeleteObject(self._hbmp)
-                self._hbmp = None
             if self._hdc_mem:
                 self._gdi32.DeleteDC(self._hdc_mem)
                 self._hdc_mem = None
@@ -548,14 +559,19 @@ class DxgiDuplicator:
             _com_release(dev)
 
     def _ensure_gdi_surface_unlocked(self, dst_w: int, dst_h: int) -> bool:
+        pool = getattr(self, "_hbmp_pool", None)
+        if pool is None:
+            pool = {}
+            self._hbmp_pool = pool
+        size_key = (dst_w, dst_h)
         need_dc = self._hdc_mem is None or getattr(self, "_hdc_clean", None) is None
-        need_bmp = (
-            self._hbmp is None
-            or getattr(self, "_hbmp_clean", None) is None
-            or self._hbmp_size != (dst_w, dst_h)
-        )
-        if not need_dc and not need_bmp:
-            return True
+        cached_pair = pool.get(size_key)
+        if not need_dc and cached_pair is not None:
+            if self._hbmp_size != size_key:
+                self._hbmp, self._hbmp_clean = cached_pair
+                self._hbmp_size = size_key
+                self._has_clean_frame = False
+            return bool(self._hdc_mem and self._hbmp and self._hdc_clean and self._hbmp_clean)
         # Win32 GetDC(None) is thread-affine: when a ThreadingHTTPServer worker exits,
         # its cached screen HDC is invalidated by Windows. Always acquire/release on
         # the current thread when creating compatible DCs or bitmaps.
@@ -567,16 +583,33 @@ class DxgiDuplicator:
                 self._hdc_mem = self._gdi32.CreateCompatibleDC(hdc_screen)
             if getattr(self, "_hdc_clean", None) is None:
                 self._hdc_clean = self._gdi32.CreateCompatibleDC(hdc_screen)
-            if need_bmp:
-                if self._hbmp:
-                    self._gdi32.DeleteObject(self._hbmp)
+            if cached_pair is None:
+                while len(pool) >= 4:
+                    oldest_k = next(iter(pool))
+                    old_b, old_bc = pool.pop(oldest_k)
+                    if old_b:
+                        self._gdi32.DeleteObject(old_b)
+                    if old_bc:
+                        self._gdi32.DeleteObject(old_bc)
+                new_b = self._gdi32.CreateCompatibleBitmap(hdc_screen, dst_w, dst_h)
+                new_bc = self._gdi32.CreateCompatibleBitmap(hdc_screen, dst_w, dst_h)
+                if new_b and new_bc:
+                    pool[size_key] = (new_b, new_bc)
+                    self._hbmp = new_b
+                    self._hbmp_clean = new_bc
+                    self._hbmp_size = size_key
+                else:
+                    if new_b:
+                        self._gdi32.DeleteObject(new_b)
+                    if new_bc:
+                        self._gdi32.DeleteObject(new_bc)
                     self._hbmp = None
-                if getattr(self, "_hbmp_clean", None):
-                    self._gdi32.DeleteObject(self._hbmp_clean)
                     self._hbmp_clean = None
-                self._hbmp = self._gdi32.CreateCompatibleBitmap(hdc_screen, dst_w, dst_h)
-                self._hbmp_clean = self._gdi32.CreateCompatibleBitmap(hdc_screen, dst_w, dst_h)
-                self._hbmp_size = (dst_w, dst_h) if (self._hbmp and self._hbmp_clean) else None
+                    self._hbmp_size = None
+                self._has_clean_frame = False
+            else:
+                self._hbmp, self._hbmp_clean = cached_pair
+                self._hbmp_size = size_key
                 self._has_clean_frame = False
         finally:
             self._user32.ReleaseDC(None, hdc_screen)
@@ -764,7 +797,24 @@ class DxgiDuplicator:
             cache_key = (int(monitor_idx), target_rect, dst_w, int(quality), bool(show_cursor))
 
             def _reuse_static_frame() -> Optional[Tuple[bytes, Dict[str, Any]]]:
+                scache = getattr(self, "_static_jpeg_cache", None)
+                if scache is None:
+                    scache = {}
+                    self._static_jpeg_cache = scache
                 if self._last_key != cache_key:
+                    cached_entry = scache.get(cache_key)
+                    if cached_entry is not None:
+                        c_jpg, c_meta, c_cur = cached_entry
+                        cur_now = self._cursor_state_unlocked() if show_cursor else None
+                        if (not show_cursor) or (cur_now is not None and cur_now == c_cur):
+                            meta_out = dict(c_meta)
+                            meta_out["reused"] = True
+                            meta_out["captureMs"] = round((time.perf_counter() - t0) * 1000.0, 2)
+                            self._last_jpeg = c_jpg
+                            self._last_meta = meta_out
+                            self._last_key = cache_key
+                            self._last_cursor_state = cur_now
+                            return c_jpg, meta_out
                     # Resolution/quality/cursor changed on a static desktop: re-encode directly from GPU staging
                     # instead of falling back to slow GDI StretchBlt (cuts p95 tail latency by ~3-4x).
                     if self._staging is not None and self._staging_valid:
@@ -772,6 +822,9 @@ class DxgiDuplicator:
                             dst_w, dst_h, quality, show_cursor, cursor_drawer, cache_key, t0, reused=True
                         )
                         if jpg_st:
+                            if len(scache) >= 4 and cache_key not in scache:
+                                scache.pop(next(iter(scache)), None)
+                            scache[cache_key] = (jpg_st, dict(meta_st), self._last_cursor_state)
                             return jpg_st, meta_st
                     return None
                 if (
@@ -803,6 +856,7 @@ class DxgiDuplicator:
                         self._last_jpeg = jpg_cur
                         self._last_meta = meta
                         self._last_cursor_state = cur_state
+                        scache[cache_key] = (jpg_cur, dict(meta), cur_state)
                         return jpg_cur, meta
                 if self._last_jpeg is not None:
                     meta = dict(self._last_meta)
@@ -817,7 +871,10 @@ class DxgiDuplicator:
                 self._dupl, 8, ctypes.c_long,
                 ctypes.c_uint32, ctypes.POINTER(DXGI_OUTDUPL_FRAME_INFO), ctypes.POINTER(ctypes.c_void_p),
             )
-            hr = acquire_fn(self._dupl, int(timeout_ms), ctypes.byref(finfo), ctypes.byref(res))
+            # Zero-wait AcquireNextFrame whenever GPU staging already holds a valid desktop frame:
+            # grabs any new present immediately (<0.5ms) and avoids 15.6ms Windows timer sleep on static switches.
+            eff_timeout = 0 if (self._staging is not None and self._staging_valid) else int(timeout_ms)
+            hr = acquire_fn(self._dupl, eff_timeout, ctypes.byref(finfo), ctypes.byref(res))
             u32 = _hr_u32(hr)
 
             if u32 == DXGI_ERROR_WAIT_TIMEOUT:
@@ -865,9 +922,18 @@ class DxgiDuplicator:
                     self._ctx, self._staging, tex
                 )
                 self._staging_valid = True
-                return self._encode_from_staging_unlocked(
+                if hasattr(self, "_static_jpeg_cache"):
+                    self._static_jpeg_cache.clear()
+                jpg_new, meta_new = self._encode_from_staging_unlocked(
                     dst_w, dst_h, quality, show_cursor, cursor_drawer, cache_key, t0, reused=False
                 )
+                if jpg_new:
+                    scache = getattr(self, "_static_jpeg_cache", None)
+                    if scache is None:
+                        scache = {}
+                        self._static_jpeg_cache = scache
+                    scache[cache_key] = (jpg_new, dict(meta_new), self._last_cursor_state)
+                return jpg_new, meta_new
             finally:
                 _com_release(tex)
                 _com_release(res)
