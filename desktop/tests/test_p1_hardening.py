@@ -166,6 +166,47 @@ class TestP1Hardening(unittest.TestCase):
         self.assertIn("serializeCmdTask", java_src)
         self.assertIn('batchSb.append("{\\"cmds\\":[")', java_src)
 
+    def test_cold_start_warmup_tail_latency_and_reconnect_invariants(self):
+        repo_root = os.path.abspath(os.path.join(DESKTOP_DIR, ".."))
+        with open(os.path.join(DESKTOP_DIR, "dxgi_capture.py"), "r", encoding="utf-8") as f:
+            dxgi_src = f.read()
+        for token in (
+            "def warmup_dxgi(",
+            "def _encode_from_staging_unlocked(",
+            "self._staging_valid",
+        ):
+            self.assertIn(token, dxgi_src)
+
+        with open(os.path.join(DESKTOP_DIR, "tablet_server.py"), "r", encoding="utf-8") as f:
+            ts_src = f.read()
+        for token in (
+            "_bg_warmup_dxgi",
+            "socket.SO_KEEPALIVE",
+            "if write_ms > 45.0:",
+            "self.connection.settimeout(5.0)",
+        ):
+            self.assertIn(token, ts_src)
+
+        with open(os.path.join(DESKTOP_DIR, "ui", "tablet.html"), "r", encoding="utf-8") as f:
+            tab_src = f.read()
+        for token in (
+            "dispCanvasWatchdog",
+            "scheduleCanvasReconnect",
+            "window.addEventListener('online'",
+            "lastFrameTs",
+        ):
+            self.assertIn(token, tab_src)
+
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
+            java_src = f.read()
+        for token in (
+            "final int maxAttempts = task.isMove ? 1 : 2;",
+            "java.io.EOFException",
+            "conn.setConnectTimeout(1200);",
+            "conn.setReadTimeout(1500);",
+        ):
+            self.assertIn(token, java_src)
+
 
 if __name__ == "__main__":
     unittest.main()

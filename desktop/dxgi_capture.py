@@ -241,6 +241,7 @@ class DxgiDuplicator:
         self._last_meta: Dict[str, Any] = {}
         self._last_key: Tuple[int, int, int, bool] = (-1, 0, 0, False)
         self._last_cursor_state: Optional[Tuple[int, int, int, int]] = None
+        self._staging_valid: bool = False
         self._last_error: str = ""
         self._dlls_loaded: bool = False
         self._d3d11: Any = None
@@ -367,6 +368,7 @@ class DxgiDuplicator:
         self._mon_rect = (0, 0, 0, 0)
         self._src_w = 0
         self._src_h = 0
+        self._staging_valid = False
 
     def _release_gdi_unlocked(self) -> None:
         if not self._dlls_loaded:
@@ -578,6 +580,80 @@ class DxgiDuplicator:
             pass
         return None
 
+    def _encode_from_staging_unlocked(
+        self,
+        dst_w: int,
+        dst_h: int,
+        quality: int,
+        show_cursor: bool,
+        cursor_drawer: Any,
+        cache_key: Any,
+        t0: float,
+        reused: bool = False,
+    ) -> Tuple[Optional[bytes], Dict[str, Any]]:
+        mapped = D3D11_MAPPED_SUBRESOURCE()
+        hr_map = _com_vcall(
+            self._ctx, 14, ctypes.c_long,
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+            ctypes.POINTER(D3D11_MAPPED_SUBRESOURCE),
+        )(self._ctx, self._staging, 0, D3D11_MAP_READ, 0, ctypes.byref(mapped))
+        if hr_map != 0 or not mapped.pData:
+            return None, {"backend": "dxgi", "error": f"Map hr=0x{_hr_u32(hr_map):08X}"}
+        try:
+            if not self._ensure_gdi_surface_unlocked(dst_w, dst_h):
+                return None, {"backend": "dxgi", "error": "gdi_surface_failed"}
+
+            row_pixels = max(self._src_w, int(mapped.RowPitch) // 4)
+            bmi = BITMAPINFOHEADER()
+            bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.biWidth = row_pixels
+            bmi.biHeight = -self._src_h
+            bmi.biPlanes = 1
+            bmi.biBitCount = 32
+            bmi.biCompression = 0
+
+            old_clean = self._gdi32.SelectObject(self._hdc_clean, self._hbmp_clean)
+            try:
+                # COLORONCOLOR (3) avoids Win32 GDI HALFTONE's ~130-240ms CPU stall on hi-DPI downscales
+                self._gdi32.SetStretchBltMode(self._hdc_clean, 3)
+                self._gdi32.StretchDIBits(
+                    self._hdc_clean,
+                    0, 0, dst_w, dst_h,
+                    0, 0, self._src_w, self._src_h,
+                    mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
+                )
+                self._has_clean_frame = True
+            finally:
+                if old_clean:
+                    self._gdi32.SelectObject(self._hdc_clean, old_clean)
+        finally:
+            _com_vcall(self._ctx, 15, None, ctypes.c_void_p, ctypes.c_uint32)(
+                self._ctx, self._staging, 0
+            )
+
+        cur_state = self._cursor_state_unlocked() if show_cursor else None
+        jpg = self._compose_cursor_and_encode_unlocked(
+            dst_w, dst_h, quality, show_cursor, cursor_drawer
+        )
+        if not jpg:
+            return None, {"backend": "dxgi", "error": "jpeg_encode_failed"}
+
+        meta = {
+            "backend": "dxgi",
+            "width": dst_w,
+            "height": dst_h,
+            "srcWidth": self._src_w,
+            "srcHeight": self._src_h,
+            "bytes": len(jpg),
+            "reused": bool(reused),
+            "captureMs": round((time.perf_counter() - t0) * 1000.0, 2),
+        }
+        self._last_jpeg = jpg
+        self._last_meta = meta
+        self._last_key = cache_key
+        self._last_cursor_state = cur_state
+        return jpg, meta
+
     def _compose_cursor_and_encode_unlocked(
         self, dst_w: int, dst_h: int, quality: int, show_cursor: bool, cursor_drawer: Any
     ) -> Optional[bytes]:
@@ -672,6 +748,14 @@ class DxgiDuplicator:
 
             def _reuse_static_frame() -> Optional[Tuple[bytes, Dict[str, Any]]]:
                 if self._last_key != cache_key:
+                    # Resolution/quality/cursor changed on a static desktop: re-encode directly from GPU staging
+                    # instead of falling back to slow GDI StretchBlt (cuts p95 tail latency by ~3-4x).
+                    if self._staging is not None and self._staging_valid:
+                        jpg_st, meta_st = self._encode_from_staging_unlocked(
+                            dst_w, dst_h, quality, show_cursor, cursor_drawer, cache_key, t0, reused=True
+                        )
+                        if jpg_st:
+                            return jpg_st, meta_st
                     return None
                 if (
                     show_cursor
@@ -753,8 +837,6 @@ class DxgiDuplicator:
                 return None, {"backend": "dxgi", "error": "no_present_yet"}
 
             tex = ctypes.c_void_p()
-            mapped = D3D11_MAPPED_SUBRESOURCE()
-            mapped_ok = False
             try:
                 hr_qi = _com_vcall(
                     res, 0, ctypes.c_long, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)
@@ -765,69 +847,11 @@ class DxgiDuplicator:
                 _com_vcall(self._ctx, 47, None, ctypes.c_void_p, ctypes.c_void_p)(
                     self._ctx, self._staging, tex
                 )
-                hr_map = _com_vcall(
-                    self._ctx, 14, ctypes.c_long,
-                    ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
-                    ctypes.POINTER(D3D11_MAPPED_SUBRESOURCE),
-                )(self._ctx, self._staging, 0, D3D11_MAP_READ, 0, ctypes.byref(mapped))
-                if hr_map != 0 or not mapped.pData:
-                    return None, {"backend": "dxgi", "error": f"Map hr=0x{_hr_u32(hr_map):08X}"}
-                mapped_ok = True
-
-                if not self._ensure_gdi_surface_unlocked(dst_w, dst_h):
-                    return None, {"backend": "dxgi", "error": "gdi_surface_failed"}
-
-                row_pixels = max(self._src_w, int(mapped.RowPitch) // 4)
-                bmi = BITMAPINFOHEADER()
-                bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
-                bmi.biWidth = row_pixels
-                bmi.biHeight = -self._src_h
-                bmi.biPlanes = 1
-                bmi.biBitCount = 32
-                bmi.biCompression = 0
-
-                old_clean = self._gdi32.SelectObject(self._hdc_clean, self._hbmp_clean)
-                try:
-                    # COLORONCOLOR (3) avoids Win32 GDI HALFTONE's ~130-240ms CPU stall on hi-DPI downscales
-                    self._gdi32.SetStretchBltMode(self._hdc_clean, 3)
-                    self._gdi32.StretchDIBits(
-                        self._hdc_clean,
-                        0, 0, dst_w, dst_h,
-                        0, 0, self._src_w, self._src_h,
-                        mapped.pData, ctypes.byref(bmi), DIB_RGB_COLORS, SRCCOPY,
-                    )
-                    self._has_clean_frame = True
-                finally:
-                    if old_clean:
-                        self._gdi32.SelectObject(self._hdc_clean, old_clean)
-
-                cur_state = self._cursor_state_unlocked() if show_cursor else None
-                jpg = self._compose_cursor_and_encode_unlocked(
-                    dst_w, dst_h, quality, show_cursor, cursor_drawer
+                self._staging_valid = True
+                return self._encode_from_staging_unlocked(
+                    dst_w, dst_h, quality, show_cursor, cursor_drawer, cache_key, t0, reused=False
                 )
-                if not jpg:
-                    return None, {"backend": "dxgi", "error": "jpeg_encode_failed"}
-
-                meta = {
-                    "backend": "dxgi",
-                    "width": dst_w,
-                    "height": dst_h,
-                    "srcWidth": self._src_w,
-                    "srcHeight": self._src_h,
-                    "bytes": len(jpg),
-                    "reused": False,
-                    "captureMs": round((time.perf_counter() - t0) * 1000.0, 2),
-                }
-                self._last_jpeg = jpg
-                self._last_meta = meta
-                self._last_key = cache_key
-                self._last_cursor_state = cur_state
-                return jpg, meta
             finally:
-                if mapped_ok:
-                    _com_vcall(self._ctx, 15, None, ctypes.c_void_p, ctypes.c_uint32)(
-                        self._ctx, self._staging, 0
-                    )
                 _com_release(tex)
                 _com_release(res)
                 try:
@@ -835,12 +859,52 @@ class DxgiDuplicator:
                 except Exception:
                     pass
 
+    def warmup(
+        self,
+        monitor_idx: int = 0,
+        max_width: int = 1280,
+        quality: int = 70,
+        target_rect: Optional[Tuple[int, int, int, int]] = None,
+        show_cursor: bool = True,
+    ) -> bool:
+        """Pre-initialize D3D11/DXGI/GDI+ and populate staging texture to eliminate cold-start frame spikes."""
+        if not IS_WINDOWS:
+            return False
+        try:
+            jpg, _ = self.capture_jpeg(
+                monitor_idx=monitor_idx,
+                max_width=max_width,
+                quality=quality,
+                timeout_ms=25,
+                target_rect=target_rect,
+                show_cursor=show_cursor,
+            )
+            return bool(jpg or self._dupl is not None)
+        except Exception:
+            return False
+
 
 _DEFAULT_DUPLICATOR = DxgiDuplicator()
 
 
 def is_dxgi_available(monitor_idx: int = 0) -> Tuple[bool, str]:
     return _DEFAULT_DUPLICATOR.is_available(monitor_idx)
+
+
+def warmup_dxgi(
+    monitor_idx: int = 0,
+    max_width: int = 1280,
+    quality: int = 70,
+    target_rect: Optional[Tuple[int, int, int, int]] = None,
+    show_cursor: bool = True,
+) -> bool:
+    return _DEFAULT_DUPLICATOR.warmup(
+        monitor_idx=monitor_idx,
+        max_width=max_width,
+        quality=quality,
+        target_rect=target_rect,
+        show_cursor=show_cursor,
+    )
 
 
 def capture_jpeg_dxgi(

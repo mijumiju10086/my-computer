@@ -4112,7 +4112,13 @@
     dispTimer = setTimeout(pullDisplayFrame, Math.max(4, delayMs));
   };
 
+  let dispCanvasWatchdog = null;
+  let dispReconnectTimer = null;
+  let dispReconnectAttempts = 0;
+
   const stopCanvasStream = () => {
+    if (dispCanvasWatchdog) { clearInterval(dispCanvasWatchdog); dispCanvasWatchdog = null; }
+    if (dispReconnectTimer) { clearTimeout(dispReconnectTimer); dispReconnectTimer = null; }
     if (dispCanvasAbort) {
       try { dispCanvasAbort.abort(); } catch (_) {}
       dispCanvasAbort = null;
@@ -4171,6 +4177,7 @@
     let latestJpeg = null;
     let decoding = false;
     let gotAnyFrame = false;
+    let lastFrameTs = performance.now();
     dispFrameTimes = [];
 
     const fallbackToMjpeg = (reason) => {
@@ -4182,6 +4189,28 @@
       syncDispModeButtons();
       if (reason) $('dispHud').textContent = reason;
       startMjpegStream();
+    };
+
+    const scheduleCanvasReconnect = (label) => {
+      if (dispCanvasAbort !== ctrl) return;
+      stopCanvasStream();
+      if (!dispRunning || dispPaused || document.hidden) return;
+      dispReconnectAttempts += 1;
+      if (dispReconnectAttempts > 3) {
+        dispReconnectAttempts = 0;
+        dispStreamMode = 'mjpeg';
+        dispUseMjpeg = true;
+        syncDispModeButtons();
+        $('dispHud').textContent = 'Wi-Fi 波动，已自动切换 MJPEG 流';
+        startMjpegStream();
+        return;
+      }
+      const delay = Math.min(2500, 250 * Math.pow(2, dispReconnectAttempts - 1) + Math.floor(Math.random() * 120));
+      $('dispHud').textContent = `${label || '网络波动重连中'} (${dispReconnectAttempts}/3)...`;
+      dispReconnectTimer = setTimeout(() => {
+        dispReconnectTimer = null;
+        if (dispRunning && !dispPaused && !document.hidden) startCanvasStream();
+      }, delay);
     };
 
     const drawLatest = () => {
@@ -4200,6 +4229,8 @@
         ctx.drawImage(bmp, 0, 0);
         bmp.close();
         gotAnyFrame = true;
+        dispReconnectAttempts = 0;
+        lastFrameTs = performance.now();
         $('dispEmpty').style.display = 'none';
         const now = performance.now();
         const decMs = Math.max(1, Math.round(now - tDec));
@@ -4220,9 +4251,17 @@
 
     const stallTimer = setTimeout(() => {
       if (!gotAnyFrame && dispCanvasAbort === ctrl) {
-        fallbackToMjpeg('自动切换 MJPEG 流...');
+        scheduleCanvasReconnect('首帧超时重连中');
       }
     }, 3200);
+
+    // Mid-stream Wi-Fi stall watchdog: recover frozen TCP streams within 4s automatically
+    dispCanvasWatchdog = setInterval(() => {
+      if (dispCanvasAbort !== ctrl || !dispRunning || dispPaused || document.hidden) return;
+      if (gotAnyFrame && (performance.now() - lastFrameTs) > 4000) {
+        scheduleCanvasReconnect('流中断，自动重连中');
+      }
+    }, 1500);
 
     try {
       const resp = await fetch(streamUrl, { signal: ctrl.signal, cache: 'no-store' });
@@ -4346,6 +4385,7 @@
         }
         if (gotFrame) {
           clearTimeout(stallTimer);
+          lastFrameTs = performance.now();
           drawLatest();
         } else if (totalLen > 2 * 1024 * 1024) {
           chunks.length = 0;
@@ -4356,15 +4396,22 @@
       }
       clearTimeout(stallTimer);
       if (dispCanvasAbort === ctrl && dispRunning && !dispPaused && !document.hidden) {
-        setTimeout(() => { if (dispRunning && !dispPaused) restartActiveDisplay(); }, 400);
+        scheduleCanvasReconnect('连接断开，自动重连中');
       }
     } catch (err) {
       clearTimeout(stallTimer);
       if (dispCanvasAbort === ctrl && dispRunning && !dispPaused) {
-        fallbackToMjpeg('自动切换 MJPEG 流...');
+        scheduleCanvasReconnect('Wi-Fi 抖动，自动重连中');
       }
     }
   };
+
+  window.addEventListener('online', () => {
+    if (dispRunning && !dispPaused && !document.hidden) {
+      dispReconnectAttempts = 0;
+      restartActiveDisplay();
+    }
+  });
 
   const startMjpegStream = async () => {
     stopCanvasStream();

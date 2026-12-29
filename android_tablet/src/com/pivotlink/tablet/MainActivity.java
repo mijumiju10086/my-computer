@@ -1205,62 +1205,72 @@ public class MainActivity extends Activity {
     }
 
     private void executeHttpCmd(final CmdTask task) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(task.url);
-            conn = openDirectConnection(url);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(2000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            conn.setRequestProperty("X-Tablet-Token", task.token);
-            conn.setRequestProperty("Connection", "keep-alive");
+        final String bodyToSend = serializeCmdTask(task);
+        final byte[] payload = bodyToSend.getBytes(StandardCharsets.UTF_8);
+        // Retry once on transient Wi-Fi jitter / stale Keep-Alive EOF for non-move commands (clicks, keys, batches)
+        final int maxAttempts = task.isMove ? 1 : 2;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(task.url);
+                conn = openDirectConnection(url);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestMethod("POST");
+                conn.setConnectTimeout(1200);
+                conn.setReadTimeout(1500);
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setRequestProperty("X-Tablet-Token", task.token);
+                conn.setRequestProperty("Connection", "keep-alive");
 
-            String bodyToSend = task.isMove
-                    ? ("{\"type\":\"move\",\"dx\":" + Math.round(task.dx) + ",\"dy\":" + Math.round(task.dy) + "}")
-                    : task.body;
-            byte[] payload = bodyToSend.getBytes(StandardCharsets.UTF_8);
-            conn.setFixedLengthStreamingMode(payload.length);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
-                os.flush();
-            }
+                conn.setFixedLengthStreamingMode(payload.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(payload);
+                    os.flush();
+                }
 
-            int code = conn.getResponseCode();
-            InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
-            StringBuilder sb = new StringBuilder();
-            if (is != null) {
-                try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        sb.append(line);
+                int code = conn.getResponseCode();
+                InputStream is = (code >= 200 && code < 400) ? conn.getInputStream() : conn.getErrorStream();
+                StringBuilder sb = new StringBuilder();
+                if (is != null) {
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = br.readLine()) != null) {
+                            sb.append(line);
+                        }
                     }
                 }
-            }
-            // Note: Do NOT call conn.disconnect() on normal completion so HttpURLConnection
-            // returns the socket to the HTTP/1.1 Keep-Alive connection pool.
-            String body = sb.toString();
-            boolean uipiBlocked = body.contains("\"uipiBlocked\":true") || body.contains("\"uipiBlocked\": true");
-            if (code == 401 || code == 403 || uipiBlocked) {
-                lastCmdFailed = true;
-                notifyCmdResult(code, uipiBlocked, "");
-            } else if (code >= 200 && code < 300) {
-                if (lastCmdFailed) {
-                    lastCmdFailed = false;
-                    notifyCmdResult(200, false, "");
+                // Note: Do NOT call conn.disconnect() on normal completion so HttpURLConnection
+                // returns the socket to the HTTP/1.1 Keep-Alive connection pool.
+                String body = sb.toString();
+                boolean uipiBlocked = body.contains("\"uipiBlocked\":true") || body.contains("\"uipiBlocked\": true");
+                if (code == 401 || code == 403 || uipiBlocked) {
+                    lastCmdFailed = true;
+                    notifyCmdResult(code, uipiBlocked, "");
+                } else if (code >= 200 && code < 300) {
+                    if (lastCmdFailed) {
+                        lastCmdFailed = false;
+                        notifyCmdResult(200, false, "");
+                    }
+                } else {
+                    lastCmdFailed = true;
+                    notifyCmdResult(code, false, "HTTP " + code);
                 }
-            } else {
+                return;
+            } catch (Exception e) {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+                boolean transientNet = (e instanceof java.io.EOFException)
+                        || (e instanceof java.net.SocketException)
+                        || (e instanceof java.net.SocketTimeoutException);
+                if (attempt < maxAttempts && transientNet) {
+                    continue;
+                }
                 lastCmdFailed = true;
-                notifyCmdResult(code, false, "HTTP " + code);
+                notifyCmdResult(0, false, e.getClass().getSimpleName());
+                return;
             }
-        } catch (Exception e) {
-            if (conn != null) {
-                conn.disconnect();
-            }
-            lastCmdFailed = true;
-            notifyCmdResult(0, false, e.getClass().getSimpleName());
         }
     }
 

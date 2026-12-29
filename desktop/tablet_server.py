@@ -1067,9 +1067,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Connection", "close")
                 self.end_headers()
                 try:
-                    self.connection.settimeout(10.0)
+                    self.connection.settimeout(5.0)
                     try:
                         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                         # 256KB buffer fits 1-2 hi-res JPEG frames cleanly without false hotspot backpressure
                         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 262144)
                     except OSError:
@@ -1119,15 +1120,18 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                                 write_ms = (time.monotonic() - tw0) * 1000.0
                                 last_sent_ref = jpeg_bytes
                                 last_send_ts = time.monotonic()
-                                # Adaptive quality backpressure only on sustained congestion (3+ slow frames)
-                                if write_ms > 35.0:
+                                # Fast Wi-Fi jitter congestion control: immediate step-down on >45ms spike, smooth backoff on 2x >25ms
+                                if write_ms > 45.0:
+                                    dyn_qual = max(32, dyn_qual - 8)
+                                    slow_streak = 0
+                                elif write_ms > 25.0:
                                     slow_streak += 1
-                                    if slow_streak >= 3:
-                                        dyn_qual = max(36, dyn_qual - 6)
+                                    if slow_streak >= 2:
+                                        dyn_qual = max(32, dyn_qual - 5)
                                         slow_streak = 0
                                 else:
                                     slow_streak = 0
-                                    if write_ms < 14.0 and dyn_qual < qual:
+                                    if write_ms < 12.0 and dyn_qual < qual:
                                         dyn_qual = min(qual, dyn_qual + 2)
                         elapsed = time.monotonic() - t0
                         wait = min_interval - elapsed
@@ -1846,6 +1850,13 @@ def start_tablet_server() -> Dict[str, Any]:
             start_vdd_disconnect_watchdog()
         except Exception:
             pass
+        # Pre-warm DXGI + D3D11 + GDI+ with exact primary monitor target_rect so first mirroring frame avoids ~146ms cold-start
+        def _bg_warmup_dxgi() -> None:
+            try:
+                capture_jpeg(monitor_idx=0, max_width=1280, quality=70, show_cursor=True, force_fresh=True)
+            except Exception:
+                pass
+        threading.Thread(target=_bg_warmup_dxgi, daemon=True, name="DxgiWarmup").start()
         try:
             cert_path, key_path, fp = ensure_lan_tls_cert(DATA_DIR, [lan_ip])
             if cert_path and key_path and fp:
