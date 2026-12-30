@@ -1067,5 +1067,57 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn(b"submitHmText", t1)
 
 
+    def test_android_fly_mouse_safety_regressions(self) -> None:
+        """Static regression guards for Android IMU lifecycle, sensors, UI state and frame batching."""
+        from pathlib import Path
+        repo_root = Path(__file__).resolve().parents[2]
+        imu_path = repo_root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "ImuMouseTracker.java"
+        activity_path = repo_root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java"
+        desktop_html = repo_root / "desktop" / "ui" / "tablet.html"
+        android_html = repo_root / "android_tablet" / "assets" / "tablet.html"
+        imu = imu_path.read_text(encoding="utf-8")
+        activity = activity_path.read_text(encoding="utf-8")
+        html = desktop_html.read_text(encoding="utf-8")
+
+        self.assertIn("public synchronized void onSensorChanged(SensorEvent event)", imu)
+        self.assertIn("accelSensor == null || gyroSensor == null", imu)
+        self.assertIn("registerListener(this, accelSensor, 20000, sensorHandler)", imu)
+        self.assertIn("registerListener(this, gyroSensor, 10000, sensorHandler)", imu)
+        self.assertIn("registerListener(this, accelSensor, 10000, sensorHandler)", imu)
+        self.assertIn("if (!accelOk || !gyroOk)", imu)
+        self.assertIn("if (!gyroOk || !accelOk)", imu)
+        self.assertGreaterEqual(imu.count("catch (RuntimeException ex)"), 2)
+        self.assertIn("private final HandlerThread sensorThread", imu)
+        self.assertIn("sensorThread.quitSafely()", imu)
+        self.assertIn("SENSOR_STATUS_UNRELIABLE", imu)
+        self.assertIn("Surface.ROTATION_90", imu)
+        self.assertIn("Surface.ROTATION_180", imu)
+        self.assertIn("Surface.ROTATION_270", imu)
+        self.assertGreaterEqual(imu.count("if (dSec > 0.1)"), 4)
+        self.assertNotIn("dSec < 0.1 ? dSec : 0.01", imu)
+
+        self.assertIn("enqueueFlyMouseDelta(dx, dy)", activity)
+        self.assertIn("flyMouseDeltaLock", activity)
+        self.assertIn("FLY_DELTA_FRAME_MS = 16L", activity)
+        self.assertIn("pendingFlyMouseDx -= dx", activity)
+        self.assertIn("pendingFlyMouseDy -= dy", activity)
+        self.assertIn("resumeFlyMouseIfNeeded()", activity)
+        self.assertIn("imuMouseTracker.shutdown()", activity)
+        self.assertIn("onConfigurationChanged(Configuration newConfig)", activity)
+        self.assertIn("setDisplayRotation(getCurrentDisplayRotation())", activity)
+
+        self.assertIn("window.__releaseFlyButtons()", html)
+        self.assertIn("window.AndroidBridge.setVolumeMouseMode(false)", html)
+        self.assertIn("window.__releaseFlyButtons = releaseFlyButtons", html)
+        self.assertIn("flyLeftPid = null", html)
+        self.assertIn("flyRightPid = null", html)
+        self.assertIn("window.__isFlyMouseResumeWanted", html)
+        self.assertIn("window.__onFlyMouseNativeState", html)
+        self.assertIn("flyMouseModal') && $('flyMouseModal').classList.contains('show')", html)
+        self.assertIn("elModal && elModal.classList.contains('show')", html)
+        self.assertIn('data-test-marker="intentional"', html)
+        self.assertEqual(desktop_html.read_bytes(), android_html.read_bytes())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

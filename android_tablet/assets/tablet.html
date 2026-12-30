@@ -1377,7 +1377,8 @@
   <div class="fly-header">
     <div class="fly-title-row">
       <span id="flyMouseTitle">空中飞鼠 · 触屏左右键</span>
-      <span class="fly-test-badge fly-test-badge-dark">测试</span>
+      <!-- Intentional visible test-build marker: retained by user request; keep visible in Release. -->
+      <span class="fly-test-badge fly-test-badge-dark" data-test-marker="intentional">测试</span>
     </div>
     <div id="flyMouseStatus" class="fly-status">准备就绪</div>
     <div id="flyMouseMetric" class="fly-metric">0Hz</div>
@@ -1960,6 +1961,11 @@
   };
 
   window.__onNativeBack = () => {
+    if ($('flyMouseModal') && $('flyMouseModal').classList.contains('show')) {
+      $('flyMouseModal').classList.remove('show');
+      if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+      return true;
+    }
     if ($('phonePadModal') && $('phonePadModal').classList.contains('show')) {
       $('phonePadModal').classList.remove('show');
       return true;
@@ -2841,6 +2847,12 @@
 
   const __releaseAllOnHide = () => {
     if (typeof stopAllKeyRepeats === 'function') stopAllKeyRepeats();
+    if (typeof window.__releaseFlyButtons === 'function') window.__releaseFlyButtons();
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.setVolumeMouseMode === 'function') {
+        window.AndroidBridge.setVolumeMouseMode(false);
+      }
+    } catch (_) {}
     if (typeof activeMods !== 'undefined') {
       activeMods.clear();
       if (typeof refreshModStyles === 'function') refreshModStyles();
@@ -2851,7 +2863,11 @@
   };
   window.__onNativePause = __releaseAllOnHide;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) __releaseAllOnHide();
+    if (document.hidden) {
+      __releaseAllOnHide();
+    } else if (typeof syncVolumeMouseBridge === 'function') {
+      syncVolumeMouseBridge();
+    }
   });
   window.addEventListener('pagehide', __releaseAllOnHide);
 
@@ -6352,7 +6368,10 @@
     var flyRightDown = false;
     var flyVolLeftDown = false;
     var flyVolRightDown = false;
+    var flyLeftPid = null;
+    var flyRightPid = null;
     var flyWheelPid = null;
+    var flyRunningIntent = false;
     var flyWheelLastY = 0;
     var flyWheelAcc = 0;
 
@@ -6429,6 +6448,17 @@
     function releaseFlyButtons() {
       if (flyLeftDown) setFlyBtnState('left', false);
       if (flyRightDown) setFlyBtnState('right', false);
+      [ [elLeftBtn, flyLeftPid], [elRightBtn, flyRightPid], [elWheelStrip, flyWheelPid] ].forEach(function(pair) {
+        var el = pair[0], pid = pair[1];
+        if (el && pid !== null && typeof el.releasePointerCapture === 'function') {
+          try { if (el.hasPointerCapture(pid)) el.releasePointerCapture(pid); } catch (_) {}
+        }
+      });
+      flyLeftPid = null;
+      flyRightPid = null;
+      flyWheelPid = null;
+      flyWheelAcc = 0;
+      if (elWheelStrip) elWheelStrip.classList.remove('active');
       if (flyVolLeftDown) {
         flyVolLeftDown = false;
         sendCmd({ type: 'mouse_btn', button: 'left', state: 'up' });
@@ -6438,7 +6468,11 @@
         sendCmd({ type: 'mouse_btn', button: 'right', state: 'up' });
       }
       if (elCollapseBtn) elCollapseBtn.classList.remove('vol-active');
+      if (elLeftBtn) elLeftBtn.classList.remove('down');
+      if (elRightBtn) elRightBtn.classList.remove('down');
+      if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
     }
+    window.__releaseFlyButtons = releaseFlyButtons;
 
     function startFlyMouse(engine) {
       flyEngine = (engine === 'accel') ? 'accel' : 'gyro';
@@ -6456,6 +6490,7 @@
       }
       if (elModal) elModal.classList.remove('show');
       setFlyErr('');
+      flyRunningIntent = false;
       updateFlyTitles();
       showScreen('flymouse');
       try {
@@ -6463,18 +6498,48 @@
           if (typeof window.AndroidBridge.setFlyMouseDpi === 'function') window.AndroidBridge.setFlyMouseDpi(flyDpi);
           if (typeof window.AndroidBridge.setFlyMouseInvertAxes === 'function') window.AndroidBridge.setFlyMouseInvertAxes(flyInvertAxes);
           var err = window.AndroidBridge.startFlyMouse(flyEngine);
-          if (err) setFlyErr(String(err));
+          if (err) {
+            setFlyErr(String(err));
+            flyPaused = true;
+            if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
+          } else {
+            flyRunningIntent = true;
+            flyPaused = false;
+            if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
+          }
         } else {
           setFlyErr('当前浏览器环境不支持原生传感器，请使用安卓或鸿蒙 App');
+          flyPaused = true;
           if (elStatus) elStatus.textContent = '未检测到原生传感器桥接';
           if (elMetric) elMetric.textContent = '仅支持 App 内使用';
         }
       } catch (e) {
+        flyPaused = true;
         setFlyErr('飞鼠启动失败：' + String(e && e.message ? e.message : e));
       }
     }
 
+    window.__isFlyMouseResumeWanted = function() {
+      return currentScreen === 'flymouse' && flyRunningIntent && !flyPaused;
+    };
+    window.__onFlyMouseNativeState = function(ok, error) {
+      if (ok) {
+        flyRunningIntent = true;
+        flyPaused = false;
+        setFlyErr('');
+        if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
+        if (elStatus) elStatus.textContent = '正在恢复传感器追踪…';
+      } else {
+        flyRunningIntent = false;
+        flyPaused = true;
+        setFlyErr(error || '飞鼠恢复失败，请重新启动');
+        if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
+      }
+      if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+    };
+
     window.__stopFlyMouse = function() {
+      flyRunningIntent = false;
       releaseFlyButtons();
       if (elModal) elModal.classList.remove('show');
       try {
@@ -6487,11 +6552,11 @@
     };
 
     window.__isFlyMouseVolCollapsed = function() {
-      return !!flyBtnsCollapsed;
+      return !!flyBtnsCollapsed && !(elModal && elModal.classList.contains('show'));
     };
 
     window.__onFlyMouseVolume = function(btn, state) {
-      if (!flyBtnsCollapsed) return;
+      if (!flyBtnsCollapsed || (elModal && elModal.classList.contains('show'))) return;
       var isLeft = (btn === 'left');
       var isDown = (state === 'down');
       if (isLeft) flyVolLeftDown = isDown;
@@ -6524,11 +6589,13 @@
         e.preventDefault();
         if (elModal && elModal.classList.contains('show')) return;
         try { el.setPointerCapture(e.pointerId); } catch (_) {}
+        if (btn === 'left') flyLeftPid = e.pointerId; else flyRightPid = e.pointerId;
         if ((btn === 'left' && !flyLeftDown) || (btn === 'right' && !flyRightDown)) {
           setFlyBtnState(btn, true);
         }
       });
       var upHandler = function(e) {
+        if (btn === 'left') flyLeftPid = null; else flyRightPid = null;
         if ((btn === 'left' && flyLeftDown) || (btn === 'right' && flyRightDown)) {
           setFlyBtnState(btn, false);
         }
@@ -6542,6 +6609,7 @@
     if (elWheelStrip) {
       elWheelStrip.addEventListener('pointerdown', function(e) {
         e.preventDefault();
+        if (elModal && elModal.classList.contains('show')) return;
         flyWheelPid = e.pointerId;
         flyWheelLastY = e.clientY;
         flyWheelAcc = 0;
@@ -6549,7 +6617,7 @@
         try { elWheelStrip.setPointerCapture(e.pointerId); } catch (_) {}
       });
       elWheelStrip.addEventListener('pointermove', function(e) {
-        if (flyWheelPid !== e.pointerId) return;
+        if (flyWheelPid !== e.pointerId || (elModal && elModal.classList.contains('show'))) return;
         var dy = e.clientY - flyWheelLastY;
         flyWheelLastY = e.clientY;
         flyWheelAcc += dy;
@@ -6585,17 +6653,23 @@
       elMoreBtn.addEventListener('click', function() {
         vib(10);
         if (elModal) elModal.classList.add('show');
+        releaseFlyButtons();
+        if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
       });
     }
     if (elModalClose) {
       elModalClose.addEventListener('click', function() {
         vib(8);
         if (elModal) elModal.classList.remove('show');
+        if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
       });
     }
     if (elModal) {
       elModal.addEventListener('click', function(e) {
-        if (e.target === elModal) elModal.classList.remove('show');
+        if (e.target === elModal) {
+          elModal.classList.remove('show');
+          if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+        }
       });
     }
     if (elDpiSlider) {
@@ -6623,6 +6697,10 @@
     if (elBtnPause) {
       elBtnPause.addEventListener('click', function() {
         vib(10);
+        if (!flyRunningIntent) {
+          startFlyMouse(flyEngine);
+          return;
+        }
         flyPaused = !flyPaused;
         elBtnPause.textContent = flyPaused ? '恢复追踪' : '暂停';
         elBtnPause.classList.toggle('active', flyPaused);

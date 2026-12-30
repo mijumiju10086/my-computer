@@ -6,7 +6,9 @@ import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
+import android.view.Surface;
 
 import org.json.JSONObject;
 
@@ -225,12 +227,17 @@ public class ImuMouseTracker implements SensorEventListener {
     private final Sensor gyroSensor;
     private final Listener listener;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final HandlerThread sensorThread;
+    private final Handler sensorHandler;
 
     private volatile boolean running = false;
     private volatile boolean paused = false;
     private volatile String engine = "gyro"; // "accel" | "gyro"
     private volatile double dpiScale = 1.25;
     private volatile boolean invertAxes = false;
+    private volatile int displayRotation = Surface.ROTATION_0;
+    private volatile boolean sensorUnreliable = false;
+    private int unreliableSensorMask = 0;
 
     // Shared telemetry / Hz tracking
     private int sampleCount = 0;
@@ -295,28 +302,58 @@ public class ImuMouseTracker implements SensorEventListener {
     private double aAccDx = 0, aAccDy = 0;
 
     @Override
-    public void onSensorChanged(SensorEvent event) {
-        if (!running || event == null || event.values == null || event.values.length < 3) {
+    public synchronized void onSensorChanged(SensorEvent event) {
+        if (!running || sensorUnreliable || event == null || event.values == null || event.values.length < 3) {
             return;
         }
         int type = event.sensor.getType();
+        float[] mapped = remapSensorAxes(event.values[0], event.values[1], event.values[2], displayRotation);
         if ("gyro".equals(engine)) {
             if (type == Sensor.TYPE_ACCELEROMETER) {
-                onGyroModeAccel(event.values[0], event.values[1], event.values[2], event.timestamp);
+                onGyroModeAccel(mapped[0], mapped[1], mapped[2], event.timestamp);
             } else if (type == Sensor.TYPE_GYROSCOPE) {
-                onGyroModeSample(event.values[0], event.values[1], event.values[2], event.timestamp);
+                onGyroModeSample(mapped[0], mapped[1], mapped[2], event.timestamp);
             }
         } else {
             if (type == Sensor.TYPE_GYROSCOPE) {
-                onAccelModeGyro(event.values[0], event.values[1], event.values[2], event.timestamp);
+                onAccelModeGyro(mapped[0], mapped[1], mapped[2], event.timestamp);
             } else if (type == Sensor.TYPE_ACCELEROMETER) {
-                onAccelModeSample(event.values[0], event.values[1], event.values[2], event.timestamp);
+                onAccelModeSample(mapped[0], mapped[1], mapped[2], event.timestamp);
             }
         }
     }
 
     @Override
-    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    public synchronized void onAccuracyChanged(Sensor sensor, int accuracy) {
+        if (sensor == null) return;
+        int bit = sensor.getType() == Sensor.TYPE_ACCELEROMETER ? 1
+                : (sensor.getType() == Sensor.TYPE_GYROSCOPE ? 2 : 0);
+        if (bit == 0) return;
+        boolean wasUnreliable = sensorUnreliable;
+        if (accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
+            unreliableSensorMask |= bit;
+        } else if (accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
+            unreliableSensorMask &= ~bit;
+        }
+        sensorUnreliable = unreliableSensorMask != 0;
+        if (!wasUnreliable && sensorUnreliable) {
+            resetMotionForAccuracyChange();
+            emitTelemetry("传感器精度不可靠，请保持设备静止并重新校准", "传感器暂不可用", false, 0, 0, true);
+        } else if (wasUnreliable && !sensorUnreliable) {
+            resetMotionForAccuracyChange();
+            emitTelemetry("传感器已恢复，正在重新校准", "请保持静止", false, 0, 0, true);
+        }
+    }
+
+    private void resetMotionForAccuracyChange() {
+        if ("gyro".equals(engine)) {
+            resetGyroCalib();
+            gAhrs.reset();
+            gHasGravity = false;
+        } else {
+            resetAccelCalib();
+            aAhrs.reset();
+        }
     }
 
     public ImuMouseTracker(Context context, Listener listener) {
@@ -324,6 +361,38 @@ public class ImuMouseTracker implements SensorEventListener {
         this.accelSensor = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
         this.gyroSensor = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
         this.listener = listener;
+        this.sensorThread = new HandlerThread("PivotLink-IMU");
+        this.sensorThread.start();
+        this.sensorHandler = new Handler(sensorThread.getLooper());
+    }
+
+    public synchronized void setDisplayRotation(int rotation) {
+        if (rotation < Surface.ROTATION_0 || rotation > Surface.ROTATION_270) return;
+        if (displayRotation != rotation) {
+            displayRotation = rotation;
+            resetMotionForRotation();
+        }
+    }
+
+    private void resetMotionForRotation() {
+        if ("gyro".equals(engine)) {
+            resetGyroCalib();
+            gAhrs.reset();
+            gHasGravity = false;
+        } else {
+            resetAccelCalib();
+            aAhrs.reset();
+        }
+    }
+
+    private static float[] remapSensorAxes(float x, float y, float z, int rotation) {
+        switch (rotation) {
+            case Surface.ROTATION_90: return new float[] { y, -x, z };
+            case Surface.ROTATION_180: return new float[] { -x, -y, z };
+            case Surface.ROTATION_270: return new float[] { -y, x, z };
+            case Surface.ROTATION_0:
+            default: return new float[] { x, y, z };
+        }
     }
 
     public synchronized void setDpiScale(double scale) {
@@ -387,44 +456,58 @@ public class ImuMouseTracker implements SensorEventListener {
         if (sensorManager == null) {
             return "传感器服务不可用";
         }
+        if (accelSensor == null || gyroSensor == null) {
+            return "当前设备必须同时支持加速度计和陀螺仪，无法启动飞鼠";
+        }
+        sensorUnreliable = false;
+        unreliableSensorMask = 0;
 
         if ("gyro".equals(engine)) {
-            if (gyroSensor == null) {
-                return "当前设备不支持陀螺仪，无法启动空中飞鼠";
-            }
             gAhrs.reset();
             gHasGravity = false;
             gUpX = 0; gUpY = 0; gUpZ = 1;
             resetGyroCalib();
-            if (accelSensor != null) {
-                sensorManager.registerListener(this, accelSensor, 20000);
-            }
-            boolean ok = sensorManager.registerListener(this, gyroSensor, 10000);
-            if (!ok) {
+            boolean accelOk = false;
+            boolean gyroOk = false;
+            try {
+                accelOk = sensorManager.registerListener(this, accelSensor, 20000, sensorHandler);
+                gyroOk = sensorManager.registerListener(this, gyroSensor, 10000, sensorHandler);
+            } catch (RuntimeException ex) {
                 sensorManager.unregisterListener(this);
-                return "陀螺仪启动失败";
+                return "空中飞鼠传感器注册异常：" + ex.getMessage();
+            }
+            if (!accelOk || !gyroOk) {
+                sensorManager.unregisterListener(this);
+                return !accelOk ? "加速度计注册失败，空中飞鼠无法启动" : "陀螺仪注册失败，空中飞鼠无法启动";
             }
             running = true;
             emitTelemetry("空中飞鼠归零中...", "请保持静止 0.3 秒", false, 0, 0, true);
             return "";
         } else {
-            if (accelSensor == null) {
-                return "当前设备不支持加速度计，无法启动位移飞鼠";
-            }
             aAhrs.reset();
             resetAccelCalib();
-            if (gyroSensor != null) {
-                sensorManager.registerListener(this, gyroSensor, 10000);
-            }
-            boolean ok = sensorManager.registerListener(this, accelSensor, 10000);
-            if (!ok) {
+            boolean gyroOk = false;
+            boolean accelOk = false;
+            try {
+                gyroOk = sensorManager.registerListener(this, gyroSensor, 10000, sensorHandler);
+                accelOk = sensorManager.registerListener(this, accelSensor, 10000, sensorHandler);
+            } catch (RuntimeException ex) {
                 sensorManager.unregisterListener(this);
-                return "加速度计启动失败";
+                return "位移飞鼠传感器注册异常：" + ex.getMessage();
+            }
+            if (!gyroOk || !accelOk) {
+                sensorManager.unregisterListener(this);
+                return !gyroOk ? "陀螺仪注册失败，位移飞鼠无法启动" : "加速度计注册失败，位移飞鼠无法启动";
             }
             running = true;
             emitTelemetry("位移飞鼠校准中...", "请平放静止 0.5 秒", false, 0, 0, true);
             return "";
         }
+    }
+
+    public synchronized void shutdown() {
+        stop();
+        sensorThread.quitSafely();
     }
 
     public synchronized void stop() {
@@ -490,7 +573,14 @@ public class ImuMouseTracker implements SensorEventListener {
                 }
                 double dSec = (tsNs - gLastAccelTsNs) / 1e9;
                 if (dSec <= 0.001) return;
-                aDt = dSec < 0.1 ? dSec : 0.02;
+                if (dSec > 0.1) {
+                    gLastAccelTsNs = tsNs;
+                    resetGyroCalib();
+                    gAhrs.reset();
+                    gHasGravity = false;
+                    return;
+                }
+                aDt = dSec;
             }
             gLastAccelTsNs = tsNs;
         } else if (gLastAccelTsNs > 0) {
@@ -523,7 +613,14 @@ public class ImuMouseTracker implements SensorEventListener {
                 }
                 double dSec = (tsNs - gLastGyroTsNs) / 1e9;
                 if (dSec <= 0.0005) return;
-                dt = dSec < 0.1 ? dSec : 0.01;
+                if (dSec > 0.1) {
+                    gLastGyroTsNs = tsNs;
+                    resetGyroCalib();
+                    gAhrs.reset();
+                    gHasGravity = false;
+                    return;
+                }
+                dt = dSec;
             }
             gLastGyroTsNs = tsNs;
         } else if (gLastGyroTsNs > 0) {
@@ -699,7 +796,13 @@ public class ImuMouseTracker implements SensorEventListener {
                 }
                 double dSec = (tsNs - aLastGyroTsNs) / 1e9;
                 if (dSec <= 0.0005) return;
-                dt = dSec < 0.1 ? dSec : 0.01;
+                if (dSec > 0.1) {
+                    aLastGyroTsNs = tsNs;
+                    resetAccelCalib();
+                    aAhrs.reset();
+                    return;
+                }
+                dt = dSec;
             }
             aLastGyroTsNs = tsNs;
         } else if (aLastGyroTsNs > 0) {
@@ -727,7 +830,13 @@ public class ImuMouseTracker implements SensorEventListener {
                 }
                 double dSec = (tsNs - aLastAccelTsNs) / 1e9;
                 if (dSec <= 0.0005) return;
-                dt = dSec < 0.1 ? dSec : 0.01;
+                if (dSec > 0.1) {
+                    aLastAccelTsNs = tsNs;
+                    resetAccelCalib();
+                    aAhrs.reset();
+                    return;
+                }
+                dt = dSec;
             }
             aLastAccelTsNs = tsNs;
         } else if (aLastAccelTsNs > 0) {

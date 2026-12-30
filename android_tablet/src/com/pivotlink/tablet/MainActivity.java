@@ -26,6 +26,8 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -152,6 +154,15 @@ public class MainActivity extends Activity {
     private boolean volLeftHeld = false;
     private boolean volRightHeld = false;
     private ImuMouseTracker imuMouseTracker = null;
+    private volatile boolean flyMouseRunIntent = false;
+    private volatile String flyMouseMode = "gyro";
+    private final Handler flyMouseUiHandler = new Handler(Looper.getMainLooper());
+    private final Object flyMouseDeltaLock = new Object();
+    private long pendingFlyMouseDx = 0L;
+    private long pendingFlyMouseDy = 0L;
+    private boolean flyMouseDeltaFlushScheduled = false;
+    private static final long FLY_DELTA_MAX_ABS = 1_000_000L;
+    private static final long FLY_DELTA_FRAME_MS = 16L;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
 
     private synchronized ImuMouseTracker getOrCreateImuMouseTracker() {
@@ -159,13 +170,7 @@ public class MainActivity extends Activity {
             imuMouseTracker = new ImuMouseTracker(getApplicationContext(), new ImuMouseTracker.Listener() {
                 @Override
                 public void onDelta(final int dx, final int dy) {
-                    runOnUiThread(() -> {
-                        if (webView != null) {
-                            webView.evaluateJavascript(
-                                    "if(window.__onFlyMouseDelta){window.__onFlyMouseDelta(" + dx + "," + dy + ");}",
-                                    null);
-                        }
-                    });
+                    enqueueFlyMouseDelta(dx, dy);
                 }
 
                 @Override
@@ -180,6 +185,84 @@ public class MainActivity extends Activity {
             });
         }
         return imuMouseTracker;
+    }
+
+    private void enqueueFlyMouseDelta(int dx, int dy) {
+        synchronized (flyMouseDeltaLock) {
+            pendingFlyMouseDx += dx;
+            pendingFlyMouseDy += dy;
+            if (!flyMouseDeltaFlushScheduled) {
+                flyMouseDeltaFlushScheduled = true;
+                flyMouseUiHandler.postDelayed(this::flushFlyMouseDeltas, FLY_DELTA_FRAME_MS);
+            }
+        }
+    }
+
+    private static long clampFlyDelta(long value) {
+        return Math.max(-FLY_DELTA_MAX_ABS, Math.min(FLY_DELTA_MAX_ABS, value));
+    }
+
+    private void flushFlyMouseDeltas() {
+        final long dx;
+        final long dy;
+        synchronized (flyMouseDeltaLock) {
+            dx = clampFlyDelta(pendingFlyMouseDx);
+            dy = clampFlyDelta(pendingFlyMouseDy);
+            pendingFlyMouseDx -= dx;
+            pendingFlyMouseDy -= dy;
+        }
+        if ((dx != 0L || dy != 0L) && webView != null) {
+            webView.evaluateJavascript(
+                    "if(window.__onFlyMouseDelta){window.__onFlyMouseDelta(" + dx + "," + dy + ");}",
+                    null);
+        }
+        synchronized (flyMouseDeltaLock) {
+            if (pendingFlyMouseDx != 0L || pendingFlyMouseDy != 0L) {
+                flyMouseUiHandler.postDelayed(this::flushFlyMouseDeltas, FLY_DELTA_FRAME_MS);
+            } else {
+                flyMouseDeltaFlushScheduled = false;
+            }
+        }
+    }
+
+    private void clearPendingFlyMouseDeltas() {
+        synchronized (flyMouseDeltaLock) {
+            pendingFlyMouseDx = 0L;
+            pendingFlyMouseDy = 0L;
+        }
+    }
+
+    private int getCurrentDisplayRotation() {
+        try {
+            return getWindowManager().getDefaultDisplay().getRotation();
+        } catch (Exception ignored) {
+            return android.view.Surface.ROTATION_0;
+        }
+    }
+
+    private void resumeFlyMouseIfNeeded() {
+        if (!flyMouseRunIntent || webView == null) return;
+        webView.evaluateJavascript(
+                "!!(window.__isFlyMouseResumeWanted && window.__isFlyMouseResumeWanted())",
+                value -> {
+                    if (!flyMouseRunIntent || isFinishing() || isDestroyed()) return;
+                    if (!"true".equals(value)) {
+                        flyMouseRunIntent = false;
+                        return;
+                    }
+                    ImuMouseTracker tracker = getOrCreateImuMouseTracker();
+                    tracker.setDisplayRotation(getCurrentDisplayRotation());
+                    String error = tracker.start(flyMouseMode);
+                    if (error == null || error.isEmpty()) {
+                        webView.evaluateJavascript(
+                                "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(true,'')", null);
+                    } else {
+                        flyMouseRunIntent = false;
+                        webView.evaluateJavascript(
+                                "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
+                                        JSONObject.quote(error) + ")", null);
+                    }
+                });
     }
 
     private void dispatchPhoneTouchpadStatusToWeb(final String statusJson) {
@@ -938,6 +1021,15 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         startPcDiscovery();
+        resumeFlyMouseIfNeeded();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (imuMouseTracker != null) {
+            imuMouseTracker.setDisplayRotation(getCurrentDisplayRotation());
+        }
     }
 
     @Override
@@ -948,6 +1040,7 @@ public class MainActivity extends Activity {
         if (imuMouseTracker != null) {
             imuMouseTracker.stop();
         }
+        clearPendingFlyMouseDeltas();
         if (webView != null) {
             webView.evaluateJavascript("window.__onNativePause && window.__onNativePause()", null);
         }
@@ -1117,8 +1210,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        clearPendingFlyMouseDeltas();
         if (imuMouseTracker != null) {
-            imuMouseTracker.stop();
+            imuMouseTracker.shutdown();
+            imuMouseTracker = null;
         }
         TabletPointerReceiver r = TabletPointerReceiver.getInstanceOrNull();
         if (r != null) {
@@ -1883,11 +1978,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String startFlyMouse(final String mode) {
             ImuMouseTracker tracker = getOrCreateImuMouseTracker();
-            return tracker.start(mode);
+            tracker.setDisplayRotation(getCurrentDisplayRotation());
+            String error = tracker.start(mode);
+            flyMouseMode = "accel".equals(mode) ? "accel" : "gyro";
+            flyMouseRunIntent = error == null || error.isEmpty();
+            return error == null ? "" : error;
         }
 
         @JavascriptInterface
         public void stopFlyMouse() {
+            flyMouseRunIntent = false;
+            clearPendingFlyMouseDeltas();
             if (imuMouseTracker != null) {
                 imuMouseTracker.stop();
             }
@@ -1910,6 +2011,7 @@ public class MainActivity extends Activity {
             if (imuMouseTracker != null) {
                 imuMouseTracker.setPaused(paused);
             }
+            if (paused) clearPendingFlyMouseDeltas();
         }
 
         @JavascriptInterface
