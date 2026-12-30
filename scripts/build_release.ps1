@@ -148,5 +148,12 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         Copy-Item $ApkPath (Join-Path $InstalledDir "android_tablet\build\MyComputerTablet.apk") -Force
         Copy-Item $ApkPath (Join-Path $InstalledDir "desktop\ui\MyComputerTablet.apk") -Force
     }
-    Write-Host "  Installed directory synced successfully."
+    $InstExe = Join-Path $InstalledDir "My Computer.exe"
+    $runningTray = Get-Process -Name "My Computer" -ErrorAction SilentlyContinue
+    if ($runningTray) {
+        $runningTray | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 400
+    }
+    Copy-Item -Path $OutExe -Destination $InstExe -Force
+    Write-Host "  Installed directory synced successfully (including My Computer.exe)."
 }
