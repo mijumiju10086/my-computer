@@ -12,15 +12,15 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("My Computer Windows Standalone Installer")]
 [assembly: AssemblyCompany("My Computer")]
 [assembly: AssemblyProduct("My Computer")]
-[assembly: AssemblyVersion("2.2.0.0")]
-[assembly: AssemblyFileVersion("2.2.0.0")]
+[assembly: AssemblyVersion("2.2.4.0")]
+[assembly: AssemblyFileVersion("2.2.4.0")]
 
 namespace MyComputerInstallerApp
 {
     internal static class Program
     {
         private const string AppName = "My Computer";
-        private const string AppVersion = "2.2.0";
+        private const string AppVersion = "2.2.4";
         private const string PayloadResourceName = "MyComputerPayload.zip";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MyComputer";

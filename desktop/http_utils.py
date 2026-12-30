@@ -93,7 +93,7 @@ class SlidingWindowRateLimiter:
             self._hits.pop(k, None)
 
 
-def read_app_version(desktop_dir: str, default: str = "2.2.0") -> str:
+def read_app_version(desktop_dir: str, default: str = "2.2.4") -> str:
     server_py = os.path.join(desktop_dir, "server.py")
     try:
         with open(server_py, "r", encoding="utf-8", errors="ignore") as f:

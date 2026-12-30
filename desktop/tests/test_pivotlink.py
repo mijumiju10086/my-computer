@@ -416,8 +416,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version alignment (PC v2.2.0; Android Tablet v2.2.4 with fly-mouse & direct Phone Trackpad; HarmonyOS v2.2.4)
-        self.assertEqual(server.APP_VERSION, "2.2.0")
+        # Version alignment (PC v2.2.4; Android Tablet v2.2.4 with fly-mouse & direct Phone Trackpad; HarmonyOS v2.2.4)
+        self.assertEqual(server.APP_VERSION, "2.2.4")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
         self.assertIn('versionName="2.2.4"', am)
