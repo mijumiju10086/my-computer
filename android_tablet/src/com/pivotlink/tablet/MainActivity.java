@@ -592,6 +592,9 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (imuMouseTracker != null) {
+            imuMouseTracker.setDisplayRotation(getCurrentDisplayRotation());
+        }
         applyImmersiveMode();
         if (webView != null) {
             webView.postDelayed(() -> {
@@ -1022,14 +1025,6 @@ public class MainActivity extends Activity {
         super.onResume();
         startPcDiscovery();
         resumeFlyMouseIfNeeded();
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        if (imuMouseTracker != null) {
-            imuMouseTracker.setDisplayRotation(getCurrentDisplayRotation());
-        }
     }
 
     @Override

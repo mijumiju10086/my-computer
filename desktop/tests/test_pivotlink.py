@@ -1103,7 +1103,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("pendingFlyMouseDy -= dy", activity)
         self.assertIn("resumeFlyMouseIfNeeded()", activity)
         self.assertIn("imuMouseTracker.shutdown()", activity)
-        self.assertIn("onConfigurationChanged(Configuration newConfig)", activity)
+        self.assertEqual(activity.count("onConfigurationChanged(Configuration newConfig)"), 1)
         self.assertIn("setDisplayRotation(getCurrentDisplayRotation())", activity)
 
         self.assertIn("window.__releaseFlyButtons()", html)
