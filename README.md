@@ -1,6 +1,6 @@
 # My Computer
 
-Windows 11 电脑 ↔ HarmonyOS NEXT 手机 ↔ Android 平板，100% 独立、零账号、纯局域网/USB 跨生态互联套件。
+Windows 11 电脑 ↔ HarmonyOS NEXT 手机 / 鸿蒙平板 ↔ Android 手机 / Android 平板 ↔ 网页版，100% 独立、零账号、纯局域网/USB 跨生态互联套件。各端功能保持一致（鸿蒙不支持的系统级功能除外）。
 
 ## 核心特性
 
@@ -17,8 +17,8 @@ Windows 11 电脑 ↔ HarmonyOS NEXT 手机 ↔ Android 平板，100% 独立、�
   - `server.py` + `ui/index.html`：桌面端控制台（`http://127.0.0.1:19800`）
   - `tablet_server.py` + `ui/tablet.html`：跨端伴侣服务（端口 `19801`，统一承接平板操控、文件双向互传与配对）
   - `tests/test_pivotlink.py`：端到端、静态红线与 AST 符号检查自动化测试套件
-- `android_tablet/`：Android 平板原生 WebView 壳 + 单线程 HTTP/1.1 指令通道（`com.pivotlink.tablet`）
-- `harmony/`：HarmonyOS NEXT ArkTS / ArkUI 手机端工程（API 12+，服务端口 `19810` / 控制通道 `19813`）
+- `android_tablet/`：Android 手机 / 平板原生 WebView 壳 + 单线程 HTTP/1.1 指令通道（`com.pivotlink.tablet`），含位移/空中飞鼠（测试）
+- `harmony/`：HarmonyOS NEXT ArkTS / ArkUI 手机 / 鸿蒙平板端工程（API 12+，服务端口 `19810` / 控制通道 `19813`），含位移/空中飞鼠（测试）
 - `scripts/build_release.ps1`：一键同步前端、重编托盘 exe、运行全量测试并打包绿色版发布压缩包
 
 ## 快速开始
