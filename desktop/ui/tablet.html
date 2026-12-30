@@ -111,6 +111,112 @@
   input[type="range"], input[type="checkbox"] { accent-color: var(--theme-accent); }
   .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: transparent; }
   .screen.active { display: flex; }
+  /* Monochrome Fly-Mouse Test Badge & UI (Unified with HarmonyOS) */
+  .fly-test-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 9.5px; font-weight: 500; line-height: 1.25;
+    padding: 1.5px 5px; border-radius: 6px; flex-shrink: 0;
+    background: #E4E4E7; color: #52525B; border: 0.8px solid #D4D4D8;
+  }
+  [data-theme="dark"] .fly-test-badge,
+  .fly-test-badge-dark {
+    background: #27272A; color: #D4D4D8; border: 0.8px solid #3F3F46;
+  }
+  .fly-entry-row {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px; margin-top: 10px; width: 100%;
+  }
+  .fly-entry-btn {
+    height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center;
+    gap: 6px; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--ink);
+    background: var(--inset); border: 0.8px solid var(--line);
+    backdrop-filter: blur(18px) saturate(170%); -webkit-backdrop-filter: blur(18px) saturate(170%);
+  }
+  .fly-entry-btn:disabled { opacity: 0.46; pointer-events: none; }
+  .fly-entry-ico { font-size: 13px; font-weight: 700; }
+  .fly-entry-ico.accel { color: var(--theme-accent); }
+  .fly-entry-ico.gyro { color: var(--ok); }
+  #screen-flymouse {
+    background: #0B0F17 !important; color: #F8FAFC;
+    padding: env(safe-area-inset-top, 14px) 14px env(safe-area-inset-bottom, 14px);
+    justify-content: space-between; align-items: center; position: relative;
+  }
+  .fly-err {
+    width: 100%; padding: 8px 12px; border-radius: 10px; font-size: 12px;
+    color: #FCA5A5; background: #3B1219; margin-bottom: 8px;
+  }
+  .fly-header { width: 100%; text-align: center; padding-top: 12px; display: flex; flex-direction: column; gap: 4px; align-items: center; }
+  .fly-title-row { display: inline-flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 700; color: #F8FAFC; }
+  .fly-status { font-size: 12px; color: #94A3B8; }
+  .fly-metric { font-size: 11px; color: #38BDF8; font-variant-numeric: tabular-nums; }
+  .fly-body {
+    width: 100%; flex: 1; display: flex; align-items: stretch; justify-content: center;
+    gap: 12px; margin: 16px 0; min-height: 160px; max-height: 320px;
+  }
+  .fly-mouse-btn {
+    flex: 1; border-radius: 18px; border: 1px solid #263145; background: #161D2B;
+    color: #E2E8F0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 6px; cursor: pointer; touch-action: none;
+  }
+  .fly-mouse-btn.left.down { background: #0284C7; border-color: #38BDF8; color: #FFFFFF; }
+  .fly-mouse-btn.right.down { background: #6D28D9; border-color: #A78BFA; color: #FFFFFF; }
+  .fly-mb-title { font-size: 18px; font-weight: 700; }
+  .fly-mb-sub { font-size: 11px; color: #64748B; }
+  .fly-mouse-btn.down .fly-mb-sub { color: #E2E8F0; }
+  .fly-wheel {
+    width: 72px; border-radius: 20px; border: 1px solid #263145; background: #111722;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    padding: 14px 0; touch-action: none; flex-shrink: 0;
+  }
+  .fly-wheel.wide { width: 124px; }
+  .fly-wheel.active { background: #13243A; border-color: #38BDF8; }
+  .fly-wheel-arrow { font-size: 10px; color: #475569; }
+  .fly-wheel.active .fly-wheel-arrow { color: #38BDF8; }
+  .fly-wheel-lbl { font-size: 10.5px; color: #64748B; }
+  .fly-wheel-bars { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+  .fly-wheel-bars i { display: block; width: 32px; height: 3px; border-radius: 2px; background: #475569; }
+  .fly-wheel-bars i.s { width: 22px; }
+  .fly-wheel.active .fly-wheel-bars i { background: #38BDF8; }
+  .fly-collapse-wrap { width: 100%; display: flex; justify-content: center; margin-bottom: 12px; }
+  .fly-collapse-pill {
+    height: 34px; padding: 0 14px; border-radius: 17px; border: 1px solid #263145;
+    background: #131B2A; color: #94A3B8; font-size: 12px; cursor: pointer;
+  }
+  .fly-collapse-pill.vol-active { border-color: #38BDF8; color: #FFFFFF; }
+  .fly-footer { width: 100%; display: flex; justify-content: center; padding-bottom: 8px; }
+  .fly-more-btn {
+    width: 68px; height: 68px; border-radius: 34px; border: 1px solid #334155;
+    background: #161D2B; color: #E2E8F0; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .fly-modal-mask {
+    display: none; position: fixed; inset: 0; z-index: 950;
+    background: rgba(0, 0, 0, 0.66); align-items: center; justify-content: center; padding: 20px;
+  }
+  .fly-modal-mask.show { display: flex; }
+  .fly-modal-card {
+    width: 100%; max-width: 340px; border-radius: 20px; padding: 18px;
+    background: #161D2B; border: 1px solid #263145; color: #F8FAFC;
+    display: flex; flex-direction: column; gap: 14px;
+  }
+  .fly-modal-hdr { display: flex; align-items: center; justify-content: space-between; }
+  .fly-modal-title-row { display: inline-flex; align-items: center; gap: 6px; font-size: 16px; font-weight: 700; }
+  .fly-modal-close { background: transparent; border: none; color: #94A3B8; font-size: 18px; cursor: pointer; padding: 2px 6px; }
+  .fly-dpi-box { background: #0F172A; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .fly-dpi-row { display: flex; justify-content: space-between; font-size: 13px; color: #CBD5E1; }
+  .fly-dpi-row strong { color: #38BDF8; }
+  .fly-dpi-box input[type="range"] { width: 100%; accent-color: #38BDF8; }
+  .fly-action-row { display: flex; gap: 8px; }
+  .fly-act-btn {
+    flex: 1; height: 40px; border-radius: 12px; border: none;
+    background: #1E293B; color: #CBD5E1; font-size: 13px; font-weight: 500; cursor: pointer;
+  }
+  .fly-act-btn.recalib { border: 0.8px solid #38BDF8; color: #F8FAFC; }
+  .fly-act-btn.active { background: #38BDF8; color: #0B0F17; }
+  .fly-act-btn.active-purple { background: #A78BFA; color: #0B0F17; }
+  .fly-exit-btn {
+    width: 100%; height: 44px; border-radius: 12px; border: none;
+    background: #DC2626; color: #FFFFFF; font-size: 14px; font-weight: 700; cursor: pointer;
+  }
   /* True Liquid Glassmorphism Surfaces (Unified with PC Desktop Design System) */
   .conn-hero, .card, details.fold-panel, .cta-secondary, .cta-card, .modal, .modal-card {
     background: linear-gradient(145deg, rgba(255, 255, 255, 0.90) 0%, rgba(255, 255, 255, 0.76) 58%, rgba(255, 255, 255, 0.85) 100%) !important;
@@ -1116,6 +1222,18 @@
         <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
     </div>
+    <div class="fly-entry-row">
+      <button type="button" class="fly-entry-btn" id="btnOpenFlyAccel">
+        <span class="fly-entry-ico accel">◎</span>
+        <span class="fly-entry-txt">位移飞鼠</span>
+        <span class="fly-test-badge">测试</span>
+      </button>
+      <button type="button" class="fly-entry-btn" id="btnOpenFlyGyro">
+        <span class="fly-entry-ico gyro">◈</span>
+        <span class="fly-entry-txt">空中飞鼠</span>
+        <span class="fly-test-badge">测试</span>
+      </button>
+    </div>
     <div class="quick-type-row">
       <input class="text-in" id="typeInput" placeholder="输入文字直接键入电脑...">
       <button class="btn ink" id="btnTypeSend" disabled>发送</button>
@@ -1250,6 +1368,66 @@
         <span class="wheel-lbl-sub">中键</span>
       </div>
       <span class="wheel-arrow">▼</span>
+    </div>
+  </div>
+</div>
+
+<div class="screen" id="screen-flymouse">
+  <div id="flyMouseErr" class="fly-err" style="display:none;"></div>
+  <div class="fly-header">
+    <div class="fly-title-row">
+      <span id="flyMouseTitle">空中飞鼠 · 触屏左右键</span>
+      <span class="fly-test-badge fly-test-badge-dark">测试</span>
+    </div>
+    <div id="flyMouseStatus" class="fly-status">准备就绪</div>
+    <div id="flyMouseMetric" class="fly-metric">0Hz</div>
+  </div>
+  <div class="fly-body" id="flyMouseBtnsRow">
+    <button type="button" class="fly-mouse-btn left" id="flyLeftBtn">
+      <span class="fly-mb-title">左键</span>
+      <span class="fly-mb-sub">长按精瞄拖拽</span>
+    </button>
+    <div class="fly-wheel" id="flyWheelStrip" style="display:none;">
+      <span class="fly-wheel-arrow">▲</span>
+      <span class="fly-wheel-bars">
+        <i></i><i class="s"></i><i></i><i class="s"></i><i></i><i class="s"></i>
+      </span>
+      <span class="fly-wheel-lbl">滚轮</span>
+      <span class="fly-wheel-arrow">▼</span>
+    </div>
+    <button type="button" class="fly-mouse-btn right" id="flyRightBtn">
+      <span class="fly-mb-title">右键</span>
+      <span class="fly-mb-sub">菜单 / 辅助</span>
+    </button>
+  </div>
+  <div class="fly-collapse-wrap">
+    <button type="button" class="fly-collapse-pill" id="flyCollapseBtn">▾ 折叠左右键（改用音量键：下左 / 上右）</button>
+  </div>
+  <div class="fly-footer">
+    <button type="button" class="fly-more-btn" id="flyMoreBtn">更多</button>
+  </div>
+  <div class="fly-modal-mask" id="flyMouseModal">
+    <div class="fly-modal-card">
+      <div class="fly-modal-hdr">
+        <div class="fly-modal-title-row">
+          <span id="flyModalTitle">空中飞鼠设置</span>
+          <span class="fly-test-badge fly-test-badge-dark">测试</span>
+        </div>
+        <button type="button" class="fly-modal-close" id="flyModalClose">✕</button>
+      </div>
+      <div class="fly-dpi-box">
+        <div class="fly-dpi-row">
+          <span>灵敏度 (DPI)</span>
+          <strong id="flyDpiVal">1.2x</strong>
+        </div>
+        <input type="range" id="flyDpiSlider" min="0.4" max="6.0" step="0.1" value="1.2">
+      </div>
+      <div class="fly-action-row">
+        <button type="button" class="fly-act-btn recalib" id="flyBtnRecalib">重新校准</button>
+        <button type="button" class="fly-act-btn" id="flyBtnPause">暂停</button>
+        <button type="button" class="fly-act-btn" id="flyBtnInvert">反向</button>
+      </div>
+      <button type="button" class="fly-exit-btn" id="flyBtnExit">退出飞鼠</button>
     </div>
   </div>
 </div>
@@ -1760,8 +1938,11 @@
     if (currentScreen === 'display' && name !== 'display' && typeof stopDisplayStream === 'function') {
       stopDisplayStream();
     }
+    if (currentScreen === 'flymouse' && name !== 'flymouse' && typeof window.__stopFlyMouse === 'function') {
+      window.__stopFlyMouse();
+    }
     currentScreen = name;
-    ['home', 'deck', 'gamepad', 'display'].forEach((s) => {
+    ['home', 'deck', 'gamepad', 'display', 'flymouse'].forEach((s) => {
       const el = $('screen-' + s);
       if (el) el.classList.toggle('active', s === name);
     });
@@ -1873,6 +2054,7 @@
     document.body.classList.toggle('is-offline', !isConn);
     var ctrlIds = [
       'btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad',
+      'btnOpenFlyAccel', 'btnOpenFlyGyro',
       'typeInput',
       'btnPullClip', 'btnPushClip', 'btnPullImgClip', 'btnPushImgClip', 'btnClipHistory',
       'btnPickPhoto', 'btnPickFile', 'btnRefreshFiles'
@@ -3774,7 +3956,8 @@
   let volLeftActive = false;
   let volRightActive = false;
   const syncVolumeMouseBridge = () => {
-    const active = (currentScreen === 'deck' && mouseBtnsCollapsed);
+    const active = (currentScreen === 'deck' && mouseBtnsCollapsed)
+      || (currentScreen === 'flymouse' && typeof window.__isFlyMouseVolCollapsed === 'function' && window.__isFlyMouseVolCollapsed());
     try {
       if (window.AndroidBridge && typeof window.AndroidBridge.setVolumeMouseMode === 'function') {
         window.AndroidBridge.setVolumeMouseMode(active);
@@ -3811,6 +3994,10 @@
     });
   }
   window.__onHardwareVolumeMouse = (btn, state) => {
+    if (currentScreen === 'flymouse' && typeof window.__onFlyMouseVolume === 'function') {
+      window.__onFlyMouseVolume(btn, state);
+      return;
+    }
     if (currentScreen !== 'deck' || !mouseBtnsCollapsed) return;
     const isLeft = (btn === 'left');
     const isDown = (state === 'down');
@@ -6152,6 +6339,319 @@
       }
     });
     refreshPhonePadStatus();
+  })();
+
+  // ===== Android/Web Fly-Mouse Module (位移飞鼠 / 空中飞鼠 · 统一测试徽标与音量键映射) =====
+  (function() {
+    var flyEngine = 'gyro';
+    var flyDpi = 1.25;
+    var flyPaused = false;
+    var flyInvertAxes = false;
+    var flyBtnsCollapsed = false;
+    var flyLeftDown = false;
+    var flyRightDown = false;
+    var flyVolLeftDown = false;
+    var flyVolRightDown = false;
+    var flyWheelPid = null;
+    var flyWheelLastY = 0;
+    var flyWheelAcc = 0;
+
+    var elBtnAccel = $('btnOpenFlyAccel');
+    var elBtnGyro = $('btnOpenFlyGyro');
+    var elTitle = $('flyMouseTitle');
+    var elStatus = $('flyMouseStatus');
+    var elMetric = $('flyMouseMetric');
+    var elErr = $('flyMouseErr');
+    var elBtnsRow = $('flyMouseBtnsRow');
+    var elLeftBtn = $('flyLeftBtn');
+    var elRightBtn = $('flyRightBtn');
+    var elWheelStrip = $('flyWheelStrip');
+    var elCollapseBtn = $('flyCollapseBtn');
+    var elMoreBtn = $('flyMoreBtn');
+    var elModal = $('flyMouseModal');
+    var elModalTitle = $('flyModalTitle');
+    var elModalClose = $('flyModalClose');
+    var elDpiSlider = $('flyDpiSlider');
+    var elDpiVal = $('flyDpiVal');
+    var elBtnRecalib = $('flyBtnRecalib');
+    var elBtnPause = $('flyBtnPause');
+    var elBtnInvert = $('flyBtnInvert');
+    var elBtnExit = $('flyBtnExit');
+
+    function setFlyErr(msg) {
+      if (!elErr) return;
+      if (msg) {
+        elErr.textContent = msg;
+        elErr.style.display = 'block';
+      } else {
+        elErr.textContent = '';
+        elErr.style.display = 'none';
+      }
+    }
+
+    function updateFlyTitles() {
+      if (elTitle) {
+        if (flyEngine === 'accel') {
+          elTitle.textContent = '位移飞鼠';
+        } else {
+          elTitle.textContent = flyBtnsCollapsed ? '空中飞鼠 · 音量键操控' : '空中飞鼠 · 触屏左右键';
+        }
+      }
+      if (elModalTitle) {
+        elModalTitle.textContent = (flyEngine === 'accel') ? '位移飞鼠设置' : '空中飞鼠设置';
+      }
+      if (elWheelStrip) {
+        elWheelStrip.style.display = (flyEngine === 'accel') ? 'flex' : 'none';
+        elWheelStrip.classList.toggle('wide', flyBtnsCollapsed && flyEngine === 'accel');
+      }
+      if (elLeftBtn) elLeftBtn.style.display = flyBtnsCollapsed ? 'none' : 'flex';
+      if (elRightBtn) elRightBtn.style.display = flyBtnsCollapsed ? 'none' : 'flex';
+      if (elCollapseBtn) {
+        elCollapseBtn.textContent = flyBtnsCollapsed ? '音量−左 · 音量+右 · 展开左右键 ▴' : '▾ 折叠左右键（改用音量键：下左 / 上右）';
+        elCollapseBtn.classList.toggle('vol-active', flyBtnsCollapsed && (flyVolLeftDown || flyVolRightDown));
+      }
+      if (elBtnsRow) {
+        elBtnsRow.classList.toggle('collapsed', flyBtnsCollapsed);
+      }
+      if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+    }
+
+    function setFlyBtnState(btn, down) {
+      var isLeft = (btn === 'left');
+      if (isLeft) flyLeftDown = down;
+      else flyRightDown = down;
+      if (isLeft && elLeftBtn) elLeftBtn.classList.toggle('down', down);
+      if (!isLeft && elRightBtn) elRightBtn.classList.toggle('down', down);
+      vib(down ? 12 : 6);
+      sendCmd({ type: 'mouse_btn', button: isLeft ? 'left' : 'right', state: down ? 'down' : 'up' });
+    }
+
+    function releaseFlyButtons() {
+      if (flyLeftDown) setFlyBtnState('left', false);
+      if (flyRightDown) setFlyBtnState('right', false);
+      if (flyVolLeftDown) {
+        flyVolLeftDown = false;
+        sendCmd({ type: 'mouse_btn', button: 'left', state: 'up' });
+      }
+      if (flyVolRightDown) {
+        flyVolRightDown = false;
+        sendCmd({ type: 'mouse_btn', button: 'right', state: 'up' });
+      }
+      if (elCollapseBtn) elCollapseBtn.classList.remove('vol-active');
+    }
+
+    function startFlyMouse(engine) {
+      flyEngine = (engine === 'accel') ? 'accel' : 'gyro';
+      flyPaused = false;
+      flyBtnsCollapsed = false;
+      if (elBtnPause) {
+        elBtnPause.textContent = '暂停';
+        elBtnPause.classList.remove('active');
+      }
+      if (elDpiSlider) elDpiSlider.value = String(flyDpi.toFixed(1));
+      if (elDpiVal) elDpiVal.textContent = flyDpi.toFixed(1) + 'x';
+      if (elBtnInvert) {
+        elBtnInvert.textContent = flyInvertAxes ? '反向 ✓' : '反向';
+        elBtnInvert.classList.toggle('active-purple', flyInvertAxes);
+      }
+      if (elModal) elModal.classList.remove('show');
+      setFlyErr('');
+      updateFlyTitles();
+      showScreen('flymouse');
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.startFlyMouse === 'function') {
+          if (typeof window.AndroidBridge.setFlyMouseDpi === 'function') window.AndroidBridge.setFlyMouseDpi(flyDpi);
+          if (typeof window.AndroidBridge.setFlyMouseInvertAxes === 'function') window.AndroidBridge.setFlyMouseInvertAxes(flyInvertAxes);
+          var err = window.AndroidBridge.startFlyMouse(flyEngine);
+          if (err) setFlyErr(String(err));
+        } else {
+          setFlyErr('当前浏览器环境不支持原生传感器，请使用安卓或鸿蒙 App');
+          if (elStatus) elStatus.textContent = '未检测到原生传感器桥接';
+          if (elMetric) elMetric.textContent = '仅支持 App 内使用';
+        }
+      } catch (e) {
+        setFlyErr('飞鼠启动失败：' + String(e && e.message ? e.message : e));
+      }
+    }
+
+    window.__stopFlyMouse = function() {
+      releaseFlyButtons();
+      if (elModal) elModal.classList.remove('show');
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.stopFlyMouse === 'function') {
+          window.AndroidBridge.stopFlyMouse();
+        }
+      } catch (_) {}
+      flyBtnsCollapsed = false;
+      if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+    };
+
+    window.__isFlyMouseVolCollapsed = function() {
+      return !!flyBtnsCollapsed;
+    };
+
+    window.__onFlyMouseVolume = function(btn, state) {
+      if (!flyBtnsCollapsed) return;
+      var isLeft = (btn === 'left');
+      var isDown = (state === 'down');
+      if (isLeft) flyVolLeftDown = isDown;
+      else flyVolRightDown = isDown;
+      if (elCollapseBtn) {
+        elCollapseBtn.classList.toggle('vol-active', flyVolLeftDown || flyVolRightDown);
+      }
+      vib(isDown ? 12 : 6);
+      sendCmd({ type: 'mouse_btn', button: isLeft ? 'left' : 'right', state: isDown ? 'down' : 'up' });
+    };
+
+    window.__onFlyMouseDelta = function(dx, dy) {
+      if (currentScreen !== 'flymouse' || flyPaused) return;
+      sendCmd({ type: 'move', dx: dx, dy: dy });
+    };
+
+    window.__onFlyMouseTelemetry = function(jsonStr) {
+      if (currentScreen !== 'flymouse') return;
+      try {
+        var t = (typeof jsonStr === 'string') ? JSON.parse(jsonStr) : jsonStr;
+        if (!t) return;
+        if (elStatus && t.statusText) elStatus.textContent = String(t.statusText);
+        if (elMetric && t.metricText) elMetric.textContent = String(t.metricText);
+      } catch (_) {}
+    };
+
+    function bindHoldButton(el, btn) {
+      if (!el) return;
+      el.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
+        if (elModal && elModal.classList.contains('show')) return;
+        try { el.setPointerCapture(e.pointerId); } catch (_) {}
+        if ((btn === 'left' && !flyLeftDown) || (btn === 'right' && !flyRightDown)) {
+          setFlyBtnState(btn, true);
+        }
+      });
+      var upHandler = function(e) {
+        if ((btn === 'left' && flyLeftDown) || (btn === 'right' && flyRightDown)) {
+          setFlyBtnState(btn, false);
+        }
+      };
+      el.addEventListener('pointerup', upHandler);
+      el.addEventListener('pointercancel', upHandler);
+    }
+    bindHoldButton(elLeftBtn, 'left');
+    bindHoldButton(elRightBtn, 'right');
+
+    if (elWheelStrip) {
+      elWheelStrip.addEventListener('pointerdown', function(e) {
+        e.preventDefault();
+        flyWheelPid = e.pointerId;
+        flyWheelLastY = e.clientY;
+        flyWheelAcc = 0;
+        elWheelStrip.classList.add('active');
+        try { elWheelStrip.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      elWheelStrip.addEventListener('pointermove', function(e) {
+        if (flyWheelPid !== e.pointerId) return;
+        var dy = e.clientY - flyWheelLastY;
+        flyWheelLastY = e.clientY;
+        flyWheelAcc += dy;
+        var stepPx = 12;
+        if (Math.abs(flyWheelAcc) >= stepPx) {
+          var steps = Math.trunc(flyWheelAcc / stepPx);
+          flyWheelAcc -= steps * stepPx;
+          sendCmd({ type: 'scroll', delta: -steps * 120 });
+          vib(6);
+        }
+      });
+      var endWheel = function() {
+        flyWheelPid = null;
+        flyWheelAcc = 0;
+        elWheelStrip.classList.remove('active');
+      };
+      elWheelStrip.addEventListener('pointerup', endWheel);
+      elWheelStrip.addEventListener('pointercancel', endWheel);
+    }
+
+    if (elBtnAccel) elBtnAccel.addEventListener('click', function() { vib(12); startFlyMouse('accel'); });
+    if (elBtnGyro) elBtnGyro.addEventListener('click', function() { vib(12); startFlyMouse('gyro'); });
+
+    if (elCollapseBtn) {
+      elCollapseBtn.addEventListener('click', function() {
+        vib(10);
+        flyBtnsCollapsed = !flyBtnsCollapsed;
+        releaseFlyButtons();
+        updateFlyTitles();
+      });
+    }
+    if (elMoreBtn) {
+      elMoreBtn.addEventListener('click', function() {
+        vib(10);
+        if (elModal) elModal.classList.add('show');
+      });
+    }
+    if (elModalClose) {
+      elModalClose.addEventListener('click', function() {
+        vib(8);
+        if (elModal) elModal.classList.remove('show');
+      });
+    }
+    if (elModal) {
+      elModal.addEventListener('click', function(e) {
+        if (e.target === elModal) elModal.classList.remove('show');
+      });
+    }
+    if (elDpiSlider) {
+      elDpiSlider.addEventListener('input', function() {
+        flyDpi = Math.round(parseFloat(elDpiSlider.value) * 10) / 10;
+        if (elDpiVal) elDpiVal.textContent = flyDpi.toFixed(1) + 'x';
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMouseDpi === 'function') {
+            window.AndroidBridge.setFlyMouseDpi(flyDpi);
+          }
+        } catch (_) {}
+      });
+    }
+    if (elBtnRecalib) {
+      elBtnRecalib.addEventListener('click', function() {
+        vib(10);
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
+            window.AndroidBridge.recalibrateFlyMouse();
+          }
+        } catch (_) {}
+        if (elModal) elModal.classList.remove('show');
+      });
+    }
+    if (elBtnPause) {
+      elBtnPause.addEventListener('click', function() {
+        vib(10);
+        flyPaused = !flyPaused;
+        elBtnPause.textContent = flyPaused ? '恢复追踪' : '暂停';
+        elBtnPause.classList.toggle('active', flyPaused);
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMousePaused === 'function') {
+            window.AndroidBridge.setFlyMousePaused(flyPaused);
+          }
+        } catch (_) {}
+      });
+    }
+    if (elBtnInvert) {
+      elBtnInvert.addEventListener('click', function() {
+        vib(10);
+        flyInvertAxes = !flyInvertAxes;
+        elBtnInvert.textContent = flyInvertAxes ? '反向 ✓' : '反向';
+        elBtnInvert.classList.toggle('active-purple', flyInvertAxes);
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMouseInvertAxes === 'function') {
+            window.AndroidBridge.setFlyMouseInvertAxes(flyInvertAxes);
+          }
+        } catch (_) {}
+      });
+    }
+    if (elBtnExit) {
+      elBtnExit.addEventListener('click', function() {
+        vib(10);
+        showScreen('home');
+      });
+    }
   })();
 })();
 </script>

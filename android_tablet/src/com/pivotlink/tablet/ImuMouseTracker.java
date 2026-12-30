@@ -1,0 +1,957 @@
+package com.pivotlink.tablet;
+
+import android.content.Context;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
+import android.os.Handler;
+import android.os.Looper;
+
+import org.json.JSONObject;
+
+/**
+ * Android native IMU Fly-Mouse tracker ported faithfully from HarmonyOS ImuMouseTracker.ets:
+ * - GyroMouseTracker (空中飞鼠): FusionAhrsLite 6-axis acceleration-rejected world-up projection
+ *   + 1€ adaptive smoothing filter + 18-sample variance-based stationary ZUPT auto-zero
+ *   + wide-dynamic smoothstep DPI curve (0.4x ~ 6.0x).
+ * - AccelMouseTracker (位移飞鼠): Fixed initial reference frame + midpoint gyro orientation
+ *   tracking + rest anchoring + trapezoidal push/brake velocity integration with fast rest decay
+ *   + lift-to-reset freeze.
+ *
+ * Output deltas reuse the existing WebSocket/HTTP mouse move protocol ({type: 'move', dx, dy}).
+ */
+public class ImuMouseTracker implements SensorEventListener {
+
+    public interface Listener {
+        void onDelta(int dx, int dy);
+        void onTelemetry(String json);
+    }
+
+    /** 1€ Filter (Casiez et al., CHI 2012) */
+    private static final class OneEuroFilter1D {
+        private final double minCutoff;
+        private final double beta;
+        private final double dCutoff;
+        private boolean initialized = false;
+        private double prevX = 0.0;
+        private double prevDx = 0.0;
+
+        OneEuroFilter1D(double minCutoff, double beta, double dCutoff) {
+            this.minCutoff = minCutoff;
+            this.beta = beta;
+            this.dCutoff = dCutoff;
+        }
+
+        void reset() {
+            initialized = false;
+            prevX = 0.0;
+            prevDx = 0.0;
+        }
+
+        double filter(double x, double dt) {
+            if (!Double.isFinite(x)) {
+                return prevX;
+            }
+            double safeDt = Math.max(0.001, Math.min(0.1, dt));
+            if (!initialized) {
+                initialized = true;
+                prevX = x;
+                prevDx = 0.0;
+                return x;
+            }
+            double dx = (x - prevX) / safeDt;
+            double ad = alpha(dCutoff, safeDt);
+            double edx = ad * dx + (1.0 - ad) * prevDx;
+            prevDx = edx;
+
+            double cutoff = minCutoff + beta * Math.abs(edx);
+            double a = alpha(cutoff, safeDt);
+            double xf = a * x + (1.0 - a) * prevX;
+            prevX = xf;
+            return xf;
+        }
+
+        private static double alpha(double cutoffHz, double dt) {
+            double r = 2.0 * Math.PI * Math.max(0.05, cutoffHz) * dt;
+            return r / (r + 1.0);
+        }
+    }
+
+    /** Lightweight 6-axis Quaternion AHRS inspired by xioTechnologies/Fusion */
+    private static final class FusionAhrsLite {
+        double qw = 1.0, qx = 0.0, qy = 0.0, qz = 0.0;
+        double gx = 0.0, gy = 0.0, gz = 1.0;
+
+        private double prevWx = 0.0, prevWy = 0.0, prevWz = 0.0;
+        private boolean hasPrevGyro = false;
+        private final double kp;
+        private final double maxRejectCos;
+        private double rejectTimerS = 0.0;
+
+        FusionAhrsLite(double gain, double maxRejectDeg) {
+            this.kp = gain;
+            this.maxRejectCos = Math.cos(Math.toRadians(maxRejectDeg));
+        }
+
+        void reset() {
+            qw = 1.0; qx = 0.0; qy = 0.0; qz = 0.0;
+            gx = 0.0; gy = 0.0; gz = 1.0;
+            prevWx = 0.0; prevWy = 0.0; prevWz = 0.0;
+            hasPrevGyro = false;
+            rejectTimerS = 0.0;
+        }
+
+        void resetPrevGyroZero() {
+            prevWx = 0.0; prevWy = 0.0; prevWz = 0.0;
+            hasPrevGyro = true;
+        }
+
+        void clearPrevGyro() {
+            prevWx = 0.0; prevWy = 0.0; prevWz = 0.0;
+            hasPrevGyro = false;
+        }
+
+        void setGravity(double ux, double uy, double uz) {
+            double len = Math.sqrt(ux * ux + uy * uy + uz * uz);
+            if (len < 1e-6) return;
+            double nx = ux / len;
+            double ny = uy / len;
+            double nz = uz / len;
+            double dot = nz;
+            if (dot > -0.999999) {
+                double s = Math.sqrt((1.0 + dot) * 2.0);
+                qw = 0.5 * s;
+                qx = ny / s;
+                qy = -nx / s;
+                qz = 0.0;
+            } else {
+                qw = 0.0; qx = 1.0; qy = 0.0; qz = 0.0;
+            }
+            normalizeAndProject();
+            rejectTimerS = 0.0;
+        }
+
+        void updateGyro(double wx, double wy, double wz, double dt) {
+            double mx = hasPrevGyro ? 0.5 * (prevWx + wx) : wx;
+            double my = hasPrevGyro ? 0.5 * (prevWy + wy) : wy;
+            double mz = hasPrevGyro ? 0.5 * (prevWz + wz) : wz;
+            prevWx = wx; prevWy = wy; prevWz = wz;
+            hasPrevGyro = true;
+            integrateQuaternion(mx, my, mz, dt);
+        }
+
+        boolean fuseAccel(
+                double ax, double ay, double az,
+                double gMag0, double gyroMag, double dt,
+                boolean allowCorrection,
+                double magTol, double recoverGyroLimit, double recoverTimeS, double recoverMagCap) {
+            double aNorm = Math.sqrt(ax * ax + ay * ay + az * az);
+            if (aNorm < 2.0) {
+                rejectTimerS = 0.0;
+                return false;
+            }
+            double axu = ax / aNorm;
+            double ayu = ay / aNorm;
+            double azu = az / aNorm;
+            double magErr = Math.abs(aNorm - gMag0);
+            boolean magOk = magErr < magTol;
+            boolean recoverMagOk = magErr < Math.min(magTol, recoverMagCap);
+            double dotG = axu * gx + ayu * gy + azu * gz;
+
+            if (!magOk) {
+                rejectTimerS = 0.0;
+                return false;
+            }
+            if (recoverMagOk && dotG < maxRejectCos && gyroMag < recoverGyroLimit) {
+                rejectTimerS += dt;
+                if (rejectTimerS >= recoverTimeS) {
+                    setGravity(axu, ayu, azu);
+                    return true;
+                }
+                return false;
+            }
+            rejectTimerS = 0.0;
+
+            if (!allowCorrection || dotG < maxRejectCos) {
+                return false;
+            }
+            double ex = ayu * gz - azu * gy;
+            double ey = azu * gx - axu * gz;
+            double ez = axu * gy - ayu * gx;
+            integrateQuaternion(kp * ex, kp * ey, kp * ez, dt);
+            return false;
+        }
+
+        void integrateQuaternion(double wx, double wy, double wz, double dt) {
+            double wLen = Math.sqrt(wx * wx + wy * wy + wz * wz);
+            double theta = wLen * dt;
+            if (theta < 1e-8) return;
+            double half = 0.5 * theta;
+            double s = Math.sin(half) / wLen;
+            double dw = Math.cos(half);
+            double dx = wx * s;
+            double dy = wy * s;
+            double dz = wz * s;
+
+            double w = qw, x = qx, y = qy, z = qz;
+            qw = w * dw - x * dx - y * dy - z * dz;
+            qx = w * dx + x * dw + y * dz - z * dy;
+            qy = w * dy - x * dz + y * dw + z * dx;
+            qz = w * dz + x * dy - y * dx + z * dw;
+            normalizeAndProject();
+        }
+
+        private void normalizeAndProject() {
+            double n = Math.sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
+            if (n > 1e-6) {
+                double inv = 1.0 / n;
+                qw *= inv; qx *= inv; qy *= inv; qz *= inv;
+            } else {
+                qw = 1.0; qx = 0.0; qy = 0.0; qz = 0.0;
+            }
+            gx = 2.0 * (qx * qz - qw * qy);
+            gy = 2.0 * (qy * qz + qw * qx);
+            gz = qw * qw - qx * qx - qy * qy + qz * qz;
+            double gl = Math.sqrt(gx * gx + gy * gy + gz * gz);
+            if (gl > 1e-6) {
+                gx /= gl; gy /= gl; gz /= gl;
+            }
+        }
+    }
+
+    private final SensorManager sensorManager;
+    private final Sensor accelSensor;
+    private final Sensor gyroSensor;
+    private final Listener listener;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    private volatile boolean running = false;
+    private volatile boolean paused = false;
+    private volatile String engine = "gyro"; // "accel" | "gyro"
+    private volatile double dpiScale = 1.25;
+    private volatile boolean invertAxes = false;
+
+    // Shared telemetry / Hz tracking
+    private int sampleCount = 0;
+    private long hzWindowStartMs = 0L;
+    private int currentHz = 0;
+    private long lastTelemetryMs = 0L;
+
+    // ==== GyroMouseTracker state (空中飞鼠) ====
+    private static final int GYRO_CALIB_SAMPLES = 25;
+    private static final int GYRO_WIN_LEN = 18;
+    private boolean gCalibrating = true;
+    private int gCalibCount = 0;
+    private double gSumX = 0, gSumY = 0, gSumZ = 0;
+    private double gMinX = 999, gMaxX = -999, gMinY = 999, gMaxY = -999, gMinZ = 999, gMaxZ = -999;
+    private double gBiasX = 0, gBiasY = 0, gBiasZ = 0;
+    private int gStillStreak = 0;
+    private final FusionAhrsLite gAhrs = new FusionAhrsLite(1.0, 18.0);
+    private double gUpX = 0, gUpY = 0, gUpZ = 1;
+    private boolean gHasGravity = false;
+    private long gLastAccelTsNs = 0L;
+    private long gLastGyroTsNs = 0L;
+    private double gLastGyroMag = 0.0;
+    private final OneEuroFilter1D gEuroX = new OneEuroFilter1D(1.15, 0.95, 1.5);
+    private final OneEuroFilter1D gEuroY = new OneEuroFilter1D(1.15, 0.95, 1.5);
+    private final float[] gWinX = new float[GYRO_WIN_LEN];
+    private final float[] gWinY = new float[GYRO_WIN_LEN];
+    private final float[] gWinZ = new float[GYRO_WIN_LEN];
+    private int gWinIdx = 0;
+    private int gWinCount = 0;
+    private double gAccDx = 0, gAccDy = 0;
+
+    // ==== AccelMouseTracker state (位移飞鼠) ====
+    private static final int ACCEL_CALIB_SAMPLES = 45;
+    private static final int ACCEL_WIN_LEN = 14;
+    private boolean aCalibrating = true;
+    private int aCalibCount = 0;
+    private double aSumX = 0, aSumY = 0, aSumZ = 0;
+    private double aMinX = 999, aMaxX = -999, aMinY = 999, aMaxY = -999, aMinZ = 999, aMaxZ = -999;
+    private double gMag0 = 9.80665;
+    private double u0x = 0, u0y = 0, u0z = 1;
+    private double exX = 1, exY = 0, exZ = 0;
+    private double eyX = 0, eyY = 1, eyZ = 0;
+    private final FusionAhrsLite aAhrs = new FusionAhrsLite(0.6, 14.0);
+    private double aGyroBiasX = 0, aGyroBiasY = 0, aGyroBiasZ = 0;
+    private double aGyroSumX = 0, aGyroSumY = 0, aGyroSumZ = 0;
+    private int aGyroCalibCount = 0;
+    private long aLastAccelTsNs = 0L;
+    private long aLastGyroTsNs = 0L;
+    private final OneEuroFilter1D aEuroX = new OneEuroFilter1D(1.5, 0.85, 1.5);
+    private final OneEuroFilter1D aEuroY = new OneEuroFilter1D(1.5, 0.85, 1.5);
+    private final float[] aWinX = new float[ACCEL_WIN_LEN];
+    private final float[] aWinY = new float[ACCEL_WIN_LEN];
+    private final float[] aWinZ = new float[ACCEL_WIN_LEN];
+    private int aWinIdx = 0;
+    private int aWinCount = 0;
+    private double aVelX = 0, aVelY = 0;
+    private double aPrevAx = 0, aPrevAy = 0;
+    private double aQuietTimerS = 0.0;
+    private double aLiftTimerS = 0.0;
+    private double aLandTimerS = 0.0;
+    private boolean aLifted = false;
+    private double aAccDx = 0, aAccDy = 0;
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (!running || event == null || event.values == null || event.values.length < 3) {
+            return;
+        }
+        int type = event.sensor.getType();
+        if ("gyro".equals(engine)) {
+            if (type == Sensor.TYPE_ACCELEROMETER) {
+                onGyroModeAccel(event.values[0], event.values[1], event.values[2], event.timestamp);
+            } else if (type == Sensor.TYPE_GYROSCOPE) {
+                onGyroModeSample(event.values[0], event.values[1], event.values[2], event.timestamp);
+            }
+        } else {
+            if (type == Sensor.TYPE_GYROSCOPE) {
+                onAccelModeGyro(event.values[0], event.values[1], event.values[2], event.timestamp);
+            } else if (type == Sensor.TYPE_ACCELEROMETER) {
+                onAccelModeSample(event.values[0], event.values[1], event.values[2], event.timestamp);
+            }
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    public ImuMouseTracker(Context context, Listener listener) {
+        this.sensorManager = (SensorManager) context.getSystemService(Context.SENSOR_SERVICE);
+        this.accelSensor = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) : null;
+        this.gyroSensor = sensorManager != null ? sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE) : null;
+        this.listener = listener;
+    }
+
+    public synchronized void setDpiScale(double scale) {
+        this.dpiScale = Math.max(0.4, Math.min(6.0, scale));
+    }
+
+    public synchronized void setInvertAxes(boolean inv) {
+        if (this.invertAxes != inv) {
+            this.invertAxes = inv;
+            gEuroX.reset(); gEuroY.reset();
+            aEuroX.reset(); aEuroY.reset();
+            gAccDx = 0; gAccDy = 0;
+            aAccDx = 0; aAccDy = 0;
+            aVelX = 0; aVelY = 0;
+        }
+    }
+
+    public synchronized void setPaused(boolean p) {
+        boolean wasPaused = this.paused;
+        this.paused = p;
+        if (p) {
+            gAccDx = 0; gAccDy = 0;
+            aAccDx = 0; aAccDy = 0;
+            aVelX = 0; aVelY = 0;
+            gEuroX.reset(); gEuroY.reset();
+            aEuroX.reset(); aEuroY.reset();
+        } else if (wasPaused) {
+            gWinIdx = 0; gWinCount = 0; gStillStreak = 0;
+            aWinIdx = 0; aWinCount = 0; aQuietTimerS = 0;
+            gAccDx = 0; gAccDy = 0;
+            aAccDx = 0; aAccDy = 0;
+            aVelX = 0; aVelY = 0;
+            gEuroX.reset(); gEuroY.reset();
+            aEuroX.reset(); aEuroY.reset();
+        }
+    }
+
+    public synchronized void recalibrate() {
+        if ("gyro".equals(engine)) {
+            resetGyroCalib();
+            if (running) {
+                emitTelemetry("空中飞鼠归零中...", "请保持静止 0.3 秒", false, 0, 0, true);
+            }
+        } else {
+            resetAccelCalib();
+            if (running) {
+                emitTelemetry("位移飞鼠校准中...", "请平放静止 0.5 秒", false, 0, 0, true);
+            }
+        }
+    }
+
+    public synchronized String start(String mode) {
+        stop();
+        this.engine = "accel".equals(mode) ? "accel" : "gyro";
+        this.paused = false;
+        this.sampleCount = 0;
+        this.hzWindowStartMs = System.currentTimeMillis();
+        this.currentHz = 0;
+        this.lastTelemetryMs = 0L;
+
+        if (sensorManager == null) {
+            return "传感器服务不可用";
+        }
+
+        if ("gyro".equals(engine)) {
+            if (gyroSensor == null) {
+                return "当前设备不支持陀螺仪，无法启动空中飞鼠";
+            }
+            gAhrs.reset();
+            gHasGravity = false;
+            gUpX = 0; gUpY = 0; gUpZ = 1;
+            resetGyroCalib();
+            if (accelSensor != null) {
+                sensorManager.registerListener(this, accelSensor, 20000);
+            }
+            boolean ok = sensorManager.registerListener(this, gyroSensor, 10000);
+            if (!ok) {
+                sensorManager.unregisterListener(this);
+                return "陀螺仪启动失败";
+            }
+            running = true;
+            emitTelemetry("空中飞鼠归零中...", "请保持静止 0.3 秒", false, 0, 0, true);
+            return "";
+        } else {
+            if (accelSensor == null) {
+                return "当前设备不支持加速度计，无法启动位移飞鼠";
+            }
+            aAhrs.reset();
+            resetAccelCalib();
+            if (gyroSensor != null) {
+                sensorManager.registerListener(this, gyroSensor, 10000);
+            }
+            boolean ok = sensorManager.registerListener(this, accelSensor, 10000);
+            if (!ok) {
+                sensorManager.unregisterListener(this);
+                return "加速度计启动失败";
+            }
+            running = true;
+            emitTelemetry("位移飞鼠校准中...", "请平放静止 0.5 秒", false, 0, 0, true);
+            return "";
+        }
+    }
+
+    public synchronized void stop() {
+        boolean wasRunning = running;
+        running = false;
+        if (sensorManager != null) {
+            try {
+                sensorManager.unregisterListener(this);
+            } catch (Exception ignored) {
+            }
+        }
+        gAccDx = 0; gAccDy = 0;
+        aAccDx = 0; aAccDy = 0;
+        aVelX = 0; aVelY = 0;
+        if (wasRunning) {
+            emitTelemetry("已停止", "0Hz", false, 0, 0, true);
+        }
+    }
+
+    private void resetGyroCalib() {
+        gCalibrating = true;
+        gCalibCount = 0;
+        gSumX = 0; gSumY = 0; gSumZ = 0;
+        gMinX = 999; gMaxX = -999; gMinY = 999; gMaxY = -999; gMinZ = 999; gMaxZ = -999;
+        gStillStreak = 0;
+        gLastGyroMag = 0;
+        gAhrs.clearPrevGyro();
+        gEuroX.reset(); gEuroY.reset();
+        gWinIdx = 0; gWinCount = 0;
+        gLastGyroTsNs = 0L; gLastAccelTsNs = 0L;
+        gAccDx = 0; gAccDy = 0;
+    }
+
+    private void resetAccelCalib() {
+        aCalibrating = true;
+        aCalibCount = 0;
+        aSumX = 0; aSumY = 0; aSumZ = 0;
+        aMinX = 999; aMaxX = -999; aMinY = 999; aMaxY = -999; aMinZ = 999; aMaxZ = -999;
+        aGyroSumX = 0; aGyroSumY = 0; aGyroSumZ = 0;
+        aGyroCalibCount = 0;
+        aAhrs.clearPrevGyro();
+        aEuroX.reset(); aEuroY.reset();
+        aWinIdx = 0; aWinCount = 0;
+        aLastAccelTsNs = 0L; aLastGyroTsNs = 0L;
+        aVelX = 0; aVelY = 0;
+        aPrevAx = 0; aPrevAy = 0;
+        aQuietTimerS = 0; aLiftTimerS = 0; aLandTimerS = 0;
+        aLifted = false;
+        aAccDx = 0; aAccDy = 0;
+    }
+
+    // =========================================================================
+    // Mode 2: GyroMouseTracker (空中飞鼠) — faithful port of ImuMouseTracker.ets
+    // =========================================================================
+    private void onGyroModeAccel(float ax, float ay, float az, long tsNs) {
+        if (!Double.isFinite(ax) || !Double.isFinite(ay) || !Double.isFinite(az) || tsNs < 0) return;
+        double aDt = 0.02;
+        if (tsNs > 0) {
+            if (gLastAccelTsNs > 0) {
+                if (tsNs <= gLastAccelTsNs) {
+                    if (gLastAccelTsNs - tsNs > 50_000_000L) gLastAccelTsNs = tsNs;
+                    return;
+                }
+                double dSec = (tsNs - gLastAccelTsNs) / 1e9;
+                if (dSec <= 0.001) return;
+                aDt = dSec < 0.1 ? dSec : 0.02;
+            }
+            gLastAccelTsNs = tsNs;
+        } else if (gLastAccelTsNs > 0) {
+            return;
+        }
+        double mag = Math.sqrt(ax * ax + ay * ay + az * az);
+        if (mag <= 2.0) return;
+        if (!gHasGravity) {
+            gAhrs.setGravity(ax / mag, ay / mag, az / mag);
+            gUpX = gAhrs.gx; gUpY = gAhrs.gy; gUpZ = gAhrs.gz;
+            gHasGravity = true;
+        } else {
+            gAhrs.fuseAccel(ax, ay, az, 9.80665, gLastGyroMag, aDt, true, 0.85, 0.45, 0.45, 0.25);
+            gUpX = gAhrs.gx; gUpY = gAhrs.gy; gUpZ = gAhrs.gz;
+        }
+    }
+
+    private void onGyroModeSample(float gxRaw, float gyRaw, float gzRaw, long tsNs) {
+        if (!Double.isFinite(gxRaw) || !Double.isFinite(gyRaw) || !Double.isFinite(gzRaw) || tsNs < 0) return;
+        double dt = 0.01;
+        if (tsNs > 0) {
+            if (gLastGyroTsNs > 0) {
+                if (tsNs <= gLastGyroTsNs) {
+                    if (gLastGyroTsNs - tsNs > 50_000_000L) {
+                        gLastGyroTsNs = tsNs;
+                        gAhrs.clearPrevGyro();
+                        gEuroX.reset(); gEuroY.reset();
+                    }
+                    return;
+                }
+                double dSec = (tsNs - gLastGyroTsNs) / 1e9;
+                if (dSec <= 0.0005) return;
+                dt = dSec < 0.1 ? dSec : 0.01;
+            }
+            gLastGyroTsNs = tsNs;
+        } else if (gLastGyroTsNs > 0) {
+            return;
+        }
+
+        updateHz();
+
+        if (gCalibrating) {
+            gCalibCount++;
+            gSumX += gxRaw; gSumY += gyRaw; gSumZ += gzRaw;
+            if (gxRaw < gMinX) gMinX = gxRaw; if (gxRaw > gMaxX) gMaxX = gxRaw;
+            if (gyRaw < gMinY) gMinY = gyRaw; if (gyRaw > gMaxY) gMaxY = gyRaw;
+            if (gzRaw < gMinZ) gMinZ = gzRaw; if (gzRaw > gMaxZ) gMaxZ = gzRaw;
+            double cSpread = Math.max(gMaxX - gMinX, Math.max(gMaxY - gMinY, gMaxZ - gMinZ));
+            double cMaxAbs = Math.max(
+                    Math.max(Math.abs(gMinX), Math.abs(gMaxX)),
+                    Math.max(Math.max(Math.abs(gMinY), Math.abs(gMaxY)), Math.max(Math.abs(gMinZ), Math.abs(gMaxZ))));
+            if (cSpread > 0.15 || cMaxAbs > 0.30) {
+                gCalibCount = 0;
+                gSumX = 0; gSumY = 0; gSumZ = 0;
+                gMinX = 999; gMaxX = -999; gMinY = 999; gMaxY = -999; gMinZ = 999; gMaxZ = -999;
+                gWinIdx = 0; gWinCount = 0;
+                emitTelemetry("检测到晃动，请保持静止 0.3 秒...", "等待静止", false, 0, 0, false);
+                return;
+            }
+            if (gCalibCount >= GYRO_CALIB_SAMPLES) {
+                gBiasX = gSumX / gCalibCount;
+                gBiasY = gSumY / gCalibCount;
+                gBiasZ = gSumZ / gCalibCount;
+                gCalibrating = false;
+                gStillStreak = 0;
+                gWinIdx = 0; gWinCount = 0;
+                gAhrs.resetPrevGyroZero();
+                gEuroX.reset(); gEuroY.reset();
+                emitTelemetry("空中飞鼠就绪 · 1€防抖防串轴", currentHz + "Hz · 自动零漂锁", true, 0, 0, true);
+            }
+            return;
+        }
+
+        if (paused) {
+            double pwx = gxRaw - gBiasX, pwy = gyRaw - gBiasY, pwz = gzRaw - gBiasZ;
+            gLastGyroMag = Math.sqrt(pwx * pwx + pwy * pwy + pwz * pwz);
+            if (gHasGravity) {
+                gAhrs.updateGyro(pwx, pwy, pwz, dt);
+                gUpX = gAhrs.gx; gUpY = gAhrs.gy; gUpZ = gAhrs.gz;
+            }
+            emitTelemetry("已暂停", "空中飞鼠 · " + currentHz + "Hz", false, 0, 0, false);
+            return;
+        }
+
+        gWinX[gWinIdx] = gxRaw;
+        gWinY[gWinIdx] = gyRaw;
+        gWinZ[gWinIdx] = gzRaw;
+        gWinIdx = (gWinIdx + 1) % GYRO_WIN_LEN;
+        if (gWinCount < GYRO_WIN_LEN) gWinCount++;
+
+        double wx = gxRaw - gBiasX;
+        double wy = gyRaw - gBiasY;
+        double wz = gzRaw - gBiasZ;
+        gLastGyroMag = Math.sqrt(wx * wx + wy * wy + wz * wz);
+
+        if (gHasGravity) {
+            gAhrs.updateGyro(wx, wy, wz, dt);
+            gUpX = gAhrs.gx; gUpY = gAhrs.gy; gUpZ = gAhrs.gz;
+        }
+
+        if (gWinCount >= GYRO_WIN_LEN) {
+            double sX = 0, sY = 0, sZ = 0, sqX = 0, sqY = 0, sqZ = 0;
+            for (int i = 0; i < GYRO_WIN_LEN; i++) {
+                double vx = gWinX[i], vy = gWinY[i], vz = gWinZ[i];
+                sX += vx; sY += vy; sZ += vz;
+                sqX += vx * vx; sqY += vy * vy; sqZ += vz * vz;
+            }
+            double invN = 1.0 / GYRO_WIN_LEN;
+            double invB = 1.0 / (GYRO_WIN_LEN - 1);
+            double meanX = sX * invN, meanY = sY * invN, meanZ = sZ * invN;
+            double stdX = Math.sqrt(Math.max(0, (sqX - sX * sX * invN) * invB));
+            double stdY = Math.sqrt(Math.max(0, (sqY - sY * sY * invN) * invB));
+            double stdZ = Math.sqrt(Math.max(0, (sqZ - sZ * sZ * invN) * invB));
+            double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
+            double maxRes = Math.max(Math.abs(meanX - gBiasX), Math.max(Math.abs(meanY - gBiasY), Math.abs(meanZ - gBiasZ)));
+            if (maxStd < 0.035 && maxRes < 0.12) gStillStreak++;
+            else gStillStreak = 0;
+            boolean gentleHold = maxStd < 0.045 && maxRes < 0.035;
+            if ((maxStd < 0.030 && maxRes < 0.08) || (gStillStreak >= 28 && maxRes < 0.12) || gentleHold) {
+                if (gentleHold && maxRes >= 0.02) {
+                    gBiasX = gBiasX * 0.80 + meanX * 0.20;
+                    gBiasY = gBiasY * 0.80 + meanY * 0.20;
+                    gBiasZ = gBiasZ * 0.80 + meanZ * 0.20;
+                } else {
+                    gBiasX = meanX; gBiasY = meanY; gBiasZ = meanZ;
+                }
+                gLastGyroMag = 0;
+                gAhrs.resetPrevGyroZero();
+                gEuroX.reset(); gEuroY.reset();
+                gAccDx = 0; gAccDy = 0;
+                emitTelemetry("空中飞鼠 · 静止归零锁", "零漂锁定 · " + currentHz + "Hz", true, 0, 0, false);
+                return;
+            }
+        }
+
+        double omegaYaw = wx * gUpX + wy * gUpY + wz * gUpZ;
+        double rx = gUpY * gUpY + gUpZ * gUpZ;
+        double ry = -gUpX * gUpY;
+        double rz = -gUpX * gUpZ;
+        double rLen = Math.sqrt(rx * rx + ry * ry + rz * rz);
+        if (rLen > 1e-6) {
+            rx /= rLen; ry /= rLen; rz /= rLen;
+        } else {
+            rx = 0; ry = 0; rz = gUpX >= 0 ? -1 : 1;
+        }
+        double omegaPitch = wx * rx + wy * ry + wz * rz;
+
+        double rawDx = -omegaYaw;
+        double rawDy = -omegaPitch * 1.45;
+        if (invertAxes) {
+            rawDx = -rawDx;
+            rawDy = -rawDy;
+        }
+
+        double filtDx = gEuroX.filter(rawDx, dt);
+        double filtDy = gEuroY.filter(rawDy, dt);
+        double speed = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
+        double deadzone = 0.022;
+        int sendX = 0, sendY = 0;
+
+        if (speed > deadzone) {
+            double effective = (speed - deadzone) / speed;
+            double dpi = dpiScale;
+            double slowGain = Math.sqrt(dpi);
+            double fastGain = dpi * 1.15;
+            double tCurve = Math.min(1.0, Math.max(0.0, (speed - 0.10) / 1.50));
+            double curve = tCurve * tCurve * (3.0 - 2.0 * tCurve);
+            double dynGain = slowGain * (1.0 - curve) + fastGain * curve;
+            double speedBoost = 0.35 + 0.65 * Math.min(1.6, speed * 1.15);
+            double gain = 700.0 * dynGain * speedBoost * dt;
+
+            gAccDx += filtDx * effective * gain;
+            gAccDy += filtDy * effective * gain;
+            sendX = (int) Math.round(gAccDx);
+            sendY = (int) Math.round(gAccDy);
+            gAccDx -= sendX;
+            gAccDy -= sendY;
+
+            if ((sendX != 0 || sendY != 0) && listener != null) {
+                listener.onDelta(sendX, sendY);
+            }
+        } else {
+            gAccDx = 0; gAccDy = 0;
+        }
+
+        emitTelemetry(
+                "空中飞鼠 · 世界轴追踪中",
+                String.format(java.util.Locale.US, "Yaw %.2f · Pitch %.2f · %dHz", -omegaYaw, -omegaPitch, currentHz),
+                true, sendX, sendY, false);
+    }
+
+    // =========================================================================
+    // Mode 1: AccelMouseTracker (位移飞鼠) — Fixed-frame impulse + rest anchor
+    // =========================================================================
+    private void onAccelModeGyro(float gxRaw, float gyRaw, float gzRaw, long tsNs) {
+        if (!Double.isFinite(gxRaw) || !Double.isFinite(gyRaw) || !Double.isFinite(gzRaw) || tsNs < 0) return;
+        double dt = 0.01;
+        if (tsNs > 0) {
+            if (aLastGyroTsNs > 0) {
+                if (tsNs <= aLastGyroTsNs) {
+                    if (aLastGyroTsNs - tsNs > 50_000_000L) {
+                        aLastGyroTsNs = tsNs;
+                        aAhrs.clearPrevGyro();
+                    }
+                    return;
+                }
+                double dSec = (tsNs - aLastGyroTsNs) / 1e9;
+                if (dSec <= 0.0005) return;
+                dt = dSec < 0.1 ? dSec : 0.01;
+            }
+            aLastGyroTsNs = tsNs;
+        } else if (aLastGyroTsNs > 0) {
+            return;
+        }
+        if (aCalibrating) {
+            aGyroSumX += gxRaw; aGyroSumY += gyRaw; aGyroSumZ += gzRaw;
+            aGyroCalibCount++;
+            return;
+        }
+        aAhrs.updateGyro(gxRaw - aGyroBiasX, gyRaw - aGyroBiasY, gzRaw - aGyroBiasZ, dt);
+    }
+
+    private void onAccelModeSample(float axRaw, float ayRaw, float azRaw, long tsNs) {
+        if (!Double.isFinite(axRaw) || !Double.isFinite(ayRaw) || !Double.isFinite(azRaw) || tsNs < 0) return;
+        double dt = 0.01;
+        if (tsNs > 0) {
+            if (aLastAccelTsNs > 0) {
+                if (tsNs <= aLastAccelTsNs) {
+                    if (aLastAccelTsNs - tsNs > 50_000_000L) {
+                        aLastAccelTsNs = tsNs;
+                        aEuroX.reset(); aEuroY.reset();
+                    }
+                    return;
+                }
+                double dSec = (tsNs - aLastAccelTsNs) / 1e9;
+                if (dSec <= 0.0005) return;
+                dt = dSec < 0.1 ? dSec : 0.01;
+            }
+            aLastAccelTsNs = tsNs;
+        } else if (aLastAccelTsNs > 0) {
+            return;
+        }
+
+        updateHz();
+
+        if (aCalibrating) {
+            aCalibCount++;
+            aSumX += axRaw; aSumY += ayRaw; aSumZ += azRaw;
+            if (axRaw < aMinX) aMinX = axRaw; if (axRaw > aMaxX) aMaxX = axRaw;
+            if (ayRaw < aMinY) aMinY = ayRaw; if (ayRaw > aMaxY) aMaxY = ayRaw;
+            if (azRaw < aMinZ) aMinZ = azRaw; if (azRaw > aMaxZ) aMaxZ = azRaw;
+            double spread = Math.max(aMaxX - aMinX, Math.max(aMaxY - aMinY, aMaxZ - aMinZ));
+            if (spread > 0.65) {
+                aCalibCount = 0;
+                aSumX = 0; aSumY = 0; aSumZ = 0;
+                aMinX = 999; aMaxX = -999; aMinY = 999; aMaxY = -999; aMinZ = 999; aMaxZ = -999;
+                aGyroSumX = 0; aGyroSumY = 0; aGyroSumZ = 0; aGyroCalibCount = 0;
+                emitTelemetry("检测到晃动，请平放静止 0.5 秒...", "等待静止", false, 0, 0, false);
+                return;
+            }
+            if (aCalibCount >= ACCEL_CALIB_SAMPLES) {
+                double mx = aSumX / aCalibCount;
+                double my = aSumY / aCalibCount;
+                double mz = aSumZ / aCalibCount;
+                gMag0 = Math.sqrt(mx * mx + my * my + mz * mz);
+                if (gMag0 < 2.0) gMag0 = 9.80665;
+                u0x = mx / gMag0; u0y = my / gMag0; u0z = mz / gMag0;
+                if (aGyroCalibCount > 0) {
+                    aGyroBiasX = aGyroSumX / aGyroCalibCount;
+                    aGyroBiasY = aGyroSumY / aGyroCalibCount;
+                    aGyroBiasZ = aGyroSumZ / aGyroCalibCount;
+                }
+                buildTangentBasis(u0x, u0y, u0z);
+                aAhrs.setGravity(u0x, u0y, u0z);
+                aCalibrating = false;
+                aWinIdx = 0; aWinCount = 0;
+                aVelX = 0; aVelY = 0;
+                aPrevAx = 0; aPrevAy = 0;
+                aEuroX.reset(); aEuroY.reset();
+                emitTelemetry("位移飞鼠就绪 · 桌面平移操控", currentHz + "Hz · 静止锚定", true, 0, 0, true);
+            }
+            return;
+        }
+
+        if (paused) {
+            aVelX = 0; aVelY = 0; aAccDx = 0; aAccDy = 0;
+            emitTelemetry("已暂停", "位移飞鼠 · " + currentHz + "Hz", false, 0, 0, false);
+            return;
+        }
+
+        // Remove gravity using AHRS-projected body-frame gravity unit vector
+        double linX = axRaw - aAhrs.gx * gMag0;
+        double linY = ayRaw - aAhrs.gy * gMag0;
+        double linZ = azRaw - aAhrs.gz * gMag0;
+
+        // Normal impulse lift-to-reset check
+        double aMag = Math.sqrt(axRaw * axRaw + ayRaw * ayRaw + azRaw * azRaw);
+        double normalImp = Math.abs(linX * aAhrs.gx + linY * aAhrs.gy + linZ * aAhrs.gz);
+        double magDev = Math.abs(aMag - gMag0);
+        if (normalImp > 1.3 || magDev > 2.2) {
+            aLiftTimerS += dt;
+            aLandTimerS = 0.0;
+            if (aLiftTimerS >= 0.08) {
+                aLifted = true;
+                aVelX = 0; aVelY = 0; aAccDx = 0; aAccDy = 0;
+                aPrevAx = 0; aPrevAy = 0;
+            }
+        } else {
+            aLiftTimerS = 0.0;
+            if (aLifted && magDev < 0.45 && normalImp < 0.35) {
+                aLandTimerS += dt;
+                if (aLandTimerS >= 0.11) {
+                    aLifted = false;
+                    aLandTimerS = 0.0;
+                    aAhrs.setGravity(axRaw / Math.max(2.0, aMag), ayRaw / Math.max(2.0, aMag), azRaw / Math.max(2.0, aMag));
+                    buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
+                    aEuroX.reset(); aEuroY.reset();
+                }
+            }
+        }
+        if (aLifted) {
+            emitTelemetry("位移飞鼠 · 抬起重置中", "放下静止后恢复", true, 0, 0, false);
+            return;
+        }
+
+        // Sliding window stationary check (rest anchoring)
+        aWinX[aWinIdx] = axRaw; aWinY[aWinIdx] = ayRaw; aWinZ[aWinIdx] = azRaw;
+        aWinIdx = (aWinIdx + 1) % ACCEL_WIN_LEN;
+        if (aWinCount < ACCEL_WIN_LEN) aWinCount++;
+
+        double hAx = linX * exX + linY * exY + linZ * exZ;
+        double hAy = linX * eyX + linY * eyY + linZ * eyZ;
+        if (invertAxes) {
+            hAx = -hAx;
+            hAy = -hAy;
+        }
+        double fAx = aEuroX.filter(hAx, dt);
+        double fAy = aEuroY.filter(hAy, dt);
+        double hMag = Math.sqrt(fAx * fAx + fAy * fAy);
+
+        if (aWinCount >= ACCEL_WIN_LEN && hMag < 0.20) {
+            double sX = 0, sY = 0, sZ = 0, sqX = 0, sqY = 0, sqZ = 0;
+            for (int i = 0; i < ACCEL_WIN_LEN; i++) {
+                double vx = aWinX[i], vy = aWinY[i], vz = aWinZ[i];
+                sX += vx; sY += vy; sZ += vz;
+                sqX += vx * vx; sqY += vy * vy; sqZ += vz * vz;
+            }
+            double invN = 1.0 / ACCEL_WIN_LEN;
+            double invB = 1.0 / (ACCEL_WIN_LEN - 1);
+            double stdX = Math.sqrt(Math.max(0, (sqX - sX * sX * invN) * invB));
+            double stdY = Math.sqrt(Math.max(0, (sqY - sY * sY * invN) * invB));
+            double stdZ = Math.sqrt(Math.max(0, (sqZ - sZ * sZ * invN) * invB));
+            double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
+            if (maxStd < 0.14) {
+                aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, 0.0, dt, true, 0.35, 0.25, 0.35, 0.30);
+            }
+        }
+
+        // Push-and-brake impulse integration with fast rest decay (tau=25ms, hard zero at 65ms)
+        double startGate = 0.24;
+        if (hMag > startGate) {
+            aQuietTimerS = 0.0;
+            double eff = (hMag - startGate) / hMag;
+            double ix = fAx * eff;
+            double iy = -fAy * eff;
+            double newVx = aVelX + 0.5 * (aPrevAx + ix) * dt;
+            double newVy = aVelY + 0.5 * (aPrevAy + iy) * dt;
+            aVelX = newVx;
+            aVelY = newVy;
+            aPrevAx = ix;
+            aPrevAy = iy;
+        } else {
+            aQuietTimerS += dt;
+            aPrevAx = 0.0;
+            aPrevAy = 0.0;
+            if (aQuietTimerS >= 0.065) {
+                aVelX = 0.0;
+                aVelY = 0.0;
+                aAccDx = 0.0;
+                aAccDy = 0.0;
+            } else if (aQuietTimerS >= 0.030) {
+                double decay = Math.exp(-dt / 0.025);
+                aVelX *= decay;
+                aVelY *= decay;
+            }
+        }
+
+        double speed = Math.sqrt(aVelX * aVelX + aVelY * aVelY);
+        int sendX = 0, sendY = 0;
+        if (speed > 0.008) {
+            double gain = 1400.0 * dpiScale * dt;
+            aAccDx += aVelX * gain;
+            aAccDy += aVelY * gain;
+            sendX = (int) Math.round(aAccDx);
+            sendY = (int) Math.round(aAccDy);
+            aAccDx -= sendX;
+            aAccDy -= sendY;
+            if ((sendX != 0 || sendY != 0) && listener != null) {
+                listener.onDelta(sendX, sendY);
+            }
+        }
+
+        emitTelemetry(
+                "位移飞鼠 · 桌面追踪中",
+                String.format(java.util.Locale.US, "Vx %.2f · Vy %.2f · %dHz", aVelX, aVelY, currentHz),
+                true, sendX, sendY, false);
+    }
+
+    private void buildTangentBasis(double ux, double uy, double uz) {
+        // Project device +X onto plane orthogonal to gravity u
+        double dotX = ux;
+        exX = 1.0 - dotX * ux;
+        exY = -dotX * uy;
+        exZ = -dotX * uz;
+        double lx = Math.sqrt(exX * exX + exY * exY + exZ * exZ);
+        if (lx < 1e-4) {
+            exX = 0; exY = 1; exZ = 0;
+        } else {
+            exX /= lx; exY /= lx; exZ /= lx;
+        }
+        // ey = u x ex
+        eyX = uy * exZ - uz * exY;
+        eyY = uz * exX - ux * exZ;
+        eyZ = ux * exY - uy * exX;
+        double ly = Math.sqrt(eyX * eyX + eyY * eyY + eyZ * eyZ);
+        if (ly > 1e-6) {
+            eyX /= ly; eyY /= ly; eyZ /= ly;
+        }
+    }
+
+    private void updateHz() {
+        long now = System.currentTimeMillis();
+        sampleCount++;
+        if (now < hzWindowStartMs) {
+            hzWindowStartMs = now;
+            sampleCount = 1;
+        } else if (now - hzWindowStartMs >= 1000L) {
+            currentHz = (int) Math.round((sampleCount * 1000.0) / Math.max(1L, now - hzWindowStartMs));
+            sampleCount = 0;
+            hzWindowStartMs = now;
+        }
+    }
+
+    private void emitTelemetry(String statusText, String metricText, boolean trackingOk, int dx, int dy, boolean force) {
+        if (listener == null) return;
+        long now = System.currentTimeMillis();
+        if (!force && now >= lastTelemetryMs && now - lastTelemetryMs < 120L) return;
+        lastTelemetryMs = now;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("running", running);
+            obj.put("calibrating", "gyro".equals(engine) ? gCalibrating : aCalibrating);
+            obj.put("hz", currentHz);
+            obj.put("statusText", statusText);
+            obj.put("metricText", metricText);
+            obj.put("trackingOk", trackingOk);
+            obj.put("lastDx", dx);
+            obj.put("lastDy", dy);
+            final String json = obj.toString();
+            mainHandler.post(() -> listener.onTelemetry(json));
+        } catch (Exception ignored) {
+        }
+    }
+}

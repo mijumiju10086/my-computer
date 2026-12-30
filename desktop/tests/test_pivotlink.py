@@ -416,14 +416,17 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version alignment (PC v2.2.0; Android Tablet v2.2.3 with direct Phone Trackpad; HarmonyOS v2.0.0 in AGC internal test)
+        # Version alignment (PC v2.2.0; Android Tablet v2.2.4 with fly-mouse & direct Phone Trackpad; HarmonyOS v2.2.0)
         self.assertEqual(server.APP_VERSION, "2.2.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
-        self.assertIn('versionName="2.2.3"', am)
-        self.assertIn('versionCode="223"', am)
+        self.assertIn('versionName="2.2.4"', am)
+        self.assertIn('versionCode="224"', am)
+        self.assertIn('android.hardware.sensor.accelerometer', am)
+        self.assertIn('android.hardware.sensor.gyroscope', am)
         self.assertIn('android:name=".TabletCursorService"', am)
         self.assertIn('@xml/accessibility_cursor_config', am)
+        self.assertTrue(os.path.isfile(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "ImuMouseTracker.java")))
         self.assertTrue(os.path.isfile(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "TabletCursorService.java")))
         self.assertTrue(os.path.isfile(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "TabletPointerReceiver.java")))
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:

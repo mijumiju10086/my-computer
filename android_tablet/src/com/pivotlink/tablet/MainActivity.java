@@ -151,7 +151,36 @@ public class MainActivity extends Activity {
     private volatile boolean volumeMouseMode = false;
     private boolean volLeftHeld = false;
     private boolean volRightHeld = false;
+    private ImuMouseTracker imuMouseTracker = null;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
+
+    private synchronized ImuMouseTracker getOrCreateImuMouseTracker() {
+        if (imuMouseTracker == null) {
+            imuMouseTracker = new ImuMouseTracker(getApplicationContext(), new ImuMouseTracker.Listener() {
+                @Override
+                public void onDelta(final int dx, final int dy) {
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript(
+                                    "if(window.__onFlyMouseDelta){window.__onFlyMouseDelta(" + dx + "," + dy + ");}",
+                                    null);
+                        }
+                    });
+                }
+
+                @Override
+                public void onTelemetry(final String json) {
+                    if (webView != null) {
+                        webView.evaluateJavascript(
+                                "if(window.__onFlyMouseTelemetry){try{window.__onFlyMouseTelemetry("
+                                        + JSONObject.quote(json) + ");}catch(_e){}}",
+                                null);
+                    }
+                }
+            });
+        }
+        return imuMouseTracker;
+    }
 
     private void dispatchPhoneTouchpadStatusToWeb(final String statusJson) {
         runOnUiThread(() -> {
@@ -916,6 +945,9 @@ public class MainActivity extends Activity {
         super.onPause();
         releaseHeldVolumeMouseButtons();
         stopPcDiscovery();
+        if (imuMouseTracker != null) {
+            imuMouseTracker.stop();
+        }
         if (webView != null) {
             webView.evaluateJavascript("window.__onNativePause && window.__onNativePause()", null);
         }
@@ -1085,6 +1117,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (imuMouseTracker != null) {
+            imuMouseTracker.stop();
+        }
         TabletPointerReceiver r = TabletPointerReceiver.getInstanceOrNull();
         if (r != null) {
             r.clearStatusListener(phoneStatusListener);
@@ -1843,6 +1878,43 @@ public class MainActivity extends Activity {
             if (!enabled) {
                 releaseHeldVolumeMouseButtons();
             }
+        }
+
+        @JavascriptInterface
+        public String startFlyMouse(final String mode) {
+            ImuMouseTracker tracker = getOrCreateImuMouseTracker();
+            return tracker.start(mode);
+        }
+
+        @JavascriptInterface
+        public void stopFlyMouse() {
+            if (imuMouseTracker != null) {
+                imuMouseTracker.stop();
+            }
+        }
+
+        @JavascriptInterface
+        public void recalibrateFlyMouse() {
+            if (imuMouseTracker != null) {
+                imuMouseTracker.recalibrate();
+            }
+        }
+
+        @JavascriptInterface
+        public void setFlyMouseDpi(final double scale) {
+            getOrCreateImuMouseTracker().setDpiScale(scale);
+        }
+
+        @JavascriptInterface
+        public void setFlyMousePaused(final boolean paused) {
+            if (imuMouseTracker != null) {
+                imuMouseTracker.setPaused(paused);
+            }
+        }
+
+        @JavascriptInterface
+        public void setFlyMouseInvertAxes(final boolean invert) {
+            getOrCreateImuMouseTracker().setInvertAxes(invert);
         }
 
         @JavascriptInterface
