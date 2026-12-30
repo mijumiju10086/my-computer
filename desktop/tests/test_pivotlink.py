@@ -416,7 +416,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         _, tab_res = tablet_server._safe_unique_upload_path(self.tmpdir, "NUL.tar.gz")
         self.assertTrue(tab_res.startswith("_"))
 
-        # Version alignment (PC v2.2.0; Android Tablet v2.2.4 with fly-mouse & direct Phone Trackpad; HarmonyOS v2.2.0)
+        # Version alignment (PC v2.2.0; Android Tablet v2.2.4 with fly-mouse & direct Phone Trackpad; HarmonyOS v2.2.4)
         self.assertEqual(server.APP_VERSION, "2.2.0")
         with open(os.path.join(repo_root, "android_tablet", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             am = f.read()
@@ -431,8 +431,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "TabletPointerReceiver.java")))
         with open(os.path.join(repo_root, "harmony", "AppScope", "app.json5"), "r", encoding="utf-8") as f:
             ha = f.read()
-        self.assertIn('"versionName": "2.2.0"', ha)
-        self.assertIn('"versionCode": 1000220', ha)
+        self.assertIn('"versionName": "2.2.4"', ha)
+        self.assertIn('"versionCode": 1000224', ha)
 
         import qr_svg
         svg = qr_svg.render_qr_svg("http://192.168.1.100:19801/?pin=123456")
