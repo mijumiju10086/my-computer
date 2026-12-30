@@ -6569,6 +6569,19 @@ struct Index {
   }
 
   @Builder
+  buildFlyMouseTestBadge(forceDark: boolean = false) {
+    Text('测试')
+      .fontSize(9.5)
+      .fontWeight(FontWeight.Medium)
+      .fontColor((forceDark || this.darkMode) ? '#D4D4D8' : '#52525B')
+      .backgroundColor((forceDark || this.darkMode) ? '#27272A' : '#E4E4E7')
+      .border({ width: 0.8, color: (forceDark || this.darkMode) ? '#3F3F46' : '#D4D4D8', radius: 6 })
+      .borderRadius(6)
+      .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
+      .maxLines(1)
+  }
+
+  @Builder
   buildOpticalMouseView() {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 0 }) {
@@ -6584,6 +6597,17 @@ struct Index {
         if (this.opticalEngine === 'accel') {
           // DISPLACEMENT MOUSE: Collapsible Left/Right buttons; collapsed => Volume- = Left, Volume+ = Right
           Column({ space: 10 }) {
+            Row({ space: 6 }) {
+              Text('位移飞鼠')
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor('#F8FAFC')
+                .maxLines(1)
+              this.buildFlyMouseTestBadge(true)
+            }
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Center)
+
             Row({ space: 10 }) {
               if (!this.mouseBtnsCollapsed) {
                 // Left Mouse Button (supports hold-to-drag while sliding phone)
@@ -6763,11 +6787,16 @@ struct Index {
           // GYRO AIR MOUSE: Unified collapsible/expandable Left & Right buttons; collapsed => Volume- = Left, Volume+ = Right!
           Column({ space: 12 }) {
             Column({ space: 4 }) {
-              Text(this.mouseBtnsCollapsed ? '空中飞鼠 · 音量键操控' : '空中飞鼠 · 触屏左右键')
-                .fontSize(17)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#F8FAFC')
-                .maxLines(1)
+              Row({ space: 6 }) {
+                Text(this.mouseBtnsCollapsed ? '空中飞鼠 · 音量键操控' : '空中飞鼠 · 触屏左右键')
+                  .fontSize(17)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#F8FAFC')
+                  .maxLines(1)
+                this.buildFlyMouseTestBadge(true)
+              }
+              .justifyContent(FlexAlign.Center)
+              .alignItems(VerticalAlign.Center)
               Text(this.mouseBtnsCollapsed
                 ? (this.mouseVolKeyHint.length > 0 ? this.mouseVolKeyHint : '音量− 左键 · 音量+ 右键 · 支持长按拖拽')
                 : '触屏左/右键可长按拖拽 · 可折叠改用音量键')
@@ -7061,11 +7090,16 @@ struct Index {
 
           Column({ space: 14 }) {
             Row() {
-              Text(this.opticalEngine === 'accel' ? '位移飞鼠设置' : '空中飞鼠设置')
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor('#F8FAFC')
-                .layoutWeight(1)
+              Row({ space: 6 }) {
+                Text(this.opticalEngine === 'accel' ? '位移飞鼠设置' : '空中飞鼠设置')
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor('#F8FAFC')
+                  .maxLines(1)
+                this.buildFlyMouseTestBadge(true)
+              }
+              .alignItems(VerticalAlign.Center)
+              .layoutWeight(1)
               Text('✕')
                 .fontSize(16)
                 .fontColor('#94A3B8')
@@ -7522,7 +7556,9 @@ struct Index {
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                     .maxLines(1)
+                  this.buildFlyMouseTestBadge(false)
                 }
+                .alignItems(VerticalAlign.Center)
               }
               .layoutWeight(1)
               .height(40)
@@ -7545,7 +7581,9 @@ struct Index {
                     .fontWeight(FontWeight.Medium)
                     .fontColor(this.fgInk())
                     .maxLines(1)
+                  this.buildFlyMouseTestBadge(false)
                 }
+                .alignItems(VerticalAlign.Center)
               }
               .layoutWeight(1)
               .height(40)
