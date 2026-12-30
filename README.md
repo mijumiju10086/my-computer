@@ -17,8 +17,8 @@ Windows 11 电脑 ↔ HarmonyOS NEXT 手机 / 鸿蒙平板 ↔ Android 手机 / 
   - `server.py` + `ui/index.html`：桌面端控制台（`http://127.0.0.1:19800`）
   - `tablet_server.py` + `ui/tablet.html`：跨端伴侣服务（端口 `19801`，统一承接平板操控、文件双向互传与配对）
   - `tests/test_pivotlink.py`：端到端、静态红线与 AST 符号检查自动化测试套件
-- `android_tablet/`：Android 手机 / 平板原生 WebView 壳 + 单线程 HTTP/1.1 指令通道（`com.pivotlink.tablet`），含位移/空中飞鼠（测试）
-- `harmony/`：HarmonyOS NEXT ArkTS / ArkUI 手机 / 鸿蒙平板端工程（API 12+，服务端口 `19810` / 控制通道 `19813`），含位移/空中飞鼠（测试）
+- `android_tablet/`：Android 手机 / 平板原生 WebView 壳 + 单线程 HTTP/1.1 指令通道（`com.pivotlink.tablet`）；位移/空中飞鼠（测试）仅安卓手机端提供，安卓平板端无飞鼠入口
+- `harmony/`：HarmonyOS NEXT ArkTS / ArkUI 工程（API 12+，服务端口 `19810` / 控制通道 `19813`）；位移/空中飞鼠（测试）仅鸿蒙手机端提供，鸿蒙平板与鸿蒙电脑（2in1）无飞鼠入口（当前无独立鸿蒙电脑安装包）
 - `scripts/build_release.ps1`：一键同步前端、重编托盘 exe、运行全量测试并打包绿色版发布压缩包
 
 ## 快速开始
