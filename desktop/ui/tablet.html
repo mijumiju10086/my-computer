@@ -112,6 +112,8 @@
   .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: transparent; }
   .screen.active { display: flex; }
   /* Monochrome Fly-Mouse Test Badge & UI (Unified with HarmonyOS) */
+  /* 平板不提供飞鼠：大屏隐藏飞鼠入口 */
+  @media (min-width: 900px) { .fly-entry-row { display: none !important; } }
   .fly-test-badge {
     display: inline-flex; align-items: center; justify-content: center;
     font-size: 9.5px; font-weight: 500; line-height: 1.25;

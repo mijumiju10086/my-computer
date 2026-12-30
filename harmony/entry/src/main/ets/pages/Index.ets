@@ -7542,8 +7542,8 @@ struct Index {
           .width('100%')
           }
 
-          // Physical Mouse Modes: 位移飞鼠 (Accel) | 空中飞鼠 (Gyro)
-          if (!this.isHarmonyPc()) {
+          // Physical Mouse Modes: 位移飞鼠 (Accel) | 空中飞鼠 (Gyro)；平板/鸿蒙电脑不提供飞鼠
+          if (!this.isWideFormFactor()) {
             Row({ space: 8 }) {
               Button({ type: ButtonType.Normal }) {
                 Row({ space: 6 }) {
