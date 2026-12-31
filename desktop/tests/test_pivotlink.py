@@ -1222,6 +1222,43 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn('execute_pc_command({"type": "heartbeat"})', pc_server)
         self.assertIn("_uipi_tls = threading.local()", pc_ctrl)
 
+        # 4) 8-bug follow-up audit remediation + R1-R4/O1-O3/O5 hardening
+        android_html = (repo_root / "android_tablet" / "assets" / "tablet.html").read_text(encoding="utf-8")
+        self.assertEqual(html, android_html, "desktop/ui/tablet.html and android_tablet/assets/tablet.html must be identical")
+        # Bug #1: Bidirectional gyroFresh timestamp + non-stationary 9.9 fallback
+        self.assertIn("Math.abs(tsNs - gLastGyroTsNs) < 250_000_000L", imu)
+        self.assertIn("Math.abs(tsNs - aLastGyroTsNs) < 250_000_000L", imu)
+        self.assertIn("Math.abs(d.timestamp - this.lastTsNs) < 250000000", harmony_imu)
+        self.assertIn("Math.abs(data.timestamp - this.lastGyroTsNs) < 250000000", harmony_imu)
+        self.assertIn("const gMagCheck: number = gyroFresh ? this.lastGyroMag : 9.9;", harmony_imu)
+        # Bug #2: Fly-mouse held buttons included in 1s heartbeat
+        self.assertIn("window.__hasActiveFlyButtons", html)
+        # Bug #3: Android accel aQuietTimerS single-increment
+        self.assertEqual(imu.count("aQuietTimerS += dt;"), 1)
+        # Bug #4: HarmonyOS AccelMouseTracker independent dual-axis clickGuard
+        self.assertIn("clickGuardGyroS", harmony_imu)
+        self.assertIn("clickGuardAccelS", harmony_imu)
+        # Bug #5: elBtnRecalib unpauses & restores syncVolumeMouseBridge
+        self.assertIn("setFlyMousePaused(false)", html)
+        # Bug #6: Air-mouse ZUPT gentleHold reachable & time-gated
+        self.assertIn("if (maxStd < 0.045 && (maxRes < 0.12 || maxMeanAbs < 0.05))", imu)
+        self.assertIn("gStillTimeS >= 0.25 && accelStillOk", imu)
+        self.assertIn("if (maxStd < 0.045 && (maxResidual < 0.12 || maxMeanAbs < 0.05))", harmony_imu)
+        self.assertIn("this.stillTimeS >= 0.25 && accelStillOk", harmony_imu)
+        # Bug #7: Android HARD_GAP_RECALIB_S emits forced telemetry in all 4 branches
+        self.assertEqual(imu.count('emitTelemetry("传感器恢复，正在重新归零..."'), 4)
+        # Bug #8: HarmonyOS AccelMouseTracker >200 calib resets accumulators instead of fabricating min/max
+        self.assertNotIn("this.minWx = data.x - 0.08", harmony_imu)
+        self.assertNotIn("this.minAx = data.x - 0.2", harmony_imu)
+        # R1-R4, O1-O3, O5
+        self.assertIn("flyMouseGen", activity)
+        self.assertIn("flyMouseDpi", activity)
+        self.assertIn("flyMouseInvert", activity)
+        self.assertIn("private volatile boolean shutDown = false;", imu)
+        self.assertIn("e.type !== 'pointercancel' && flyWheelPid !== null && e.pointerId !== flyWheelPid", html)
+        self.assertIn("private opticalFps: number = 0;", harmony_index)
+        self.assertIn("const prevOff: number = this.ayOffset;", harmony_imu)
+
     def test_pc_control_uipi_tls_and_heartbeat_watchdog(self) -> None:
         """Behavioral check: UIPI flag is thread-local and heartbeat refreshes held-input watchdog."""
         import threading

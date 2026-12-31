@@ -445,7 +445,8 @@ export class AccelMouseTracker {
   private postBrakeBlockSign: number = 0;
   private postBrakeQuietS: number = 0;
   private tapGuardS: number = 0;
-  private clickGuardS: number = 0;
+  private clickGuardGyroS: number = 0;
+  private clickGuardAccelS: number = 0;
   private ayOffset: number = 0;
   private dcBuf: Float32Array = new Float32Array(55);
   private dcIdx: number = 0;
@@ -498,7 +499,8 @@ export class AccelMouseTracker {
       this.euroX.filter(0, 0.01);
       this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
       this.accDx = 0;
-      this.clickGuardS = 0;
+      this.clickGuardGyroS = 0;
+      this.clickGuardAccelS = 0;
       this.gyroStillTimeS = 0;
       this.haltMotion();
       this.postBrakeGuardS = 0;
@@ -524,7 +526,8 @@ export class AccelMouseTracker {
     if (p) {
       this.haltMotion();
       this.accDx = 0;
-      this.clickGuardS = 0;
+      this.clickGuardGyroS = 0;
+      this.clickGuardAccelS = 0;
       this.gyroStillTimeS = 0;
       this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
       this.postBrakeGuardS = 0;
@@ -545,7 +548,8 @@ export class AccelMouseTracker {
       this.lpWz = 0;
       this.gyroStillStreak = 0;
       this.gyroStillTimeS = 0;
-      this.clickGuardS = 0;
+      this.clickGuardGyroS = 0;
+      this.clickGuardAccelS = 0;
       this.tapGuardS = 0;
       this.rotTimerS = 0;
       this.ayOffset = 0;
@@ -558,7 +562,8 @@ export class AccelMouseTracker {
   }
 
   public notifyClickImpulse(): void {
-    this.clickGuardS = 0.095;
+    this.clickGuardGyroS = 0.095;
+    this.clickGuardAccelS = 0.095;
     this.accDx = 0;
     this.accDy = 0;
     this.pendT = 0;
@@ -569,7 +574,8 @@ export class AccelMouseTracker {
 
   public recalibrate(): void {
     this.calibrating = true;
-    this.clickGuardS = 0;
+    this.clickGuardGyroS = 0;
+    this.clickGuardAccelS = 0;
     this.gyroStillTimeS = 0;
     this.prevDownX = 0; this.prevDownY = -1; this.prevDownZ = 0;
     this.resetCalibAccumulators();
@@ -699,7 +705,8 @@ export class AccelMouseTracker {
     this.postBrakeGuardS = 0;
     this.postBrakeBlockSign = 0;
     this.postBrakeQuietS = 0;
-    this.clickGuardS = 0;
+    this.clickGuardGyroS = 0;
+    this.clickGuardAccelS = 0;
     this.tapGuardS = 0;
     this.gyroStillStreak = 0;
     this.gyroStillTimeS = 0;
@@ -856,13 +863,7 @@ export class AccelMouseTracker {
       if (data.z < this.minWz) this.minWz = data.z;
       if (data.z > this.maxWz) this.maxWz = data.z;
       if (this.gCalibCount > 200) {
-        const half: number = Math.floor(this.gCalibCount * 0.5);
-        const scale: number = half / this.gCalibCount;
-        this.sumWx *= scale; this.sumWy *= scale; this.sumWz *= scale;
-        this.gCalibCount = half;
-        this.minWx = data.x - 0.08; this.maxWx = data.x + 0.08;
-        this.minWy = data.y - 0.08; this.maxWy = data.y + 0.08;
-        this.minWz = data.z - 0.08; this.maxWz = data.z + 0.08;
+        this.resetCalibAccumulators();
       }
       this.calibTimeS += dt;
       this.tryFinishCalibration();
@@ -1022,11 +1023,11 @@ export class AccelMouseTracker {
     if (this.invertAxes) rawDx = -rawDx;
     const filtDx: number = this.euroX.filter(rawDx, dt);
     const speed: number = Math.abs(filtDx);
-    if (this.clickGuardS > 0) {
+    if (this.clickGuardGyroS > 0) {
       if (speed >= 0.55) {
-        this.clickGuardS = 0;
+        this.clickGuardGyroS = 0;
       } else {
-        this.clickGuardS = Math.max(0, this.clickGuardS - dt);
+        this.clickGuardGyroS = Math.max(0, this.clickGuardGyroS - dt);
         this.accDx = 0;
         this.emitTelemetry('位移飞鼠 · 点击防抖锁定', `点击稳像 · ${this.currentHz}Hz`, true, 0, 0, false);
         return;
@@ -1146,14 +1147,7 @@ export class AccelMouseTracker {
       if (data.z < this.minAz) this.minAz = data.z;
       if (data.z > this.maxAz) this.maxAz = data.z;
       if (this.aCalibCount > 200) {
-        const halfA: number = Math.floor(this.aCalibCount * 0.5);
-        const scaleA: number = halfA / this.aCalibCount;
-        this.sumAx *= scaleA; this.sumAy *= scaleA; this.sumAz *= scaleA;
-        this.sumAxx *= scaleA; this.sumAyy *= scaleA; this.sumAzz *= scaleA;
-        this.aCalibCount = halfA;
-        this.minAx = data.x - 0.2; this.maxAx = data.x + 0.2;
-        this.minAy = data.y - 0.2; this.maxAy = data.y + 0.2;
-        this.minAz = data.z - 0.2; this.maxAz = data.z + 0.2;
+        this.resetCalibAccumulators();
       }
       this.tryFinishCalibration();
       return;
@@ -1168,7 +1162,7 @@ export class AccelMouseTracker {
     this.clockS += dt;
     const now: number = Date.now();
     const gyroFresh: boolean = this.boundGyroCb !== null &&
-      ((this.lastGyroTsNs > 0 && data.timestamp >= this.lastGyroTsNs && data.timestamp - this.lastGyroTsNs < 250000000) ||
+      ((this.lastGyroTsNs > 0 && Math.abs(data.timestamp - this.lastGyroTsNs) < 250000000) ||
        (now >= this.lastGyroMs && now - this.lastGyroMs < 250));
 
     const lx: number = data.x - this.accBiasX;
@@ -1298,11 +1292,11 @@ export class AccelMouseTracker {
     const signA: number = ay >= 0 ? 1 : -1;
 
     // Click stabilization guard on Y displacement axis
-    if (this.clickGuardS > 0) {
+    if (this.clickGuardAccelS > 0) {
       if (aMagY >= 0.90) {
-        this.clickGuardS = 0;
+        this.clickGuardAccelS = 0;
       } else {
-        this.clickGuardS = Math.max(0, this.clickGuardS - dt);
+        this.clickGuardAccelS = Math.max(0, this.clickGuardAccelS - dt);
         this.haltMotion();
         this.prevAY = ay;
         this.emitMotionTelemetry(0);
@@ -1332,11 +1326,12 @@ export class AccelMouseTracker {
       if ((this.restHoldS >= 0.14 && aMagY >= 0.55) || dcBandLeak) {
         this.ahrs.setGravity(wmx, wmy, wmz);
         this.upX = this.ahrs.gx; this.upY = this.ahrs.gy; this.upZ = this.ahrs.gz;
+        const prevOff: number = this.ayOffset;
         this.ayOffset = 0;
         this.hasFilt = false;
         if (now - this.lastStrokeLogMs >= 400) {
           this.lastStrokeLogMs = now;
-          hilog.info(DOMAIN, TAG, 'Y rescue: dc=%{public}s ay=%{public}s ayOff=%{public}s', String(dcBandLeak), ay.toFixed(2), this.ayOffset.toFixed(2));
+          hilog.info(DOMAIN, TAG, 'Y rescue: dc=%{public}s ay=%{public}s ayOff=%{public}s', String(dcBandLeak), ay.toFixed(2), prevOff.toFixed(2));
         }
         this.haltMotion();
         this.emitMotionTelemetry(0);
@@ -1708,6 +1703,7 @@ export class GyroMouseTracker {
   private accDx: number = 0;
   private accDy: number = 0;
   private lastTsNs: number = 0;
+  private lastGyroMs: number = 0;
   private sampleCount: number = 0;
   private hzWindowStart: number = 0;
   private currentHz: number = 0;
@@ -1815,6 +1811,7 @@ export class GyroMouseTracker {
     this.winIdx = 0;
     this.winCount = 0;
     this.lastTsNs = 0;
+    this.lastGyroMs = 0;
     this.lastAccelTsNs = 0;
     this.accDx = 0;
     this.accDy = 0;
@@ -1891,10 +1888,12 @@ export class GyroMouseTracker {
           this.lastAccelStill = true;
         }
       } else {
-        const gyroFresh: boolean = this.lastTsNs > 0 && d.timestamp >= this.lastTsNs && (d.timestamp - this.lastTsNs) < 250000000;
-        const gMagCheck: number = gyroFresh ? this.lastGyroMag : 0.0;
+        const nowMs: number = Date.now();
+        const gyroFresh: boolean = (this.lastTsNs > 0 && Math.abs(d.timestamp - this.lastTsNs) < 250000000) ||
+          (this.lastGyroMs > 0 && nowMs >= this.lastGyroMs && (nowMs - this.lastGyroMs) < 250);
+        const gMagCheck: number = gyroFresh ? this.lastGyroMag : 9.9;
         this.lastAccelStill = Math.abs(mag - this.gRefMag) < 0.35;
-        if (gMagCheck < 0.08 && Math.abs(mag - this.gRefMag) < 0.45 && mag > 8.2 && mag < 11.4) {
+        if (gyroFresh && gMagCheck < 0.08 && Math.abs(mag - this.gRefMag) < 0.45 && mag > 8.2 && mag < 11.4) {
           this.gRefMag += (1.0 - Math.exp(-aDt / 2.0)) * (mag - this.gRefMag);
         }
         // Acceleration rejection: ignore gravity pull whenever |a| deviates from 1g during wrist flicks
@@ -1990,6 +1989,7 @@ export class GyroMouseTracker {
     this.accDx = 0;
     this.accDy = 0;
     this.lastTsNs = 0;
+    this.lastGyroMs = 0;
     this.sampleCount = 0;
     this.hzWindowStart = 0;
     this.currentHz = 0;
@@ -2062,6 +2062,7 @@ export class GyroMouseTracker {
     }
 
     const now: number = Date.now();
+    this.lastGyroMs = now;
     this.sampleCount++;
     if (now < this.hzWindowStart) {
       this.hzWindowStart = now;
@@ -2204,7 +2205,7 @@ export class GyroMouseTracker {
       );
       const maxMeanAbs: number = Math.max(Math.abs(meanX), Math.max(Math.abs(meanY), Math.abs(meanZ)));
       const accelStillOk: boolean = !this.hasGravity || this.lastAccelStill;
-      if (maxStd < 0.035 && (maxResidual < 0.12 || maxMeanAbs < 0.05)) {
+      if (maxStd < 0.045 && (maxResidual < 0.12 || maxMeanAbs < 0.05)) {
         this.stillStreak++;
         this.stillTimeS += dt;
       } else {
@@ -2213,8 +2214,8 @@ export class GyroMouseTracker {
       }
       // Anti-ratcheting: tight immediate snap (<0.030) + time-based sustained lock + absolute zero-velocity recovery
       const absRecovery: boolean = this.stillTimeS >= 1.5 && maxStd < 0.025 && maxMeanAbs < 0.05 && accelStillOk;
-      const gentleHold: boolean = maxStd < 0.045 && maxResidual < 0.035 && this.stillTimeS >= 0.25;
-      if ((maxStd < 0.030 && maxResidual < 0.030) || (this.stillTimeS >= 0.30 && maxResidual < 0.08 && maxStd < 0.035) || gentleHold || absRecovery) {
+      const gentleHold: boolean = maxStd < 0.045 && maxResidual < 0.035 && this.stillTimeS >= 0.25 && accelStillOk;
+      if ((maxStd < 0.030 && maxResidual < 0.030 && accelStillOk) || (this.stillTimeS >= 0.30 && maxResidual < 0.08 && maxStd < 0.035 && accelStillOk) || gentleHold || absRecovery) {
         if (!absRecovery && gentleHold && maxResidual >= 0.02) {
           this.biasX = this.biasX * 0.80 + meanX * 0.20;
           this.biasY = this.biasY * 0.80 + meanY * 0.20;

@@ -173,7 +173,7 @@ struct Index {
   @State opticalPaused: boolean = false;
   @State opticalInvertAxes: boolean = false;
   @State opticalDpi: number = 1.2;
-  @State opticalFps: number = 0;
+  private opticalFps: number = 0;
   @State opticalTrackingOk: boolean = false;
   @State opticalStatusText: string = '准备就绪';
   @State opticalErrorText: string = '';
@@ -181,8 +181,8 @@ struct Index {
   @State opticalRightDown: boolean = false;
   @State opticalWheelActive: boolean = false;
   @State opticalWheelOffset: number = 0;
-  @State opticalLastDx: number = 0;
-  @State opticalLastDy: number = 0;
+  private opticalLastDx: number = 0;
+  private opticalLastDy: number = 0;
   @State mouseMoreMenuOpen: boolean = false;
   @State mouseMoreRingProgress: number = 0;
   @State mouseVolKeyReady: boolean = false;
@@ -2409,6 +2409,9 @@ struct Index {
     if (engine === 'accel') {
       this.accelTracker.setCallbacks(
         (dx: number, dy: number) => {
+          if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+            return;
+          }
           this.server.sendFastMove(dx, dy);
         },
         (t: ImuMouseTelemetry) => {
@@ -2441,6 +2444,9 @@ struct Index {
     // engine === 'gyro'
     this.gyroTracker.setCallbacks(
       (dx: number, dy: number) => {
+        if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
+          return;
+        }
         this.server.sendFastMove(dx, dy);
       },
       (t: ImuMouseTelemetry) => {

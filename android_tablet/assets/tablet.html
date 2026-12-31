@@ -4256,7 +4256,7 @@
   // Active-input 1s heartbeat for PC 4s input watchdog
   setInterval(() => {
     if (!authed || document.hidden) return;
-    if (__activeHeldPointers.size > 0 || __activeSticks.size > 0 || activeKeyCleanups.size > 0) {
+    if (__activeHeldPointers.size > 0 || __activeSticks.size > 0 || activeKeyCleanups.size > 0 || (window.__hasActiveFlyButtons && window.__hasActiveFlyButtons())) {
       sendCmd({ type: 'heartbeat' });
     }
   }, 1000);
@@ -6582,6 +6582,10 @@
       sendCmd({ type: 'mouse_btn', button: isLeft ? 'left' : 'right', state: down ? 'down' : 'up' });
     }
 
+    window.__hasActiveFlyButtons = function() {
+      return !!(flyLeftDown || flyRightDown || flyVolLeftDown || flyVolRightDown);
+    };
+
     function releaseFlyButtons() {
       if (flyLeftDown) setFlyBtnState('left', false);
       if (flyRightDown) setFlyBtnState('right', false);
@@ -6777,7 +6781,8 @@
           vib(6);
         }
       });
-      var endWheel = function() {
+      var endWheel = function(e) {
+        if (e && e.type !== 'pointercancel' && flyWheelPid !== null && e.pointerId !== flyWheelPid) return;
         flyWheelPid = null;
         flyWheelAcc = 0;
         elWheelStrip.classList.remove('active');
@@ -6835,12 +6840,25 @@
     if (elBtnRecalib) {
       elBtnRecalib.addEventListener('click', function() {
         vib(10);
+        if (flyPaused) {
+          flyPaused = false;
+          if (elBtnPause) {
+            elBtnPause.textContent = '暂停';
+            elBtnPause.classList.remove('active');
+          }
+          try {
+            if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMousePaused === 'function') {
+              window.AndroidBridge.setFlyMousePaused(false);
+            }
+          } catch (_) {}
+        }
         try {
           if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
             window.AndroidBridge.recalibrateFlyMouse();
           }
         } catch (_) {}
         if (elModal) elModal.classList.remove('show');
+        if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
       });
     }
     if (elBtnPause) {
