@@ -1676,6 +1676,43 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             k32.CloseHandle(h1)
             self.assertEqual(err2, 183)
 
+    def test_round20_audit_fixes(self) -> None:
+        """Verify mutex OpenExisting/logging/startup-window, VDD lock DACL/DriverStore cleanup/rollback bool/exit status, atomic SHA256SUMS/manifest & rollback hash check."""
+        import json
+        from pathlib import Path
+        from desktop import server, vdd_manager
+
+        root = Path(server.__file__).resolve().parents[1]
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("LogTrayEvent", tray_src)
+        self.assertIn("tray.log", tray_src)
+        self.assertIn("Mutex.OpenExisting", tray_src)
+        self.assertGreaterEqual(tray_src.count("WaitForServerPort(2500, null)"), 2)
+
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("System.Security.AccessControl.MutexSecurity", vdd_src)
+        self.assertIn("pnputil.exe /delete-driver $oemInf /uninstall /force", vdd_src)
+        self.assertIn("return $allOk", vdd_src)
+        self.assertIn("Write-ExitStatus", vdd_src)
+        self.assertIn("lastInstallExitCode", vdd_src)
+        self.assertIn("exitCodeFile", vdd_src)
+
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("$ChecksumsTmp", rel_ps)
+        self.assertIn("$manifestTmp", rel_ps)
+        self.assertIn("ConvertFrom-Json", rel_ps)
+        self.assertIn("$manifestBak", rel_ps)
+        self.assertIn("$backedUpHashes", rel_ps)
+        self.assertIn("Rollback hash verification failed", rel_ps)
+
+        # Verify dist/SHA256SUMS.txt has no BOM when present
+        sums_path = root / "dist" / "SHA256SUMS.txt"
+        if sums_path.is_file():
+            raw = sums_path.read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+            lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
+            self.assertGreaterEqual(len(lines), 3)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

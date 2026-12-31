@@ -222,6 +222,20 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
         auto_restore = _AUTO_RESTORE_ENABLED
         ext_by_app = _EXTENDED_BY_APP
 
+    last_exit_code = None
+    last_exit_err = None
+    try:
+        custom_dir = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
+        vdd_dir = (pathlib.Path(custom_dir) / "vdd") if custom_dir else (pathlib.Path(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")) / "MyComputer" / "vdd")
+        ef = vdd_dir / "install_exit.json"
+        if ef.is_file():
+            ed = json.loads(ef.read_text(encoding="utf-8-sig"))
+            if isinstance(ed, dict):
+                last_exit_code = ed.get("exitCode")
+                last_exit_err = ed.get("message")
+    except Exception:
+        pass
+
     return {
         "ok": True,
         "activeMonitorCount": mon_count,
@@ -234,6 +248,8 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
         "thirdPartyAdapters": third_party_devs,
         "autoRestoreOnDisconnect": auto_restore,
         "extendedByApp": ext_by_app,
+        "lastInstallExitCode": last_exit_code,
+        "lastInstallError": last_exit_err,
         "hint": hint,
     }
 
@@ -253,6 +269,7 @@ def _write_vdd_install_script() -> pathlib.Path:
         raise ValueError("内置虚拟屏驱动包完整性校验失败 (SHA-256 不匹配)")
     bundled_str = str(bundled).replace("'", "''")
     log_str = str(vdd_dir / "install.log").replace("'", "''")
+    exit_str = str(vdd_dir / "install_exit.json").replace("'", "''")
     pinned_zip_sha = _BUNDLED_VDD_ZIP_SHA256
     pinned_cat_sha = _BUNDLED_VDD_CAT_SHA256
     pinned_dll_sha = _BUNDLED_VDD_DLL_SHA256
@@ -262,14 +279,35 @@ def _write_vdd_install_script() -> pathlib.Path:
     ps_code = f'''
 $ErrorActionPreference = "Stop"
 $logFile = '{log_str}'
+$exitFile = '{exit_str}'
+$scriptExitCode = 1
+$scriptExitMsg = "incomplete"
 function Log([string]$m) {{
     $ts = Get-Date -Format "HH:mm:ss"
     Add-Content -Path $logFile -Value "[$ts] $m" -Encoding UTF8 -ErrorAction SilentlyContinue
 }}
+function Write-ExitStatus([int]$code, [string]$msg) {{
+    $script:scriptExitCode = $code
+    $script:scriptExitMsg = $msg
+    try {{
+        $obj = @{{ exitCode = $code; message = $msg; updatedAt = (Get-Date).ToString("o") }}
+        [System.IO.File]::WriteAllText($exitFile, ($obj | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+    }} catch {{ }}
+}}
 Log "Start bundled MIT VDD silent setup"
 
 $vddLockCreated = $false
-$vddLock = New-Object System.Threading.Mutex($false, 'Global\\MyComputer_VddInstall_v1', [ref]$vddLockCreated)
+$vddLock = $null
+$vddLockSec = New-Object System.Security.AccessControl.MutexSecurity
+$vddLockSec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessRule((New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::AuthenticatedUserSid, $null)), 'Modify,Synchronize', 'Allow')))
+$vddLockSec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessRule((New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::BuiltinAdministratorsSid, $null)), 'FullControl', 'Allow')))
+$vddLockSec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessRule((New-Object System.Security.Principal.SecurityIdentifier([System.Security.Principal.WellKnownSidType]::LocalSystemSid, $null)), 'FullControl', 'Allow')))
+try {{
+    $vddLock = New-Object System.Threading.Mutex($false, 'Global\\MyComputer_VddInstall_v1', [ref]$vddLockCreated, $vddLockSec)
+}} catch [System.UnauthorizedAccessException] {{
+    Log "Global VDD lock access denied; falling back to Local mutex"
+    $vddLock = New-Object System.Threading.Mutex($false, 'Local\\MyComputer_VddInstall_v1', [ref]$vddLockCreated)
+}}
 $vddLockAcquired = $false
 try {{
     try {{
@@ -279,6 +317,7 @@ try {{
     }}
     if (-not $vddLockAcquired) {{
         Log "Another VDD install is already running; aborting."
+        Write-ExitStatus 7 "Another VDD install is already running"
         exit 7
     }}
 
@@ -316,7 +355,8 @@ Log "Extracted bundled VDD to $targetDir"
 $importedStores = New-Object System.Collections.Generic.List[string]
 $importedCert = $null
 function Rollback-ImportedCerts {{
-    if (-not $importedCert -or $importedStores.Count -eq 0) {{ return }}
+    if (-not $importedCert -or $importedStores.Count -eq 0) {{ return $true }}
+    $allOk = $true
     foreach ($sn in $importedStores) {{
         try {{
             $st = New-Object System.Security.Cryptography.X509Certificates.X509Store($sn, 'LocalMachine')
@@ -328,10 +368,12 @@ function Rollback-ImportedCerts {{
             $st.Close()
             Log "Rolled back signer cert from LocalMachine\\$sn"
         }} catch {{
+            $allOk = $false
             Log "Cert rollback warning for LocalMachine\\$sn : $($_.Exception.Message)"
         }}
     }}
     $importedStores.Clear()
+    return $allOk
 }}
 
 $catFile = Join-Path $targetDir 'MttVDD.cat'
@@ -402,9 +444,14 @@ $infPath = Join-Path $targetDir 'MttVDD.inf'
 $pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
 $pnpCode = $LASTEXITCODE
 Log "pnputil (exit=$pnpCode): $pnpOut"
+$oemInf = $null
+if ($pnpOut -match '(oem\\d+\\.inf)') {{
+    $oemInf = $Matches[1]
+}}
 if ($pnpCode -ne 0 -and $pnpCode -ne 3010) {{
     Log "pnputil failed with exit code $pnpCode"
-    Rollback-ImportedCerts
+    [void](Rollback-ImportedCerts)
+    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode)"
     exit 6
 }}
 
@@ -482,12 +529,18 @@ $instRes = [VddDevInstaller]::Install('Root\\MttVDD', $infPath)
 Log "VddDevInstaller: $instRes"
 if ($instRes -ne 'OK' -and $instRes -ne 'OK_REBOOT') {{
     Log "VddDevInstaller failed: $instRes"
-    Rollback-ImportedCerts
+    if ($oemInf) {{
+        $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
+        Log "DriverStore cleanup ($oemInf, exit=$LASTEXITCODE): $delOut"
+    }}
+    $rbOk = Rollback-ImportedCerts
+    Write-ExitStatus 8 "VddDevInstaller failed ($instRes, certRollbackOk=$rbOk)"
     exit 8
 }}
 Start-Sleep -Seconds 1
 & DisplaySwitch.exe /extend
 Log "Requested DisplaySwitch /extend"
+Write-ExitStatus 0 $instRes
 }} finally {{
     if ($vddLockAcquired) {{
         try {{ $vddLock.ReleaseMutex() }} catch {{ }}
@@ -511,6 +564,12 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
         return {"ok": False, "error": "内置虚拟屏驱动包 SHA-256 校验失败，已拒绝提权安装"}
     try:
         script = _write_vdd_install_script()
+        exit_file = script.parent / "install_exit.json"
+        try:
+            if exit_file.exists():
+                exit_file.unlink()
+        except OSError:
+            pass
         script_sha = hashlib.sha256(script.read_bytes()).hexdigest().upper()
         script_ps = str(script).replace("'", "''")
         # Verify script SHA-256 inside the elevated process right before execution to close TOCTOU window
@@ -536,6 +595,7 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
             "installing": True,
             "uacPrompted": True,
             "script": str(script),
+            "exitCodeFile": str(exit_file),
             "message": "首次开启拓展屏：已在电脑端弹出一次管理员授权，点「是」后将自动静默完成并亮屏。",
         }
     except Exception as exc:

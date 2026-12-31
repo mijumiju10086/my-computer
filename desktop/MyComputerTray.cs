@@ -34,6 +34,25 @@ namespace MyComputerApp
         private const int ServerPort = 19800;
         private const string AppUrl = "http://127.0.0.1:19800";
 
+        private static void LogTrayEvent(string message)
+        {
+            try
+            {
+                string logDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "MyComputer"
+                );
+                Directory.CreateDirectory(logDir);
+                string logFile = Path.Combine(logDir, "tray.log");
+                File.AppendAllText(
+                    logFile,
+                    string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}{2}", DateTime.Now, message, Environment.NewLine),
+                    Encoding.UTF8
+                );
+            }
+            catch { }
+        }
+
         private static Mutex OpenOrCreateSharedMutex(string globalName, bool initiallyOwned, out bool createdNew)
         {
             MutexSecurity security = new MutexSecurity();
@@ -52,14 +71,35 @@ namespace MyComputerApp
 
             try
             {
-                return new Mutex(initiallyOwned, globalName, out createdNew, security);
+                Mutex m = new Mutex(initiallyOwned, globalName, out createdNew, security);
+                if (!createdNew)
+                {
+                    LogTrayEvent("Reused existing mutex (existing DACL retained): " + globalName);
+                }
+                return m;
             }
-            catch (UnauthorizedAccessException)
+            catch (UnauthorizedAccessException ex)
             {
-                string localName = globalName.StartsWith(@"Global\", StringComparison.OrdinalIgnoreCase)
-                    ? @"Local\" + globalName.Substring(7)
-                    : globalName;
-                return new Mutex(initiallyOwned, localName, out createdNew);
+                LogTrayEvent("Global mutex access denied (" + globalName + "): " + ex.Message);
+                try
+                {
+                    Mutex existing = Mutex.OpenExisting(globalName, MutexRights.Modify | MutexRights.Synchronize);
+                    createdNew = false;
+                    if (initiallyOwned)
+                    {
+                        try { existing.WaitOne(0); } catch (AbandonedMutexException) { }
+                    }
+                    LogTrayEvent("Opened existing global mutex via OpenExisting: " + globalName);
+                    return existing;
+                }
+                catch (Exception openEx)
+                {
+                    string localName = globalName.StartsWith(@"Global\", StringComparison.OrdinalIgnoreCase)
+                        ? @"Local\" + globalName.Substring(7)
+                        : globalName;
+                    LogTrayEvent("Falling back to Local mutex (" + localName + ") after OpenExisting failed: " + openEx.Message);
+                    return new Mutex(initiallyOwned, localName, out createdNew);
+                }
             }
             catch (PlatformNotSupportedException)
             {
@@ -317,7 +357,7 @@ namespace MyComputerApp
 
         internal static void EnsureServerReadyAndLaunch()
         {
-            if (!IsPortListening(ServerPort))
+            if (!IsServerHttpReady() && !IsPortListening(ServerPort))
             {
                 bool acquired = false;
                 bool dummyCreated;
@@ -333,7 +373,7 @@ namespace MyComputerApp
                     }
                     if (!acquired)
                     {
-                        if (!WaitForServerPort(1500, null))
+                        if (!WaitForServerPort(2500, null) && !IsServerHttpReady())
                         {
                             MessageBox.Show(
                                 "My Computer 后台服务正在启动或等待锁超时，请稍候重试。",
@@ -764,7 +804,7 @@ namespace MyComputerApp
                         }
                         if (!acquired)
                         {
-                            if (!IsServerHttpReady() && showErrorDialog)
+                            if (!WaitForServerPort(2500, null) && !IsServerHttpReady() && showErrorDialog)
                             {
                                 errorShown = true;
                                 MessageBox.Show(
