@@ -200,7 +200,7 @@ class TestP1Hardening(unittest.TestCase):
         with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
             java_src = f.read()
         for token in (
-            "final int maxAttempts = task.isMove ? 1 : 2;",
+            "final int maxAttempts = nonIdempotent ? 1 : 2;",
             "java.io.EOFException",
             "conn.setConnectTimeout(1200);",
             "conn.setReadTimeout(1500);",

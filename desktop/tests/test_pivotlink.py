@@ -1102,7 +1102,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("pendingFlyMouseDx -= dx", activity)
         self.assertIn("pendingFlyMouseDy -= dy", activity)
         self.assertIn("resumeFlyMouseIfNeeded()", activity)
-        self.assertIn("imuMouseTracker.shutdown()", activity)
+        self.assertIn("toShutdown.shutdown()", activity)
+        self.assertIn("activityDestroyed", activity)
         self.assertEqual(activity.count("onConfigurationChanged(Configuration newConfig)"), 1)
         self.assertIn("setDisplayRotation(getCurrentDisplayRotation())", activity)
 
@@ -1177,10 +1178,83 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
         # Round 3: Zero-wait first-frame dispatch & sub-pixel direction-reversal snap
         self.assertIn("lastFlyFlushUptimeMs", activity)
-        self.assertIn("flyMouseUiHandler.post(this::flushFlyMouseDeltas);", activity)
+        self.assertIn("flyMouseUiHandler.post(flyMouseFlushRunnable);", activity)
+        self.assertIn("flyMouseUiHandler.removeCallbacks(flyMouseFlushRunnable);", activity)
         self.assertIn("if (gAccDx * stepX < 0.0) gAccDx = 0.0;", imu)
         self.assertIn("if (aAccDx * stepX < 0.0) aAccDx = 0.0;", imu)
         self.assertIn("if (this.accDx * stepX < 0) this.accDx = 0;", harmony_imu)
+
+        # Audit Remediation (3-session consolidated fixes):
+        # 1) AHRS/ZUPT deadlock, aLifted deadlock, ZUPT ratcheting, monotonic low-DPI, NaN/dt guards
+        self.assertIn("aAhrs.fuseAccel(", imu)
+        self.assertIn("aLandTimerS = 0.0;", imu)
+        self.assertIn("boolean absRecover = gStillTimeS >= 1.5", imu)
+        self.assertIn("Math.max(slowGain * 1.25, dpi * 1.15)", imu)
+        self.assertIn("Double.isFinite(scale)", imu)
+        self.assertIn("Math.max(-1e4, Math.min(1e4,", imu)
+        self.assertIn("aGyroBiasX", imu)
+        self.assertIn("buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz)", imu)
+
+        # 2) HarmonyOS IMU tracker parity: gap recalib, braking triangle, Y clickGuard, anti-ratcheting, persistence
+        self.assertIn("HARD_GAP_RECALIB_S: number = 1.5", harmony_imu)
+        self.assertIn("this.dispatchY(0.5 * oldV * tGood);", harmony_imu)
+        self.assertIn("Click stabilization guard on Y displacement axis", harmony_imu)
+        self.assertIn("const absRecovery: boolean = this.stillTimeS >= 1.5", harmony_imu)
+        self.assertIn("Math.max(slowGain * 1.25, dpi * 1.15)", harmony_imu)
+        self.assertIn("Number.isFinite(scale) ? scale : 1.2", harmony_imu)
+        self.assertIn("flyMouseDpi", harmony_index)
+        self.assertIn("flyMouseInvertAxes", harmony_index)
+        self.assertIn("opticalLeftFingerId", harmony_index)
+        self.assertIn("opticalRightFingerId", harmony_index)
+
+        # 3) Concurrency, ordering, multi-finger, offline drop, non-idempotent HTTP retry
+        harmony_link = (repo_root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("discardPendingFastMove()", harmony_link)
+        self.assertIn("forceTcpForMove", harmony_link)
+        self.assertIn("if (active === null && !this.remoteHmActive)", harmony_link)
+        self.assertIn("activePid !== null && e.pointerId !== activePid", html)
+        self.assertIn("Math.abs(tail.dx + dx) <= 2000.0", activity)
+        self.assertIn("maxAttempts", activity)
+
+        pc_server = (repo_root / "desktop" / "server.py").read_text(encoding="utf-8")
+        pc_ctrl = (repo_root / "desktop" / "pc_control.py").read_text(encoding="utf-8")
+        self.assertIn("_ctrl_state_lock", pc_server)
+        self.assertIn('execute_pc_command({"type": "heartbeat"})', pc_server)
+        self.assertIn("_uipi_tls = threading.local()", pc_ctrl)
+
+    def test_pc_control_uipi_tls_and_heartbeat_watchdog(self) -> None:
+        """Behavioral check: UIPI flag is thread-local and heartbeat refreshes held-input watchdog."""
+        import threading
+        import time
+        from desktop import pc_control
+
+        # 1) Thread-local isolation of UIPI blocked state
+        pc_control._uipi_tls.blocked = True
+        other_vals = []
+        def _worker():
+            other_vals.append(pc_control.get_last_uipi_blocked())
+            pc_control._uipi_tls.blocked = False
+            other_vals.append(pc_control.get_last_uipi_blocked())
+        t = threading.Thread(target=_worker)
+        t.start()
+        t.join(timeout=3.0)
+        self.assertEqual(other_vals, [False, False])
+        self.assertTrue(pc_control.get_last_uipi_blocked())
+        pc_control._uipi_tls.blocked = False
+
+        # 2) Heartbeat refreshes _last_input_ts while a mouse button is held
+        with pc_control._input_lock:
+            pc_control._held_mouse_buttons.add("left")
+            pc_control._last_input_ts = time.monotonic() - 10.0
+            old_ts = pc_control._last_input_ts
+        try:
+            res = pc_control.execute_pc_command({"type": "heartbeat"})
+            self.assertTrue(res)
+            with pc_control._input_lock:
+                self.assertGreater(pc_control._last_input_ts, old_ts + 5.0)
+        finally:
+            with pc_control._input_lock:
+                pc_control._held_mouse_buttons.discard("left")
 
 
 if __name__ == "__main__":

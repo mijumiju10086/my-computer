@@ -518,6 +518,7 @@ class AppState:
         self.auto_receive_phone_files: bool = True
         self.ctrl_mode: str = "usb"  # "usb" | "wifi"
         self.ctrl_transport: str = "offline"  # "usb_tcp" | "wifi_udp" | "offline"
+        self._ctrl_state_lock = threading.Lock()
         self._ctrl_sock: Optional[socket.socket] = None
         self._pair_gen: int = 0
         self._udp_nonce: str = ""
@@ -1010,12 +1011,13 @@ class AppState:
             self._sync_files_lock.release()
 
     def close_ctrl_connection(self) -> None:
-        self._udp_nonce = ""
-        self._udp_allowed_ip = ""
-        self._udp_last_seq = 0
-        self.ctrl_transport = "offline"
-        sock = self._ctrl_sock
-        self._ctrl_sock = None
+        with self._ctrl_state_lock:
+            self._udp_nonce = ""
+            self._udp_allowed_ip = ""
+            self._udp_last_seq = 0
+            self.ctrl_transport = "offline"
+            sock = self._ctrl_sock
+            self._ctrl_sock = None
         if sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
@@ -1049,9 +1051,11 @@ class AppState:
                 while True:
                     data, addr = usock.recvfrom(512)
                     tok = self.token
-                    nonce = self._udp_nonce
-                    allowed_ip = self._udp_allowed_ip
-                    if not tok or not nonce or not allowed_ip or self.ctrl_transport not in ("wifi_tcp", "wifi_udp"):
+                    with self._ctrl_state_lock:
+                        nonce = self._udp_nonce
+                        allowed_ip = self._udp_allowed_ip
+                        transport = self.ctrl_transport
+                    if not tok or not nonce or not allowed_ip or transport not in ("wifi_tcp", "wifi_udp"):
                         continue
                     if addr[0] != allowed_ip or len(data) < 12:
                         continue
@@ -1071,17 +1075,23 @@ class AppState:
                         op = parts[2]
                         if op == "P" and seq == 0:
                             if len(parts) >= 4 and hmac.compare_digest(parts[3], nonce):
-                                cs = self._ctrl_sock
+                                with self._ctrl_state_lock:
+                                    if self._udp_nonce != nonce:
+                                        continue
+                                    cs = self._ctrl_sock
                                 if cs is not None:
                                     try:
                                         cs.sendall(f"UDP_OK {nonce}\n".encode("utf-8"))
-                                        self.ctrl_transport = "wifi_udp"
+                                        with self._ctrl_state_lock:
+                                            if self._udp_nonce == nonce and self._ctrl_sock is cs:
+                                                self.ctrl_transport = "wifi_udp"
                                     except Exception:
                                         pass
                         else:
-                            if seq <= self._udp_last_seq:
-                                continue
-                            self._udp_last_seq = seq
+                            with self._ctrl_state_lock:
+                                if self._udp_nonce != nonce or seq <= self._udp_last_seq:
+                                    continue
+                                self._udp_last_seq = seq
                             if op == "M" and len(parts) >= 5:
                                 execute_pc_command({"type": "move", "dx": int(parts[3]), "dy": int(parts[4])})
                             elif op == "S" and len(parts) >= 4:
@@ -1188,17 +1198,18 @@ class AppState:
                 if self._pair_gen != conn_gen or not self.token:
                     sock.close()
                     continue
-                self._ctrl_sock = sock
-                if using_usb:
-                    self._udp_nonce = ""
-                    self._udp_allowed_ip = ""
-                    self._udp_last_seq = 0
-                    self.ctrl_transport = "usb_tcp"
-                else:
-                    self._udp_nonce = conn_nonce
-                    self._udp_allowed_ip = cli.host
-                    self._udp_last_seq = 0
-                    self.ctrl_transport = "wifi_tcp"
+                with self._ctrl_state_lock:
+                    self._ctrl_sock = sock
+                    if using_usb:
+                        self._udp_nonce = ""
+                        self._udp_allowed_ip = ""
+                        self._udp_last_seq = 0
+                        self.ctrl_transport = "usb_tcp"
+                    else:
+                        self._udp_nonce = conn_nonce
+                        self._udp_allowed_ip = cli.host
+                        self._udp_last_seq = 0
+                        self.ctrl_transport = "wifi_tcp"
                 while True:
                     if self._pair_gen != conn_gen or not self.token:
                         break
@@ -1216,7 +1227,8 @@ class AppState:
                         cmd = json.loads(s_line)
                         ctype = cmd.get("type")
                         if ctype == "ping":
-                            # TCP keepalive only — do NOT feed pc_control input watchdog
+                            # Live TCP heartbeat: keep held drag alive while link is healthy
+                            execute_pc_command({"type": "heartbeat"})
                             continue
                         elif ctype == "files_changed":
                             threading.Thread(target=self._sync_phone_files_now, daemon=True).start()
@@ -1228,11 +1240,13 @@ class AppState:
                 time.sleep(0.3)
             finally:
                 release_all_inputs()
-                if self._ctrl_sock is sock:
-                    self._ctrl_sock = None
-                    self._udp_nonce = ""
-                    self._udp_allowed_ip = ""
-                self.ctrl_transport = "offline"
+                with self._ctrl_state_lock:
+                    if self._ctrl_sock is sock:
+                        self._ctrl_sock = None
+                        self._udp_nonce = ""
+                        self._udp_allowed_ip = ""
+                        self._udp_last_seq = 0
+                        self.ctrl_transport = "offline"
                 if rfile is not None:
                     try:
                         rfile.close()

@@ -155,10 +155,12 @@ public class MainActivity extends Activity {
     private volatile boolean volumeMouseMode = false;
     private boolean volLeftHeld = false;
     private boolean volRightHeld = false;
-    private ImuMouseTracker imuMouseTracker = null;
+    private volatile ImuMouseTracker imuMouseTracker = null;
+    private volatile boolean activityDestroyed = false;
     private volatile boolean flyMouseRunIntent = false;
     private volatile String flyMouseMode = "gyro";
     private final Handler flyMouseUiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable flyMouseFlushRunnable = this::flushFlyMouseDeltas;
     private final Object flyMouseDeltaLock = new Object();
     private long pendingFlyMouseDx = 0L;
     private long pendingFlyMouseDy = 0L;
@@ -169,6 +171,9 @@ public class MainActivity extends Activity {
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
 
     private synchronized ImuMouseTracker getOrCreateImuMouseTracker() {
+        if (activityDestroyed) {
+            return null;
+        }
         if (imuMouseTracker == null) {
             imuMouseTracker = new ImuMouseTracker(getApplicationContext(), new ImuMouseTracker.Listener() {
                 @Override
@@ -198,9 +203,9 @@ public class MainActivity extends Activity {
                 flyMouseDeltaFlushScheduled = true;
                 long elapsed = android.os.SystemClock.uptimeMillis() - lastFlyFlushUptimeMs;
                 if (elapsed >= FLY_DELTA_FRAME_MS) {
-                    flyMouseUiHandler.post(this::flushFlyMouseDeltas);
+                    flyMouseUiHandler.post(flyMouseFlushRunnable);
                 } else {
-                    flyMouseUiHandler.postDelayed(this::flushFlyMouseDeltas, Math.max(1L, FLY_DELTA_FRAME_MS - elapsed));
+                    flyMouseUiHandler.postDelayed(flyMouseFlushRunnable, Math.max(1L, FLY_DELTA_FRAME_MS - elapsed));
                 }
             }
         }
@@ -227,7 +232,7 @@ public class MainActivity extends Activity {
         }
         synchronized (flyMouseDeltaLock) {
             if (pendingFlyMouseDx != 0L || pendingFlyMouseDy != 0L) {
-                flyMouseUiHandler.postDelayed(this::flushFlyMouseDeltas, FLY_DELTA_FRAME_MS);
+                flyMouseUiHandler.postDelayed(flyMouseFlushRunnable, FLY_DELTA_FRAME_MS);
             } else {
                 flyMouseDeltaFlushScheduled = false;
             }
@@ -238,7 +243,9 @@ public class MainActivity extends Activity {
         synchronized (flyMouseDeltaLock) {
             pendingFlyMouseDx = 0L;
             pendingFlyMouseDy = 0L;
+            flyMouseDeltaFlushScheduled = false;
         }
+        flyMouseUiHandler.removeCallbacks(flyMouseFlushRunnable);
     }
 
     private int getCurrentDisplayRotation() {
@@ -1266,11 +1273,16 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        clearPendingFlyMouseDeltas();
-        if (imuMouseTracker != null) {
-            imuMouseTracker.shutdown();
+        ImuMouseTracker toShutdown;
+        synchronized (this) {
+            activityDestroyed = true;
+            toShutdown = imuMouseTracker;
             imuMouseTracker = null;
         }
+        if (toShutdown != null) {
+            toShutdown.shutdown();
+        }
+        clearPendingFlyMouseDeltas();
         TabletPointerReceiver r = TabletPointerReceiver.getInstanceOrNull();
         if (r != null) {
             r.clearStatusListener(phoneStatusListener);
@@ -1393,8 +1405,12 @@ public class MainActivity extends Activity {
     private void executeHttpCmd(final CmdTask task) {
         final String bodyToSend = serializeCmdTask(task);
         final byte[] payload = bodyToSend.getBytes(StandardCharsets.UTF_8);
-        // Retry once on transient Wi-Fi jitter / stale Keep-Alive EOF for non-move commands (clicks, keys, batches)
-        final int maxAttempts = task.isMove ? 1 : 2;
+        // Never retry non-idempotent move/click/mouse_btn batches on timeout (avoids double-move/double-click)
+        final boolean nonIdempotent = task.isMove
+                || bodyToSend.contains("\"type\":\"move\"")
+                || bodyToSend.contains("\"type\":\"mouse_btn\"")
+                || bodyToSend.contains("\"type\":\"click\"");
+        final int maxAttempts = nonIdempotent ? 1 : 2;
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             HttpURLConnection conn = null;
             try {
@@ -1633,7 +1649,8 @@ public class MainActivity extends Activity {
         synchronized (cmdQueueLock) {
             if (isMove && !cmdQueue.isEmpty()) {
                 CmdTask tail = cmdQueue.peekLast();
-                if (tail != null && tail.isMove && tail.url.equals(targetUrl) && tail.token.equals(token)) {
+                if (tail != null && tail.isMove && tail.url.equals(targetUrl) && tail.token.equals(token)
+                        && Math.abs(tail.dx + dx) <= 2000.0 && Math.abs(tail.dy + dy) <= 2000.0) {
                     tail.dx += dx;
                     tail.dy += dy;
                     return;
@@ -2050,6 +2067,9 @@ public class MainActivity extends Activity {
                 return "当前设备缺少加速度计或陀螺仪传感器";
             }
             ImuMouseTracker tracker = getOrCreateImuMouseTracker();
+            if (tracker == null) {
+                return "页面已关闭";
+            }
             tracker.setDisplayRotation(getCurrentDisplayRotation());
             String error = tracker.start(mode);
             flyMouseMode = "accel".equals(mode) ? "accel" : "gyro";
@@ -2060,43 +2080,53 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void stopFlyMouse() {
             flyMouseRunIntent = false;
-            clearPendingFlyMouseDeltas();
-            if (imuMouseTracker != null) {
-                imuMouseTracker.stop();
+            ImuMouseTracker t = imuMouseTracker;
+            if (t != null) {
+                t.stop();
             }
+            clearPendingFlyMouseDeltas();
         }
 
         @JavascriptInterface
         public void recalibrateFlyMouse() {
-            if (imuMouseTracker != null) {
-                imuMouseTracker.recalibrate();
+            ImuMouseTracker t = imuMouseTracker;
+            if (t != null) {
+                t.recalibrate();
             }
         }
 
         @JavascriptInterface
         public void setFlyMouseDpi(final double scale) {
-            getOrCreateImuMouseTracker().setDpiScale(scale);
+            ImuMouseTracker t = getOrCreateImuMouseTracker();
+            if (t != null) {
+                t.setDpiScale(scale);
+            }
         }
 
         @JavascriptInterface
         public void setFlyMousePaused(final boolean paused) {
-            if (imuMouseTracker != null) {
-                imuMouseTracker.setPaused(paused);
+            ImuMouseTracker t = imuMouseTracker;
+            if (t != null) {
+                t.setPaused(paused);
             }
             if (paused) clearPendingFlyMouseDeltas();
         }
 
         @JavascriptInterface
         public void setFlyMouseInvertAxes(final boolean invert) {
-            getOrCreateImuMouseTracker().setInvertAxes(invert);
+            ImuMouseTracker t = getOrCreateImuMouseTracker();
+            if (t != null) {
+                t.setInvertAxes(invert);
+            }
         }
 
         @JavascriptInterface
         public void notifyFlyMouseClickImpulse() {
-            clearPendingFlyMouseDeltas();
-            if (imuMouseTracker != null) {
-                imuMouseTracker.notifyClickImpulse();
+            ImuMouseTracker t = imuMouseTracker;
+            if (t != null) {
+                t.notifyClickImpulse();
             }
+            clearPendingFlyMouseDeltas();
         }
 
         @JavascriptInterface

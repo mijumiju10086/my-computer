@@ -6429,7 +6429,7 @@
   // ===== Android/Web Fly-Mouse Module (位移飞鼠 / 空中飞鼠 · 统一测试徽标与音量键映射) =====
   (function() {
     var flyEngine = 'gyro';
-    var flyDpi = 1.25;
+    var flyDpi = 1.2;
     var flyPaused = false;
     var flyInvertAxes = false;
     try {
@@ -6732,13 +6732,17 @@
       el.addEventListener('pointerdown', function(e) {
         e.preventDefault();
         if (elModal && elModal.classList.contains('show')) return;
+        var isDown = (btn === 'left') ? flyLeftDown : flyRightDown;
+        if (isDown) return;
         try { el.setPointerCapture(e.pointerId); } catch (_) {}
         if (btn === 'left') flyLeftPid = e.pointerId; else flyRightPid = e.pointerId;
-        if ((btn === 'left' && !flyLeftDown) || (btn === 'right' && !flyRightDown)) {
-          setFlyBtnState(btn, true);
-        }
+        setFlyBtnState(btn, true);
       });
       var upHandler = function(e) {
+        var activePid = (btn === 'left') ? flyLeftPid : flyRightPid;
+        if (e && e.type !== 'pointercancel' && activePid !== null && e.pointerId !== activePid) {
+          return;
+        }
         if (btn === 'left') flyLeftPid = null; else flyRightPid = null;
         if ((btn === 'left' && flyLeftDown) || (btn === 'right' && flyRightDown)) {
           setFlyBtnState(btn, false);

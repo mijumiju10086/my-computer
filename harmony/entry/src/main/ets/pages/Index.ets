@@ -172,7 +172,7 @@ struct Index {
   @State opticalRunning: boolean = false;
   @State opticalPaused: boolean = false;
   @State opticalInvertAxes: boolean = false;
-  @State opticalDpi: number = 1.25;
+  @State opticalDpi: number = 1.2;
   @State opticalFps: number = 0;
   @State opticalTrackingOk: boolean = false;
   @State opticalStatusText: string = '准备就绪';
@@ -656,6 +656,16 @@ struct Index {
         if (savedHdcPort.length > 0) {
           this.hdcPortInput = savedHdcPort;
         }
+        const savedFlyDpi: number = Number(this.themePrefs.getSync('flyMouseDpi', 1.2) ?? 1.2);
+        if (Number.isFinite(savedFlyDpi) && savedFlyDpi >= 0.4 && savedFlyDpi <= 6.0) {
+          this.opticalDpi = Math.round(savedFlyDpi * 10) / 10;
+        }
+        const savedFlyInvert: boolean = Boolean(this.themePrefs.getSync('flyMouseInvertAxes', false));
+        this.opticalInvertAxes = savedFlyInvert;
+        this.accelTracker.setDpiScale(this.opticalDpi);
+        this.gyroTracker.setDpiScale(this.opticalDpi);
+        this.accelTracker.setInvertAxes(this.opticalInvertAxes);
+        this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
         const savedPreset: string = String(this.themePrefs.getSync('bgPreset', 'aurora') ?? 'aurora');
         const savedC1: string = String(this.themePrefs.getSync('bgColor1', '#1e3a8a') ?? '#1e3a8a');
         const savedC2: string = String(this.themePrefs.getSync('bgColor2', '#6d28d9') ?? '#6d28d9');
@@ -2293,6 +2303,9 @@ struct Index {
       if (this.mouseMoreMenuOpen || this.showSettings || this.showAddPcModal) {
         return;
       }
+      if (this.opticalMouseOpen) {
+        this.notifyActiveImuClickImpulse();
+      }
       this.hapticBubble('click');
       this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'left' }));
     };
@@ -2302,6 +2315,9 @@ struct Index {
       }
       if (this.mouseMoreMenuOpen || this.showSettings || this.showAddPcModal) {
         return;
+      }
+      if (this.opticalMouseOpen) {
+        this.notifyActiveImuClickImpulse();
       }
       this.hapticBubble('click');
       this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'right' }));
@@ -2459,6 +2475,7 @@ struct Index {
     } else if (this.opticalEngine === 'gyro') {
       this.gyroTracker.notifyClickImpulse();
     }
+    this.server.discardPendingFastMove();
   }
 
   private recalibrateActiveImu(): void {
@@ -2653,6 +2670,9 @@ struct Index {
       this.opticalWheelAcc = 0;
       this.opticalWheelHapticAcc = 0;
       if (wasTap) {
+        if (this.opticalMouseOpen) {
+          this.notifyActiveImuClickImpulse();
+        }
         this.hapticBubble('click');
         this.server.enqueuePcCommand(JSON.stringify({ type: 'click', button: 'middle' }));
         if (this.landscapePadOpen) {
@@ -6642,12 +6662,14 @@ struct Index {
                 .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 20 })
                 .clip(true)
                 .onTouch((ev: TouchEvent) => {
+                  if (this.mouseMoreMenuOpen) return;
                   const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
                   const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
                   if (ev.type === TouchType.Down) {
                     if (!this.opticalLeftDown && ch) {
                       this.opticalLeftFingerId = ch.id;
                       this.opticalLeftDown = true;
+                      this.notifyActiveImuClickImpulse();
                       this.hapticBubble('click');
                       this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
                     }
@@ -6722,12 +6744,14 @@ struct Index {
                 .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 20 })
                 .clip(true)
                 .onTouch((ev: TouchEvent) => {
+                  if (this.mouseMoreMenuOpen) return;
                   const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
                   const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
                   if (ev.type === TouchType.Down) {
                     if (!this.opticalRightDown && ch) {
                       this.opticalRightFingerId = ch.id;
                       this.opticalRightDown = true;
+                      this.notifyActiveImuClickImpulse();
                       this.hapticBubble('click');
                       this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
                     }
@@ -6841,15 +6865,29 @@ struct Index {
                 .border({ width: 1, color: this.opticalLeftDown ? '#38BDF8' : '#263145', radius: 16 })
                 .onTouch((ev: TouchEvent) => {
                   if (this.mouseMoreMenuOpen) return;
-                  if (ev.type === TouchType.Down && !this.opticalLeftDown) {
-                    this.opticalLeftDown = true;
-                    this.notifyActiveImuClickImpulse();
-                    this.hapticBubble('click');
-                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
-                  } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalLeftDown) {
-                    this.opticalLeftDown = false;
-                    this.hapticBubble('release');
-                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+                  const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+                  const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
+                  if (ev.type === TouchType.Down) {
+                    if (!this.opticalLeftDown && ch) {
+                      this.opticalLeftFingerId = ch.id;
+                      this.opticalLeftDown = true;
+                      this.notifyActiveImuClickImpulse();
+                      this.hapticBubble('click');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
+                    }
+                  } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                    let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+                    for (let i = 0; !matched && i < chList.length; i++) {
+                      if (chList[i].id === this.opticalLeftFingerId) {
+                        matched = true;
+                      }
+                    }
+                    if (this.opticalLeftDown && matched) {
+                      this.opticalLeftFingerId = -1;
+                      this.opticalLeftDown = false;
+                      this.hapticBubble('release');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'up' }));
+                    }
                   }
                 })
 
@@ -6872,15 +6910,29 @@ struct Index {
                 .border({ width: 1, color: this.opticalRightDown ? '#A78BFA' : '#263145', radius: 16 })
                 .onTouch((ev: TouchEvent) => {
                   if (this.mouseMoreMenuOpen) return;
-                  if (ev.type === TouchType.Down && !this.opticalRightDown) {
-                    this.opticalRightDown = true;
-                    this.notifyActiveImuClickImpulse();
-                    this.hapticBubble('click');
-                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
-                  } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalRightDown) {
-                    this.opticalRightDown = false;
-                    this.hapticBubble('release');
-                    this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+                  const chList: TouchObject[] = ev.changedTouches ? ev.changedTouches : [];
+                  const ch: TouchObject | undefined = chList.length > 0 ? chList[0] : (ev.touches && ev.touches.length > 0 ? ev.touches[0] : undefined);
+                  if (ev.type === TouchType.Down) {
+                    if (!this.opticalRightDown && ch) {
+                      this.opticalRightFingerId = ch.id;
+                      this.opticalRightDown = true;
+                      this.notifyActiveImuClickImpulse();
+                      this.hapticBubble('click');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
+                    }
+                  } else if (ev.type === TouchType.Up || ev.type === TouchType.Cancel) {
+                    let matched: boolean = ev.type === TouchType.Cancel || chList.length === 0;
+                    for (let i = 0; !matched && i < chList.length; i++) {
+                      if (chList[i].id === this.opticalRightFingerId) {
+                        matched = true;
+                      }
+                    }
+                    if (this.opticalRightDown && matched) {
+                      this.opticalRightFingerId = -1;
+                      this.opticalRightDown = false;
+                      this.hapticBubble('release');
+                      this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'up' }));
+                    }
                   }
                 })
               }
@@ -7154,6 +7206,12 @@ struct Index {
                   this.opticalDpi = Math.round(val * 10) / 10;
                   this.accelTracker.setDpiScale(this.opticalDpi);
                   this.gyroTracker.setDpiScale(this.opticalDpi);
+                  try {
+                    if (this.themePrefs) {
+                      this.themePrefs.putSync('flyMouseDpi', this.opticalDpi);
+                      this.themePrefs.flush();
+                    }
+                  } catch (_e) {}
                 })
             }
             .width('100%')
@@ -7202,6 +7260,12 @@ struct Index {
                   this.opticalInvertAxes = !this.opticalInvertAxes;
                   this.accelTracker.setInvertAxes(this.opticalInvertAxes);
                   this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
+                  try {
+                    if (this.themePrefs) {
+                      this.themePrefs.putSync('flyMouseInvertAxes', this.opticalInvertAxes);
+                      this.themePrefs.flush();
+                    }
+                  } catch (_e) {}
                   this.hapticBubble('key');
                 })
             }

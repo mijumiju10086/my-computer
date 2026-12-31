@@ -55,7 +55,7 @@ public class ImuMouseTracker implements SensorEventListener {
             if (!Double.isFinite(x)) {
                 return prevX;
             }
-            double safeDt = Math.max(0.001, Math.min(0.1, dt));
+            double safeDt = (!Double.isFinite(dt) || dt <= 0.0) ? 0.01 : Math.max(0.001, Math.min(0.1, dt));
             if (!initialized) {
                 initialized = true;
                 prevX = x;
@@ -64,7 +64,7 @@ public class ImuMouseTracker implements SensorEventListener {
             }
             double dx = (x - prevX) / safeDt;
             double ad = alpha(dCutoff, safeDt);
-            double edx = ad * dx + (1.0 - ad) * prevDx;
+            double edx = Math.max(-1e4, Math.min(1e4, ad * dx + (1.0 - ad) * prevDx));
             prevDx = edx;
 
             double cutoff = Math.min(35.0, minCutoff + beta * Math.abs(edx));
@@ -234,7 +234,7 @@ public class ImuMouseTracker implements SensorEventListener {
     private volatile boolean running = false;
     private volatile boolean paused = false;
     private volatile String engine = "gyro"; // "accel" | "gyro"
-    private volatile double dpiScale = 1.25;
+    private volatile double dpiScale = 1.2;
     private volatile boolean invertAxes = false;
     private volatile int displayRotation = Surface.ROTATION_0;
     private volatile boolean sensorUnreliable = false;
@@ -255,6 +255,8 @@ public class ImuMouseTracker implements SensorEventListener {
     private double gMinX = 999, gMaxX = -999, gMinY = 999, gMaxY = -999, gMinZ = 999, gMaxZ = -999;
     private double gBiasX = 0, gBiasY = 0, gBiasZ = 0;
     private int gStillStreak = 0;
+    private double gStillTimeS = 0.0;
+    private boolean gLastAccelStill = true;
     private final FusionAhrsLite gAhrs = new FusionAhrsLite(1.0, 18.0);
     private double gUpX = 0, gUpY = 0, gUpZ = 1;
     private double gPrevRx = 1, gPrevRy = 0, gPrevRz = 0;
@@ -289,10 +291,13 @@ public class ImuMouseTracker implements SensorEventListener {
     private final FusionAhrsLite aAhrs = new FusionAhrsLite(0.6, 14.0);
     private double aGyroBiasX = 0, aGyroBiasY = 0, aGyroBiasZ = 0;
     private double aGyroSumX = 0, aGyroSumY = 0, aGyroSumZ = 0;
+    private double aGyroMinX = 999, aGyroMaxX = -999, aGyroMinY = 999, aGyroMaxY = -999, aGyroMinZ = 999, aGyroMaxZ = -999;
+    private double aLastGyroRawX = 0, aLastGyroRawY = 0, aLastGyroRawZ = 0;
     private int aGyroCalibCount = 0;
     private long aLastAccelTsNs = 0L;
     private long aLastGyroTsNs = 0L;
     private double aLastGyroMag = 0.0;
+    private boolean aMoving = false;
     private final OneEuroFilter1D aEuroX = new OneEuroFilter1D(1.5, 0.85, 1.5);
     private final OneEuroFilter1D aEuroY = new OneEuroFilter1D(1.5, 0.85, 1.5);
     private final float[] aWinX = new float[ACCEL_WIN_LEN];
@@ -423,6 +428,10 @@ public class ImuMouseTracker implements SensorEventListener {
     }
 
     public synchronized void setDpiScale(double scale) {
+        if (!Double.isFinite(scale)) {
+            this.dpiScale = 1.2;
+            return;
+        }
         this.dpiScale = Math.max(0.4, Math.min(6.0, scale));
     }
 
@@ -433,7 +442,8 @@ public class ImuMouseTracker implements SensorEventListener {
             gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
             aEuroX.reset(); aEuroY.reset();
             aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
-            gMoving = false; gQuietTimerS = 0.0;
+            gMoving = false; gQuietTimerS = 0.0; gClickGuardS = 0.0;
+            aMoving = false; aClickGuardS = 0.0;
             gAccDx = 0; gAccDy = 0;
             aAccDx = 0; aAccDy = 0;
             aVelX = 0; aVelY = 0;
@@ -444,21 +454,26 @@ public class ImuMouseTracker implements SensorEventListener {
         boolean wasPaused = this.paused;
         this.paused = p;
         if (p) {
-            gMoving = false; gQuietTimerS = 0.0;
+            gMoving = false; gQuietTimerS = 0.0; gClickGuardS = 0.0; gStillTimeS = 0.0;
+            aMoving = false; aClickGuardS = 0.0;
             gAccDx = 0; gAccDy = 0;
             aAccDx = 0; aAccDy = 0;
             aVelX = 0; aVelY = 0;
+            aPrevAx = 0; aPrevAy = 0;
             gEuroX.reset(); gEuroY.reset();
             gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
             aEuroX.reset(); aEuroY.reset();
             aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
         } else if (wasPaused) {
-            gWinIdx = 0; gWinCount = 0; gStillStreak = 0;
-            gMoving = false; gQuietTimerS = 0.0;
+            gWinIdx = 0; gWinCount = 0; gStillStreak = 0; gStillTimeS = 0.0;
+            gMoving = false; gQuietTimerS = 0.0; gClickGuardS = 0.0;
             aWinIdx = 0; aWinCount = 0; aQuietTimerS = 0;
+            aMoving = false; aClickGuardS = 0.0;
+            aLifted = false; aLiftTimerS = 0.0; aLandTimerS = 0.0;
             gAccDx = 0; gAccDy = 0;
             aAccDx = 0; aAccDy = 0;
             aVelX = 0; aVelY = 0;
+            aPrevAx = 0; aPrevAy = 0;
             gEuroX.reset(); gEuroY.reset();
             gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
             aEuroX.reset(); aEuroY.reset();
@@ -565,8 +580,12 @@ public class ImuMouseTracker implements SensorEventListener {
             }
         }
         gAccDx = 0; gAccDy = 0;
+        gMoving = false; gQuietTimerS = 0.0; gClickGuardS = 0.0; gStillTimeS = 0.0;
         aAccDx = 0; aAccDy = 0;
         aVelX = 0; aVelY = 0;
+        aPrevAx = 0; aPrevAy = 0;
+        aMoving = false; aClickGuardS = 0.0;
+        aLifted = false; aLiftTimerS = 0.0; aLandTimerS = 0.0;
         if (wasRunning) {
             emitTelemetry("已停止", "0Hz", false, 0, 0, true);
         }
@@ -577,11 +596,11 @@ public class ImuMouseTracker implements SensorEventListener {
         gCalibCount = 0;
         gSumX = 0; gSumY = 0; gSumZ = 0;
         gMinX = 999; gMaxX = -999; gMinY = 999; gMaxY = -999; gMinZ = 999; gMaxZ = -999;
-        gStillStreak = 0;
+        gStillStreak = 0; gStillTimeS = 0.0; gLastAccelStill = true;
         gLastGyroMag = 0;
         gRefMag = 9.80665;
         gPrevRx = 1; gPrevRy = 0; gPrevRz = 0;
-        gMoving = false; gQuietTimerS = 0.0;
+        gMoving = false; gQuietTimerS = 0.0; gClickGuardS = 0.0;
         gAhrs.clearPrevGyro();
         gEuroX.reset(); gEuroY.reset();
         gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
@@ -595,7 +614,9 @@ public class ImuMouseTracker implements SensorEventListener {
         aCalibCount = 0;
         aSumX = 0; aSumY = 0; aSumZ = 0;
         aMinX = 999; aMaxX = -999; aMinY = 999; aMaxY = -999; aMinZ = 999; aMaxZ = -999;
+        aGyroBiasX = 0; aGyroBiasY = 0; aGyroBiasZ = 0;
         aGyroSumX = 0; aGyroSumY = 0; aGyroSumZ = 0;
+        aGyroMinX = 999; aGyroMaxX = -999; aGyroMinY = 999; aGyroMaxY = -999; aGyroMinZ = 999; aGyroMaxZ = -999;
         aGyroCalibCount = 0;
         aLastGyroMag = 0.0;
         aAhrs.clearPrevGyro();
@@ -606,7 +627,7 @@ public class ImuMouseTracker implements SensorEventListener {
         aVelX = 0; aVelY = 0;
         aPrevAx = 0; aPrevAy = 0;
         aQuietTimerS = 0; aLiftTimerS = 0; aLandTimerS = 0;
-        aLifted = false;
+        aLifted = false; aMoving = false; aClickGuardS = 0.0;
         aAccDx = 0; aAccDy = 0;
     }
 
@@ -643,18 +664,20 @@ public class ImuMouseTracker implements SensorEventListener {
         }
         double mag = Math.sqrt(ax * ax + ay * ay + az * az);
         if (mag <= 2.0) return;
+        gLastAccelStill = Math.abs(mag - gRefMag) < 0.35;
+        boolean gyroFresh = gLastGyroTsNs > 0 && tsNs >= gLastGyroTsNs && (tsNs - gLastGyroTsNs) < 250_000_000L;
+        double effGyroMag = gyroFresh ? gLastGyroMag : 9.9;
         if (!gHasGravity) {
-            if (mag > 8.2 && mag < 11.4) {
-                gRefMag = mag;
-            }
+            if (mag <= 8.2 || mag >= 11.4) return;
+            gRefMag = mag;
             gAhrs.setGravity(ax / mag, ay / mag, az / mag);
             gUpX = gAhrs.gx; gUpY = gAhrs.gy; gUpZ = gAhrs.gz;
             gHasGravity = true;
         } else {
-            if (gLastGyroMag < 0.08 && Math.abs(mag - gRefMag) < 0.45 && mag > 8.2 && mag < 11.4) {
+            if (gyroFresh && effGyroMag < 0.08 && Math.abs(mag - gRefMag) < 0.45 && mag > 8.2 && mag < 11.4) {
                 gRefMag += (1.0 - Math.exp(-aDt / 2.0)) * (mag - gRefMag);
             }
-            gAhrs.fuseAccel(ax, ay, az, gRefMag, gLastGyroMag, aDt, true, 0.85, 0.45, 0.45, 0.25);
+            gAhrs.fuseAccel(ax, ay, az, gRefMag, effGyroMag, aDt, true, 0.85, 0.45, 0.45, 0.25);
             gUpX = gAhrs.gx; gUpY = gAhrs.gy; gUpZ = gAhrs.gz;
         }
     }
@@ -686,6 +709,7 @@ public class ImuMouseTracker implements SensorEventListener {
                         gEuroX.reset(); gEuroY.reset();
                         gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
                         gMoving = false; gQuietTimerS = 0.0;
+                        gWinIdx = 0; gWinCount = 0; gStillStreak = 0; gStillTimeS = 0.0;
                         gAccDx = 0; gAccDy = 0;
                     }
                     gLastGyroTsNs = tsNs;
@@ -779,14 +803,24 @@ public class ImuMouseTracker implements SensorEventListener {
             double stdZ = Math.sqrt(sqZ * invB);
             double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
             double maxRes = Math.max(Math.abs(meanX - gBiasX), Math.max(Math.abs(meanY - gBiasY), Math.abs(meanZ - gBiasZ)));
-            if (maxStd < 0.035 && maxRes < 0.12) gStillStreak++;
-            else gStillStreak = 0;
-            boolean gentleHold = maxStd < 0.045 && maxRes < 0.035;
-            if ((maxStd < 0.030 && maxRes < 0.08) || (gStillStreak >= 28 && maxRes < 0.12) || gentleHold) {
-                if (gentleHold && maxRes >= 0.02) {
-                    gBiasX = gBiasX * 0.80 + meanX * 0.20;
-                    gBiasY = gBiasY * 0.80 + meanY * 0.20;
-                    gBiasZ = gBiasZ * 0.80 + meanZ * 0.20;
+            double maxMeanAbs = Math.max(Math.abs(meanX), Math.max(Math.abs(meanY), Math.abs(meanZ)));
+            if (maxStd < 0.035 && (maxRes < 0.12 || maxMeanAbs < 0.05)) {
+                gStillStreak++;
+                gStillTimeS += dt;
+            } else {
+                gStillStreak = 0;
+                gStillTimeS = 0.0;
+            }
+            boolean accelStillOk = !gHasGravity || gLastAccelStill;
+            boolean absRecover = gStillTimeS >= 1.5 && maxStd < 0.025 && maxMeanAbs < 0.05 && accelStillOk;
+            boolean tightSnap = maxStd < 0.030 && maxRes < 0.030 && accelStillOk;
+            boolean slowEmaLock = gStillTimeS >= 0.28 && maxStd < 0.035 && maxRes < 0.08 && accelStillOk;
+            boolean gentleHold = maxStd < 0.045 && maxRes < 0.030 && accelStillOk;
+            if (absRecover || tightSnap || slowEmaLock || gentleHold) {
+                if ((slowEmaLock || gentleHold) && !absRecover && !tightSnap) {
+                    gBiasX = gBiasX * 0.85 + meanX * 0.15;
+                    gBiasY = gBiasY * 0.85 + meanY * 0.15;
+                    gBiasZ = gBiasZ * 0.85 + meanZ * 0.15;
                 } else {
                     gBiasX = meanX; gBiasY = meanY; gBiasZ = meanZ;
                 }
@@ -823,6 +857,7 @@ public class ImuMouseTracker implements SensorEventListener {
                 gPrevRx = rx; gPrevRy = ry; gPrevRz = rz;
             } else {
                 rx = 0; ry = 0; rz = gUpX >= 0 ? -1 : 1;
+                gPrevRx = rx; gPrevRy = ry; gPrevRz = rz;
             }
         }
         double omegaPitch = wx * rx + wy * ry + wz * rz;
@@ -871,7 +906,7 @@ public class ImuMouseTracker implements SensorEventListener {
             double effective = (speed - GYRO_SUSTAIN_DEADZONE) / speed;
             double dpi = dpiScale;
             double slowGain = Math.sqrt(dpi);
-            double fastGain = dpi * 1.15;
+            double fastGain = Math.max(slowGain * 1.25, dpi * 1.15);
             double tCurve = Math.min(1.0, Math.max(0.0, (speed - 0.10) / 1.50));
             double curve = tCurve * tCurve * (3.0 - 2.0 * tCurve);
             double dynGain = slowGain * (1.0 - curve) + fastGain * curve;
@@ -957,9 +992,13 @@ public class ImuMouseTracker implements SensorEventListener {
         }
         if (aCalibrating) {
             aGyroSumX += gxRaw; aGyroSumY += gyRaw; aGyroSumZ += gzRaw;
+            if (gxRaw < aGyroMinX) aGyroMinX = gxRaw; if (gxRaw > aGyroMaxX) aGyroMaxX = gxRaw;
+            if (gyRaw < aGyroMinY) aGyroMinY = gyRaw; if (gyRaw > aGyroMaxY) aGyroMaxY = gyRaw;
+            if (gzRaw < aGyroMinZ) aGyroMinZ = gzRaw; if (gzRaw > aGyroMaxZ) aGyroMaxZ = gzRaw;
             aGyroCalibCount++;
             return;
         }
+        aLastGyroRawX = gxRaw; aLastGyroRawY = gyRaw; aLastGyroRawZ = gzRaw;
         double awx = gxRaw - aGyroBiasX;
         double awy = gyRaw - aGyroBiasY;
         double awz = gzRaw - aGyroBiasZ;
@@ -989,6 +1028,7 @@ public class ImuMouseTracker implements SensorEventListener {
                     } else {
                         aEuroX.reset(); aEuroY.reset();
                         aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
+                        aWinIdx = 0; aWinCount = 0; aMoving = false;
                         aVelX = 0; aVelY = 0;
                         aPrevAx = 0; aPrevAy = 0;
                         aAccDx = 0; aAccDy = 0;
@@ -1012,11 +1052,17 @@ public class ImuMouseTracker implements SensorEventListener {
             if (ayRaw < aMinY) aMinY = ayRaw; if (ayRaw > aMaxY) aMaxY = ayRaw;
             if (azRaw < aMinZ) aMinZ = azRaw; if (azRaw > aMaxZ) aMaxZ = azRaw;
             double spread = Math.max(aMaxX - aMinX, Math.max(aMaxY - aMinY, aMaxZ - aMinZ));
-            if (spread > 0.65) {
+            double wSpread = aGyroCalibCount > 0 ? Math.max(aGyroMaxX - aGyroMinX, Math.max(aGyroMaxY - aGyroMinY, aGyroMaxZ - aGyroMinZ)) : 0.0;
+            double wMeanMag = aGyroCalibCount > 0 ? Math.sqrt(
+                    Math.pow(aGyroSumX / aGyroCalibCount, 2) +
+                    Math.pow(aGyroSumY / aGyroCalibCount, 2) +
+                    Math.pow(aGyroSumZ / aGyroCalibCount, 2)) : 0.0;
+            if (spread > 0.65 || (aGyroCalibCount >= 10 && (wSpread > 0.18 || wMeanMag > 0.25))) {
                 aCalibCount = 0;
                 aSumX = 0; aSumY = 0; aSumZ = 0;
                 aMinX = 999; aMaxX = -999; aMinY = 999; aMaxY = -999; aMinZ = 999; aMaxZ = -999;
                 aGyroSumX = 0; aGyroSumY = 0; aGyroSumZ = 0; aGyroCalibCount = 0;
+                aGyroMinX = 999; aGyroMaxX = -999; aGyroMinY = 999; aGyroMaxY = -999; aGyroMinZ = 999; aGyroMaxZ = -999;
                 emitTelemetry("检测到晃动，请平放静止 0.5 秒...", "等待静止", false, 0, 0, false);
                 return;
             }
@@ -1028,9 +1074,9 @@ public class ImuMouseTracker implements SensorEventListener {
                 if (gMag0 < 2.0) gMag0 = 9.80665;
                 u0x = mx / gMag0; u0y = my / gMag0; u0z = mz / gMag0;
                 if (aGyroCalibCount > 0) {
-                    aGyroBiasX = aGyroSumX / aGyroCalibCount;
-                    aGyroBiasY = aGyroSumY / aGyroCalibCount;
-                    aGyroBiasZ = aGyroSumZ / aGyroCalibCount;
+                    aGyroBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumX / aGyroCalibCount));
+                    aGyroBiasY = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumY / aGyroCalibCount));
+                    aGyroBiasZ = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumZ / aGyroCalibCount));
                 }
                 buildTangentBasis(u0x, u0y, u0z);
                 aAhrs.setGravity(u0x, u0y, u0z);
@@ -1070,15 +1116,20 @@ public class ImuMouseTracker implements SensorEventListener {
             }
         } else {
             aLiftTimerS = 0.0;
-            if (aLifted && magDev < 0.45 && normalImp < 0.35) {
-                aLandTimerS += dt;
-                if (aLandTimerS >= 0.11) {
-                    aLifted = false;
+            if (aLifted) {
+                boolean gyroFresh = aLastGyroTsNs > 0 && tsNs >= aLastGyroTsNs && (tsNs - aLastGyroTsNs) < 250_000_000L;
+                if (magDev < 0.45 && (!gyroFresh || aLastGyroMag < 0.15)) {
+                    aLandTimerS += dt;
+                    if (aLandTimerS >= 0.11) {
+                        aLifted = false;
+                        aLandTimerS = 0.0;
+                        aAhrs.setGravity(axRaw / Math.max(2.0, aMag), ayRaw / Math.max(2.0, aMag), azRaw / Math.max(2.0, aMag));
+                        buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
+                        aEuroX.reset(); aEuroY.reset();
+                        aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
+                    }
+                } else {
                     aLandTimerS = 0.0;
-                    aAhrs.setGravity(axRaw / Math.max(2.0, aMag), ayRaw / Math.max(2.0, aMag), azRaw / Math.max(2.0, aMag));
-                    buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
-                    aEuroX.reset(); aEuroY.reset();
-                    aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
                 }
             }
         }
@@ -1087,11 +1138,53 @@ public class ImuMouseTracker implements SensorEventListener {
             return;
         }
 
-        // Sliding window stationary check (rest anchoring)
+        // Sliding window stationary check (rest anchoring) — decoupled from hMag to prevent AHRS/ZUPT deadlock
         aWinX[aWinIdx] = axRaw; aWinY[aWinIdx] = ayRaw; aWinZ[aWinIdx] = azRaw;
         aWinIdx = (aWinIdx + 1) % ACCEL_WIN_LEN;
         if (aWinCount < ACCEL_WIN_LEN) aWinCount++;
 
+        boolean aGyroFresh = aLastGyroTsNs > 0 && tsNs >= aLastGyroTsNs && (tsNs - aLastGyroTsNs) < 250_000_000L;
+        if (aWinCount >= ACCEL_WIN_LEN && (!aGyroFresh || aLastGyroMag < 0.15)) {
+            double sX = 0, sY = 0, sZ = 0;
+            for (int i = 0; i < ACCEL_WIN_LEN; i++) {
+                sX += aWinX[i]; sY += aWinY[i]; sZ += aWinZ[i];
+            }
+            double invN = 1.0 / ACCEL_WIN_LEN;
+            double invB = 1.0 / (ACCEL_WIN_LEN - 1);
+            double meanX = sX * invN, meanY = sY * invN, meanZ = sZ * invN;
+            double sqX = 0, sqY = 0, sqZ = 0;
+            for (int i = 0; i < ACCEL_WIN_LEN; i++) {
+                double dxW = aWinX[i] - meanX, dyW = aWinY[i] - meanY, dzW = aWinZ[i] - meanZ;
+                sqX += dxW * dxW; sqY += dyW * dyW; sqZ += dzW * dzW;
+            }
+            double stdX = Math.sqrt(sqX * invB);
+            double stdY = Math.sqrt(sqY * invB);
+            double stdZ = Math.sqrt(sqZ * invB);
+            double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
+            if (maxStd < 0.14 && magDev < 0.55) {
+                aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, aGyroFresh ? aLastGyroMag : 0.0, dt, true, 0.55, 0.25, 0.35, 0.45);
+                if (aGyroFresh) {
+                    double alphaB = 1.0 - Math.exp(-dt / 1.5);
+                    aGyroBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasX + alphaB * (aLastGyroRawX - aGyroBiasX)));
+                    aGyroBiasY = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasY + alphaB * (aLastGyroRawY - aGyroBiasY)));
+                    aGyroBiasZ = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasZ + alphaB * (aLastGyroRawZ - aGyroBiasZ)));
+                }
+                buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
+                aVelX = 0.0;
+                aVelY = 0.0;
+                aPrevAx = 0.0;
+                aPrevAy = 0.0;
+                aMoving = false;
+                aAccDx = 0.0;
+                aAccDy = 0.0;
+                linX = axRaw - aAhrs.gx * gMag0;
+                linY = ayRaw - aAhrs.gy * gMag0;
+                linZ = azRaw - aAhrs.gz * gMag0;
+            }
+        }
+
+        // Keep horizontal tangent basis orthogonal to current AHRS gravity every frame
+        buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
         double hAx = linX * exX + linY * exY + linZ * exZ;
         double hAy = linX * eyX + linY * eyY + linZ * eyZ;
         if (invertAxes) {
@@ -1109,46 +1202,33 @@ public class ImuMouseTracker implements SensorEventListener {
                 aClickGuardS = Math.max(0.0, aClickGuardS - dt);
                 aVelX = 0.0; aVelY = 0.0;
                 aPrevAx = 0.0; aPrevAy = 0.0;
+                aMoving = false;
                 aAccDx = 0.0; aAccDy = 0.0;
                 emitTelemetry("位移飞鼠 · 点击防抖锁定", "点击稳像 · " + currentHz + "Hz", true, 0, 0, false);
                 return;
             }
         }
 
-        if (aWinCount >= ACCEL_WIN_LEN && hMag < 0.20 && aLastGyroMag < 0.15) {
-            double sX = 0, sY = 0, sZ = 0;
-            for (int i = 0; i < ACCEL_WIN_LEN; i++) {
-                sX += aWinX[i]; sY += aWinY[i]; sZ += aWinZ[i];
+        // Push-and-brake impulse integration with dual-threshold hysteresis & zero-crossing clamp
+        double wakeGate = 0.24;
+        double sustainGate = 0.16;
+        if (!aMoving) {
+            if (hMag > wakeGate) {
+                aMoving = true;
+                aQuietTimerS = 0.0;
             }
-            double invN = 1.0 / ACCEL_WIN_LEN;
-            double invB = 1.0 / (ACCEL_WIN_LEN - 1);
-            double meanX = sX * invN, meanY = sY * invN, meanZ = sZ * invN;
-            double sqX = 0, sqY = 0, sqZ = 0;
-            for (int i = 0; i < ACCEL_WIN_LEN; i++) {
-                double dxW = aWinX[i] - meanX, dyW = aWinY[i] - meanY, dzW = aWinZ[i] - meanZ;
-                sqX += dxW * dxW; sqY += dyW * dyW; sqZ += dzW * dzW;
+        } else if (hMag <= sustainGate) {
+            aQuietTimerS += dt;
+            if (aQuietTimerS >= 0.065) {
+                aMoving = false;
             }
-            double stdX = Math.sqrt(sqX * invB);
-            double stdY = Math.sqrt(sqY * invB);
-            double stdZ = Math.sqrt(sqZ * invB);
-            double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
-            if (maxStd < 0.14) {
-                aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, aLastGyroMag, dt, true, 0.35, 0.25, 0.35, 0.30);
-                buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
-                aVelX = 0.0;
-                aVelY = 0.0;
-                aPrevAx = 0.0;
-                aPrevAy = 0.0;
-                aAccDx = 0.0;
-                aAccDy = 0.0;
-            }
-        }
-
-        // Push-and-brake impulse integration with zero-crossing clamp & fast rest decay
-        double startGate = 0.24;
-        if (hMag > startGate) {
+        } else {
             aQuietTimerS = 0.0;
-            double eff = (hMag - startGate) / hMag;
+        }
+        double activeGate = aMoving ? sustainGate : wakeGate;
+        if (aMoving && hMag > activeGate) {
+            aQuietTimerS = 0.0;
+            double eff = (hMag - activeGate) / hMag;
             double ix = fAx * eff;
             double iy = -fAy * eff;
             double newVx = aVelX + 0.5 * (aPrevAx + ix) * dt;

@@ -361,6 +361,7 @@ export class LinkServer {
       }
     }
     this.activeCtrlPeerId = targetId;
+    this.discardPendingFastMove();
     this.pcCmdQueue = [];
     const next: CtrlSession | null = this.getActiveCtrlSession();
     if (next !== null) {
@@ -485,16 +486,29 @@ export class LinkServer {
     }
   }
 
-  private emitFastMoveNow(dx: number, dy: number): void {
+  private emitFastMoveNow(dx: number, dy: number, forceTcp: boolean = false): void {
     if (dx === 0 && dy === 0) {
       return;
     }
     this.lastMoveSendMs = Date.now();
     const active: CtrlSession | null = this.getActiveCtrlSession();
-    if (active !== null && this.sendSignedUdp(active, `M ${dx} ${dy}`)) {
+    if (active === null && !this.remoteHmActive) {
+      // Drop offline move packets so reconnecting never replays stale queued moves
+      return;
+    }
+    if (!forceTcp && active !== null && this.sendSignedUdp(active, `M ${dx} ${dy}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"move","dx":${dx},"dy":${dy}}`);
+  }
+
+  public discardPendingFastMove(): void {
+    if (this.moveFlushTimer !== -1) {
+      clearTimeout(this.moveFlushTimer);
+      this.moveFlushTimer = -1;
+    }
+    this.pendingMoveDx = 0;
+    this.pendingMoveDy = 0;
   }
 
   private emitFastScrollNow(delta: number): void {
@@ -503,13 +517,16 @@ export class LinkServer {
     }
     this.lastScrollSendMs = Date.now();
     const active: CtrlSession | null = this.getActiveCtrlSession();
+    if (active === null && !this.remoteHmActive) {
+      return;
+    }
     if (active !== null && this.sendSignedUdp(active, `S ${delta}`)) {
       return;
     }
     this.enqueuePcCommand(`{"type":"scroll","delta":${delta}}`);
   }
 
-  private flushPendingTouchStreams(): void {
+  private flushPendingTouchStreams(forceTcpForMove: boolean = false): void {
     if (this.moveFlushTimer !== -1) {
       clearTimeout(this.moveFlushTimer);
       this.moveFlushTimer = -1;
@@ -519,7 +536,7 @@ export class LinkServer {
     if (mdx !== 0 || mdy !== 0) {
       this.pendingMoveDx = 0;
       this.pendingMoveDy = 0;
-      this.emitFastMoveNow(mdx, mdy);
+      this.emitFastMoveNow(mdx, mdy, forceTcpForMove);
     }
     if (this.scrollFlushTimer !== -1) {
       clearTimeout(this.scrollFlushTimer);
@@ -626,6 +643,7 @@ export class LinkServer {
       this.stopCtrlHeartbeat();
     }
     if (this.activeCtrlPeerId === peerId || this.activeCtrlPeerId.length === 0) {
+      this.discardPendingFastMove();
       const kept: string[] = [];
       for (let i = 0; i < this.pcCmdQueue.length; i++) {
         if (this.isReleaseCmd(this.pcCmdQueue[i])) {
@@ -677,7 +695,8 @@ export class LinkServer {
 
   public enqueuePcCommand(cmdJson: string): void {
     if (!this.isLowPriorityCmd(cmdJson)) {
-      this.flushPendingTouchStreams();
+      const isClickOrBtn: boolean = cmdJson.indexOf('"mouse_btn"') >= 0 || cmdJson.indexOf('"click"') >= 0;
+      this.flushPendingTouchStreams(isClickOrBtn);
     }
     if (this.remoteHmActive) {
       this.forwardToRemoteHarmony(cmdJson);

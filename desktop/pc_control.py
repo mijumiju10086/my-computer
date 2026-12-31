@@ -97,7 +97,7 @@ if IS_WINDOWS:
 
 _input_lock = threading.RLock()
 _gamepad_lock = threading.RLock()
-_last_uipi_blocked: bool = False
+_uipi_tls = threading.local()
 _held_mouse_buttons: set[str] = set()
 _held_keys: set[int] = set()
 _last_input_ts: float = 0.0
@@ -138,21 +138,20 @@ def _ensure_watchdog() -> None:
 
 
 def get_last_uipi_blocked() -> bool:
-    """Return True if the most recent SendInput call was blocked (typically Windows UIPI/admin focus)."""
-    return _last_uipi_blocked
+    """Return True if the most recent SendInput call on this thread was blocked (typically Windows UIPI/admin focus)."""
+    return bool(getattr(_uipi_tls, "blocked", False))
 
 
 def _send_inputs(items: List[Any]) -> bool:
-    global _last_uipi_blocked
     if not IS_WINDOWS or not items:
         return False
     with _input_lock:
         arr = (INPUT * len(items))(*items)
         sent = int(user32.SendInput(len(items), arr, ctypes.sizeof(INPUT)))
         if sent < len(items):
-            _last_uipi_blocked = True
+            _uipi_tls.blocked = True
             return False
-        _last_uipi_blocked = False
+        _uipi_tls.blocked = False
         return True
 
 
@@ -540,6 +539,8 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
     ):
         return False
     if kind == "heartbeat":
+        if _has_active_held_inputs():
+            _last_input_ts = time.monotonic()
         return True
     _last_input_ts = time.monotonic()
     try:
