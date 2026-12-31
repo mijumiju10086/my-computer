@@ -14,7 +14,7 @@ import re
 import threading
 import time
 from collections import deque
-from typing import Deque, Dict, Tuple
+from typing import Any, Deque, Dict, Optional, Tuple
 
 
 class GzipFileCache:
@@ -118,3 +118,41 @@ def read_app_version(desktop_dir: str, default: str = "2.2.4") -> str:
     except OSError:
         pass
     return default
+
+
+def parse_strict_content_length(
+    headers: Any,
+    max_bytes: int,
+    allow_empty: bool = False,
+) -> Tuple[Optional[int], Optional[str]]:
+    """Strictly validate Transfer-Encoding and Content-Length headers.
+
+    Returns (length, error_code):
+      - error_code is None on success (length is int >= 0).
+      - error_code in ("chunked", "duplicate", "missing", "invalid", "too_large") on failure.
+    """
+    te_vals = headers.get_all("Transfer-Encoding") if hasattr(headers, "get_all") else None
+    if te_vals is not None:
+        if any(str(v or "").strip() for v in te_vals):
+            return None, "chunked"
+    elif str(headers.get("Transfer-Encoding") or "").strip():
+        return None, "chunked"
+
+    cl_vals = headers.get_all("Content-Length") if hasattr(headers, "get_all") else None
+    if cl_vals is None:
+        raw_cl = headers.get("Content-Length")
+        cl_vals = [] if raw_cl is None else [raw_cl]
+    non_empty = [str(v).strip() for v in cl_vals if v is not None and str(v).strip() != ""]
+    if len(non_empty) > 1:
+        return None, "duplicate"
+    if not non_empty:
+        return (0, None) if allow_empty else (None, "missing")
+    cl_s = non_empty[0]
+    if not (cl_s.isascii() and cl_s.isdigit()):
+        return None, "invalid"
+    if len(cl_s) > 16:
+        return None, "too_large"
+    length = int(cl_s, 10)
+    if length > max_bytes:
+        return None, "too_large"
+    return length, None

@@ -26,6 +26,7 @@ namespace MyComputerApp
     internal static class Program
     {
         private const string MutexName = "MyComputer_Standalone_Tray_v1";
+        private const string ServerStartMutexName = "MyComputer_ServerStart_v1";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunRegName = "MyComputer";
         private const int ServerPort = 19800;
@@ -283,14 +284,36 @@ namespace MyComputerApp
         {
             if (!IsPortListening(ServerPort))
             {
-                // First wait briefly in case the primary tray instance is still starting server.py
-                if (!WaitForServerPort(2500, null))
+                bool acquired = false;
+                using (Mutex startMutex = new Mutex(false, ServerStartMutexName))
                 {
-                    string err;
-                    Process p = StartServerProcess(out err);
-                    if (p != null)
+                    try
                     {
-                        WaitForServerPort(12000, p);
+                        acquired = startMutex.WaitOne(3500);
+                    }
+                    catch (AbandonedMutexException)
+                    {
+                        acquired = true;
+                    }
+                    try
+                    {
+                        // Re-check inside mutex so concurrent launches never spawn duplicate server.py processes
+                        if (!IsPortListening(ServerPort) && !WaitForServerPort(2500, null))
+                        {
+                            string err;
+                            Process p = StartServerProcess(out err);
+                            if (p != null)
+                            {
+                                WaitForServerPort(12000, p);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (acquired)
+                        {
+                            try { startMutex.ReleaseMutex(); } catch { }
+                        }
                     }
                 }
             }

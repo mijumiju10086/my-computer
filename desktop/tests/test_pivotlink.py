@@ -1526,6 +1526,63 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertLess(block.index("set_windows_clipboard_image_bytes(raw)"), block.index("CLIPBOARD_HISTORY.push_image("))
         self.assertNotIn("10 * 1024 * 1024", block)
 
+    def test_round16_audit_fixes(self) -> None:
+        """Verify shared parse_strict_content_length (incl. duplicate CL), server.py parity, Connection: close, PNG fallback cmsg, vdd cat mandatory check, vk/safe_int caps, and tray mutex."""
+        from pathlib import Path
+        from desktop import http_utils, pc_control, server, tablet_server, vdd_manager
+
+        class _FakeHeaders:
+            def __init__(self, pairs):
+                self._pairs = pairs
+            def get_all(self, key):
+                vals = [v for k, v in self._pairs if k.lower() == key.lower()]
+                return vals if vals else None
+            def get(self, key, default=None):
+                vals = self.get_all(key)
+                return vals[0] if vals else default
+
+        # 1) parse_strict_content_length
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([]), 100, allow_empty=True), (0, None))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([]), 100, allow_empty=False), (None, "missing"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Transfer-Encoding", "chunked")]), 100, allow_empty=True), (None, "chunked"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "5"), ("Content-Length", "5")]), 100, allow_empty=True), (None, "duplicate"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "５")]), 100, allow_empty=True), (None, "invalid"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "101")]), 100, allow_empty=True), (None, "too_large"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "42")]), 100, allow_empty=True), (42, None))
+
+        # 2) server.py & tablet_server.py use parse_strict_content_length, send Connection: close, and no `self._read_json() or {}`
+        s_src = Path(server.__file__).read_text(encoding="utf-8")
+        ts_src = Path(tablet_server.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("self._read_json() or {}", s_src)
+        self.assertNotIn("self._read_json() or {}", ts_src)
+        self.assertGreaterEqual(s_src.count("parse_strict_content_length("), 2)
+        self.assertGreaterEqual(ts_src.count("parse_strict_content_length("), 3)
+        self.assertIn('self.send_header("Connection", "close")', s_src)
+        self.assertIn('self.send_header("Connection", "close")', ts_src)
+        self.assertIn('cmsg = "已通过 PNG 回退写入系统剪贴板"', ts_src)
+
+        # 3) _parse_vk / _safe_int string length caps (no huge-digit DoS)
+        self.assertIsNone(pc_control._parse_vk("0065"))
+        self.assertIsNone(pc_control._parse_vk("9" * 10000))
+        self.assertIsNone(pc_control._safe_int("9" * 10000, -100, 100))
+
+        # 4) vdd_manager mandatory MttVDD.cat validation
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn('if (-not (Test-Path $catFile))', vdd_src)
+        self.assertIn('Missing mandatory driver catalog', vdd_src)
+        self.assertIn('Driver catalog is unsigned or missing SignerCertificate', vdd_src)
+
+        # 5) MyComputerTray.cs guards EnsureServerReadyAndLaunch with ServerStartMutexName
+        tray_src = (Path(server.__file__).resolve().parent / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn('ServerStartMutexName = "MyComputer_ServerStart_v1"', tray_src)
+        self.assertIn("new Mutex(false, ServerStartMutexName)", tray_src)
+
+        # 6) Frontend tablet.html enforces 4MB cap & surfaces res.error on clipboard image upload
+        for rel in (Path("desktop/ui/tablet.html"), Path("android_tablet/assets/tablet.html")):
+            html = (Path(server.__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+            self.assertIn("estBytes > 4 * 1024 * 1024", html)
+            self.assertIn("res.error", html)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

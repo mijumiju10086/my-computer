@@ -546,7 +546,7 @@ def _safe_int(val: Any, lo: int, hi: int) -> Optional[int]:
         return max(lo, min(hi, int(round(clamped))))
     if isinstance(val, str):
         s = val.strip()
-        if not s:
+        if not s or len(s) > 64:
             return None
         try:
             f = float(s)
@@ -567,7 +567,7 @@ def _parse_vk(val: Any) -> Optional[int]:
         return val if 1 <= val <= 0xFE else None
     if isinstance(val, str):
         s = val.strip()
-        if not s or not (s.isascii() and s.isdigit()):
+        if not s or len(s) > 3 or not (s.isascii() and s.isdigit()):
             return None
         v = int(s, 10)
         return v if 1 <= v <= 0xFE else None

@@ -55,7 +55,12 @@ from screen_stream import (
     revoke_screen_tickets_for_peer,
     verify_screen_ticket,
 )
-from http_utils import GzipFileCache, SlidingWindowRateLimiter, read_app_version
+from http_utils import (
+    GzipFileCache,
+    SlidingWindowRateLimiter,
+    parse_strict_content_length,
+    read_app_version,
+)
 from tls_cert import build_tls_server_context, ensure_lan_tls_cert
 from usb_tunnel import UsbTunnelManager, detect_virtual_displays
 from vdd_manager import (
@@ -702,28 +707,19 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(raw)
 
     def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> Optional[Dict[str, Any]]:
-        """Return {} for empty body, dict for valid JSON object, or None for invalid/chunked/truncated/non-dict/oversized."""
-        te = str(self.headers.get("Transfer-Encoding") or "").strip()
-        if te:
+        """Return {} for empty body, dict for valid JSON object, or None for invalid/chunked/duplicate/truncated/non-dict/oversized."""
+        length, err = parse_strict_content_length(self.headers, max_bytes=max_bytes, allow_empty=True)
+        if err is not None or length is None:
             self.close_connection = True
             return None
-        raw_cl = self.headers.get("Content-Length")
-        if raw_cl is None or str(raw_cl).strip() == "":
-            return {}
-        cl_s = str(raw_cl).strip()
-        if not (cl_s.isascii() and cl_s.isdigit()):
-            self.close_connection = True
-            return None
-        length = int(cl_s, 10)
         if length == 0:
             return {}
-        if length > max_bytes:
-            self.close_connection = True
-            return None
         buf = self.rfile.read(length)
         if len(buf) != length:
             self.close_connection = True
@@ -1726,20 +1722,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     return
                 filename = str(body.get("filename", ""))
             else:
-                te = str(self.headers.get("Transfer-Encoding") or "").strip()
-                if te:
+                length, cl_err = parse_strict_content_length(self.headers, max_bytes=MAX_IMAGE_BYTES, allow_empty=False)
+                if cl_err is not None or length is None or length <= 8:
                     self.close_connection = True
-                    self._send_json(400, {"ok": False, "error": "chunked encoding not supported"})
-                    return
-                cl_hdr = str(self.headers.get("Content-Length") or "").strip()
-                if not (cl_hdr.isascii() and cl_hdr.isdigit()):
-                    self.close_connection = True
-                    self._send_json(400, {"ok": False, "error": "invalid image size"})
-                    return
-                length = int(cl_hdr, 10)
-                if length <= 8 or length > MAX_IMAGE_BYTES:
-                    self.close_connection = True
-                    self._send_json(400, {"ok": False, "error": "invalid image size"})
+                    msg_err = "chunked encoding not supported" if cl_err == "chunked" else "invalid image size"
+                    self._send_json(400, {"ok": False, "error": msg_err})
                     return
                 raw = self.rfile.read(length)
                 if len(raw) != length:
@@ -1758,6 +1745,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 ok, cmsg = set_windows_clipboard_image_bytes(raw)
                 if not ok:
                     ok = set_clipboard_image_png(raw)
+                    if ok:
+                        cmsg = "已通过 PNG 回退写入系统剪贴板"
             except Exception as exc:
                 ok, cmsg = False, str(exc)
             if not ok:
@@ -1772,18 +1761,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/upload":
             raw_name = (qs.get("name") or [f"tablet_{int(time.time())}.bin"])[0]
-            cl_hdr = self.headers.get("Content-Length")
-            if cl_hdr is None or not str(cl_hdr).strip():
+            length, cl_err = parse_strict_content_length(self.headers, max_bytes=500 * 1024 * 1024, allow_empty=False)
+            if cl_err == "missing":
                 self.close_connection = True
                 self._send_json(411, {"ok": False, "error": "length required"})
                 return
-            try:
-                length = int(str(cl_hdr).strip())
-            except (ValueError, TypeError):
-                length = -1
-            if length < 0 or length > 500 * 1024 * 1024:
+            if cl_err is not None or length is None:
                 self.close_connection = True
-                self._send_json(400, {"ok": False, "error": "invalid size"})
+                self._send_json(400, {"ok": False, "error": "chunked encoding not supported" if cl_err == "chunked" else "invalid size"})
                 return
             dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name, reserve=True)
             part_path = f"{dest}.{secrets.token_hex(4)}.part"

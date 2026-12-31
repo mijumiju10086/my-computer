@@ -3170,6 +3170,11 @@
         img.onerror = reject;
         img.src = dataUrl;
       });
+      const estBytes = Math.floor((pngB64.length * 3) / 4);
+      if (estBytes > 4 * 1024 * 1024) {
+        showToast('图片超过 4MB 上限，请选择更小的图片');
+        return;
+      }
       const res = await fetchBinaryLan(
         apiUrl('/api/clipboard/image'),
         'POST',
@@ -3181,7 +3186,7 @@
         showClipImgPreview('data:image/png;base64,' + pngB64);
         showToast('已推送图片到电脑剪贴板（点击可放大查看）');
       } else {
-        showToast('推送图片失败');
+        showToast('推送图片失败' + (res.error ? ('：' + res.error) : ''));
       }
     } catch (_) { showToast('图片转换或推送失败'); }
   });

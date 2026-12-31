@@ -34,7 +34,7 @@ from bg_theme import BG_PRESETS, load_bg_theme, save_bg_theme
 from bt_bridge import BluetoothSppServer
 from clipboard_bridge import ClipboardWatcher, set_clipboard_files, set_clipboard_text
 from geek_bridge import GeekBridge
-from http_utils import GzipFileCache
+from http_utils import GzipFileCache, parse_strict_content_length
 from lan_client import DEFAULT_HTTP_PORT, PivotLinkClient, discover_devices
 from pc_control import execute_pc_command, release_all_inputs
 from pc_to_phone_input import PcToPhoneInputShare
@@ -1434,24 +1434,33 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json(self) -> Optional[Dict[str, Any]]:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (ValueError, TypeError):
-            return None
-        if length < 0 or length > 2 * 1024 * 1024:
+    def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> Optional[Dict[str, Any]]:
+        length, err = parse_strict_content_length(self.headers, max_bytes=max_bytes, allow_empty=True)
+        if err is not None or length is None:
+            self.close_connection = True
             return None
         if length == 0:
             return {}
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        buf = self.rfile.read(length)
+        if len(buf) != length:
+            self.close_connection = True
+            return None
+        try:
+            raw = buf.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        if not raw.strip():
+            return {}
         try:
             obj = json.loads(raw)
-            return obj if isinstance(obj, dict) else None
         except Exception:
             return None
+        return obj if isinstance(obj, dict) else None
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -1922,7 +1931,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/tablet/revoke":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             did = str(body.get("id", "") or body.get("deviceId", "")).strip()
             if not did:
                 self._send_json(400, {"ok": False, "error": "missing deviceId"})
@@ -1956,7 +1968,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/bg-theme":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             theme = save_bg_theme(body)
             STATE.log(f"已更新渐变背景主题 ({theme.get('preset', 'custom')})，三端同步生效")
             self._send_json(200, {"ok": True, "theme": theme, "presets": BG_PRESETS})
@@ -1969,7 +1984,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 restore_single_display,
                 set_auto_restore,
             )
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             action = str(body.get("action", "")).strip().lower()
             if action == "install":
                 res = install_vdd_uac()
@@ -1988,7 +2006,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/settings":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             with STATE.lock:
                 if "autoClipboard" in body:
                     STATE.auto_clipboard = bool(body["autoClipboard"])
@@ -2006,7 +2027,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/clipboard/pause":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             try:
                 mins = float(body.get("minutes", 5))
             except (ValueError, TypeError):
@@ -2016,7 +2040,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/clipboard":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             text = str(body.get("text", ""))
             cli = STATE.client()
             if not cli or not cli.token:
@@ -2033,7 +2060,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/clipboard/copy_local":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             text = str(body.get("text", ""))
             STATE.watcher.note_remote_text(text)
             ok = set_clipboard_text(text)
@@ -2077,7 +2107,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/files/delete":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             name = str(body.get("name", ""))
             location = str(body.get("location", "phone")).strip()
             if not name:
@@ -2116,13 +2149,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if not cli or not cli.token:
                 self._send_json(400, {"ok": False, "error": "请先配对手机"})
                 return
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-            except (ValueError, TypeError):
-                self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
-                return
-            if length < 0 or length > 5 * 1024 * 1024 * 1024:
-                self._send_json(400, {"ok": False, "error": "invalid upload size"})
+            length, cl_err = parse_strict_content_length(self.headers, max_bytes=5 * 1024 * 1024 * 1024, allow_empty=True)
+            if cl_err is not None or length is None:
+                self.close_connection = True
+                err_txt = "chunked encoding not supported" if cl_err == "chunked" else "invalid Content-Length"
+                self._send_json(400, {"ok": False, "error": err_txt})
                 return
             raw_name = self.headers.get("X-Filename") or f"upload_{int(time.time())}.bin"
             filename = urllib.parse.unquote(raw_name)
@@ -2195,7 +2226,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/sync_photos":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             limit = _parse_int(body.get("limit", 12), default=12, min_val=1, max_val=200)
             device_id = str(body.get("deviceId") or body.get("device_id") or "").strip()
             res = GEEK.sync_recent_photos(limit=limit, device_id=device_id, fallback_ip=STATE.host)
@@ -2206,7 +2240,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/select":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             device_id = str(
                 body.get("deviceId")
                 or body.get("device_id")
@@ -2221,7 +2258,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/quality":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             mode = str(body.get("mode") or body.get("quality") or body.get("qualityMode") or "fast").strip().lower()
             res = GEEK.set_quality_mode(mode)
             STATE.log(f"投屏画质模式已切换: {'极速' if res.get('qualityMode') == 'fast' else '清晰'}")
@@ -2229,7 +2269,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/wireless":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             ip = str(body.get("ip", "")).strip() or STATE.host
             port = _parse_int(body.get("port", 5555), default=5555, min_val=1, max_val=65535)
             pair_code = str(body.get("pairCode", "")).strip()
@@ -2283,7 +2326,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/kvm":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             if "targetMode" in body:
                 KVM.set_target_mode(str(body["targetMode"]))
             if "edgeEnabled" in body:
@@ -2328,7 +2374,10 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/geek/input":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             dev_id = str(body.get("device_id") or body.get("deviceId") or "").strip()
             kind = str(body.get("type", ""))
             if kind == "click":

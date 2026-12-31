@@ -290,31 +290,36 @@ icacls $targetDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(
 Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force
 Log "Extracted bundled VDD to $targetDir"
 
-# Trust pinned driver catalog certificate only after exact thumbprint match
+# Trust pinned driver catalog certificate only after mandatory exact thumbprint match
 $catFile = Join-Path $targetDir 'MttVDD.cat'
-if (Test-Path $catFile) {{
-    try {{
-        $sig = Get-AuthenticodeSignature -FilePath $catFile
-        if ($sig -and $sig.SignerCertificate) {{
-            $cert = $sig.SignerCertificate
-            $tp = ($cert.Thumbprint -replace '\\s+', '').ToUpperInvariant()
-            if ($tp -ne '{pinned_cert_tp}') {{
-                Log "Rejected unexpected driver cert thumbprint: $tp"
-                exit 4
-            }}
-            foreach ($storeName in @('TrustedPublisher', 'Root')) {{
-                $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
-                $store.Open('ReadWrite')
-                if (-not ($store.Certificates | Where-Object {{ $_.Thumbprint -eq $cert.Thumbprint }})) {{
-                    $store.Add($cert)
-                    Log "Imported pinned signer cert into LocalMachine\\$storeName"
-                }}
-                $store.Close()
-            }}
-        }}
-    }} catch {{
-        Log "Cert import note: $($_.Exception.Message)"
+if (-not (Test-Path $catFile)) {{
+    Log "Missing mandatory driver catalog: $catFile"
+    exit 4
+}}
+try {{
+    $sig = Get-AuthenticodeSignature -FilePath $catFile
+    if (-not $sig -or -not $sig.SignerCertificate) {{
+        Log "Driver catalog is unsigned or missing SignerCertificate"
+        exit 4
     }}
+    $cert = $sig.SignerCertificate
+    $tp = ($cert.Thumbprint -replace '\\s+', '').ToUpperInvariant()
+    if ($tp -ne '{pinned_cert_tp}') {{
+        Log "Rejected unexpected driver cert thumbprint: $tp"
+        exit 4
+    }}
+    foreach ($storeName in @('TrustedPublisher', 'Root')) {{
+        $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
+        $store.Open('ReadWrite')
+        if (-not ($store.Certificates | Where-Object {{ $_.Thumbprint -eq $cert.Thumbprint }})) {{
+            $store.Add($cert)
+            Log "Imported pinned signer cert into LocalMachine\\$storeName"
+        }}
+        $store.Close()
+    }}
+}} catch {{
+    Log "Mandatory driver catalog validation failed: $($_.Exception.Message)"
+    exit 4
 }}
 
 $infPath = Join-Path $targetDir 'MttVDD.inf'
