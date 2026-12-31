@@ -701,23 +701,50 @@ namespace MyComputerApp
                         _downTicks = 0;
                         return;
                     }
-                    string errMsg;
-                    Process proc = StartServerProcess(out errMsg);
-                    if (proc == null)
+                    bool acquired = false;
+                    using (Mutex startMutex = new Mutex(false, ServerStartMutexName))
                     {
-                        if (showErrorDialog && !string.IsNullOrEmpty(errMsg))
+                        try
                         {
-                            errorShown = true;
-                            MessageBox.Show(
-                                errMsg,
-                                "My Computer",
-                                MessageBoxButtons.OK,
-                                MessageBoxIcon.Warning
-                            );
+                            acquired = startMutex.WaitOne(3500);
                         }
-                        return;
+                        catch (AbandonedMutexException)
+                        {
+                            acquired = true;
+                        }
+                        try
+                        {
+                            if (IsServerHttpReady() || IsPortListening(ServerPort))
+                            {
+                                _downTicks = 0;
+                                return;
+                            }
+                            string errMsg;
+                            Process proc = StartServerProcess(out errMsg);
+                            if (proc == null)
+                            {
+                                if (showErrorDialog && !string.IsNullOrEmpty(errMsg))
+                                {
+                                    errorShown = true;
+                                    MessageBox.Show(
+                                        errMsg,
+                                        "My Computer",
+                                        MessageBoxButtons.OK,
+                                        MessageBoxIcon.Warning
+                                    );
+                                }
+                                return;
+                            }
+                            _serverProc = proc;
+                        }
+                        finally
+                        {
+                            if (acquired)
+                            {
+                                try { startMutex.ReleaseMutex(); } catch { }
+                            }
+                        }
                     }
-                    _serverProc = proc;
                     if (WaitForServerPort(15000, _serverProc))
                     {
                         _downTicks = 0;

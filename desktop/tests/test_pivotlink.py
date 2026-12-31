@@ -1566,18 +1566,22 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIsNone(pc_control._parse_vk("9" * 10000))
         self.assertIsNone(pc_control._safe_int("9" * 10000, -100, 100))
 
-        # 4) vdd_manager mandatory MttVDD.cat validation
+        # 4) vdd_manager mandatory MttVDD.cat validation (incl. $sig.Status -ne 'Valid')
         vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
         self.assertIn('if (-not (Test-Path $catFile))', vdd_src)
         self.assertIn('Missing mandatory driver catalog', vdd_src)
-        self.assertIn('Driver catalog is unsigned or missing SignerCertificate', vdd_src)
+        self.assertIn("$sig.Status -ne 'Valid'", vdd_src)
 
-        # 5) MyComputerTray.cs guards EnsureServerReadyAndLaunch with ServerStartMutexName
+        # 5) MyComputerTray.cs guards BOTH EnsureServerReadyAndLaunch & EnsureServerRunning with ServerStartMutexName
         tray_src = (Path(server.__file__).resolve().parent / "MyComputerTray.cs").read_text(encoding="utf-8")
         self.assertIn('ServerStartMutexName = "MyComputer_ServerStart_v1"', tray_src)
-        self.assertIn("new Mutex(false, ServerStartMutexName)", tray_src)
+        self.assertEqual(tray_src.count("new Mutex(false, ServerStartMutexName)"), 2)
 
-        # 6) Frontend tablet.html enforces 4MB cap & surfaces res.error on clipboard image upload
+        # 6) No bare int(self.headers.get("Content-Length") or 0) left in server.py or tablet_server.py
+        self.assertNotIn('int(self.headers.get("Content-Length")', s_src)
+        self.assertNotIn('int(self.headers.get("Content-Length")', ts_src)
+
+        # 7) Frontend tablet.html enforces 4MB cap & surfaces res.error on clipboard image upload
         for rel in (Path("desktop/ui/tablet.html"), Path("android_tablet/assets/tablet.html")):
             html = (Path(server.__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
             self.assertIn("estBytes > 4 * 1024 * 1024", html)

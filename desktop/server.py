@@ -1861,10 +1861,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 
         if path != "/api/upload":
             ctype = (self.headers.get("Content-Type") or "").lower()
-            try:
-                clen = int(self.headers.get("Content-Length") or 0)
-            except (ValueError, TypeError):
-                self._send_json(400, {"ok": False, "error": "invalid Content-Length"})
+            clen, cl_err = parse_strict_content_length(self.headers, max_bytes=2 * 1024 * 1024, allow_empty=True)
+            if cl_err is not None or clen is None:
+                self.close_connection = True
+                err_txt = "chunked encoding not supported" if cl_err == "chunked" else "invalid Content-Length"
+                self._send_json(400, {"ok": False, "error": err_txt})
                 return
             if clen > 0 and "application/json" not in ctype:
                 self._send_json(415, {"ok": False, "error": "Content-Type must be application/json"})

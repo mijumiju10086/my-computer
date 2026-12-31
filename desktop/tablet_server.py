@@ -737,18 +737,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         return obj if isinstance(obj, dict) else None
 
     def _drain_small_body(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (ValueError, TypeError):
-            length = 0
+        length, err = parse_strict_content_length(self.headers, max_bytes=65536, allow_empty=True)
+        if err is not None or length is None:
+            self.close_connection = True
+            return
         if length <= 0:
             return
-        if length <= 65536:
-            try:
-                self.rfile.read(length)
-            except Exception:
-                self.close_connection = True
-        else:
+        try:
+            self.rfile.read(length)
+        except Exception:
             self.close_connection = True
 
     def _authed_peer_id(

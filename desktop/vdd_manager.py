@@ -298,8 +298,8 @@ if (-not (Test-Path $catFile)) {{
 }}
 try {{
     $sig = Get-AuthenticodeSignature -FilePath $catFile
-    if (-not $sig -or -not $sig.SignerCertificate) {{
-        Log "Driver catalog is unsigned or missing SignerCertificate"
+    if (-not $sig -or $sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {{
+        Log "Driver catalog signature invalid or missing SignerCertificate (status=$($sig.Status))"
         exit 4
     }}
     $cert = $sig.SignerCertificate
