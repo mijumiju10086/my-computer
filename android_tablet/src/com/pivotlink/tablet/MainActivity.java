@@ -20,6 +20,8 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
 import android.net.Uri;
 import android.net.http.SslCertificate;
 import android.net.http.SslError;
@@ -1971,7 +1973,36 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean isTabletDevice() {
+            try {
+                Configuration cfg = getResources().getConfiguration();
+                if (cfg.smallestScreenWidthDp != Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED) {
+                    return cfg.smallestScreenWidthDp >= 600;
+                }
+                int layout = cfg.screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
+                return layout >= Configuration.SCREENLAYOUT_SIZE_LARGE;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean hasFlyMouseSensors() {
+            try {
+                SensorManager sm = (SensorManager) getApplicationContext().getSystemService(Context.SENSOR_SERVICE);
+                if (sm == null) return false;
+                return sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+                        && sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
         public String startFlyMouse(final String mode) {
+            if (isTabletDevice()) {
+                return "平板设备不提供飞鼠模式";
+            }
             ImuMouseTracker tracker = getOrCreateImuMouseTracker();
             tracker.setDisplayRotation(getCurrentDisplayRotation());
             String error = tracker.start(mode);

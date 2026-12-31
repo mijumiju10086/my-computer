@@ -112,8 +112,9 @@
   .screen { display: none; width: 100%; height: 100%; flex-direction: column; background: transparent; }
   .screen.active { display: flex; }
   /* Monochrome Fly-Mouse Test Badge & UI (Unified with HarmonyOS) */
-  /* 平板不提供飞鼠：大屏隐藏飞鼠入口 */
+  /* 平板/无原生传感器环境不提供飞鼠：大屏及 JS 判定隐藏飞鼠入口 */
   @media (min-width: 900px) { .fly-entry-row { display: none !important; } }
+  .fly-entry-row.fly-hidden { display: none !important; }
   .fly-test-badge {
     display: inline-flex; align-items: center; justify-content: center;
     font-size: 9.5px; font-weight: 500; line-height: 1.25;
@@ -1290,7 +1291,7 @@
         <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
     </div>
-    <div class="fly-entry-row">
+    <div class="fly-entry-row" id="flyEntryRow">
       <button type="button" class="fly-entry-btn" id="btnOpenFlyAccel">
         <span class="fly-entry-ico accel">◎</span>
         <span class="fly-entry-txt">位移飞鼠</span>
@@ -6443,8 +6444,47 @@
     var flyWheelLastY = 0;
     var flyWheelAcc = 0;
 
+    var elEntryRow = $('flyEntryRow');
     var elBtnAccel = $('btnOpenFlyAccel');
     var elBtnGyro = $('btnOpenFlyGyro');
+
+    function isTabletOrNonPhoneDevice() {
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.isTabletDevice === 'function') {
+          return !!window.AndroidBridge.isTabletDevice();
+        }
+      } catch (_) {}
+      var ua = String(navigator.userAgent || '');
+      if (/iPad|Tablet|PlayBook|Silk/i.test(ua)) return true;
+      if (/Android/i.test(ua) && !/Mobile/i.test(ua)) return true;
+      var minCss = Math.min(window.innerWidth || 0, window.innerHeight || 0);
+      if (minCss >= 600) return true;
+      var hasTouch = (navigator.maxTouchPoints > 0) || ('ontouchstart' in window);
+      if (!hasTouch) return true;
+      return false;
+    }
+
+    function hasNativeFlyMouseSupport() {
+      if (!(window.AndroidBridge && typeof window.AndroidBridge.startFlyMouse === 'function')) {
+        return false;
+      }
+      try {
+        if (typeof window.AndroidBridge.hasFlyMouseSensors === 'function') {
+          return !!window.AndroidBridge.hasFlyMouseSensors();
+        }
+      } catch (_) {}
+      return true;
+    }
+
+    function syncFlyEntryVisibility() {
+      if (!elEntryRow) return;
+      var show = !isTabletOrNonPhoneDevice() && hasNativeFlyMouseSupport();
+      elEntryRow.classList.toggle('fly-hidden', !show);
+      elEntryRow.setAttribute('aria-hidden', show ? 'false' : 'true');
+    }
+    syncFlyEntryVisibility();
+    window.addEventListener('resize', syncFlyEntryVisibility);
+    window.addEventListener('orientationchange', syncFlyEntryVisibility);
     var elTitle = $('flyMouseTitle');
     var elStatus = $('flyMouseStatus');
     var elMetric = $('flyMouseMetric');
