@@ -137,23 +137,52 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Setup installer ready: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-function Write-Utf8NoBomAtomic([string]$targetPath, [string]$content) {
-    $tmpPath = "$targetPath.tmp"
-    $bytes = $Utf8NoBom.GetBytes($content)
-    $fs = New-Object System.IO.FileStream($tmpPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+function Assert-NoReparsePointInPath([string]$targetPath, [string]$rootBoundary) {
+    $curr = [System.IO.Path]::GetFullPath($targetPath)
+    $rootFull = if ($rootBoundary) { [System.IO.Path]::GetFullPath($rootBoundary).TrimEnd('\') } else { $null }
+    while ($curr) {
+        if (Test-Path -LiteralPath $curr) {
+            $item = Get-Item -LiteralPath $curr -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                throw "Refusing to write through symlink/junction/reparse point: $curr"
+            }
+        }
+        if ($rootFull -and ($curr.TrimEnd('\') -ieq $rootFull)) {
+            break
+        }
+        $parent = Split-Path -Parent $curr
+        if (-not $parent -or ($parent -eq $curr)) {
+            break
+        }
+        $curr = $parent
+    }
+}
+function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
     try {
-        $fs.Write($bytes, 0, $bytes.Length)
-        $fs.Flush($true)
-    } finally {
-        $fs.Dispose()
-    }
-    if (-not (Test-Path $tmpPath) -or (Get-Item $tmpPath).Length -le 0) {
-        throw "Atomic write failed for $targetPath"
-    }
-    if (Test-Path $targetPath) {
         [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
-    } else {
-        Move-Item -Path $tmpPath -Destination $targetPath -Force
+    } catch [System.IO.FileNotFoundException] {
+        [System.IO.File]::Move($tmpPath, $targetPath)
+    }
+}
+function Write-Utf8NoBomAtomic([string]$targetPath, [string]$content) {
+    $tmpPath = "$targetPath.$([System.Guid]::NewGuid().ToString('N')).tmp"
+    $bytes = $Utf8NoBom.GetBytes($content)
+    try {
+        $fs = New-Object System.IO.FileStream($tmpPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            $fs.Write($bytes, 0, $bytes.Length)
+            $fs.Flush($true)
+        } finally {
+            $fs.Dispose()
+        }
+        if (-not (Test-Path -LiteralPath $tmpPath) -or (Get-Item -LiteralPath $tmpPath).Length -le 0) {
+            throw "Atomic write failed for $targetPath"
+        }
+        Replace-FileAtomic -tmpPath $tmpPath -targetPath $targetPath
+    } finally {
+        if (Test-Path -LiteralPath $tmpPath) {
+            Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 $ChecksumsPath = Join-Path $DistDir "SHA256SUMS.txt"
@@ -180,7 +209,7 @@ $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     Write-Host "[Sync] Updating installed app directory with full staging & rollback: $InstalledDir"
     $StageSyncDir = Join-Path $InstalledDir ".sync_staging"
-    $BackupSyncDir = Join-Path $InstalledDir (".sync_backup_" + (Get-Date -Format "yyyyMMdd_HHmmss"))
+    $BackupSyncDir = Join-Path $InstalledDir (".sync_backup_" + (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + ([System.Guid]::NewGuid().ToString("N").Substring(0, 8)))
     if (Test-Path $StageSyncDir) { Remove-Item -Recurse -Force $StageSyncDir }
     New-Item -ItemType Directory -Path $StageSyncDir -Force | Out-Null
     New-Item -ItemType Directory -Path $BackupSyncDir -Force | Out-Null
@@ -247,14 +276,21 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     }
 
     try {
+        Assert-NoReparsePointInPath -targetPath $InstalledDir -rootBoundary $InstalledDir
         foreach ($item in $syncMap) {
             $stagePath = Join-Path $StageSyncDir $item.Rel
             $dstPath = Join-Path $InstalledDir $item.Rel
-            if ((Test-Path $dstPath) -and ((Get-Item $dstPath -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-                throw "Refusing to overwrite symlink/reparse point: $dstPath"
-            }
+            Assert-NoReparsePointInPath -targetPath $dstPath -rootBoundary $InstalledDir
             New-Item -ItemType Directory -Path (Split-Path -Parent $dstPath) -Force | Out-Null
-            Copy-Item -Path $stagePath -Destination $dstPath -Force
+            $dstTmp = "$dstPath.$([System.Guid]::NewGuid().ToString('N')).tmp"
+            try {
+                Copy-Item -Path $stagePath -Destination $dstTmp -Force
+                Replace-FileAtomic -tmpPath $dstTmp -targetPath $dstPath
+            } finally {
+                if (Test-Path -LiteralPath $dstTmp) {
+                    Remove-Item -LiteralPath $dstTmp -Force -ErrorAction SilentlyContinue
+                }
+            }
         }
         foreach ($rel in $expectedHashes.Keys) {
             $dstPath = Join-Path $InstalledDir $rel
@@ -268,35 +304,47 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
             syncedAt = (Get-Date).ToString("o")
             files = $expectedHashes
         }
-        $manifestTmp = "$manifestPath.tmp"
+        $manifestTmp = "$manifestPath.$([System.Guid]::NewGuid().ToString('N')).tmp"
         $manifestJson = $manifest | ConvertTo-Json -Depth 4
-        $fsMf = New-Object System.IO.FileStream($manifestTmp, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
         try {
-            $mfBytes = $Utf8NoBom.GetBytes($manifestJson)
-            $fsMf.Write($mfBytes, 0, $mfBytes.Length)
-            $fsMf.Flush($true)
+            Assert-NoReparsePointInPath -targetPath $manifestPath -rootBoundary $InstalledDir
+            $fsMf = New-Object System.IO.FileStream($manifestTmp, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            try {
+                $mfBytes = $Utf8NoBom.GetBytes($manifestJson)
+                $fsMf.Write($mfBytes, 0, $mfBytes.Length)
+                $fsMf.Flush($true)
+            } finally {
+                $fsMf.Dispose()
+            }
+            $parsedManifest = Get-Content -Path $manifestTmp -Raw -Encoding UTF8 | ConvertFrom-Json
+            if (-not $parsedManifest.files -or @($parsedManifest.files.PSObject.Properties).Count -ne $expectedHashes.Count) {
+                throw "install-manifest.json.tmp validation failed!"
+            }
+            Replace-FileAtomic -tmpPath $manifestTmp -targetPath $manifestPath
         } finally {
-            $fsMf.Dispose()
-        }
-        $parsedManifest = Get-Content -Path $manifestTmp -Raw -Encoding UTF8 | ConvertFrom-Json
-        if (-not $parsedManifest.files -or @($parsedManifest.files.PSObject.Properties).Count -ne $expectedHashes.Count) {
-            throw "install-manifest.json.tmp validation failed!"
-        }
-        if (Test-Path $manifestPath) {
-            [System.IO.File]::Replace($manifestTmp, $manifestPath, [NullString]::Value, $true)
-        } else {
-            Move-Item -Path $manifestTmp -Destination $manifestPath -Force
+            if (Test-Path -LiteralPath $manifestTmp) {
+                Remove-Item -LiteralPath $manifestTmp -Force -ErrorAction SilentlyContinue
+            }
         }
         Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
+        # Prune stale completed backup dirs older than 7 days, never deleting dirs marked .rollback_failed
+        $pruneCutoff = (Get-Date).AddDays(-7)
+        Get-ChildItem -LiteralPath $InstalledDir -Directory -Filter ".sync_backup_*" -ErrorAction SilentlyContinue | Where-Object {
+            ($_.LastWriteTime -lt $pruneCutoff) -and (-not (Test-Path -LiteralPath (Join-Path $_.FullName ".rollback_failed")))
+        } | ForEach-Object {
+            Remove-Item -Recurse -Force $_.FullName -ErrorAction SilentlyContinue
+        }
         Write-Host "  Installed directory synced successfully ($($expectedHashes.Count) files verified, install-manifest.json written atomically + fsync)."
     } catch {
         $rollbackAllOk = $true
-        Write-Warning "Sync failed, rolling back all $($backedUpRels.Count) backed-up files..."
+        $syncErrMsg = $_.Exception.Message
+        Write-Warning "Sync failed ($syncErrMsg), rolling back all $($backedUpRels.Count) backed-up files..."
         foreach ($rel in $backedUpRels) {
             $bakPath = Join-Path $BackupSyncDir $rel
             $dstPath = Join-Path $InstalledDir $rel
             if (Test-Path $bakPath) {
+                Assert-NoReparsePointInPath -targetPath $dstPath -rootBoundary $InstalledDir
                 Copy-Item -Path $bakPath -Destination $dstPath -Force -ErrorAction SilentlyContinue
                 $restoredHash = (Get-FileHash -Path $dstPath -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
                 if ($restoredHash -ne $backedUpHashes[$rel]) {
@@ -332,6 +380,7 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         if ($rollbackAllOk) {
             Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
         } else {
+            Set-Content -Path (Join-Path $BackupSyncDir ".rollback_failed") -Value "failedAt=$((Get-Date).ToString('o'))`nerror=$syncErrMsg" -Encoding UTF8 -ErrorAction SilentlyContinue
             Write-Warning "Rollback incomplete; preserving backup directory for manual recovery: $BackupSyncDir"
         }
         throw

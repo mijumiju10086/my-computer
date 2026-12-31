@@ -224,6 +224,11 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
 
     last_exit_code = None
     last_exit_err = None
+    last_cert_rb_ok = None
+    last_ds_deleted = None
+    last_oem_inf = None
+    last_ds_switch_code = None
+    last_updated_at = None
     try:
         custom_dir = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
         vdd_dir = (pathlib.Path(custom_dir) / "vdd") if custom_dir else (pathlib.Path(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")) / "MyComputer" / "vdd")
@@ -233,6 +238,11 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
             if isinstance(ed, dict):
                 last_exit_code = ed.get("exitCode")
                 last_exit_err = ed.get("message")
+                last_cert_rb_ok = ed.get("certRollbackOk")
+                last_ds_deleted = ed.get("driverStoreDeleted")
+                last_oem_inf = ed.get("oemInf")
+                last_ds_switch_code = ed.get("displaySwitchExitCode")
+                last_updated_at = ed.get("updatedAt")
     except Exception:
         pass
 
@@ -250,6 +260,11 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
         "extendedByApp": ext_by_app,
         "lastInstallExitCode": last_exit_code,
         "lastInstallError": last_exit_err,
+        "lastInstallCertRollbackOk": last_cert_rb_ok,
+        "lastInstallDriverStoreDeleted": last_ds_deleted,
+        "lastInstallOemInf": last_oem_inf,
+        "lastInstallDisplaySwitchExitCode": last_ds_switch_code,
+        "lastInstallUpdatedAt": last_updated_at,
         "hint": hint,
     }
 
@@ -278,6 +293,8 @@ def _write_vdd_install_script() -> pathlib.Path:
     pinned_cert_tp = next(iter(_BUNDLED_VDD_CERT_THUMBPRINTS))
     ps_code = f'''
 $ErrorActionPreference = "Stop"
+try {{ [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 }} catch {{ }}
+$OutputEncoding = [System.Text.Encoding]::UTF8
 $logFile = '{log_str}'
 $exitFile = '{exit_str}'
 $scriptExitCode = 1
@@ -337,9 +354,14 @@ if ($existing) {{
     Log "Existing open VDD detected; enabling..."
     $existing | ForEach-Object {{ Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }}
     Start-Sleep -Milliseconds 800
-    & DisplaySwitch.exe /extend
-    Log "Done enabling existing VDD"
-    Write-ExitStatus 0 "Existing open VDD enabled"
+    $dsOut = & DisplaySwitch.exe /extend 2>&1 | Out-String
+    $dsCode = $LASTEXITCODE
+    Log "Done enabling existing VDD (DisplaySwitch exit=$dsCode): $dsOut"
+    if ($dsCode -ne 0) {{
+        Write-ExitStatus 10 "Existing open VDD enabled but DisplaySwitch /extend exited $dsCode" $null $false $null $dsCode
+        exit 10
+    }}
+    Write-ExitStatus 0 "Existing open VDD enabled" $null $false $null $dsCode
     exit 0
 }}
 
@@ -492,11 +514,22 @@ if (-not $enumOk) {{
 }} elseif ($oemCandidates.Count -gt 1) {{
     Log "Multiple OEM INFs matched in pnputil output ($($oemCandidates -join ', ')); skipping auto-delete guard (fail-closed)."
 }}
-if ($pnpCode -ne 0 -and $pnpCode -ne 3010) {{
+$pnpRebootRequired = ($pnpCode -eq 3010)
+if ($pnpCode -ne 0 -and -not $pnpRebootRequired) {{
     Log "pnputil failed with exit code $pnpCode"
+    $dsDeleted = $false
+    if ($oemInf) {{
+        $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
+        $delCode = $LASTEXITCODE
+        $dsDeleted = ($delCode -eq 0)
+        Log "pnputil failure cleanup ($oemInf, exit=$delCode): $delOut"
+    }}
     $rbOk = Rollback-ImportedCerts
-    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode)" $rbOk $false $oemInf $null
+    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode)" $rbOk $dsDeleted $oemInf $null
     exit 6
+}}
+if ($pnpRebootRequired) {{
+    Log "pnputil returned 3010 (reboot required); continuing device registration."
 }}
 
 # Create root-enumerated Display device node (Root\\MttVDD) and bind MttVDD.inf without external devcon
@@ -588,7 +621,12 @@ Start-Sleep -Seconds 1
 $dsOut = & DisplaySwitch.exe /extend 2>&1 | Out-String
 $dsCode = $LASTEXITCODE
 Log "Requested DisplaySwitch /extend (exit=$dsCode): $dsOut"
-Write-ExitStatus 0 $instRes $null $false $oemInf $dsCode
+$finalMsg = if ($pnpRebootRequired) {{ "$instRes (REBOOT_REQUIRED)" }} else {{ $instRes }}
+if ($dsCode -ne 0) {{
+    Write-ExitStatus 10 "$finalMsg; DisplaySwitch /extend exited $dsCode" $null $false $oemInf $dsCode
+    exit 10
+}}
+Write-ExitStatus 0 $finalMsg $null $false $oemInf $dsCode
 }} catch {{
     $unhandled = $_.Exception.Message
     Log "Unhandled VDD setup exception: $unhandled"

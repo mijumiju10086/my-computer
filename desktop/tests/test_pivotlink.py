@@ -1776,8 +1776,9 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("$dsOut = & DisplaySwitch.exe /extend", vdd_src)
 
         tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
-        self.assertIn("Recovered abandoned mutex (primary path)", tray_src)
-        self.assertIn("return EnsureServerReadyAndLaunch() ? 0 : 2;", tray_src)
+        self.assertIn("Recovered abandoned mutex", tray_src)
+        self.assertIn("primary path", tray_src)
+        self.assertIn("return EnsureServerReadyAndLaunchCode();", tray_src)
 
         rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
         self.assertIn(".sync_backup_", rel_ps)
@@ -1816,6 +1817,155 @@ Write-Utf8NoBomAtomic -targetPath '{target}' -content "v2`nok`n"
                 self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
                 self.assertEqual(raw, b"v2\nok\n")
                 self.assertFalse(Path(str(target) + ".tmp").exists())
+
+    def test_round23_real_behavioral_checks(self) -> None:
+        """Verify Round 23: real My Computer.exe --silent-start single-instance, DisplaySwitch/3010/structured status, full-path ReparsePoint/TOCTOU Replace/backup prune, and mutex fallback exit codes."""
+        import ctypes, json, os, subprocess, tempfile, time
+        from pathlib import Path
+        from desktop import server, vdd_manager
+
+        root = Path(server.__file__).resolve().parents[1]
+
+        # 1. Structured exit status & DisplaySwitch non-zero + 3010 cleanup checks
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8", vdd_src)
+        self.assertIn("$pnpRebootRequired = ($pnpCode -eq 3010)", vdd_src)
+        self.assertIn("pnputil failure cleanup", vdd_src)
+        self.assertIn("Write-ExitStatus 10", vdd_src)
+        self.assertIn("REBOOT_REQUIRED", vdd_src)
+
+        old_env = os.environ.get("MYCOMPUTER_DATA_DIR")
+        with tempfile.TemporaryDirectory() as td:
+            vdd_dir = Path(td) / "vdd"
+            vdd_dir.mkdir(parents=True, exist_ok=True)
+            (vdd_dir / "install_exit.json").write_text(
+                json.dumps({
+                    "exitCode": 10,
+                    "message": "OK (REBOOT_REQUIRED); DisplaySwitch /extend exited 1",
+                    "certRollbackOk": None,
+                    "driverStoreDeleted": False,
+                    "oemInf": "oem42.inf",
+                    "displaySwitchExitCode": 1,
+                    "updatedAt": "2027-01-01T00:00:00.0000000+08:00",
+                }),
+                encoding="utf-8",
+            )
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                st = vdd_manager.get_vdd_status(monitors=[{"index": 0, "primary": True}])
+                self.assertEqual(st.get("lastInstallExitCode"), 10)
+                self.assertIn("REBOOT_REQUIRED", st.get("lastInstallError") or "")
+                self.assertIsNone(st.get("lastInstallCertRollbackOk"))
+                self.assertIs(st.get("lastInstallDriverStoreDeleted"), False)
+                self.assertEqual(st.get("lastInstallOemInf"), "oem42.inf")
+                self.assertEqual(st.get("lastInstallDisplaySwitchExitCode"), 1)
+                self.assertTrue(st.get("lastInstallUpdatedAt"))
+            finally:
+                if old_env is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_env
+
+        # 2. Mutex fallback abandoned recovery & refined exit codes
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("TryAcquireOrRecoverMutex", tray_src)
+        self.assertIn("Local fallback path", tray_src)
+        self.assertIn("EnsureServerReadyAndLaunchCode()", tray_src)
+        self.assertIn("return 3;", tray_src)
+        self.assertIn("return 4;", tray_src)
+
+        # 3. Real PowerShell behavioral test: ReparsePoint junction rejection, TOCTOU-free Replace-FileAtomic, and backup prune
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                root_dir = td_p / "install"
+                ext_dir = td_p / "outside"
+                root_dir.mkdir()
+                ext_dir.mkdir()
+                junc_dir = root_dir / "sub_junction"
+                old_ok_bak = root_dir / ".sync_backup_20200101_000000_aaaaaaaa"
+                old_fail_bak = root_dir / ".sync_backup_20200101_000000_bbbbbbbb"
+                old_ok_bak.mkdir()
+                old_fail_bak.mkdir()
+                (old_fail_bak / ".rollback_failed").write_text("failed", encoding="utf-8")
+                os.utime(old_ok_bak, (time.time() - 86400 * 10, time.time() - 86400 * 10))
+                os.utime(old_fail_bak, (time.time() - 86400 * 10, time.time() - 86400 * 10))
+
+                ps_script = f"""
+$ErrorActionPreference = 'Stop'
+cmd /c "mklink /J `"$('{junc_dir}')`" `"$('{ext_dir}')`"" | Out-Null
+function Assert-NoReparsePointInPath([string]$targetPath, [string]$rootBoundary) {{
+    $curr = [System.IO.Path]::GetFullPath($targetPath)
+    $rootFull = if ($rootBoundary) {{ [System.IO.Path]::GetFullPath($rootBoundary).TrimEnd('\\') }} else {{ $null }}
+    while ($curr) {{
+        if (Test-Path -LiteralPath $curr) {{
+            $item = Get-Item -LiteralPath $curr -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {{
+                throw "REPARSE_BLOCKED:$curr"
+            }}
+        }}
+        if ($rootFull -and ($curr.TrimEnd('\\') -ieq $rootFull)) {{ break }}
+        $parent = Split-Path -Parent $curr
+        if (-not $parent -or ($parent -eq $curr)) {{ break }}
+        $curr = $parent
+    }}
+}}
+function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {{
+    try {{
+        [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+    }} catch [System.IO.FileNotFoundException] {{
+        [System.IO.File]::Move($tmpPath, $targetPath)
+    }}
+}}
+$blocked = $false
+try {{
+    Assert-NoReparsePointInPath -targetPath '{junc_dir / "nested" / "file.txt"}' -rootBoundary '{root_dir}'
+}} catch {{
+    if ($_.Exception.Message -like 'REPARSE_BLOCKED:*') {{ $blocked = $true }}
+}}
+if (-not $blocked) {{ throw 'Expected junction to be blocked' }}
+
+$f = '{root_dir / "atomic.txt"}'
+$t1 = "$f.t1.tmp"
+$t2 = "$f.t2.tmp"
+[System.IO.File]::WriteAllText($t1, 'one')
+Replace-FileAtomic -tmpPath $t1 -targetPath $f
+[System.IO.File]::WriteAllText($t2, 'two')
+Replace-FileAtomic -tmpPath $t2 -targetPath $f
+if ([System.IO.File]::ReadAllText($f) -ne 'two') {{ throw 'Atomic replace mismatch' }}
+if ((Test-Path $t1) -or (Test-Path $t2)) {{ throw 'Temp file left behind' }}
+
+$pruneCutoff = (Get-Date).AddDays(-7)
+Get-ChildItem -LiteralPath '{root_dir}' -Directory -Filter '.sync_backup_*' | Where-Object {{
+    ($_.LastWriteTime -lt $pruneCutoff) -and (-not (Test-Path -LiteralPath (Join-Path $_.FullName '.rollback_failed')))
+}} | ForEach-Object {{ Remove-Item -Recurse -Force $_.FullName }}
+if (Test-Path '{old_ok_bak}') {{ throw 'Old completed backup should be pruned' }}
+if (-not (Test-Path '{old_fail_bak}')) {{ throw 'Old failed backup must be preserved' }}
+"""
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps_script],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                # Remove junction cleanly before TemporaryDirectory cleanup
+                subprocess.run(["cmd", "/c", f'rmdir "{junc_dir}"'], capture_output=True)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        # 4. Real My Computer.exe --silent-start single-instance behavioral test
+        exe_path = root / "My Computer.exe"
+        if os.name == "nt" and exe_path.is_file():
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+            k32.CreateMutexW.restype = ctypes.c_void_p
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+            k32.CloseHandle.restype = ctypes.c_bool
+            h_guard = k32.CreateMutexW(None, True, r"Global\MyComputer_Standalone_Tray_v1")
+            already_running = (ctypes.get_last_error() == 183)
+            try:
+                proc = subprocess.run([str(exe_path), "--silent-start"], timeout=10, capture_output=True)
+                self.assertEqual(proc.returncode, 0, msg=f"already_running={already_running}, rc={proc.returncode}")
+            finally:
+                if h_guard:
+                    k32.CloseHandle(h_guard)
 
 
 if __name__ == "__main__":

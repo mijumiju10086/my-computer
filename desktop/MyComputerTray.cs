@@ -53,6 +53,28 @@ namespace MyComputerApp
             catch { }
         }
 
+        private static bool TryAcquireOrRecoverMutex(Mutex m, string mutexName, bool initiallyOwned, string pathLabel)
+        {
+            if (!initiallyOwned)
+            {
+                return false;
+            }
+            try
+            {
+                if (m.WaitOne(0))
+                {
+                    LogTrayEvent("Acquired existing unowned mutex (" + pathLabel + "): " + mutexName);
+                    return true;
+                }
+            }
+            catch (AbandonedMutexException)
+            {
+                LogTrayEvent("Recovered abandoned mutex (" + pathLabel + "): " + mutexName);
+                return true;
+            }
+            return false;
+        }
+
         private static Mutex OpenOrCreateSharedMutex(string globalName, bool initiallyOwned, out bool createdNew)
         {
             MutexSecurity security = new MutexSecurity();
@@ -72,30 +94,23 @@ namespace MyComputerApp
             try
             {
                 Mutex m = new Mutex(initiallyOwned, globalName, out createdNew, security);
-                if (!createdNew)
+                try
                 {
-                    if (initiallyOwned)
-                    {
-                        try
-                        {
-                            if (m.WaitOne(0))
-                            {
-                                createdNew = true;
-                                LogTrayEvent("Acquired existing unowned mutex (primary path): " + globalName);
-                            }
-                        }
-                        catch (AbandonedMutexException)
-                        {
-                            createdNew = true;
-                            LogTrayEvent("Recovered abandoned mutex (primary path): " + globalName);
-                        }
-                    }
                     if (!createdNew)
                     {
-                        LogTrayEvent("Reused existing mutex (existing DACL retained): " + globalName);
+                        createdNew = TryAcquireOrRecoverMutex(m, globalName, initiallyOwned, "primary path");
+                        if (!createdNew)
+                        {
+                            LogTrayEvent("Reused existing mutex (existing DACL retained): " + globalName);
+                        }
                     }
+                    return m;
                 }
-                return m;
+                catch
+                {
+                    m.Dispose();
+                    throw;
+                }
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -103,24 +118,17 @@ namespace MyComputerApp
                 try
                 {
                     Mutex existing = Mutex.OpenExisting(globalName, MutexRights.Modify | MutexRights.Synchronize);
-                    createdNew = false;
-                    if (initiallyOwned)
+                    try
                     {
-                        try
-                        {
-                            if (existing.WaitOne(0))
-                            {
-                                createdNew = true;
-                            }
-                        }
-                        catch (AbandonedMutexException)
-                        {
-                            createdNew = true;
-                            LogTrayEvent("Recovered abandoned mutex: " + globalName);
-                        }
+                        createdNew = TryAcquireOrRecoverMutex(existing, globalName, initiallyOwned, "OpenExisting path");
+                        LogTrayEvent("Opened existing global mutex via OpenExisting: " + globalName);
+                        return existing;
                     }
-                    LogTrayEvent("Opened existing global mutex via OpenExisting: " + globalName);
-                    return existing;
+                    catch
+                    {
+                        existing.Dispose();
+                        throw;
+                    }
                 }
                 catch (Exception openEx)
                 {
@@ -128,7 +136,20 @@ namespace MyComputerApp
                         ? @"Local\" + globalName.Substring(7)
                         : globalName;
                     LogTrayEvent("Falling back to Local mutex (" + localName + ") after OpenExisting failed: " + openEx.Message);
-                    return new Mutex(initiallyOwned, localName, out createdNew);
+                    Mutex localM = new Mutex(initiallyOwned, localName, out createdNew);
+                    try
+                    {
+                        if (!createdNew)
+                        {
+                            createdNew = TryAcquireOrRecoverMutex(localM, localName, initiallyOwned, "Local fallback path");
+                        }
+                        return localM;
+                    }
+                    catch
+                    {
+                        localM.Dispose();
+                        throw;
+                    }
                 }
             }
             catch (PlatformNotSupportedException)
@@ -158,7 +179,7 @@ namespace MyComputerApp
                     {
                         if (!silentStart)
                         {
-                            return EnsureServerReadyAndLaunch() ? 0 : 2;
+                            return EnsureServerReadyAndLaunchCode();
                         }
                         return 0;
                     }
@@ -168,6 +189,11 @@ namespace MyComputerApp
                     Application.Run(new TrayContext(silentStart));
                     return 0;
                 }
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                LogTrayEvent("Mutex access error: " + ex.Message);
+                return 4;
             }
             catch (Exception ex)
             {
@@ -394,7 +420,7 @@ namespace MyComputerApp
             }
         }
 
-        internal static bool EnsureServerReadyAndLaunch()
+        internal static int EnsureServerReadyAndLaunchCode()
         {
             if (!IsServerHttpReady() && !IsPortListening(ServerPort))
             {
@@ -409,6 +435,7 @@ namespace MyComputerApp
                     catch (AbandonedMutexException)
                     {
                         acquired = true;
+                        LogTrayEvent("Recovered abandoned ServerStartMutex");
                     }
                     if (!acquired)
                     {
@@ -420,9 +447,10 @@ namespace MyComputerApp
                                 MessageBoxButtons.OK,
                                 MessageBoxIcon.Information
                             );
-                            return false;
+                            return 3;
                         }
-                        return true;
+                        LaunchAppWindow();
+                        return 0;
                     }
                     try
                     {
@@ -454,10 +482,15 @@ namespace MyComputerApp
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning
                 );
-                return false;
+                return 2;
             }
             LaunchAppWindow();
-            return true;
+            return 0;
+        }
+
+        internal static bool EnsureServerReadyAndLaunch()
+        {
+            return EnsureServerReadyAndLaunchCode() == 0;
         }
 
         internal static void LaunchAppWindow()
