@@ -891,7 +891,7 @@ public class ImuMouseTracker implements SensorEventListener {
             boolean slowEmaLock = gStillTimeS >= 0.30 && maxStd < 0.035 && maxRes < 0.08 && accelStillOk;
             boolean gentleHold = maxStd < 0.045 && maxRes < 0.035 && gStillTimeS >= 0.25 && accelStillOk;
             if (absRecover || tightSnap || slowEmaLock || gentleHold) {
-                if (!absRecover && gentleHold && maxRes >= 0.02) {
+                if (!absRecover && !tightSnap && (slowEmaLock || (gentleHold && maxRes >= 0.02))) {
                     gBiasX = gBiasX * 0.80 + meanX * 0.20;
                     gBiasY = gBiasY * 0.80 + meanY * 0.20;
                     gBiasZ = gBiasZ * 0.80 + meanZ * 0.20;

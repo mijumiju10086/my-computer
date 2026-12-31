@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.wintypes as wt
+import math
 import platform
 import threading
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 IS_WINDOWS = platform.system() == "Windows"
 
@@ -306,21 +307,19 @@ def release_all_inputs() -> bool:
 def click_mouse(button: str = "left") -> bool:
     if not IS_WINDOWS:
         return False
-    if button == "right":
+    if button == "left":
+        down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
+    elif button == "right":
         down, up = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
     elif button == "middle":
         down, up = MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP
     else:
-        down, up = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
+        return False
     i1 = INPUT(type=INPUT_MOUSE)
     i1.mi = MOUSEINPUT(0, 0, 0, down, 0, 0)
     i2 = INPUT(type=INPUT_MOUSE)
     i2.mi = MOUSEINPUT(0, 0, 0, up, 0, 0)
-    ok = _send_inputs([i1, i2])
-    if button == "double":
-        time.sleep(0.05)
-        ok = _send_inputs([i1, i2]) and ok
-    return ok
+    return _send_inputs([i1, i2])
 
 
 def scroll_mouse(delta: int, horizontal: bool = False) -> bool:
@@ -535,17 +534,44 @@ def _safe_float(val: Any, lo: float, hi: float, default: float = 0.0) -> float:
 
 
 def _safe_int(val: Any, lo: int, hi: int) -> Optional[int]:
+    """Parse finite numeric input to int and clamp to [lo, hi]; reject bool/None/NaN/Inf/invalid."""
     if isinstance(val, bool) or val is None:
         return None
     if isinstance(val, int):
         return max(lo, min(hi, val))
-    try:
-        f = float(val)
-    except (ValueError, TypeError):
+    if isinstance(val, float):
+        if not math.isfinite(val):
+            return None
+        clamped = max(float(lo), min(float(hi), val))
+        return max(lo, min(hi, int(round(clamped))))
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        try:
+            f = float(s)
+        except ValueError:
+            return None
+        if not math.isfinite(f):
+            return None
+        clamped = max(float(lo), min(float(hi), f))
+        return max(lo, min(hi, int(round(clamped))))
+    return None
+
+
+def _parse_vk(val: Any) -> Optional[int]:
+    """Strictly parse a Win32 virtual-key code (integer 1..254, non-bool)."""
+    if isinstance(val, bool) or val is None:
         return None
-    if f != f or f == float("inf") or f == float("-inf"):
-        return None
-    return max(lo, min(hi, int(round(f))))
+    if isinstance(val, int):
+        return val if 1 <= val <= 0xFE else None
+    if isinstance(val, str):
+        s = val.strip()
+        if not s or not s.isdigit():
+            return None
+        v = int(s, 10)
+        return v if 1 <= v <= 0xFE else None
+    return None
 
 
 def execute_pc_command(cmd: Dict[str, Any]) -> bool:
@@ -611,11 +637,19 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
         if kind == "release_all":
             return release_all_inputs()
         if kind == "key_down":
-            return key_state(int(cmd.get("vk", 0)), "down")
+            vk = _parse_vk(cmd.get("vk"))
+            if vk is None:
+                return False
+            return key_state(vk, "down")
         if kind == "key_up":
-            return key_state(int(cmd.get("vk", 0)), "up")
+            vk = _parse_vk(cmd.get("vk"))
+            if vk is None:
+                return False
+            return key_state(vk, "up")
         if kind == "key":
-            vk = int(cmd.get("vk", 0))
+            vk = _parse_vk(cmd.get("vk"))
+            if vk is None:
+                return False
             mods = cmd.get("mods", [])
             if not isinstance(mods, list):
                 mods = []

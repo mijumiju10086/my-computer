@@ -700,22 +700,30 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> Dict[str, Any]:
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except (ValueError, TypeError):
+    def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> Optional[Dict[str, Any]]:
+        """Return {} for empty body, dict for valid JSON object, or None for invalid/non-dict/oversized."""
+        raw_cl = self.headers.get("Content-Length")
+        if raw_cl is None or str(raw_cl).strip() == "":
             return {}
-        if length <= 0:
+        try:
+            length = int(str(raw_cl).strip())
+        except (ValueError, TypeError):
+            return None
+        if length < 0:
+            return None
+        if length == 0:
             return {}
         if length > max_bytes:
             self.close_connection = True
-            return {}
+            return None
         raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        if not raw.strip():
+            return {}
         try:
             obj = json.loads(raw)
-            return obj if isinstance(obj, dict) else {}
         except Exception:
-            return {}
+            return None
+        return obj if isinstance(obj, dict) else None
 
     def _drain_small_body(self) -> None:
         try:
@@ -1495,6 +1503,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/pair":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             client_ip = str(self.client_address[0] if self.client_address else "global")
             allowed, retry_after = PAIR_RATE_LIMITER.allow(client_ip)
             if not allowed:
@@ -1551,6 +1562,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 )
                 return
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             pin = str(body.get("pin", "")).strip()
             token = str(body.get("token", "")).strip()
             raw_dtype = str(body.get("deviceType", "")).strip().lower()
@@ -1617,7 +1631,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/bg-theme":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             theme = save_bg_theme(body)
             self._send_json(200, {"ok": True, "theme": theme, "presets": BG_PRESETS})
             return
@@ -1644,6 +1661,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/clipboard":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             txt = str(body.get("text", ""))
             if txt:
                 peer_id = self._authed_peer_id()
@@ -1665,6 +1685,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/clipboard/apply":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             item_id = str(body.get("id", "")).strip()
             res = CLIPBOARD_HISTORY.apply_item(
                 item_id,
@@ -1678,6 +1701,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             ctype = str(self.headers.get("Content-Type") or "").lower()
             if "application/json" in ctype:
                 body = self._read_json(max_bytes=6 * 1024 * 1024)
+                if body is None:
+                    self._send_json(400, {"ok": False, "error": "invalid json object"})
+                    return
                 try:
                     raw = ClipboardHistoryStore.decode_base64_image(str(body.get("dataBase64", "")))
                 except Exception:
@@ -1778,7 +1804,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/screen/ticket":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             peer_id = self._authed_peer_id()
             resp_data: Dict[str, Any] = {
                 "ok": True,
@@ -1791,7 +1820,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/screen/vdd":
-            body = self._read_json() or {}
+            body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             action = str(body.get("action", "")).strip().lower()
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
@@ -1815,6 +1847,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/screen/display_mode":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             mode = str(body.get("mode", "")).strip().lower()
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
@@ -1851,6 +1886,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/usb/enable":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
             serial = str(body.get("serial", ""))
@@ -1865,6 +1903,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/usb/disable":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             caller_id = self._authed_peer_id()
             cip = str(self.client_address[0] if self.client_address else "")
             serial = str(body.get("serial", ""))
@@ -1879,6 +1920,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/devices/rename":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             caller_id = self._authed_peer_id()
             did = str(body.get("deviceId", "") or body.get("id", "")).strip()
             alias = str(body.get("alias", ""))
@@ -1893,6 +1937,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/devices/revoke":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             caller_id = self._authed_peer_id()
             did = str(body.get("deviceId", "") or body.get("id", "")).strip()
             if not did or did != caller_id:
@@ -1914,6 +1961,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/peers/revoke":
             body = self._read_json()
+            if body is None:
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             caller_id = self._authed_peer_id()
             did = str(body.get("id", "") or body.get("deviceId", "")).strip()
             if not did or did != caller_id:

@@ -1414,6 +1414,78 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             with pc_control._input_lock:
                 pc_control._held_mouse_buttons.discard("left")
 
+    def test_round14_audit_fixes(self) -> None:
+        """Verify _read_json empty vs invalid/non-dict -> 400, Optional import, click double, strict vk, _safe_int, slowEmaLock EMA."""
+        import io
+        from pathlib import Path
+        from desktop import pc_control, tablet_server
+
+        # 1) pc_control imports Optional explicitly
+        self.assertIn("Optional", pc_control.__dict__)
+
+        # 2) click_mouse rejects unknown/double button cleanly (no dead branch)
+        pc_src = Path(pc_control.__file__).read_text(encoding="utf-8")
+        self.assertNotIn('if button == "double":', pc_src)
+        self.assertFalse(pc_control.click_mouse("double"))
+        self.assertFalse(pc_control.click_mouse("unknown"))
+
+        # 3) _safe_int parsing & clamping semantics
+        self.assertIsNone(pc_control._safe_int(True, -100, 100))
+        self.assertIsNone(pc_control._safe_int(False, -100, 100))
+        self.assertIsNone(pc_control._safe_int(None, -100, 100))
+        self.assertIsNone(pc_control._safe_int(float("nan"), -100, 100))
+        self.assertIsNone(pc_control._safe_int(float("inf"), -100, 100))
+        self.assertIsNone(pc_control._safe_int("", -100, 100))
+        self.assertIsNone(pc_control._safe_int("abc", -100, 100))
+        self.assertIsNone(pc_control._safe_int("1e400", -100, 100))
+        self.assertEqual(pc_control._safe_int(42, -100, 100), 42)
+        self.assertEqual(pc_control._safe_int(999, -100, 100), 100)
+        self.assertEqual(pc_control._safe_int(-999, -100, 100), -100)
+        self.assertEqual(pc_control._safe_int(12.6, -100, 100), 13)
+        self.assertEqual(pc_control._safe_int(" -15.4 ", -100, 100), -15)
+        self.assertEqual(pc_control._safe_int(1e30, -100, 100), 100)
+
+        # 4) Strict vk validation for key, key_down, key_up
+        for bad_vk in (None, True, False, 0, -1, 0xFF, 65.0, 65.5, float("nan"), "65.0", "0x41", "", "abc"):
+            self.assertIsNone(pc_control._parse_vk(bad_vk))
+            for ktype in ("key", "key_down", "key_up"):
+                self.assertFalse(pc_control.execute_pc_command({"type": ktype, "vk": bad_vk}))
+        self.assertEqual(pc_control._parse_vk(0x41), 0x41)
+        self.assertEqual(pc_control._parse_vk("65"), 65)
+
+        # 5) _read_json distinguishes empty body vs invalid/non-dict/oversized
+        def _call_read(raw_bytes: bytes, content_length=None, max_bytes: int = 1024):
+            h = tablet_server.TabletHandler.__new__(tablet_server.TabletHandler)
+            h.headers = {}
+            if content_length is not None:
+                h.headers["Content-Length"] = str(content_length)
+            h.rfile = io.BytesIO(raw_bytes)
+            h.close_connection = False
+            return h._read_json(max_bytes=max_bytes), h.close_connection
+
+        self.assertEqual(_call_read(b"", None), ({}, False))
+        self.assertEqual(_call_read(b"", 0), ({}, False))
+        self.assertEqual(_call_read(b"   ", 3), ({}, False))
+        self.assertEqual(_call_read(b'{"a":1}', 7), ({"a": 1}, False))
+        self.assertEqual(_call_read(b"[]", 2), (None, False))
+        self.assertEqual(_call_read(b"null", 4), (None, False))
+        self.assertEqual(_call_read(b'"str"', 5), (None, False))
+        self.assertEqual(_call_read(b"{bad", 4), (None, False))
+        self.assertEqual(_call_read(b"", "abc"), (None, False))
+        self.assertEqual(_call_read(b"", -5), (None, False))
+        self.assertEqual(_call_read(b'{"a":1}', 7, max_bytes=4), (None, True))
+
+        # 6) Every JSON POST call site checks None/non-dict and returns 400
+        ts_src = Path(tablet_server.__file__).read_text(encoding="utf-8")
+        self.assertEqual(ts_src.count("self._read_json("), 15)
+        self.assertEqual(ts_src.count('self._send_json(400, {"ok": False, "error": "invalid json object"})'), 15)
+        self.assertNotIn("self._read_json() or {}", ts_src)
+
+        # 7) ImuMouseTracker.java preserves EMA in slowEmaLock when !absRecover && !tightSnap
+        imu_path = Path(tablet_server.__file__).resolve().parents[1] / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "ImuMouseTracker.java"
+        imu_src = imu_path.read_text(encoding="utf-8")
+        self.assertIn("if (!absRecover && !tightSnap && (slowEmaLock || (gentleHold && maxRes >= 0.02)))", imu_src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
