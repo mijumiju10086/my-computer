@@ -1819,7 +1819,18 @@ export class GyroMouseTracker {
         if (dSec <= 0.0005) {
           return;
         }
-        dt = dSec < 0.1 ? dSec : 0.01;
+        if (dSec >= 0.1) {
+          this.ahrs.clearPrevGyro();
+          this.euroX.reset();
+          this.euroY.reset();
+          this.euroX.filter(0, 0.01);
+          this.euroY.filter(0, 0.01);
+          this.accDx = 0;
+          this.accDy = 0;
+          this.lastTsNs = data.timestamp;
+          return;
+        }
+        dt = dSec;
       }
       this.lastTsNs = data.timestamp;
     } else if (this.lastTsNs > 0) {
@@ -1984,6 +1995,8 @@ export class GyroMouseTracker {
         this.ahrs.resetPrevGyroZero();
         this.euroX.reset();
         this.euroY.reset();
+        this.euroX.filter(0, 0.01);
+        this.euroY.filter(0, 0.01);
         this.accDx = 0;
         this.accDy = 0;
         this.emitTelemetry('空中飞鼠 · 静止归零锁', `零漂锁定 · ${this.currentHz}Hz`, true, 0, 0, false);
@@ -2048,9 +2061,11 @@ export class GyroMouseTracker {
 
       this.accDx += filtDx * effective * gain;
       this.accDy += filtDy * effective * gain;
+      if (!Number.isFinite(this.accDx)) this.accDx = 0;
+      if (!Number.isFinite(this.accDy)) this.accDy = 0;
 
-      sendX = Math.round(this.accDx);
-      sendY = Math.round(this.accDy);
+      sendX = Math.max(-160, Math.min(160, Math.round(this.accDx)));
+      sendY = Math.max(-160, Math.min(160, Math.round(this.accDy)));
       this.accDx -= sendX;
       this.accDy -= sendY;
 

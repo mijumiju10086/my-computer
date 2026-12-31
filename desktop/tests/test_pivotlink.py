@@ -1132,6 +1132,17 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("if (this.isWideFormFactor()) {\n        return;", harmony_index)
         self.assertIn("} else if (this.opticalMouseOpen && !this.isWideFormFactor()) {", harmony_index)
 
+        # Core IMU stability guards (gap recovery, zero-crossing clamp, speed/step bounds, zero-alloc remap)
+        self.assertIn("HARD_GAP_RECALIB_S = 1.5", imu)
+        self.assertIn("ACCEL_MAX_SPEED_MPS = 2.2", imu)
+        self.assertIn("MAX_STEP_PX = 160", imu)
+        self.assertIn("private final float[] mappedBuf = new float[3];", imu)
+        self.assertIn("gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);", imu)
+        self.assertIn("if ((aVelX > 0.0 && newVx < 0.0) || (aVelX < 0.0 && newVx > 0.0)) newVx = 0.0;", imu)
+        harmony_imu = (repo_root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets").read_text(encoding="utf-8")
+        self.assertIn("this.euroX.filter(0, 0.01);\n          this.euroY.filter(0, 0.01);", harmony_imu)
+        self.assertIn("Math.max(-160, Math.min(160, Math.round(this.accDx)))", harmony_imu)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

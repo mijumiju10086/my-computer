@@ -301,24 +301,29 @@ public class ImuMouseTracker implements SensorEventListener {
     private boolean aLifted = false;
     private double aAccDx = 0, aAccDy = 0;
 
+    private final float[] mappedBuf = new float[3];
+    private static final double ACCEL_MAX_SPEED_MPS = 2.2;
+    private static final int MAX_STEP_PX = 160;
+    private static final double HARD_GAP_RECALIB_S = 1.5;
+
     @Override
     public synchronized void onSensorChanged(SensorEvent event) {
         if (!running || sensorUnreliable || event == null || event.values == null || event.values.length < 3) {
             return;
         }
         int type = event.sensor.getType();
-        float[] mapped = remapSensorAxes(event.values[0], event.values[1], event.values[2], displayRotation);
+        remapSensorAxes(event.values[0], event.values[1], event.values[2], displayRotation, mappedBuf);
         if ("gyro".equals(engine)) {
             if (type == Sensor.TYPE_ACCELEROMETER) {
-                onGyroModeAccel(mapped[0], mapped[1], mapped[2], event.timestamp);
+                onGyroModeAccel(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
             } else if (type == Sensor.TYPE_GYROSCOPE) {
-                onGyroModeSample(mapped[0], mapped[1], mapped[2], event.timestamp);
+                onGyroModeSample(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
             }
         } else {
             if (type == Sensor.TYPE_GYROSCOPE) {
-                onAccelModeGyro(mapped[0], mapped[1], mapped[2], event.timestamp);
+                onAccelModeGyro(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
             } else if (type == Sensor.TYPE_ACCELEROMETER) {
-                onAccelModeSample(mapped[0], mapped[1], mapped[2], event.timestamp);
+                onAccelModeSample(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
             }
         }
     }
@@ -385,13 +390,21 @@ public class ImuMouseTracker implements SensorEventListener {
         }
     }
 
-    private static float[] remapSensorAxes(float x, float y, float z, int rotation) {
+    private static void remapSensorAxes(float x, float y, float z, int rotation, float[] out) {
         switch (rotation) {
-            case Surface.ROTATION_90: return new float[] { y, -x, z };
-            case Surface.ROTATION_180: return new float[] { -x, -y, z };
-            case Surface.ROTATION_270: return new float[] { -y, x, z };
+            case Surface.ROTATION_90:
+                out[0] = y; out[1] = -x; out[2] = z;
+                break;
+            case Surface.ROTATION_180:
+                out[0] = -x; out[1] = -y; out[2] = z;
+                break;
+            case Surface.ROTATION_270:
+                out[0] = -y; out[1] = x; out[2] = z;
+                break;
             case Surface.ROTATION_0:
-            default: return new float[] { x, y, z };
+            default:
+                out[0] = x; out[1] = y; out[2] = z;
+                break;
         }
     }
 
@@ -574,10 +587,14 @@ public class ImuMouseTracker implements SensorEventListener {
                 double dSec = (tsNs - gLastAccelTsNs) / 1e9;
                 if (dSec <= 0.001) return;
                 if (dSec > 0.1) {
+                    if (dSec > HARD_GAP_RECALIB_S) {
+                        resetGyroCalib();
+                        gAhrs.reset();
+                        gHasGravity = false;
+                    } else {
+                        gAhrs.clearPrevGyro();
+                    }
                     gLastAccelTsNs = tsNs;
-                    resetGyroCalib();
-                    gAhrs.reset();
-                    gHasGravity = false;
                     return;
                 }
                 aDt = dSec;
@@ -614,10 +631,17 @@ public class ImuMouseTracker implements SensorEventListener {
                 double dSec = (tsNs - gLastGyroTsNs) / 1e9;
                 if (dSec <= 0.0005) return;
                 if (dSec > 0.1) {
+                    if (dSec > HARD_GAP_RECALIB_S) {
+                        resetGyroCalib();
+                        gAhrs.reset();
+                        gHasGravity = false;
+                    } else {
+                        gAhrs.clearPrevGyro();
+                        gEuroX.reset(); gEuroY.reset();
+                        gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
+                        gAccDx = 0; gAccDy = 0;
+                    }
                     gLastGyroTsNs = tsNs;
-                    resetGyroCalib();
-                    gAhrs.reset();
-                    gHasGravity = false;
                     return;
                 }
                 dt = dSec;
@@ -717,6 +741,7 @@ public class ImuMouseTracker implements SensorEventListener {
                 gLastGyroMag = 0;
                 gAhrs.resetPrevGyroZero();
                 gEuroX.reset(); gEuroY.reset();
+                gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
                 gAccDx = 0; gAccDy = 0;
                 emitTelemetry("空中飞鼠 · 静止归零锁", "零漂锁定 · " + currentHz + "Hz", true, 0, 0, false);
                 return;
@@ -761,8 +786,10 @@ public class ImuMouseTracker implements SensorEventListener {
 
             gAccDx += filtDx * effective * gain;
             gAccDy += filtDy * effective * gain;
-            sendX = (int) Math.round(gAccDx);
-            sendY = (int) Math.round(gAccDy);
+            if (!Double.isFinite(gAccDx)) gAccDx = 0.0;
+            if (!Double.isFinite(gAccDy)) gAccDy = 0.0;
+            sendX = Math.max(-MAX_STEP_PX, Math.min(MAX_STEP_PX, (int) Math.round(gAccDx)));
+            sendY = Math.max(-MAX_STEP_PX, Math.min(MAX_STEP_PX, (int) Math.round(gAccDy)));
             gAccDx -= sendX;
             gAccDy -= sendY;
 
@@ -797,9 +824,13 @@ public class ImuMouseTracker implements SensorEventListener {
                 double dSec = (tsNs - aLastGyroTsNs) / 1e9;
                 if (dSec <= 0.0005) return;
                 if (dSec > 0.1) {
+                    if (dSec > HARD_GAP_RECALIB_S) {
+                        resetAccelCalib();
+                        aAhrs.reset();
+                    } else {
+                        aAhrs.clearPrevGyro();
+                    }
                     aLastGyroTsNs = tsNs;
-                    resetAccelCalib();
-                    aAhrs.reset();
                     return;
                 }
                 dt = dSec;
@@ -831,9 +862,17 @@ public class ImuMouseTracker implements SensorEventListener {
                 double dSec = (tsNs - aLastAccelTsNs) / 1e9;
                 if (dSec <= 0.0005) return;
                 if (dSec > 0.1) {
+                    if (dSec > HARD_GAP_RECALIB_S) {
+                        resetAccelCalib();
+                        aAhrs.reset();
+                    } else {
+                        aEuroX.reset(); aEuroY.reset();
+                        aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
+                        aVelX = 0; aVelY = 0;
+                        aPrevAx = 0; aPrevAy = 0;
+                        aAccDx = 0; aAccDy = 0;
+                    }
                     aLastAccelTsNs = tsNs;
-                    resetAccelCalib();
-                    aAhrs.reset();
                     return;
                 }
                 dt = dSec;
@@ -954,11 +993,19 @@ public class ImuMouseTracker implements SensorEventListener {
             double stdZ = Math.sqrt(Math.max(0, (sqZ - sZ * sZ * invN) * invB));
             double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
             if (maxStd < 0.14) {
-                aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, 0.0, dt, true, 0.35, 0.25, 0.35, 0.30);
+                if (aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, 0.0, dt, true, 0.35, 0.25, 0.35, 0.30)) {
+                    buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
+                }
+                aVelX = 0.0;
+                aVelY = 0.0;
+                aPrevAx = 0.0;
+                aPrevAy = 0.0;
+                aAccDx = 0.0;
+                aAccDy = 0.0;
             }
         }
 
-        // Push-and-brake impulse integration with fast rest decay (tau=25ms, hard zero at 65ms)
+        // Push-and-brake impulse integration with zero-crossing clamp & fast rest decay
         double startGate = 0.24;
         if (hMag > startGate) {
             aQuietTimerS = 0.0;
@@ -967,6 +1014,15 @@ public class ImuMouseTracker implements SensorEventListener {
             double iy = -fAy * eff;
             double newVx = aVelX + 0.5 * (aPrevAx + ix) * dt;
             double newVy = aVelY + 0.5 * (aPrevAy + iy) * dt;
+            // Clamp braking zero-crossings to prevent reverse rebound
+            if ((aVelX > 0.0 && newVx < 0.0) || (aVelX < 0.0 && newVx > 0.0)) newVx = 0.0;
+            if ((aVelY > 0.0 && newVy < 0.0) || (aVelY < 0.0 && newVy > 0.0)) newVy = 0.0;
+            double vMag = Math.sqrt(newVx * newVx + newVy * newVy);
+            if (vMag > ACCEL_MAX_SPEED_MPS) {
+                double s = ACCEL_MAX_SPEED_MPS / vMag;
+                newVx *= s;
+                newVy *= s;
+            }
             aVelX = newVx;
             aVelY = newVy;
             aPrevAx = ix;
@@ -993,8 +1049,10 @@ public class ImuMouseTracker implements SensorEventListener {
             double gain = 1400.0 * dpiScale * dt;
             aAccDx += aVelX * gain;
             aAccDy += aVelY * gain;
-            sendX = (int) Math.round(aAccDx);
-            sendY = (int) Math.round(aAccDy);
+            if (!Double.isFinite(aAccDx)) aAccDx = 0.0;
+            if (!Double.isFinite(aAccDy)) aAccDy = 0.0;
+            sendX = Math.max(-MAX_STEP_PX, Math.min(MAX_STEP_PX, (int) Math.round(aAccDx)));
+            sendY = Math.max(-MAX_STEP_PX, Math.min(MAX_STEP_PX, (int) Math.round(aAccDy)));
             aAccDx -= sendX;
             aAccDy -= sendY;
             if ((sendX != 0 || sendY != 0) && listener != null) {
