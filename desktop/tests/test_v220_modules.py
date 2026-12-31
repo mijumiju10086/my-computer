@@ -371,7 +371,7 @@ class TestV220Modules(unittest.TestCase):
         self.assertNotIn("[填写", privacy_src)
         privacy_html_src = (repo_root / "docs" / "privacy.html").read_text(encoding="utf-8")
         self.assertIn("com.pivotlink.tablet", privacy_html_src)
-        self.assertIn("2.2.0", privacy_html_src)
+        self.assertRegex(privacy_html_src, r"对应应用版本\s+2\.2\.\d+")
         self.assertNotIn("[填写", privacy_html_src)
 
     def test_http_least_privilege_and_cors_live(self):
