@@ -1175,6 +1175,13 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("MAX_GYRO_BIAS_RAD = 0.50", imu)
         self.assertIn("Math.max(-0.50, Math.min(0.50, this.biasX))", harmony_imu)
 
+        # Round 3: Zero-wait first-frame dispatch & sub-pixel direction-reversal snap
+        self.assertIn("lastFlyFlushUptimeMs", activity)
+        self.assertIn("flyMouseUiHandler.post(this::flushFlyMouseDeltas);", activity)
+        self.assertIn("if (gAccDx * stepX < 0.0) gAccDx = 0.0;", imu)
+        self.assertIn("if (aAccDx * stepX < 0.0) aAccDx = 0.0;", imu)
+        self.assertIn("if (this.accDx * stepX < 0) this.accDx = 0;", harmony_imu)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

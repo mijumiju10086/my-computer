@@ -163,6 +163,7 @@ public class MainActivity extends Activity {
     private long pendingFlyMouseDx = 0L;
     private long pendingFlyMouseDy = 0L;
     private boolean flyMouseDeltaFlushScheduled = false;
+    private long lastFlyFlushUptimeMs = 0L;
     private static final long FLY_DELTA_MAX_ABS = 1_000_000L;
     private static final long FLY_DELTA_FRAME_MS = 16L;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
@@ -195,7 +196,12 @@ public class MainActivity extends Activity {
             pendingFlyMouseDy += dy;
             if (!flyMouseDeltaFlushScheduled) {
                 flyMouseDeltaFlushScheduled = true;
-                flyMouseUiHandler.postDelayed(this::flushFlyMouseDeltas, FLY_DELTA_FRAME_MS);
+                long elapsed = android.os.SystemClock.uptimeMillis() - lastFlyFlushUptimeMs;
+                if (elapsed >= FLY_DELTA_FRAME_MS) {
+                    flyMouseUiHandler.post(this::flushFlyMouseDeltas);
+                } else {
+                    flyMouseUiHandler.postDelayed(this::flushFlyMouseDeltas, Math.max(1L, FLY_DELTA_FRAME_MS - elapsed));
+                }
             }
         }
     }
@@ -208,6 +214,7 @@ public class MainActivity extends Activity {
         final long dx;
         final long dy;
         synchronized (flyMouseDeltaLock) {
+            lastFlyFlushUptimeMs = android.os.SystemClock.uptimeMillis();
             dx = clampFlyDelta(pendingFlyMouseDx);
             dy = clampFlyDelta(pendingFlyMouseDy);
             pendingFlyMouseDx -= dx;

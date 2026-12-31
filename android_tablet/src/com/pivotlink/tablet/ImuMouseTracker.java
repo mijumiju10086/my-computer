@@ -878,8 +878,12 @@ public class ImuMouseTracker implements SensorEventListener {
             double speedBoost = 0.35 + 0.65 * Math.min(1.6, speed * 1.15);
             double gain = 700.0 * dynGain * speedBoost * dt;
 
-            gAccDx += filtDx * effective * gain;
-            gAccDy += filtDy * effective * gain;
+            double stepX = filtDx * effective * gain;
+            double stepY = filtDy * effective * gain;
+            if (gAccDx * stepX < 0.0) gAccDx = 0.0;
+            if (gAccDy * stepY < 0.0) gAccDy = 0.0;
+            gAccDx += stepX;
+            gAccDy += stepY;
             if (!Double.isFinite(gAccDx)) gAccDx = 0.0;
             if (!Double.isFinite(gAccDy)) gAccDy = 0.0;
             long rawRoundX = Math.round(gAccDx);
@@ -1182,8 +1186,12 @@ public class ImuMouseTracker implements SensorEventListener {
         int sendX = 0, sendY = 0;
         if (speed > 0.008) {
             double gain = 1400.0 * dpiScale * dt;
-            aAccDx += aVelX * gain;
-            aAccDy += aVelY * gain;
+            double stepX = aVelX * gain;
+            double stepY = aVelY * gain;
+            if (aAccDx * stepX < 0.0) aAccDx = 0.0;
+            if (aAccDy * stepY < 0.0) aAccDy = 0.0;
+            aAccDx += stepX;
+            aAccDy += stepY;
             if (!Double.isFinite(aAccDx)) aAccDx = 0.0;
             if (!Double.isFinite(aAccDy)) aAccDy = 0.0;
             long rawRoundX = Math.round(aAccDx);

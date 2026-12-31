@@ -2203,8 +2203,12 @@ export class GyroMouseTracker {
       const speedBoost: number = 0.35 + 0.65 * Math.min(1.6, speed * 1.15);
       const gain: number = 700.0 * dynGain * speedBoost * dt;
 
-      this.accDx += filtDx * effective * gain;
-      this.accDy += filtDy * effective * gain;
+      const stepX: number = filtDx * effective * gain;
+      const stepY: number = filtDy * effective * gain;
+      if (this.accDx * stepX < 0) this.accDx = 0;
+      if (this.accDy * stepY < 0) this.accDy = 0;
+      this.accDx += stepX;
+      this.accDy += stepY;
       if (!Number.isFinite(this.accDx)) this.accDx = 0;
       if (!Number.isFinite(this.accDy)) this.accDy = 0;
 
