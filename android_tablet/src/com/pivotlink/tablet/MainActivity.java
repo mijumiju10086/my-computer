@@ -171,7 +171,8 @@ public class MainActivity extends Activity {
     private long pendingFlyMouseDy = 0L;
     private boolean flyMouseDeltaFlushScheduled = false;
     private long lastFlyFlushUptimeMs = 0L;
-    private static final long FLY_DELTA_MAX_ABS = 1_000_000L;
+    private static final long FLY_DELTA_MAX_ABS = 2000L;
+    private static final long FLY_DELTA_STALE_MS = 100L;
     private static final long FLY_DELTA_FRAME_MS = 16L;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
 
@@ -189,10 +190,11 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onTelemetry(final String json) {
-                        if (activityDestroyed || isFinishing() || isDestroyed() || webView == null) {
+                        final WebView wv = webView;
+                        if (activityDestroyed || isFinishing() || isDestroyed() || wv == null) {
                             return;
                         }
-                        webView.evaluateJavascript(
+                        wv.evaluateJavascript(
                                 "if(window.__onFlyMouseTelemetry){try{window.__onFlyMouseTelemetry("
                                         + JSONObject.quote(json) + ");}catch(_e){}}",
                                 null);
@@ -235,19 +237,31 @@ public class MainActivity extends Activity {
         final long dx;
         final long dy;
         synchronized (flyMouseDeltaLock) {
-            lastFlyFlushUptimeMs = android.os.SystemClock.uptimeMillis();
-            dx = clampFlyDelta(pendingFlyMouseDx);
-            dy = clampFlyDelta(pendingFlyMouseDy);
-            pendingFlyMouseDx -= dx;
-            pendingFlyMouseDy -= dy;
+            long nowMs = android.os.SystemClock.uptimeMillis();
+            boolean staleBacklog = lastFlyFlushUptimeMs > 0L
+                    && (nowMs - lastFlyFlushUptimeMs) > FLY_DELTA_STALE_MS
+                    && (Math.abs(pendingFlyMouseDx) > FLY_DELTA_MAX_ABS || Math.abs(pendingFlyMouseDy) > FLY_DELTA_MAX_ABS);
+            lastFlyFlushUptimeMs = nowMs;
+            if (staleBacklog) {
+                pendingFlyMouseDx = 0L;
+                pendingFlyMouseDy = 0L;
+                dx = 0L;
+                dy = 0L;
+            } else {
+                dx = clampFlyDelta(pendingFlyMouseDx);
+                dy = clampFlyDelta(pendingFlyMouseDy);
+                pendingFlyMouseDx -= dx;
+                pendingFlyMouseDy -= dy;
+            }
         }
         if ((dx != 0L || dy != 0L) && flyMouseRunIntent && !activityDestroyed && !isFinishing() && !isDestroyed()) {
             final String u = normalizeCmdEndpoint(lastCmdUrl);
             final String tok = lastCmdToken;
+            final WebView wv = webView;
             if (!btConnected && !u.isEmpty() && tok != null && !tok.isEmpty() && isAllowedLanHttpUrl(u)) {
                 dispatchNativeCmd(u, tok, "{\"type\":\"move\",\"dx\":" + dx + ",\"dy\":" + dy + "}");
-            } else if (webView != null) {
-                webView.evaluateJavascript(
+            } else if (wv != null) {
+                wv.evaluateJavascript(
                         "if(window.__onFlyMouseDelta){window.__onFlyMouseDelta(" + dx + "," + dy + ");}",
                         null);
             }
@@ -369,15 +383,16 @@ public class MainActivity extends Activity {
                             }
                         }
                     }
-                    if (webView != null) {
+                    final WebView wvState = webView;
+                    if (wvState != null) {
                         if (notifyStopped) {
-                            webView.evaluateJavascript(
+                            wvState.evaluateJavascript(
                                     "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false,'')", null);
                         } else if (error == null || error.isEmpty()) {
-                            webView.evaluateJavascript(
+                            wvState.evaluateJavascript(
                                     "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(true,'')", null);
                         } else {
-                            webView.evaluateJavascript(
+                            wvState.evaluateJavascript(
                                     "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
                                             JSONObject.quote(error) + ")", null);
                         }
@@ -2259,15 +2274,20 @@ public class MainActivity extends Activity {
                         restartError = null;
                     }
                 }
-                if (restartError != null && !restartError.isEmpty()) {
-                    runOnUiThread(() -> {
-                        if (!activityDestroyed && !isFinishing() && !isDestroyed() && webView != null) {
-                            webView.evaluateJavascript(
-                                    "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
-                                            JSONObject.quote(restartError) + ")", null);
-                        }
-                    });
-                }
+                runOnUiThread(() -> {
+                    final WebView wv = webView;
+                    if (activityDestroyed || isFinishing() || isDestroyed() || wv == null) {
+                        return;
+                    }
+                    if (restartError != null && !restartError.isEmpty()) {
+                        wv.evaluateJavascript(
+                                "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
+                                        JSONObject.quote(restartError) + ")", null);
+                    } else {
+                        wv.evaluateJavascript(
+                                "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(true,'')", null);
+                    }
+                });
                 return;
             }
             synchronized (flyMouseLifecycleLock) {

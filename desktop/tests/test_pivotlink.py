@@ -1274,9 +1274,12 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("ACCEL_GYRO_MIN_CALIB_SAMPLES = 18", imu)
         self.assertIn("aCalibCount >= ACCEL_CALIB_SAMPLES && aGyroCalibCount >= ACCEL_GYRO_MIN_CALIB_SAMPLES", imu)
         self.assertIn("candMag < 6.5 || candMag > 13.5", imu)
-        # Defect #4: HarmonyOS AccelMouseTracker.stop calibrating=false before telemetry + onDelta reentry guards
-        self.assertGreaterEqual(harmony_imu.count("this.calibrating = false;"), 4)
+        # Defect #4: HarmonyOS telemetry derives calibrating=false when stopped (no temp flag flip) + onDelta reentry guards
+        self.assertGreaterEqual(harmony_imu.count("const isCalib: boolean = this.running && this.calibrating;"), 2)
         self.assertGreaterEqual(harmony_imu.count("if (!this.running || this.calibrating || this.paused) return;"), 2)
+        self.assertIn("this.slowDriftTicks >= 10", harmony_imu)
+        self.assertIn("shouldEmitImuTelemetry", harmony_imu)
+        self.assertIn("Math.abs(rawDx) >= 0.55", harmony_imu)
         # Defect #5: Android accel continuous Gram-Schmidt tangent basis tracking
         self.assertIn("aPrevExX", imu)
         self.assertIn("double dotPrev = aPrevExX * ux + aPrevExY * uy + aPrevExZ * uz;", imu)

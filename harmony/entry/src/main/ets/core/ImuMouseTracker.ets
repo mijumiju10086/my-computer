@@ -13,6 +13,17 @@ function monotonicNowMs(): number {
   }
 }
 
+function shouldEmitImuTelemetry(hasListener: boolean, lastTelemetryMs: number, force: boolean): boolean {
+  if (!hasListener) {
+    return false;
+  }
+  if (force) {
+    return true;
+  }
+  const now: number = monotonicNowMs();
+  return now < lastTelemetryMs || now - lastTelemetryMs >= 120;
+}
+
 export interface ImuMouseTelemetry {
   running: boolean;
   calibrating: boolean;
@@ -477,6 +488,8 @@ export class AccelMouseTracker {
   private slowWy: Float32Array = new Float32Array(150);
   private slowWIdx: number = 0;
   private slowWCount: number = 0;
+  private slowDriftTicks: number = 0;
+  private slowDriftDtAcc: number = 0;
 
   private accDx: number = 0;
   private accDy: number = 0;
@@ -550,6 +563,7 @@ export class AccelMouseTracker {
       this.winCount = 0;
       this.slowWIdx = 0; this.slowWCount = 0;
       this.slowDriftX = 0; this.slowDriftY = 0;
+      this.slowDriftTicks = 0; this.slowDriftDtAcc = 0;
       this.restHoldS = 0;
       this.ayHistIdx = 0;
       this.ayHistCount = 0;
@@ -603,6 +617,8 @@ export class AccelMouseTracker {
     this.winSIdx = 0; this.winSCount = 0;
     this.slowWIdx = 0; this.slowWCount = 0;
     this.slowDriftX = 0; this.slowDriftY = 0;
+    this.slowDriftTicks = 0; this.slowDriftDtAcc = 0;
+    this.clockS = 0;
     this.ayOffset = 0;
     this.ayHistIdx = 0;
     this.ayHistCount = 0;
@@ -688,7 +704,6 @@ export class AccelMouseTracker {
     this.running = false;
     this.stopGyroHelper();
     this.stopAccelHelper();
-    this.calibrating = false;
     this.euroX.reset();
     this.euroX.filter(0, 0.01);
     this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
@@ -696,6 +711,8 @@ export class AccelMouseTracker {
     this.winSIdx = 0; this.winSCount = 0;
     this.slowWIdx = 0; this.slowWCount = 0;
     this.slowDriftX = 0; this.slowDriftY = 0;
+    this.slowDriftTicks = 0; this.slowDriftDtAcc = 0;
+    this.clockS = 0;
     this.lastGyroTsNs = 0; this.lastAccelTsNs = 0; this.lastGyroMs = 0;
     this.lastGyroMag = 0;
     this.ayOffset = 0;
@@ -720,11 +737,7 @@ export class AccelMouseTracker {
     this.haltMotion();
     this.accDx = 0;
     this.strokeY = 0;
-    try {
-      this.emitTelemetry('已停止', '0Hz', false, 0, 0, true);
-    } finally {
-      this.calibrating = true;
-    }
+    this.emitTelemetry('已停止', '0Hz', false, 0, 0, true);
   }
 
   private haltMotion(): void {
@@ -912,19 +925,27 @@ export class AccelMouseTracker {
     }
 
     // Per-axis slow pitch/roll thermal-drift compensator for AHRS orientation stability
+    // Downsampled to ~10Hz (every 10 frames) with accumulated dt to cut 100Hz hot-path scans by 90%
     if (this.slowWCount >= 150) {
-      const mX: number = this.sumFloat32(this.slowWx, 150) / 150;
-      const mY: number = this.sumFloat32(this.slowWy, 150) / 150;
-      const stdX150: number = this.stdFloat32(this.slowWx, 150, mX);
-      const stdY150: number = this.stdFloat32(this.slowWy, 150, mY);
-      const alphaD: number = 1.0 - Math.exp(-dt / 2.2);
-      if (stdX150 < 0.085) {
-        this.slowDriftX += alphaD * ((mX - this.gyroBiasX) - this.slowDriftX);
-        this.slowDriftX = Math.max(-0.28, Math.min(0.28, this.slowDriftX));
-      }
-      if (stdY150 < 0.085) {
-        this.slowDriftY += alphaD * ((mY - this.gyroBiasY) - this.slowDriftY);
-        this.slowDriftY = Math.max(-0.28, Math.min(0.28, this.slowDriftY));
+      this.slowDriftDtAcc += dt;
+      this.slowDriftTicks++;
+      if (this.slowDriftTicks >= 10) {
+        const effDt: number = this.slowDriftDtAcc;
+        this.slowDriftTicks = 0;
+        this.slowDriftDtAcc = 0;
+        const mX: number = this.sumFloat32(this.slowWx, 150) / 150;
+        const mY: number = this.sumFloat32(this.slowWy, 150) / 150;
+        const stdX150: number = this.stdFloat32(this.slowWx, 150, mX);
+        const stdY150: number = this.stdFloat32(this.slowWy, 150, mY);
+        const alphaD: number = 1.0 - Math.exp(-effDt / 2.2);
+        if (stdX150 < 0.085) {
+          this.slowDriftX += alphaD * ((mX - this.gyroBiasX) - this.slowDriftX);
+          this.slowDriftX = Math.max(-0.28, Math.min(0.28, this.slowDriftX));
+        }
+        if (stdY150 < 0.085) {
+          this.slowDriftY += alphaD * ((mY - this.gyroBiasY) - this.slowDriftY);
+          this.slowDriftY = Math.max(-0.28, Math.min(0.28, this.slowDriftY));
+        }
       }
     }
 
@@ -1026,10 +1047,8 @@ export class AccelMouseTracker {
     const omegaYaw: number = this.lastYawRate;
     let rawDx: number = -omegaYaw;
     if (this.invertAxes) rawDx = -rawDx;
-    const filtDx: number = this.euroX.filter(rawDx, dt);
-    const speed: number = Math.abs(filtDx);
     if (this.clickGuardGyroS > 0) {
-      if (speed >= 0.55) {
+      if (Math.abs(rawDx) >= 0.55) {
         this.clickGuardGyroS = 0;
       } else {
         this.clickGuardGyroS = Math.max(0, this.clickGuardGyroS - dt);
@@ -1038,6 +1057,8 @@ export class AccelMouseTracker {
         return;
       }
     }
+    const filtDx: number = this.euroX.filter(rawDx, dt);
+    const speed: number = Math.abs(filtDx);
     const wakeDeadzone: number = 0.042;
     const sustainDeadzone: number = 0.022;
     let sendX: number = 0;
@@ -1628,14 +1649,7 @@ export class AccelMouseTracker {
   }
 
   private shouldEmitTelemetry(force: boolean): boolean {
-    if (!this.onTelemetry) {
-      return false;
-    }
-    if (force) {
-      return true;
-    }
-    const now: number = monotonicNowMs();
-    return now < this.lastTelemetryMs || now - this.lastTelemetryMs >= 120;
+    return shouldEmitImuTelemetry(this.onTelemetry !== null, this.lastTelemetryMs, force);
   }
 
   private emitTelemetry(
@@ -1654,10 +1668,11 @@ export class AccelMouseTracker {
       return;
     }
     this.lastTelemetryMs = now;
+    const isCalib: boolean = this.running && this.calibrating;
     this.onTelemetry({
       running: this.running,
-      calibrating: this.calibrating,
-      calibProgress: this.calibrating ? Math.min(100, Math.round((this.calibTimeS * 100) / 0.45)) : 100,
+      calibrating: isCalib,
+      calibProgress: isCalib ? Math.min(100, Math.round((this.calibTimeS * 100) / 0.45)) : (this.running ? 100 : 0),
       hz: this.currentHz,
       statusText: statusText,
       metricText: metricText,
@@ -2023,12 +2038,7 @@ export class GyroMouseTracker {
     this.hzWindowStart = 0;
     this.currentHz = 0;
     this.lastTelemetryMs = 0;
-    this.calibrating = false;
-    try {
-      this.emitTelemetry('已停止', '0Hz', false, 0, 0, true);
-    } finally {
-      this.calibrating = true;
-    }
+    this.emitTelemetry('已停止', '0Hz', false, 0, 0, true);
   }
 
   private onSample(data: sensor.GyroscopeResponse): void {
@@ -2320,12 +2330,9 @@ export class GyroMouseTracker {
     }
 
     // Adaptive 1€ filter eliminates hand micro-tremor at low speeds with zero flick lag
-    const filtDx: number = this.euroX.filter(rawDx, dt);
-    const filtDy: number = this.euroY.filter(rawDy, dt);
-
-    const speed: number = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
     if (this.clickGuardS > 0) {
-      if (speed >= 0.55) {
+      const rawSpeed: number = Math.sqrt(rawDx * rawDx + rawDy * rawDy);
+      if (rawSpeed >= 0.55) {
         this.clickGuardS = 0;
       } else {
         this.clickGuardS = Math.max(0, this.clickGuardS - dt);
@@ -2335,6 +2342,10 @@ export class GyroMouseTracker {
         return;
       }
     }
+    const filtDx: number = this.euroX.filter(rawDx, dt);
+    const filtDy: number = this.euroY.filter(rawDy, dt);
+
+    const speed: number = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
     const wakeDeadzone: number = 0.032;
     const sustainDeadzone: number = 0.018;
     if (!this.gMoving) {
@@ -2415,14 +2426,7 @@ export class GyroMouseTracker {
   }
 
   private shouldEmitTelemetry(force: boolean): boolean {
-    if (!this.onTelemetry) {
-      return false;
-    }
-    if (force) {
-      return true;
-    }
-    const now: number = monotonicNowMs();
-    return now < this.lastTelemetryMs || now - this.lastTelemetryMs >= 120;
+    return shouldEmitImuTelemetry(this.onTelemetry !== null, this.lastTelemetryMs, force);
   }
 
   private emitTelemetry(
@@ -2441,10 +2445,11 @@ export class GyroMouseTracker {
       return;
     }
     this.lastTelemetryMs = now;
+    const isCalib: boolean = this.running && this.calibrating;
     this.onTelemetry({
       running: this.running,
-      calibrating: this.calibrating,
-      calibProgress: this.calibrating ? Math.min(100, Math.round((this.calibCount * 100) / this.CALIB_SAMPLES)) : 100,
+      calibrating: isCalib,
+      calibProgress: isCalib ? Math.min(100, Math.round((this.calibCount * 100) / this.CALIB_SAMPLES)) : (this.running ? 100 : 0),
       hz: this.currentHz,
       statusText: statusText,
       metricText: metricText,

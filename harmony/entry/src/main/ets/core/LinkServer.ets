@@ -487,7 +487,7 @@ export class LinkServer {
   }
 
   private emitFastMoveNow(dx: number, dy: number, forceTcp: boolean = false): void {
-    if (dx === 0 && dy === 0) {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
       return;
     }
     this.lastMoveSendMs = Date.now();

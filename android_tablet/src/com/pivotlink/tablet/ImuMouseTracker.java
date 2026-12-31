@@ -333,7 +333,9 @@ public class ImuMouseTracker implements SensorEventListener {
     private static final double MAX_GYRO_BIAS_RAD = 0.50;
 
     private static final long SENSOR_UNRELIABLE_RECOVER_MS = 2500L;
+    private static final int MAX_SENSOR_UNRELIABLE_RETRIES = 3;
     private long sensorUnreliableSinceMs = 0L;
+    private int sensorUnreliableRetryCount = 0;
     private int pendingEmitDx = 0;
     private int pendingEmitDy = 0;
 
@@ -349,8 +351,11 @@ public class ImuMouseTracker implements SensorEventListener {
             }
             if (sensorUnreliable) {
                 long nowMs = SystemClock.elapsedRealtime();
-                if (sensorUnreliableSinceMs > 0L && nowMs >= sensorUnreliableSinceMs
-                        && (nowMs - sensorUnreliableSinceMs) >= SENSOR_UNRELIABLE_RECOVER_MS) {
+                long backoffMs = SENSOR_UNRELIABLE_RECOVER_MS << Math.min(sensorUnreliableRetryCount, 2);
+                if (sensorUnreliableRetryCount < MAX_SENSOR_UNRELIABLE_RETRIES
+                        && sensorUnreliableSinceMs > 0L && nowMs >= sensorUnreliableSinceMs
+                        && (nowMs - sensorUnreliableSinceMs) >= backoffMs) {
+                    sensorUnreliableRetryCount++;
                     unreliableSensorMask = 0;
                     sensorUnreliable = false;
                     sensorUnreliableSinceMs = 0L;
@@ -399,6 +404,7 @@ public class ImuMouseTracker implements SensorEventListener {
             unreliableSensorMask |= bit;
         } else if (accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
             unreliableSensorMask &= ~bit;
+            sensorUnreliableRetryCount = 0;
         }
         sensorUnreliable = unreliableSensorMask != 0;
         if (!wasUnreliable && sensorUnreliable) {
@@ -407,6 +413,7 @@ public class ImuMouseTracker implements SensorEventListener {
             emitTelemetry("传感器精度不可靠，请保持设备静止并重新校准", "传感器暂不可用", false, 0, 0, true);
         } else if (wasUnreliable && !sensorUnreliable) {
             sensorUnreliableSinceMs = 0L;
+            sensorUnreliableRetryCount = 0;
             resetMotionForAccuracyChange();
             emitTelemetry("传感器已恢复，正在重新校准", "请保持静止", false, 0, 0, true);
         }
@@ -881,13 +888,13 @@ public class ImuMouseTracker implements SensorEventListener {
             boolean accelStillOk = !gHasGravity || gLastAccelStill;
             boolean absRecover = gStillTimeS >= 1.5 && maxStd < 0.025 && maxMeanAbs < 0.05 && accelStillOk;
             boolean tightSnap = maxStd < 0.030 && maxRes < 0.030 && accelStillOk;
-            boolean slowEmaLock = gStillTimeS >= 0.28 && maxStd < 0.035 && maxRes < 0.08 && accelStillOk;
+            boolean slowEmaLock = gStillTimeS >= 0.30 && maxStd < 0.035 && maxRes < 0.08 && accelStillOk;
             boolean gentleHold = maxStd < 0.045 && maxRes < 0.035 && gStillTimeS >= 0.25 && accelStillOk;
             if (absRecover || tightSnap || slowEmaLock || gentleHold) {
-                if ((slowEmaLock || gentleHold) && !absRecover && !tightSnap) {
-                    gBiasX = gBiasX * 0.85 + meanX * 0.15;
-                    gBiasY = gBiasY * 0.85 + meanY * 0.15;
-                    gBiasZ = gBiasZ * 0.85 + meanZ * 0.15;
+                if (!absRecover && gentleHold && maxRes >= 0.02) {
+                    gBiasX = gBiasX * 0.80 + meanX * 0.20;
+                    gBiasY = gBiasY * 0.80 + meanY * 0.20;
+                    gBiasZ = gBiasZ * 0.80 + meanZ * 0.20;
                 } else {
                     gBiasX = meanX; gBiasY = meanY; gBiasZ = meanZ;
                 }
@@ -936,11 +943,9 @@ public class ImuMouseTracker implements SensorEventListener {
             rawDy = -rawDy;
         }
 
-        double filtDx = gEuroX.filter(rawDx, dt);
-        double filtDy = gEuroY.filter(rawDy, dt);
-        double speed = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
         if (gClickGuardS > 0.0) {
-            if (speed >= CLICK_BREAKOUT_RAD_S) {
+            double rawSpeed = Math.sqrt(rawDx * rawDx + rawDy * rawDy);
+            if (rawSpeed >= CLICK_BREAKOUT_RAD_S) {
                 gClickGuardS = 0.0;
             } else {
                 gClickGuardS = Math.max(0.0, gClickGuardS - dt);
@@ -950,6 +955,9 @@ public class ImuMouseTracker implements SensorEventListener {
                 return;
             }
         }
+        double filtDx = gEuroX.filter(rawDx, dt);
+        double filtDy = gEuroY.filter(rawDy, dt);
+        double speed = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
         if (!gMoving) {
             if (speed > GYRO_WAKE_DEADZONE) {
                 gMoving = true;
@@ -1280,12 +1288,9 @@ public class ImuMouseTracker implements SensorEventListener {
             hAx = -hAx;
             hAy = -hAy;
         }
-        double fAx = aEuroX.filter(hAx, dt);
-        double fAy = aEuroY.filter(hAy, dt);
-        double hMag = Math.sqrt(fAx * fAx + fAy * fAy);
-
         if (aClickGuardS > 0.0) {
-            if (hMag >= 0.90) {
+            double rawHMag = Math.sqrt(hAx * hAx + hAy * hAy);
+            if (rawHMag >= 0.90) {
                 aClickGuardS = 0.0;
             } else {
                 aClickGuardS = Math.max(0.0, aClickGuardS - dt);
@@ -1297,6 +1302,9 @@ public class ImuMouseTracker implements SensorEventListener {
                 return;
             }
         }
+        double fAx = aEuroX.filter(hAx, dt);
+        double fAy = aEuroY.filter(hAy, dt);
+        double hMag = Math.sqrt(fAx * fAx + fAy * fAy);
 
         // Push-and-brake impulse integration with dual-threshold hysteresis & zero-crossing clamp
         double wakeGate = 0.24;

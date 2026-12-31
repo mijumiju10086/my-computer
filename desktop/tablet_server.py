@@ -1624,6 +1624,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/cmd":
             body = self._read_json()
+            if not isinstance(body, dict):
+                self._send_json(400, {"ok": False, "error": "invalid json object"})
+                return
             cmds = body.get("cmds")
             if isinstance(cmds, list):
                 all_ok = True

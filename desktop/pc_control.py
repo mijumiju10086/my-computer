@@ -221,12 +221,19 @@ def mouse_button(button: str = "left", state: str = "down") -> bool:
     if not IS_WINDOWS:
         return False
     if button == "right":
-        flag = MOUSEEVENTF_RIGHTDOWN if state == "down" else MOUSEEVENTF_RIGHTUP
+        down_flag, up_flag = MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP
     elif button == "middle":
-        flag = MOUSEEVENTF_MIDDLEDOWN if state == "down" else MOUSEEVENTF_MIDDLEUP
+        down_flag, up_flag = MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP
+    elif button == "left":
+        down_flag, up_flag = MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP
     else:
-        button = "left"
-        flag = MOUSEEVENTF_LEFTDOWN if state == "down" else MOUSEEVENTF_LEFTUP
+        return False
+    if state == "down":
+        flag = down_flag
+    elif state == "up":
+        flag = up_flag
+    else:
+        return False
     inp = INPUT(type=INPUT_MOUSE)
     inp.mi = MOUSEINPUT(0, 0, 0, flag, 0, 0)
     with _input_lock:
@@ -527,9 +534,23 @@ def _safe_float(val: Any, lo: float, hi: float, default: float = 0.0) -> float:
     return max(lo, min(hi, f))
 
 
+def _safe_int(val: Any, lo: int, hi: int) -> Optional[int]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return max(lo, min(hi, val))
+    try:
+        f = float(val)
+    except (ValueError, TypeError):
+        return None
+    if f != f or f == float("inf") or f == float("-inf"):
+        return None
+    return max(lo, min(hi, int(round(f))))
+
+
 def execute_pc_command(cmd: Dict[str, Any]) -> bool:
     global _last_input_ts
-    if not IS_WINDOWS:
+    if not IS_WINDOWS or not isinstance(cmd, dict):
         return False
     _ensure_watchdog()
     kind = str(cmd.get("type", ""))
@@ -545,7 +566,11 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
     _last_input_ts = time.monotonic()
     try:
         if kind == "move":
-            return move_mouse(int(cmd.get("dx", 0)), int(cmd.get("dy", 0)))
+            dx = _safe_int(cmd.get("dx", 0), -2000, 2000)
+            dy = _safe_int(cmd.get("dy", 0), -2000, 2000)
+            if dx is None or dy is None:
+                return False
+            return move_mouse(dx, dy)
         if kind == "mouse_abs":
             return move_mouse_abs(
                 _safe_float(cmd.get("nx", 0.5), 0.0, 1.0, 0.5),
@@ -556,15 +581,31 @@ def execute_pc_command(cmd: Dict[str, Any]) -> bool:
                 cmd.get("monHeight"),
             )
         if kind == "mouse_btn":
-            return mouse_button(str(cmd.get("button", "left")), str(cmd.get("state", "down")))
+            btn = cmd.get("button")
+            st = cmd.get("state")
+            if not isinstance(btn, str) or not isinstance(st, str):
+                return False
+            return mouse_button(btn, st)
         if kind == "click":
-            return click_mouse(str(cmd.get("button", "left")))
+            btn = cmd.get("button", "left")
+            if not isinstance(btn, str) or btn not in ("left", "right", "middle"):
+                return False
+            return click_mouse(btn)
         if kind == "scroll":
-            return scroll_mouse(int(cmd.get("delta", 0)), False)
+            delta = _safe_int(cmd.get("delta", 0), -10000, 10000)
+            if delta is None:
+                return False
+            return scroll_mouse(delta, False)
         if kind == "hscroll":
-            return scroll_mouse(int(cmd.get("delta", 0)), True)
+            delta = _safe_int(cmd.get("delta", 0), -10000, 10000)
+            if delta is None:
+                return False
+            return scroll_mouse(delta, True)
         if kind == "zoom":
-            return zoom_mouse(int(cmd.get("delta", 0)))
+            delta = _safe_int(cmd.get("delta", 0), -10000, 10000)
+            if delta is None:
+                return False
+            return zoom_mouse(delta)
         if kind == "gamepad":
             return handle_gamepad_command(cmd)
         if kind == "release_all":

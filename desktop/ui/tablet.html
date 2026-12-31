@@ -6753,7 +6753,8 @@
     };
 
     window.__onFlyMouseDelta = function(dx, dy) {
-      if (currentScreen !== 'flymouse' || flyPaused) return;
+      if (currentScreen !== 'flymouse' || !flyRunningIntent || flyPaused || !authed || !token) return;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
       sendCmd({ type: 'move', dx: dx, dy: dy });
     };
 
@@ -6878,16 +6879,18 @@
       elBtnRecalib.addEventListener('click', function() {
         vib(10);
         if (flyPaused) {
-          flyPaused = false;
-          if (elBtnPause) {
-            elBtnPause.textContent = '暂停';
-            elBtnPause.classList.remove('active');
-          }
           try {
             if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMousePaused === 'function') {
               window.AndroidBridge.setFlyMousePaused(false);
             }
           } catch (_) {}
+          try {
+            if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
+              window.AndroidBridge.recalibrateFlyMouse();
+            }
+          } catch (_) {}
+          if (elModal) elModal.classList.remove('show');
+          return;
         }
         try {
           if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
