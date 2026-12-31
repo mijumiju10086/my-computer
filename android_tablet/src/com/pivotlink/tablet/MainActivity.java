@@ -224,6 +224,14 @@ public class MainActivity extends Activity {
     }
 
     private void flushFlyMouseDeltas() {
+        if (!flyMouseRunIntent || activityDestroyed || isFinishing() || isDestroyed()) {
+            synchronized (flyMouseDeltaLock) {
+                pendingFlyMouseDx = 0L;
+                pendingFlyMouseDy = 0L;
+                flyMouseDeltaFlushScheduled = false;
+            }
+            return;
+        }
         final long dx;
         final long dy;
         synchronized (flyMouseDeltaLock) {
@@ -233,11 +241,10 @@ public class MainActivity extends Activity {
             pendingFlyMouseDx -= dx;
             pendingFlyMouseDy -= dy;
         }
-        if ((dx != 0L || dy != 0L) && !activityDestroyed && !isFinishing() && !isDestroyed()) {
-            final String u = lastCmdUrl;
+        if ((dx != 0L || dy != 0L) && flyMouseRunIntent && !activityDestroyed && !isFinishing() && !isDestroyed()) {
+            final String u = normalizeCmdEndpoint(lastCmdUrl);
             final String tok = lastCmdToken;
-            if (!btConnected && flyMouseRunIntent && u != null && !u.isEmpty()
-                    && tok != null && !tok.isEmpty() && isAllowedLanHttpUrl(u)) {
+            if (!btConnected && !u.isEmpty() && tok != null && !tok.isEmpty() && isAllowedLanHttpUrl(u)) {
                 dispatchNativeCmd(u, tok, "{\"type\":\"move\",\"dx\":" + dx + ",\"dy\":" + dy + "}");
             } else if (webView != null) {
                 webView.evaluateJavascript(
@@ -246,7 +253,7 @@ public class MainActivity extends Activity {
             }
         }
         synchronized (flyMouseDeltaLock) {
-            if (pendingFlyMouseDx != 0L || pendingFlyMouseDy != 0L) {
+            if (flyMouseRunIntent && (pendingFlyMouseDx != 0L || pendingFlyMouseDy != 0L)) {
                 flyMouseUiHandler.postDelayed(flyMouseFlushRunnable, FLY_DELTA_FRAME_MS);
             } else {
                 flyMouseDeltaFlushScheduled = false;
@@ -494,7 +501,7 @@ public class MainActivity extends Activity {
             String t = sp.getString(PREF_TOKEN, "");
             String fp = sp.getString(PREF_TLS_FP, "");
             String fpsJson = sp.getString(PREF_TLS_FPS, "");
-            if (u != null && !u.isEmpty()) lastCmdUrl = u;
+            if (u != null && !u.isEmpty()) lastCmdUrl = normalizeCmdEndpoint(u);
             if (t != null && !t.isEmpty()) lastCmdToken = t;
             if (fpsJson != null && !fpsJson.isEmpty()) {
                 JSONObject obj = new JSONObject(fpsJson);
@@ -678,10 +685,23 @@ public class MainActivity extends Activity {
         return conn;
     }
 
+    private static String normalizeCmdEndpoint(String urlOrBase) {
+        if (urlOrBase == null) return "";
+        String clean = urlOrBase.trim();
+        if (clean.isEmpty()) return "";
+        while (clean.endsWith("/")) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        if (!clean.endsWith("/api/cmd")) {
+            clean = clean + "/api/cmd";
+        }
+        return clean;
+    }
+
     private void savePcPrefs(String baseUrl, String tok) {
         if (baseUrl == null || baseUrl.isEmpty() || tok == null || tok.isEmpty()) return;
         String clean = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        lastCmdUrl = clean;
+        lastCmdUrl = normalizeCmdEndpoint(clean);
         lastCmdToken = tok;
         try {
             getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
@@ -1398,9 +1418,9 @@ public class MainActivity extends Activity {
             } catch (InterruptedException ignored) {
             }
         }
-        final String relUrl = lastCmdUrl;
+        final String relUrl = normalizeCmdEndpoint(lastCmdUrl);
         final String relTok = lastCmdToken;
-        if (relUrl != null && !relUrl.isEmpty() && relTok != null && !relTok.isEmpty()) {
+        if (!relUrl.isEmpty() && relTok != null && !relTok.isEmpty()) {
             Thread flushThread = new Thread(() -> executeHttpCmd(
                     new CmdTask(relUrl, relTok, "{\"type\":\"release_all\"}", false, true, 0, 0)),
                     "TabletReleaseFlush");
@@ -1596,7 +1616,9 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchReleaseNow() {
-        if (lastCmdUrl == null || lastCmdUrl.isEmpty() || lastCmdToken == null || lastCmdToken.isEmpty()) {
+        final String relUrl = normalizeCmdEndpoint(lastCmdUrl);
+        final String relTok = lastCmdToken;
+        if (relUrl.isEmpty() || relTok == null || relTok.isEmpty()) {
             return;
         }
         synchronized (cmdQueueLock) {
@@ -1606,7 +1628,7 @@ public class MainActivity extends Activity {
                     it.remove();
                 }
             }
-            cmdQueue.addFirst(new CmdTask(lastCmdUrl, lastCmdToken, "{\"type\":\"release_all\"}", false, true, 0, 0));
+            cmdQueue.addFirst(new CmdTask(relUrl, relTok, "{\"type\":\"release_all\"}", false, true, 0, 0));
             cmdQueueLock.notifyAll();
         }
     }
@@ -1713,10 +1735,11 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchNativeCmd(final String targetUrl, final String token, final String jsonBody) {
-        if (!isAllowedLanHttpUrl(targetUrl) || token == null || token.isEmpty() || jsonBody == null) {
+        final String cmdUrl = normalizeCmdEndpoint(targetUrl);
+        if (!isAllowedLanHttpUrl(cmdUrl) || token == null || token.isEmpty() || jsonBody == null) {
             return;
         }
-        lastCmdUrl = targetUrl;
+        lastCmdUrl = cmdUrl;
         lastCmdToken = token;
 
         boolean isMove = false;
@@ -1748,7 +1771,7 @@ public class MainActivity extends Activity {
         synchronized (cmdQueueLock) {
             if (isMove && !cmdQueue.isEmpty()) {
                 CmdTask tail = cmdQueue.peekLast();
-                if (tail != null && tail.isMove && tail.url.equals(targetUrl) && tail.token.equals(token)
+                if (tail != null && tail.isMove && tail.url.equals(cmdUrl) && tail.token.equals(token)
                         && Math.abs(tail.dx + dx) <= 2000.0 && Math.abs(tail.dy + dy) <= 2000.0) {
                     tail.dx += dx;
                     tail.dy += dy;
@@ -1770,7 +1793,7 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
-            cmdQueue.addLast(new CmdTask(targetUrl, token, jsonBody, isMove, isCritical, dx, dy));
+            cmdQueue.addLast(new CmdTask(cmdUrl, token, jsonBody, isMove, isCritical, dx, dy));
             cmdQueueLock.notifyAll();
         }
     }
@@ -2276,6 +2299,20 @@ public class MainActivity extends Activity {
                 }
             }
             clearPendingFlyMouseDeltas();
+        }
+
+        @JavascriptInterface
+        public void clearCmdSession() {
+            lastCmdToken = "";
+            stopFlyMouse();
+            synchronized (cmdQueueLock) {
+                Iterator<CmdTask> it = cmdQueue.iterator();
+                while (it.hasNext()) {
+                    if (!it.next().isCritical) {
+                        it.remove();
+                    }
+                }
+            }
         }
 
         @JavascriptInterface

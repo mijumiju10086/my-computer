@@ -2185,6 +2185,14 @@ struct Index {
       } catch (_e) {
       }
 
+      if (!this.pcConnected) {
+        this.opticalPaused = true;
+        this.opticalRunning = false;
+        this.opticalStatusText = '未连接电脑';
+        this.opticalMetricText = '请先连接后再使用';
+        this.opticalErrorText = '未连接到电脑，请先连接后再启动飞鼠';
+        return;
+      }
       await this.startActiveMouseEngine(this.opticalEngine);
     } else {
       this.opticalEngineGen++;
@@ -2243,6 +2251,9 @@ struct Index {
       return;
     }
     if (this.mouseMoreMenuOpen || this.showSettings || this.showAddPcModal) {
+      if (ev && ev.action !== 1 && (this.opticalLeftDown || this.opticalRightDown || this.leftBtnDown || this.rightBtnDown)) {
+        this.releaseOpticalButtons();
+      }
       return;
     }
     const isOptical: boolean = this.opticalMouseOpen;
@@ -2392,6 +2403,16 @@ struct Index {
     this.opticalRunning = false;
   }
 
+  private applyOpticalTelemetry(t: ImuMouseTelemetry): void {
+    if (this.opticalRunning !== t.running) this.opticalRunning = t.running;
+    if (this.opticalFps !== t.hz) this.opticalFps = t.hz;
+    if (this.opticalTrackingOk !== t.trackingOk) this.opticalTrackingOk = t.trackingOk;
+    if (this.opticalStatusText !== t.statusText) this.opticalStatusText = t.statusText;
+    if (this.opticalMetricText !== t.metricText) this.opticalMetricText = t.metricText;
+    if (this.opticalLastDx !== t.lastDx) this.opticalLastDx = t.lastDx;
+    if (this.opticalLastDy !== t.lastDy) this.opticalLastDy = t.lastDy;
+  }
+
   private async startActiveMouseEngine(engine: 'accel' | 'gyro'): Promise<void> {
     const gen: number = ++this.opticalEngineGen;
     this.opticalEngine = engine;
@@ -2418,13 +2439,7 @@ struct Index {
           if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
             return;
           }
-          this.opticalRunning = t.running;
-          this.opticalFps = t.hz;
-          this.opticalTrackingOk = t.trackingOk;
-          this.opticalStatusText = t.statusText;
-          this.opticalMetricText = t.metricText;
-          this.opticalLastDx = t.lastDx;
-          this.opticalLastDy = t.lastDy;
+          this.applyOpticalTelemetry(t);
         }
       );
       this.accelTracker.setDpiScale(this.opticalDpi);
@@ -2453,13 +2468,7 @@ struct Index {
         if (gen !== this.opticalEngineGen || !this.opticalMouseOpen) {
           return;
         }
-        this.opticalRunning = t.running;
-        this.opticalFps = t.hz;
-        this.opticalTrackingOk = t.trackingOk;
-        this.opticalStatusText = t.statusText;
-        this.opticalMetricText = t.metricText;
-        this.opticalLastDx = t.lastDx;
-        this.opticalLastDy = t.lastDy;
+        this.applyOpticalTelemetry(t);
       }
     );
     this.gyroTracker.setDpiScale(this.opticalDpi);

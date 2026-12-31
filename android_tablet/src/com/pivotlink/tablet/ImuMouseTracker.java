@@ -332,32 +332,65 @@ public class ImuMouseTracker implements SensorEventListener {
     private static final double CLICK_BREAKOUT_RAD_S = 0.55;
     private static final double MAX_GYRO_BIAS_RAD = 0.50;
 
+    private static final long SENSOR_UNRELIABLE_RECOVER_MS = 2500L;
+    private long sensorUnreliableSinceMs = 0L;
+    private int pendingEmitDx = 0;
+    private int pendingEmitDy = 0;
+
     @Override
-    public synchronized void onSensorChanged(SensorEvent event) {
-        if (!running || sensorUnreliable || event == null || event.sensor == null
-                || event.values == null || event.values.length < 3) {
-            return;
+    public void onSensorChanged(SensorEvent event) {
+        int emitDx = 0;
+        int emitDy = 0;
+        Listener cb;
+        synchronized (this) {
+            if (!running || event == null || event.sensor == null
+                    || event.values == null || event.values.length < 3) {
+                return;
+            }
+            if (sensorUnreliable) {
+                long nowMs = SystemClock.elapsedRealtime();
+                if (sensorUnreliableSinceMs > 0L && nowMs >= sensorUnreliableSinceMs
+                        && (nowMs - sensorUnreliableSinceMs) >= SENSOR_UNRELIABLE_RECOVER_MS) {
+                    unreliableSensorMask = 0;
+                    sensorUnreliable = false;
+                    sensorUnreliableSinceMs = 0L;
+                    resetMotionForAccuracyChange();
+                    emitTelemetry("传感器已尝试恢复，正在重新校准", "请保持静止", false, 0, 0, true);
+                } else {
+                    return;
+                }
+            }
+            pendingEmitDx = 0;
+            pendingEmitDy = 0;
+            int type = event.sensor.getType();
+            remapSensorAxes(event.values[0], event.values[1], event.values[2], displayRotation, mappedBuf);
+            if ("gyro".equals(engine)) {
+                if (type == Sensor.TYPE_ACCELEROMETER) {
+                    onGyroModeAccel(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
+                } else if (type == Sensor.TYPE_GYROSCOPE) {
+                    onGyroModeSample(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
+                }
+            } else {
+                if (type == Sensor.TYPE_GYROSCOPE) {
+                    onAccelModeGyro(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
+                } else if (type == Sensor.TYPE_ACCELEROMETER) {
+                    onAccelModeSample(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
+                }
+            }
+            emitDx = pendingEmitDx;
+            emitDy = pendingEmitDy;
+            pendingEmitDx = 0;
+            pendingEmitDy = 0;
+            cb = listener;
         }
-        int type = event.sensor.getType();
-        remapSensorAxes(event.values[0], event.values[1], event.values[2], displayRotation, mappedBuf);
-        if ("gyro".equals(engine)) {
-            if (type == Sensor.TYPE_ACCELEROMETER) {
-                onGyroModeAccel(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
-            } else if (type == Sensor.TYPE_GYROSCOPE) {
-                onGyroModeSample(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
-            }
-        } else {
-            if (type == Sensor.TYPE_GYROSCOPE) {
-                onAccelModeGyro(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
-            } else if (type == Sensor.TYPE_ACCELEROMETER) {
-                onAccelModeSample(mappedBuf[0], mappedBuf[1], mappedBuf[2], event.timestamp);
-            }
+        if ((emitDx != 0 || emitDy != 0) && cb != null) {
+            cb.onDelta(emitDx, emitDy);
         }
     }
 
     @Override
     public synchronized void onAccuracyChanged(Sensor sensor, int accuracy) {
-        if (sensor == null) return;
+        if (!running || sensor == null) return;
         int bit = sensor.getType() == Sensor.TYPE_ACCELEROMETER ? 1
                 : (sensor.getType() == Sensor.TYPE_GYROSCOPE ? 2 : 0);
         if (bit == 0) return;
@@ -369,9 +402,11 @@ public class ImuMouseTracker implements SensorEventListener {
         }
         sensorUnreliable = unreliableSensorMask != 0;
         if (!wasUnreliable && sensorUnreliable) {
+            sensorUnreliableSinceMs = SystemClock.elapsedRealtime();
             resetMotionForAccuracyChange();
             emitTelemetry("传感器精度不可靠，请保持设备静止并重新校准", "传感器暂不可用", false, 0, 0, true);
         } else if (wasUnreliable && !sensorUnreliable) {
+            sensorUnreliableSinceMs = 0L;
             resetMotionForAccuracyChange();
             emitTelemetry("传感器已恢复，正在重新校准", "请保持静止", false, 0, 0, true);
         }
@@ -414,6 +449,9 @@ public class ImuMouseTracker implements SensorEventListener {
         } else {
             resetAccelCalib();
             aAhrs.reset();
+        }
+        if (running) {
+            emitTelemetry("屏幕旋转，正在重新校准...", "请保持静止", false, 0, 0, true);
         }
     }
 
@@ -499,6 +537,9 @@ public class ImuMouseTracker implements SensorEventListener {
     }
 
     public synchronized void recalibrate() {
+        sensorUnreliable = false;
+        unreliableSensorMask = 0;
+        sensorUnreliableSinceMs = 0L;
         if ("gyro".equals(engine)) {
             resetGyroCalib();
             if (running) {
@@ -532,6 +573,7 @@ public class ImuMouseTracker implements SensorEventListener {
         }
         sensorUnreliable = false;
         unreliableSensorMask = 0;
+        sensorUnreliableSinceMs = 0L;
 
         if ("gyro".equals(engine)) {
             gAhrs.reset();
@@ -969,8 +1011,9 @@ public class ImuMouseTracker implements SensorEventListener {
                 gAccDy -= sendY;
             }
 
-            if ((sendX != 0 || sendY != 0) && listener != null) {
-                listener.onDelta(sendX, sendY);
+            if (sendX != 0 || sendY != 0) {
+                pendingEmitDx = sendX;
+                pendingEmitDy = sendY;
             }
         } else if (!gMoving) {
             gAccDx = 0; gAccDy = 0;
@@ -1207,11 +1250,14 @@ public class ImuMouseTracker implements SensorEventListener {
             double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
             if (maxStd < 0.14 && magDev < 0.55) {
                 aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, aGyroFresh ? aLastGyroMag : 9.9, dt, true, 0.55, 0.25, 0.35, 0.45);
-                if (aGyroFresh) {
-                    double alphaB = 1.0 - Math.exp(-dt / 1.5);
+                if (aGyroFresh && aLastGyroMag < 0.04) {
+                    double alphaB = 1.0 - Math.exp(-dt / 2.5);
                     aGyroBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasX + alphaB * (aLastGyroRawX - aGyroBiasX)));
                     aGyroBiasY = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasY + alphaB * (aLastGyroRawY - aGyroBiasY)));
                     aGyroBiasZ = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasZ + alphaB * (aLastGyroRawZ - aGyroBiasZ)));
+                    if (magDev < 0.35 && aMag > 8.2 && aMag < 11.4) {
+                        gMag0 += 0.002 * (aMag - gMag0);
+                    }
                 }
                 aVelX = 0.0;
                 aVelY = 0.0;
@@ -1335,8 +1381,9 @@ public class ImuMouseTracker implements SensorEventListener {
                 sendY = (int) rawRoundY;
                 aAccDy -= sendY;
             }
-            if ((sendX != 0 || sendY != 0) && listener != null) {
-                listener.onDelta(sendX, sendY);
+            if (sendX != 0 || sendY != 0) {
+                pendingEmitDx = sendX;
+                pendingEmitDy = sendY;
             }
         }
 

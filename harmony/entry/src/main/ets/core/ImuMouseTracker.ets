@@ -1,8 +1,17 @@
 import { sensor } from '@kit.SensorServiceKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { systemDateTime } from '@kit.BasicServicesKit';
 
 const TAG: string = 'ImuMouseTracker';
 const DOMAIN: number = 0x0000;
+
+function monotonicNowMs(): number {
+  try {
+    return systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, false);
+  } catch (_e) {
+    return Date.now();
+  }
+}
 
 export interface ImuMouseTelemetry {
   running: boolean;
@@ -627,7 +636,7 @@ export class AccelMouseTracker {
     }
     this.recalibrate();
     this.sampleCount = 0;
-    this.hzWindowStart = Date.now();
+    this.hzWindowStart = monotonicNowMs();
     this.currentHz = 0;
 
     this.boundGyroCb = (data: sensor.GyroscopeResponse): void => {
@@ -637,7 +646,9 @@ export class AccelMouseTracker {
       sensor.on(sensor.SensorId.GYROSCOPE, this.boundGyroCb, { interval: 10000000 });
     } catch (e) {
       this.boundGyroCb = null;
+      this.running = false;
       hilog.error(DOMAIN, TAG, 'AccelMouseTracker gyro on failed: %{public}s', JSON.stringify(e));
+      return `陀螺仪启动失败: ${JSON.stringify(e)}`;
     }
 
     this.boundAccelCb = (data: sensor.AccelerometerResponse): void => {
@@ -651,12 +662,6 @@ export class AccelMouseTracker {
       this.running = false;
       hilog.error(DOMAIN, TAG, 'AccelMouseTracker accel on failed: %{public}s', JSON.stringify(e));
       return `加速度传感器启动失败: ${JSON.stringify(e)}`;
-    }
-
-    if (this.boundGyroCb === null) {
-      this.stopAccelHelper();
-      this.running = false;
-      return '陀螺仪启动失败';
     }
 
     this.running = true;
@@ -841,7 +846,7 @@ export class AccelMouseTracker {
       return;
     }
 
-    const now: number = Date.now();
+    const now: number = monotonicNowMs();
     this.lastGyroMs = now;
     this.sampleCount++;
     if (now < this.hzWindowStart) {
@@ -1086,14 +1091,16 @@ export class AccelMouseTracker {
       this.accDx = 0;
     }
 
-    this.emitTelemetry(
-      this.clutch ? '位移飞鼠 · 微动精瞄' : '位移飞鼠 · 左右螺旋 / 上下位移',
-      `Yaw ${(-omegaYaw).toFixed(2)} · ${this.currentHz}Hz`,
-      true,
-      sendX,
-      0,
-      false
-    );
+    if (this.shouldEmitTelemetry(false)) {
+      this.emitTelemetry(
+        this.clutch ? '位移飞鼠 · 微动精瞄' : '位移飞鼠 · 左右螺旋 / 上下位移',
+        `Yaw ${(-omegaYaw).toFixed(2)} · ${this.currentHz}Hz`,
+        true,
+        sendX,
+        0,
+        false
+      );
+    }
   }
 
   private onAccel(data: sensor.AccelerometerResponse): void {
@@ -1161,7 +1168,7 @@ export class AccelMouseTracker {
     }
 
     this.clockS += dt;
-    const now: number = Date.now();
+    const now: number = monotonicNowMs();
     const gyroFresh: boolean = this.boundGyroCb !== null &&
       ((this.lastGyroTsNs > 0 && Math.abs(data.timestamp - this.lastGyroTsNs) < 250000000) ||
        (now >= this.lastGyroMs && now - this.lastGyroMs < 250));
@@ -1605,6 +1612,9 @@ export class AccelMouseTracker {
   }
 
   private emitMotionTelemetry(dy: number): void {
+    if (!this.shouldEmitTelemetry(false)) {
+      return;
+    }
     const syCm: string = (this.strokeY * 100).toFixed(1);
     const status: string = this.moving ? '上下位移追踪中 · 左右螺旋' : '位移飞鼠 · 左右螺旋 / 上下位移';
     this.emitTelemetry(
@@ -1615,6 +1625,17 @@ export class AccelMouseTracker {
       dy,
       false
     );
+  }
+
+  private shouldEmitTelemetry(force: boolean): boolean {
+    if (!this.onTelemetry) {
+      return false;
+    }
+    if (force) {
+      return true;
+    }
+    const now: number = monotonicNowMs();
+    return now < this.lastTelemetryMs || now - this.lastTelemetryMs >= 120;
   }
 
   private emitTelemetry(
@@ -1628,7 +1649,7 @@ export class AccelMouseTracker {
     if (!this.onTelemetry) {
       return;
     }
-    const now: number = Date.now();
+    const now: number = monotonicNowMs();
     if (!force && now >= this.lastTelemetryMs && now - this.lastTelemetryMs < 120) {
       return;
     }
@@ -1833,7 +1854,7 @@ export class GyroMouseTracker {
     this.upZ = 1;
     this.recalibrate();
     this.sampleCount = 0;
-    this.hzWindowStart = Date.now();
+    this.hzWindowStart = monotonicNowMs();
     this.currentHz = 0;
 
     // 1) Attach lightweight 50Hz accelerometer -> FusionAhrsLite acceleration-rejected gravity update
@@ -1890,7 +1911,7 @@ export class GyroMouseTracker {
           this.lastAccelStill = true;
         }
       } else {
-        const nowMs: number = Date.now();
+        const nowMs: number = monotonicNowMs();
         const gyroFresh: boolean = (this.lastTsNs > 0 && Math.abs(d.timestamp - this.lastTsNs) < 250000000) ||
           (this.lastGyroMs > 0 && nowMs >= this.lastGyroMs && (nowMs - this.lastGyroMs) < 250);
         const gMagCheck: number = gyroFresh ? this.lastGyroMag : 9.9;
@@ -2069,7 +2090,7 @@ export class GyroMouseTracker {
       return;
     }
 
-    const now: number = Date.now();
+    const now: number = monotonicNowMs();
     this.lastGyroMs = now;
     this.sampleCount++;
     if (now < this.hzWindowStart) {
@@ -2381,14 +2402,27 @@ export class GyroMouseTracker {
       this.accDy = 0;
     }
 
-    this.emitTelemetry(
-      '空中飞鼠 · 世界轴追踪中',
-      `Yaw ${(-omegaYaw).toFixed(2)} · Pitch ${(-omegaPitch).toFixed(2)} · ${this.currentHz}Hz`,
-      true,
-      sendX,
-      sendY,
-      false
-    );
+    if (this.shouldEmitTelemetry(false)) {
+      this.emitTelemetry(
+        '空中飞鼠 · 世界轴追踪中',
+        `Yaw ${(-omegaYaw).toFixed(2)} · Pitch ${(-omegaPitch).toFixed(2)} · ${this.currentHz}Hz`,
+        true,
+        sendX,
+        sendY,
+        false
+      );
+    }
+  }
+
+  private shouldEmitTelemetry(force: boolean): boolean {
+    if (!this.onTelemetry) {
+      return false;
+    }
+    if (force) {
+      return true;
+    }
+    const now: number = monotonicNowMs();
+    return now < this.lastTelemetryMs || now - this.lastTelemetryMs >= 120;
   }
 
   private emitTelemetry(
@@ -2402,7 +2436,7 @@ export class GyroMouseTracker {
     if (!this.onTelemetry) {
       return;
     }
-    const now: number = Date.now();
+    const now: number = monotonicNowMs();
     if (!force && now >= this.lastTelemetryMs && now - this.lastTelemetryMs < 120) {
       return;
     }

@@ -1079,7 +1079,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         activity = activity_path.read_text(encoding="utf-8")
         html = desktop_html.read_text(encoding="utf-8")
 
-        self.assertIn("public synchronized void onSensorChanged(SensorEvent event)", imu)
+        self.assertIn("public void onSensorChanged(SensorEvent event)", imu)
+        self.assertIn("synchronized (this)", imu)
         self.assertIn("accelSensor == null || gyroSensor == null", imu)
         self.assertIn("registerListener(this, accelSensor, 20000, sensorHandler)", imu)
         self.assertIn("registerListener(this, gyroSensor, 10000, sensorHandler)", imu)
@@ -1342,7 +1343,39 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         # Opt #1: flushFlyMouseDeltas native fast-path into dispatchNativeCmd when LAN HTTP is primed and not BT
         flush_block = activity[activity.index("private void flushFlyMouseDeltas()"):activity.index("private void clearPendingFlyMouseDeltas()")]
         self.assertIn("dispatchNativeCmd(u, tok,", flush_block)
-        self.assertIn("!btConnected && flyMouseRunIntent", flush_block)
+        self.assertIn("if (!flyMouseRunIntent || activityDestroyed", flush_block)
+
+        # 8) P0/P1/P2 audit remediation (#1-#9 + modal volume-key UP guard)
+        # #1: lastCmdUrl always normalized to /api/cmd across loadSavedPcPrefs, savePcPrefs, dispatchNativeCmd, release
+        self.assertIn("private static String normalizeCmdEndpoint(String urlOrBase)", activity)
+        self.assertIn("lastCmdUrl = normalizeCmdEndpoint(u);", activity)
+        self.assertIn("lastCmdUrl = normalizeCmdEndpoint(clean);", activity)
+        self.assertIn("final String cmdUrl = normalizeCmdEndpoint(targetUrl);", activity)
+        # #2: clearCmdSession exposed on NativeBridge and invoked on 401/403 in tablet.html
+        self.assertIn("public void clearCmdSession()", activity)
+        self.assertIn("window.AndroidBridge.clearCmdSession()", tablet_html)
+        # #3: onAccuracyChanged guards !running, tracks sensorUnreliableSinceMs auto-recovery, recalibrate() resets mask
+        self.assertIn("if (!running || sensor == null) return;", imu)
+        self.assertIn("SENSOR_UNRELIABLE_RECOVER_MS = 2500L", imu)
+        recalib_imu = imu[imu.index("public synchronized void recalibrate()"):imu.index("public synchronized String start(")]
+        self.assertIn("sensorUnreliable = false;", recalib_imu)
+        # #4: resetMotionForRotation emits recalibration telemetry
+        rot_block = imu[imu.index("private void resetMotionForRotation()"):imu.index("private static void remapSensorAxes(")]
+        self.assertIn("屏幕旋转，正在重新校准...", rot_block)
+        # #5: Android accel gyro bias tight threshold (< 0.04) and slow gMag0 tracking
+        self.assertIn("if (aGyroFresh && aLastGyroMag < 0.04)", imu)
+        self.assertIn("gMag0 += 0.002 * (aMag - gMag0);", imu)
+        # #9: onSensorChanged invokes listener.onDelta outside synchronized(this)
+        self.assertIn("public void onSensorChanged(SensorEvent event)", imu)
+        self.assertIn("cb.onDelta(emitDx, emitDy);", imu)
+        # #6, #7, #8 & modal UP guard on HarmonyOS
+        self.assertIn("function monotonicNowMs(): number", harmony_imu)
+        self.assertIn("if (this.shouldEmitTelemetry(false))", harmony_imu)
+        self.assertIn("return `陀螺仪启动失败: ${JSON.stringify(e)}`;", harmony_imu)
+        harmony_index = (desktop_html.parents[2] / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("未连接到电脑，请先连接后再启动飞鼠", harmony_index)
+        self.assertIn("private applyOpticalTelemetry(t: ImuMouseTelemetry): void", harmony_index)
+        self.assertIn("ev.action !== 1 && (this.opticalLeftDown || this.opticalRightDown", harmony_index)
 
     def test_pc_control_uipi_tls_and_heartbeat_watchdog(self) -> None:
         """Behavioral check: UIPI flag is thread-local and heartbeat refreshes held-input watchdog."""

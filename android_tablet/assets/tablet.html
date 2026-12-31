@@ -2810,6 +2810,11 @@
   window.__onNativeCmdResult = (statusCode, uipiBlocked, errMsg) => {
     if (statusCode === 401 || statusCode === 403) {
       authed = false;
+      try {
+        if (window.AndroidBridge && typeof window.AndroidBridge.clearCmdSession === 'function') {
+          window.AndroidBridge.clearCmdSession();
+        }
+      } catch (_) {}
       setStatus('warn', '凭证已失效');
       showToast('凭证已失效，请重新配对电脑');
       return;
