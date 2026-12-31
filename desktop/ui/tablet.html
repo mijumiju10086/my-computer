@@ -3498,15 +3498,18 @@
         list.innerHTML = '';
         return;
       }
+      if (window.__thumbBlobUrls && Array.isArray(window.__thumbBlobUrls)) {
+        window.__thumbBlobUrls.forEach((u) => { try { URL.revokeObjectURL(u); } catch (_) {} });
+      }
+      window.__thumbBlobUrls = [];
       list.innerHTML = files.slice(0, 16).map((f) => {
         const dt = f.mtime ? new Date(f.mtime * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
         const isImg = /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(f.name || ''));
-        const thumbUrl = isImg ? apiUrl('/api/files/download?name=' + encodeURIComponent(f.name) + '&token=' + encodeURIComponent(token)) : '';
         const icoHtml = isImg
-          ? ('<img class="file-thumb" src="' + escHtml(thumbUrl) + '" alt="" onerror="this.style.display=\'none\';if(this.parentElement)this.parentElement.classList.add(\'is-img\');this.nextElementSibling.style.display=\'block\';"><span style="display:none;">' + getFileTypeSvg(f.name) + '</span>')
+          ? ('<img class="file-thumb" data-thumb-name="' + escHtml(f.name) + '" alt="" style="display:none;"><span class="thumb-fallback">' + getFileTypeSvg(f.name) + '</span>')
           : getFileTypeSvg(f.name);
         return '<div class="file-row">' +
-          '<span class="file-ico' + (isImg ? ' has-thumb' : getFileTypeClass(f.name)) + '">' + icoHtml + '</span>' +
+          '<span class="file-ico' + (isImg ? ' has-thumb is-img' : getFileTypeClass(f.name)) + '">' + icoHtml + '</span>' +
           '<div class="file-meta">' +
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
@@ -3514,6 +3517,26 @@
           '<button class="btn sm row-act" data-dl="' + escHtml(f.name) + '" title="复制到本机（保留源文件）">复制到本机</button>' +
         '</div>';
       }).join('');
+      list.querySelectorAll('img[data-thumb-name]').forEach((imgEl) => {
+        const fname = imgEl.getAttribute('data-thumb-name') || '';
+        if (!fname || !authed || !token) return;
+        fetch(apiUrl('/api/files/download?name=' + encodeURIComponent(fname)), {
+          headers: { 'X-Tablet-Token': token }
+        }).then((resp) => {
+          if (!resp.ok) throw new Error('thumb_http_' + resp.status);
+          return resp.blob();
+        }).then((blob) => {
+          if (!imgEl.isConnected) return;
+          const bUrl = URL.createObjectURL(blob);
+          window.__thumbBlobUrls.push(bUrl);
+          imgEl.onload = () => {
+            imgEl.style.display = 'block';
+            if (imgEl.parentElement) imgEl.parentElement.classList.remove('is-img');
+            if (imgEl.nextElementSibling) imgEl.nextElementSibling.style.display = 'none';
+          };
+          imgEl.src = bUrl;
+        }).catch(() => {});
+      });
       list.querySelectorAll('[data-dl]').forEach((b) => {
         b.addEventListener('click', async () => {
           const fname = b.getAttribute('data-dl') || '';

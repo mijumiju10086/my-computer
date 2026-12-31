@@ -927,8 +927,9 @@ class GeekBridge:
             return self.active_device()
         if ":" in dev_id and dev_id.split(":", 1)[0] in ("adb", "hdc"):
             b, s = dev_id.split(":", 1)
-            if s:
+            if s and re.fullmatch(r"[A-Za-z0-9._:][A-Za-z0-9._:-]{0,127}", s):
                 return b, s
+            return "", None
         for d in self.list_all_devices():
             if d["id"] == dev_id or d["serial"] == dev_id:
                 return d["backend"], d["serial"]

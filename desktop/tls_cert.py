@@ -132,9 +132,11 @@ def _restrict_private_key_permissions(path: str) -> None:
     try:
         if os.name == "nt":
             user = os.environ.get("USERNAME", "").strip()
-            if user:
+            domain = os.environ.get("USERDOMAIN", "").strip()
+            principal = f"{domain}\\{user}" if (domain and user) else user
+            if principal:
                 res = subprocess.run(
-                    ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(F)"],
+                    ["icacls", path, "/inheritance:r", "/grant:r", f"{principal}:(F)"],
                     capture_output=True,
                     timeout=5,
                     creationflags=0x08000000,

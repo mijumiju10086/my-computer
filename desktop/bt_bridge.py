@@ -151,6 +151,7 @@ class BluetoothSppServer:
         self._lock = threading.Lock()
         self._sock: Optional[socket.socket] = None
         self._running: bool = False
+        self._starting: bool = False
         self._channel: int = 0
         self._error: str = ""
         self._clients: int = 0
@@ -183,46 +184,51 @@ class BluetoothSppServer:
                 self._error = "当前系统 Python 不支持原生蓝牙 RFCOMM"
             return self.status()
         with self._lock:
-            if self._running:
+            if self._running or self._starting:
                 return self.status()
+            self._starting = True
         last_err = ""
         channels = [preferred_channel] + [c for c in range(1, 30) if c != preferred_channel]
         srv: Optional[socket.socket] = None
         bound_ch = 0
-        for ch in channels:
-            s = None
-            try:
-                s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
-                s.bind((BT_ANY_ADDR, ch))
-                s.listen(4)
-                s.settimeout(1.0)
-                srv = s
-                bound_ch = ch
-                break
-            except OSError as e:
-                last_err = str(e)
-                if s is not None:
-                    try:
-                        s.close()
-                    except Exception:
-                        pass
-        if srv is None:
-            with self._lock:
-                self._error = f"未检测到可用蓝牙适配器或端口绑定失败: {last_err}"
-            return self.status()
+        try:
+            for ch in channels:
+                s = None
+                try:
+                    s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+                    s.bind((BT_ANY_ADDR, ch))
+                    s.listen(4)
+                    s.settimeout(1.0)
+                    srv = s
+                    bound_ch = ch
+                    break
+                except OSError as e:
+                    last_err = str(e)
+                    if s is not None:
+                        try:
+                            s.close()
+                        except Exception:
+                            pass
+            if srv is None:
+                with self._lock:
+                    self._error = f"未检测到可用蓝牙适配器或端口绑定失败: {last_err}"
+                return self.status()
 
-        sdp_state = _register_win32_spp_sdp(bound_ch)
-        with self._lock:
-            self._sock = srv
-            self._running = True
-            self._channel = bound_ch
-            self._sdp_state = sdp_state
-            self._sdp_registered = sdp_state is not None
-            self._error = ""
-        threading.Thread(target=self._accept_loop, daemon=True, name="BtSppAccept").start()
-        sdp_note = "SDP 已广播" if sdp_state is not None else "仅 RFCOMM 端口监听"
-        self._log(f"蓝牙无网通道已开启（RFCOMM 通道 {bound_ch}，{sdp_note}，支持剪贴板与键鼠控制）")
-        return self.status()
+            sdp_state = _register_win32_spp_sdp(bound_ch)
+            with self._lock:
+                self._sock = srv
+                self._running = True
+                self._channel = bound_ch
+                self._sdp_state = sdp_state
+                self._sdp_registered = sdp_state is not None
+                self._error = ""
+            threading.Thread(target=self._accept_loop, daemon=True, name="BtSppAccept").start()
+            sdp_note = "SDP 已广播" if sdp_state is not None else "仅 RFCOMM 端口监听"
+            self._log(f"蓝牙无网通道已开启（RFCOMM 通道 {bound_ch}，{sdp_note}，支持剪贴板与键鼠控制）")
+            return self.status()
+        finally:
+            with self._lock:
+                self._starting = False
 
     def stop(self) -> None:
         with self._lock:

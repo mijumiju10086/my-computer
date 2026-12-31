@@ -2937,7 +2937,7 @@ struct Index {
           const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/screen/ticket`, {
             method: http.RequestMethod.POST,
             header: hdrs,
-            extraData: '{}',
+            extraData: '{"includeCmd":true}',
             usingProxy: false,
             connectTimeout: 1800,
             readTimeout: 2500
@@ -2946,8 +2946,10 @@ struct Index {
           if (resp.responseCode === 200 && typeof resp.result === 'string') {
             const parsed: Record<string, Object> = JSON.parse(resp.result) as Record<string, Object>;
             const ticket: string = String(parsed['ticket'] ?? '').trim();
+            const cmdTicket: string = String(parsed['cmdTicket'] ?? '').trim();
             if (ticket.length > 0) {
-              const targetUrl: string = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}&mode=${this.pcMirrorQuality}&nativeDock=1`;
+              const cmdPart: string = cmdTicket.length > 0 ? `&cmdTicket=${encodeURIComponent(cmdTicket)}` : '';
+              const targetUrl: string = `http://${host}:19801/phone-mirror?ticket=${encodeURIComponent(ticket)}${cmdPart}&mode=${this.pcMirrorQuality}&nativeDock=1`;
               this.pcMirrorIsTabletView = false;
               const wasOpen: boolean = this.pcMirrorOpen;
               this.pcMirrorUrl = targetUrl;

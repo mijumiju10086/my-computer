@@ -177,7 +177,7 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
         py_exe = (sys.executable or "").replace("'", "''")
         prog_rule = (
             f"netsh advfirewall firewall delete rule name='My Computer Python Runtime' >$null 2>&1; "
-            f"netsh advfirewall firewall add rule name='My Computer Python Runtime' dir=in action=allow program='{py_exe}' profile=private,domain; "
+            f"netsh advfirewall firewall add rule name='My Computer Python Runtime' dir=in action=allow program='{py_exe}' profile=private,domain,public; "
             if py_exe else ""
         )
         ps_cmd = (
@@ -185,13 +185,14 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
             "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19802' >$null 2>&1; "
             "netsh advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
             "netsh advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
-            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain; "
-            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19802' dir=in action=allow protocol=TCP localport=19802 profile=private,domain; "
-            "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain; "
-            "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain; "
+            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain,public; "
+            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19802' dir=in action=allow protocol=TCP localport=19802 profile=private,domain,public; "
+            "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain,public; "
+            "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain,public; "
             + prog_rule
         )
-        args = f'-NoProfile -WindowStyle Hidden -Command "{ps_cmd}"'
+        encoded_ps = base64.b64encode(ps_cmd.encode("utf-16le")).decode("ascii")
+        args = f"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_ps}"
         sei = _SHELLEXECUTEINFOW()
         sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
         sei.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
@@ -368,10 +369,12 @@ def _write_local_token_file() -> None:
                 pass
         else:
             user = os.environ.get("USERNAME", "").strip()
-            if user:
+            domain = os.environ.get("USERDOMAIN", "").strip()
+            principal = f"{domain}\\{user}" if (domain and user) else user
+            if principal:
                 try:
                     subprocess.run(
-                        ["icacls", LOCAL_TOKEN_FILE, "/inheritance:r", "/grant:r", f"{user}:(F)"],
+                        ["icacls", LOCAL_TOKEN_FILE, "/inheritance:r", "/grant:r", f"{principal}:(F)"],
                         capture_output=True,
                         timeout=5,
                         creationflags=0x08000000,
@@ -414,18 +417,31 @@ def _is_dangerous_desktop_name(raw_name: str) -> bool:
 
 
 _UNIQUE_DEST_LOCK = threading.Lock()
+_IN_FLIGHT_DEST_PATHS: set[str] = set()
 
 
-def _safe_unique_dest(target_dir: str, raw_name: str) -> str:
+def _release_unique_dest(dest: str) -> None:
+    if not dest:
+        return
+    key = os.path.normcase(os.path.abspath(dest))
+    with _UNIQUE_DEST_LOCK:
+        _IN_FLIGHT_DEST_PATHS.discard(key)
+
+
+def _safe_unique_dest(target_dir: str, raw_name: str, reserve: bool = False) -> str:
     clean = _sanitize_filename(raw_name)
     base, ext = os.path.splitext(clean)
     with _UNIQUE_DEST_LOCK:
         cand = os.path.join(target_dir, clean)
         idx = 1
-        while os.path.exists(cand) or os.path.islink(cand):
+        while True:
+            norm_key = os.path.normcase(os.path.abspath(cand))
+            if not os.path.exists(cand) and not os.path.islink(cand) and norm_key not in _IN_FLIGHT_DEST_PATHS:
+                if reserve:
+                    _IN_FLIGHT_DEST_PATHS.add(norm_key)
+                return cand
             cand = os.path.join(target_dir, f"{base} ({idx}){ext}")
             idx += 1
-        return cand
 
 
 class _DATA_BLOB(ctypes.Structure):
@@ -757,22 +773,28 @@ class AppState:
         except Exception:
             pass
 
+    def _clear_known_phone_files_locked(self) -> None:
+        self.known_phone_files.clear()
+        self._known_phone_files_order.clear()
+
     def _record_known_phone_file(self, key: str) -> None:
         if not key:
             return
-        if key not in self.known_phone_files:
-            self.known_phone_files.add(key)
-            self._known_phone_files_order.append(key)
-            if len(self._known_phone_files_order) > 500:
-                overflow = self._known_phone_files_order[:-500]
-                self._known_phone_files_order = self._known_phone_files_order[-500:]
-                for old_k in overflow:
-                    self.known_phone_files.discard(old_k)
+        with self.lock:
+            if key not in self.known_phone_files:
+                self.known_phone_files.add(key)
+                self._known_phone_files_order.append(key)
+                if len(self._known_phone_files_order) > 500:
+                    overflow = self._known_phone_files_order[:-500]
+                    self._known_phone_files_order = self._known_phone_files_order[-500:]
+                    for old_k in overflow:
+                        self.known_phone_files.discard(old_k)
+            snapshot = list(self._known_phone_files_order)
         try:
             os.makedirs(CONFIG_DIR, exist_ok=True)
             tmp = f"{SYNCED_FILES_STATE}.{os.getpid()}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self._known_phone_files_order, f, ensure_ascii=False)
+                json.dump(snapshot, f, ensure_ascii=False)
             os.replace(tmp, SYNCED_FILES_STATE)
         except Exception:
             pass
@@ -982,7 +1004,9 @@ class AppState:
                     fsize = _parse_int(fitem.get("size", 0), default=0, min_val=0)
                     key = f"{fname}:{fsize}:{fitem.get('mtime', 0)}"
                     legacy_key = f"{fname}:{fitem.get('mtime', 0)}"
-                    if not fname or key in self.known_phone_files or legacy_key in self.known_phone_files:
+                    with self.lock:
+                        already_known = (key in self.known_phone_files) or (legacy_key in self.known_phone_files)
+                    if not fname or already_known:
                         continue
                     retry_after = self._failed_file_retry.get(key, 0.0)
                     if retry_after > now_mono:
@@ -993,39 +1017,42 @@ class AppState:
                         diverted = True
                     else:
                         target_dir = DESKTOP_DIR if direction == "from_phone_desktop" else RECEIVED_DIR
-                    dest = _safe_unique_dest(target_dir, fname)
+                    dest = _safe_unique_dest(target_dir, fname, reserve=True)
                     tmp_dest = dest + f".{int(time.time() * 1000)}.part"
                     expected_size = _parse_int(fitem.get("size", 0), default=0, min_val=0)
-                    dl = cli.download_file(fname, tmp_dest)
-                    actual_size = os.path.getsize(tmp_dest) if os.path.isfile(tmp_dest) else -1
-                    size_ok = expected_size <= 0 or actual_size == expected_size
-                    if dl.get("ok") and os.path.isfile(tmp_dest) and size_ok:
-                        os.replace(tmp_dest, dest)
-                        self._record_known_phone_file(key)
-                        self._failed_file_retry.pop(key, None)
-                        if diverted:
-                            self.log(f"安全拦截：可执行文件已转存至 received_files 而非桌面: {os.path.basename(dest)}")
-                        elif direction == "from_phone_desktop":
-                            if os.name == "nt":
-                                try:
-                                    _shell32_win.SHChangeNotify(0x00001000, 0x0005, target_dir, None)
-                                except Exception:
-                                    pass
-                            self.log(f"已直达电脑桌面: {os.path.basename(dest)}")
+                    try:
+                        dl = cli.download_file(fname, tmp_dest)
+                        actual_size = os.path.getsize(tmp_dest) if os.path.isfile(tmp_dest) else -1
+                        size_ok = expected_size <= 0 or actual_size == expected_size
+                        if dl.get("ok") and os.path.isfile(tmp_dest) and size_ok:
+                            os.replace(tmp_dest, dest)
+                            self._record_known_phone_file(key)
+                            self._failed_file_retry.pop(key, None)
+                            if diverted:
+                                self.log(f"安全拦截：可执行文件已转存至 received_files 而非桌面: {os.path.basename(dest)}")
+                            elif direction == "from_phone_desktop":
+                                if os.name == "nt":
+                                    try:
+                                        _shell32_win.SHChangeNotify(0x00001000, 0x0005, target_dir, None)
+                                    except Exception:
+                                        pass
+                                self.log(f"已直达电脑桌面: {os.path.basename(dest)}")
+                            else:
+                                self.log(f"自动接收手机文件: {os.path.basename(dest)}")
                         else:
-                            self.log(f"自动接收手机文件: {os.path.basename(dest)}")
-                    else:
-                        all_ok = False
-                        self._failed_file_retry[key] = now_mono + 60.0
-                        if len(self._failed_file_retry) > 200:
-                            self._failed_file_retry = {
-                                k: v for k, v in self._failed_file_retry.items() if v > now_mono
-                            }
-                        try:
-                            if os.path.exists(tmp_dest):
-                                os.unlink(tmp_dest)
-                        except OSError:
-                            pass
+                            all_ok = False
+                            self._failed_file_retry[key] = now_mono + 60.0
+                            if len(self._failed_file_retry) > 200:
+                                self._failed_file_retry = {
+                                    k: v for k, v in self._failed_file_retry.items() if v > now_mono
+                                }
+                            try:
+                                if os.path.exists(tmp_dest):
+                                    os.unlink(tmp_dest)
+                            except OSError:
+                                pass
+                    finally:
+                        _release_unique_dest(dest)
                 if all_ok and fseq > 0:
                     self.last_files_seq = fseq
         except Exception:
@@ -1607,7 +1634,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if not cli or not cli.token or not name:
                 self._send_json(400, {"ok": False, "error": "缺少参数或未配对"})
                 return
-            dest = _safe_unique_dest(RECEIVED_DIR, name)
+            dest = _safe_unique_dest(RECEIVED_DIR, name, reserve=True)
             tmp_dest = dest + f".{int(time.time() * 1000)}.part"
             try:
                 res = cli.download_file(name, tmp_dest)
@@ -1631,6 +1658,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 self._send_json(502, {"ok": False, "error": str(e)})
+            finally:
+                _release_unique_dest(dest)
             return
 
         if path == "/api/open_dir":
@@ -1783,7 +1812,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE.auth_expired = False
                         STATE.last_phone_clip_seq = 0
                         STATE.last_files_seq = 0
-                        STATE.known_phone_files.clear()
+                        STATE._clear_known_phone_files_locked()
                         STATE.battery = None
                         STATE.charging = False
                         STATE.save_config()
@@ -1804,7 +1833,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 STATE.latency_ms = None
                 STATE.last_phone_clip_seq = 0
                 STATE.last_files_seq = 0
-                STATE.known_phone_files.clear()
+                STATE._clear_known_phone_files_locked()
                 STATE.battery = None
                 STATE.charging = False
                 STATE.close_ctrl_connection()
@@ -2263,7 +2292,7 @@ def main() -> None:
                 STATE.auth_expired = False
                 STATE.last_phone_clip_seq = 0
                 STATE.last_files_seq = 0
-                STATE.known_phone_files.clear()
+                STATE._clear_known_phone_files_locked()
                 STATE.battery = None
                 STATE.charging = False
                 STATE.save_config()

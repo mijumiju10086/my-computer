@@ -248,9 +248,18 @@ def _is_private_or_loopback_ip(ip_str: str) -> bool:
 
 
 _UPLOAD_PATH_LOCK = threading.Lock()
+_IN_FLIGHT_UPLOAD_PATHS: set[str] = set()
 
 
-def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
+def _release_upload_path(dest: str) -> None:
+    if not dest:
+        return
+    key = os.path.normcase(os.path.abspath(dest))
+    with _UPLOAD_PATH_LOCK:
+        _IN_FLIGHT_UPLOAD_PATHS.discard(key)
+
+
+def _safe_unique_upload_path(target_dir: str, raw_name: str, reserve: bool = False) -> tuple[str, str]:
     base = os.path.basename(str(raw_name or "").replace("\\", "/"))
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).replace("..", "_").strip(" .")
     if not cleaned:
@@ -265,10 +274,15 @@ def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
     with _UPLOAD_PATH_LOCK:
         candidate = cleaned
         idx = 1
-        while os.path.exists(os.path.join(target_dir, candidate)):
+        while True:
+            full_path = os.path.join(target_dir, candidate)
+            norm_key = os.path.normcase(os.path.abspath(full_path))
+            if not os.path.exists(full_path) and not os.path.islink(full_path) and norm_key not in _IN_FLIGHT_UPLOAD_PATHS:
+                if reserve:
+                    _IN_FLIGHT_UPLOAD_PATHS.add(norm_key)
+                return full_path, candidate
             candidate = f"{stem}_{idx}{ext}"
             idx += 1
-        return os.path.join(target_dir, candidate), candidate
 
 
 def detect_pc_lan_ip() -> str:
@@ -408,12 +422,14 @@ class TabletPeerStore:
         self._last_pin_error = ""
         return True, ""
 
-    def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global", client_id: str = "") -> Tuple[Optional[str], str]:
+    def pair_with_id_result(
+        self, pin: str, device_name: str, client_ip: str = "global", client_id: str = ""
+    ) -> Tuple[Optional[str], str, str]:
         replaced_ids: List[str] = []
         with self._lock:
-            ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
+            ok, err_msg = self._check_pin_locked(pin, client_ip=client_ip)
             if not ok:
-                return None, ""
+                return None, "", err_msg
             token = secrets.token_hex(24)
             peer_id = f"tab_{secrets.token_hex(4)}"
             now = int(time.time())
@@ -445,6 +461,11 @@ class TabletPeerStore:
             if clean_cid:
                 peer_rec["clientId"] = clean_cid
             kept.append(peer_rec)
+            if len(kept) > 12:
+                for evicted in kept[:-12]:
+                    ev_id = str(evicted.get("id", "")).strip()
+                    if ev_id:
+                        replaced_ids.append(ev_id)
             self._peers = kept[-12:]
             self._save()
             self._rotate_pin()
@@ -457,6 +478,10 @@ class TabletPeerStore:
                 revoke_screen_tickets_for_peer(old_id)
             except Exception:
                 pass
+        return token, peer_id, ""
+
+    def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global", client_id: str = "") -> Tuple[Optional[str], str]:
+        token, peer_id, _ = self.pair_with_id_result(pin, device_name, client_ip=client_ip, client_id=client_id)
         return token, peer_id
 
     def pair(self, pin: str, device_name: str, client_ip: str = "global", client_id: str = "") -> Optional[str]:
@@ -472,13 +497,17 @@ class TabletPeerStore:
             self._rotate_pin()
             return self.pin
 
-    def verify_and_consume_pin(self, pin: str, client_ip: str = "global") -> bool:
+    def verify_and_consume_pin_ex(self, pin: str, client_ip: str = "global") -> Tuple[bool, str]:
         with self._lock:
-            ok, _ = self._check_pin_locked(pin, client_ip=client_ip)
+            ok, err_msg = self._check_pin_locked(pin, client_ip=client_ip)
             if not ok:
-                return False
+                return False, err_msg
             self._rotate_pin()
-            return True
+            return True, ""
+
+    def verify_and_consume_pin(self, pin: str, client_ip: str = "global") -> bool:
+        ok, _ = self.verify_and_consume_pin_ex(pin, client_ip=client_ip)
+        return ok
 
     def last_pin_error(self) -> str:
         with self._lock:
@@ -767,8 +796,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not (ticket and verify_screen_ticket(ticket, required_scope="stream")):
                 self._send_json(401, {"ok": False, "error": "unauthorized"})
                 return
-            mirror_peer_id = resolve_screen_ticket_peer(ticket, required_scope="stream")
-            cmd_ticket = issue_screen_ticket(peer_id=mirror_peer_id, scope="cmd")
+            raw_cmd_ticket = (qs.get("cmdTicket") or [""])[0].strip()
+            cmd_ticket = raw_cmd_ticket if (raw_cmd_ticket and verify_screen_ticket(raw_cmd_ticket, required_scope="cmd")) else ""
             html_page = (
                 "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
@@ -868,7 +897,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "function drainCmdQueue(){if(cmdInflight||!cmdQueue.length)return;cmdInflight=true;const payload=cmdQueue.shift();"
                 "fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-Screen-Ticket':CMD_TICKET},body:JSON.stringify(payload)})"
                 ".catch(()=>{}).finally(()=>{cmdInflight=false;if(cmdQueue.length)drainCmdQueue();});}"
-                "function sendCmd(payload){if(!payload)return;if(payload.type==='move'&&cmdQueue.length&&cmdQueue[cmdQueue.length-1].type==='move'){"
+                "function sendCmd(payload){if(!payload||!CMD_TICKET)return;if(payload.type==='move'&&cmdQueue.length&&cmdQueue[cmdQueue.length-1].type==='move'){"
                 "cmdQueue[cmdQueue.length-1].dx+=payload.dx;cmdQueue[cmdQueue.length-1].dy+=payload.dy;return;}"
                 "cmdQueue.push(payload);drainCmdQueue();}"
                 "function mapPoint(cx,cy){const r=wrap.getBoundingClientRect();const nw=srcW||1920,nh=srcH||1080;"
@@ -1436,16 +1465,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 )
                 return
             client_id = str(body.get("clientId", "") or body.get("client_id", ""))
-            token, peer_id = TABLET_PEERS.pair_with_id(
+            token, peer_id, err_msg = TABLET_PEERS.pair_with_id_result(
                 str(body.get("pin", "")),
                 str(body.get("deviceName", "")),
                 client_ip=client_ip,
                 client_id=client_id,
             )
             if not token:
-                err_msg = TABLET_PEERS.last_pin_error()
                 status_code = 429 if ("锁定" in err_msg or "次数过多" in err_msg) else 403
-                self._send_json(status_code, {"ok": False, "error": err_msg})
+                self._send_json(status_code, {"ok": False, "error": err_msg or "配对码错误，请核对电脑端显示的 6 位数字"})
                 return
             PAIR_RATE_LIMITER.reset(client_ip)
             try:
@@ -1476,6 +1504,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             client_ip = str(self.client_address[0] if self.client_address else "").strip()
             allowed, retry_after = PAIR_RATE_LIMITER.allow(client_ip or "global")
             if not allowed:
+                self.close_connection = True
                 self._send_json(
                     429,
                     {"ok": False, "error": f"配对请求过于频繁，请 {retry_after} 秒后重试", "retryAfter": retry_after},
@@ -1508,10 +1537,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             ):
                 self._send_json(400, {"ok": False, "error": "设备凭证、端口或局域网地址无效"})
                 return
-            if not TABLET_PEERS.verify_and_consume_pin(pin, client_ip=client_ip or "global"):
-                err_msg = TABLET_PEERS.last_pin_error()
+            pin_ok, err_msg = TABLET_PEERS.verify_and_consume_pin_ex(pin, client_ip=client_ip or "global")
+            if not pin_ok:
                 status_code = 429 if ("锁定" in err_msg or "次数过多" in err_msg) else 403
-                self._send_json(status_code, {"ok": False, "error": err_msg})
+                self._send_json(status_code, {"ok": False, "error": err_msg or "配对码错误，请核对电脑端显示的 6 位数字"})
                 return
             PAIR_RATE_LIMITER.reset(client_ip or "global")
             try:
@@ -1650,7 +1679,6 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/upload":
             raw_name = (qs.get("name") or [f"tablet_{int(time.time())}.bin"])[0]
-            dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name)
             cl_hdr = self.headers.get("Content-Length")
             if cl_hdr is None or not str(cl_hdr).strip():
                 self.close_connection = True
@@ -1664,6 +1692,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "invalid size"})
                 return
+            dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name, reserve=True)
             part_path = f"{dest}.{secrets.token_hex(4)}.part"
             remaining = length
             try:
@@ -1699,12 +1728,22 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(500, {"ok": False, "error": str(e)})
                 return
+            finally:
+                _release_upload_path(dest)
             self._send_json(200, {"ok": True, "saved": clean, "bytes": length, "remoteVerified": True})
             return
 
         if path == "/api/screen/ticket":
+            body = self._read_json() or {}
             peer_id = self._authed_peer_id()
-            self._send_json(200, {"ok": True, "ticket": issue_screen_ticket(peer_id=peer_id), "ttl": 600})
+            resp_data: Dict[str, Any] = {
+                "ok": True,
+                "ticket": issue_screen_ticket(peer_id=peer_id, scope="stream"),
+                "ttl": 600,
+            }
+            if bool(body.get("includeCmd")):
+                resp_data["cmdTicket"] = issue_screen_ticket(peer_id=peer_id, scope="cmd")
+            self._send_json(200, resp_data)
             return
 
         if path == "/api/screen/vdd":
@@ -1719,7 +1758,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if action == "install":
                 self._send_json(403, {"ok": False, "error": "虚拟拓展屏驱动安装仅支持在电脑端本地触发，请前往桌面端操作"})
             elif action == "enable":
-                self._send_json(200, enable_extend_display())
+                res = enable_extend_display(allow_uac=False)
+                self._send_json(403 if res.get("localActionRequired") else 200, res)
             elif action == "disable":
                 self._send_json(200, restore_single_display())
             elif action == "auto_restore":
@@ -1743,9 +1783,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 if mode == "extend":
                     _audit_action("screen.display_mode", caller_id, cip, "extend")
-                    res = enable_extend_display()
+                    res = enable_extend_display(allow_uac=False)
                     res["mode"] = "extend"
-                    self._send_json(200, res)
+                    self._send_json(403 if res.get("localActionRequired") else 200, res)
                 elif mode == "internal":
                     _audit_action("screen.display_mode", caller_id, cip, "internal")
                     res = restore_single_display()

@@ -33,8 +33,8 @@ class GzipFileCache:
         for part in accept_encoding.lower().split(","):
             token = part.strip().split(";")[0].strip()
             if token == "gzip":
-                # Respect explicit q=0 rejection
-                if ";q=0" in part.replace(" ", "").lower() and ";q=0." not in part.replace(" ", "").lower():
+                # Respect explicit q=0 / q=0.0 / q=0.000 rejection
+                if re.search(r";\s*q\s*=\s*0+(?:\.0+)?(?:\s*;|$)", part):
                     return False
                 return True
         return False

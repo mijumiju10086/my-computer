@@ -782,9 +782,29 @@ namespace MyComputerApp
                     _statusTimer.Stop();
                     _tray.Visible = false;
                     _tray.Dispose();
-                    if (_serverProc != null && !_serverProc.HasExited)
+                    lock (_serverLock)
                     {
-                        _serverProc.Kill();
+                        if (_serverProc != null)
+                        {
+                            try
+                            {
+                                if (!_serverProc.HasExited)
+                                {
+                                    _serverProc.Kill();
+                                }
+                            }
+                            catch
+                            {
+                            }
+                            try
+                            {
+                                _serverProc.Dispose();
+                            }
+                            catch
+                            {
+                            }
+                            _serverProc = null;
+                        }
                     }
                 }
                 catch

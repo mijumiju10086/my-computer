@@ -479,10 +479,8 @@ async function pssSign(key: RsaKey, msg: string): Promise<Uint8Array> {
   const sLen: number = 64;
   const enc = new util.TextEncoder();
   const mHash: Uint8Array = await sha512(enc.encodeInto(msg));
-  // salt：用时间戳派生，PSS 允许确定性盐，避免额外依赖随机源
-  const seedStr: string = String(Date.now()) + ':' + String(Math.floor(Math.random() * 1000000)) + msg;
-  const saltFull: Uint8Array = await sha512(enc.encodeInto(seedStr));
-  const salt: Uint8Array = saltFull.slice(0, sLen);
+  const rand = cryptoFramework.createRandom();
+  const salt: Uint8Array = rand.generateRandomSync(sLen).data;
   const mPrime: Uint8Array = joinBytes([new Uint8Array(8), mHash, salt]);
   const h: Uint8Array = await sha512(mPrime);
   const dbLen: number = emLen - hLen - 1;

@@ -1048,6 +1048,37 @@ export class LinkServer {
     }
   }
 
+  private isPrivateIpv4(ip: string): boolean {
+    const parts: string[] = ip.split('.');
+    if (parts.length !== 4) {
+      return false;
+    }
+    const nums: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (!/^\d{1,3}$/.test(parts[i])) {
+        return false;
+      }
+      const n: number = parseInt(parts[i], 10);
+      if (isNaN(n) || n < 0 || n > 255) {
+        return false;
+      }
+      nums.push(n);
+    }
+    if (nums[0] === 10 || nums[0] === 127) {
+      return true;
+    }
+    if (nums[0] === 192 && nums[1] === 168) {
+      return true;
+    }
+    if (nums[0] === 172 && nums[1] >= 16 && nums[1] <= 31) {
+      return true;
+    }
+    if (nums[0] === 169 && nums[1] === 254) {
+      return true;
+    }
+    return false;
+  }
+
   private configureUdpFastPath(sess: CtrlSession, udpSpec: string, nonce: string): void {
     sess.udpVerified = false;
     sess.udpNonce = '';
@@ -1065,7 +1096,7 @@ export class LinkServer {
     }
     const host: string = udpSpec.substring(0, colon).trim();
     const port: number = parseInt(udpSpec.substring(colon + 1).trim(), 10);
-    if (host.length === 0 || isNaN(port) || port < 1 || port > 65535) {
+    if (!this.isPrivateIpv4(host) || isNaN(port) || port < 1 || port > 65535) {
       sess.udpTargetHost = '';
       sess.udpTargetPort = 0;
       return;

@@ -2606,6 +2606,17 @@ public class MainActivity extends Activity {
                                     b64Out = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
                                 }
                             }
+                        } else {
+                            InputStream errStream = conn.getErrorStream();
+                            if (errStream != null) {
+                                try {
+                                    byte[] drain = new byte[1024];
+                                    while (errStream.read(drain) > 0) {}
+                                } catch (Exception ignored) {
+                                } finally {
+                                    try { errStream.close(); } catch (Exception ignored) {}
+                                }
+                            }
                         }
                         if (tooLarge) {
                             res.put("ok", false);
@@ -2620,13 +2631,14 @@ public class MainActivity extends Activity {
                         }
                     }
                 } catch (Exception e) {
-                    if (conn != null) conn.disconnect();
                     try {
                         res.put("ok", false);
                         res.put("status", 0);
                         res.put("base64", "");
                         res.put("error", e.getClass().getSimpleName() + ": " + (e.getMessage() != null ? e.getMessage() : ""));
                     } catch (Exception ignored) {}
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
                 final String outJson = res.toString();
                 runOnUiThread(() -> {

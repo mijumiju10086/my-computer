@@ -44,7 +44,9 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
         return
     try:
         user = os.environ.get("USERNAME", "").strip()
-        if not user:
+        domain = os.environ.get("USERDOMAIN", "").strip()
+        principal = f"{domain}\\{user}" if (domain and user) else user
+        if not principal:
             return
         subprocess.run(
             [
@@ -52,9 +54,9 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
                 str(path),
                 "/inheritance:r",
                 "/grant:r",
-                f"{user}:(F)",
-                "Administrators:(F)",
-                "SYSTEM:(F)",
+                f"{principal}:(F)",
+                "*S-1-5-32-544:(F)",
+                "*S-1-5-18:(F)",
             ],
             capture_output=True,
             timeout=5,
@@ -275,6 +277,7 @@ if ($actualZipHash -ne '{pinned_zip_sha}') {{
 
 $targetDir = 'C:\\VirtualDisplayDriver'
 New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
+icacls $targetDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
 Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force
 Log "Extracted bundled VDD to $targetDir"
 
@@ -488,8 +491,8 @@ def has_physical_external_monitor() -> bool:
     return any((not a["primary"]) and (not a["isVdd"]) for a in adapters)
 
 
-def enable_extend_display() -> Dict[str, Any]:
-    """Enable extended display; on first use auto-installs bundled MIT VDD via 1 UAC prompt."""
+def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
+    """Enable extended display; when allow_uac=True (local desktop), may prompt UAC to enable/install VDD."""
     global _EXTENDED_BY_APP, _LAST_EXT_ACTIVITY_TS
     if not IS_WINDOWS:
         return {"ok": False, "extended": False, "error": "仅支持 Windows 系统"}
@@ -529,6 +532,21 @@ def enable_extend_display() -> Dict[str, Any]:
                 "message": f"已开启拓展屏（当前共 {len(mons)} 块活跃屏幕）",
             }
         st = get_vdd_status(monitors=mons)
+        if not allow_uac:
+            if (st.get("openVddInstalled") and st.get("openVddDevices")) or st.get("bundledDriverReady"):
+                return {
+                    "ok": False,
+                    "extended": False,
+                    "localActionRequired": True,
+                    "monitors": mons,
+                    "error": "虚拟拓展屏驱动激活/安装仅支持在电脑端本地触发，请前往桌面端操作",
+                }
+            return {
+                "ok": False,
+                "extended": False,
+                "monitors": mons,
+                "error": st.get("hint") or "未检测到第 2 块活跃屏幕，拓展屏未生效。",
+            }
         if st.get("openVddInstalled") and st.get("openVddDevices"):
             ids = [
                 str(d["instanceId"]).strip()

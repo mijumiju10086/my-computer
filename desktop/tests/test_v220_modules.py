@@ -781,6 +781,119 @@ class TestV220Modules(unittest.TestCase):
             self.assertTrue(os.path.exists(valid_thumb))
             self.assertFalse(os.path.exists(orphan_thumb))
 
+    def test_audit_r10_security_and_concurrency_hardening(self):
+        """Regression tests for latest full-repo security & concurrency audit fixes."""
+        import http.client
+        import json
+        import os
+        import tempfile
+        import threading
+        from unittest import mock
+        import geek_bridge
+        import http_utils
+        import screen_stream
+        import server as desktop_server
+        import tablet_server
+        import vdd_manager
+
+        # #1: enable_extend_display(allow_uac=False) must NOT trigger UAC install/enable
+        with mock.patch("screen_stream.list_monitors", return_value=[{"id": 0}]), \
+             mock.patch.object(vdd_manager, "get_vdd_status", return_value={
+                 "openVddInstalled": True,
+                 "openVddDevices": [{"instanceId": "ROOT\\MTTVDD\\0000"}],
+                 "bundledDriverReady": True,
+             }), \
+             mock.patch.object(vdd_manager, "install_vdd_uac") as mock_inst, \
+             mock.patch.object(vdd_manager.subprocess, "Popen"):
+            res = vdd_manager.enable_extend_display(allow_uac=False)
+            self.assertFalse(res.get("ok"))
+            self.assertTrue(res.get("localActionRequired"))
+            mock_inst.assert_not_called()
+
+        # #2: GET /phone-mirror?ticket=<stream> must NOT auto-mint CMD_TICKET; explicit cmdTicket is accepted
+        srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            stream_tk = screen_stream.issue_screen_ticket(peer_id="p_iso", scope="stream")
+            cmd_tk = screen_stream.issue_screen_ticket(peer_id="p_iso", scope="cmd")
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", f"/phone-mirror?ticket={stream_tk}")
+            r1 = conn.getresponse()
+            b1 = r1.read().decode("utf-8", errors="replace")
+            conn.close()
+            self.assertEqual(r1.status, 200)
+            self.assertIn('const CMD_TICKET="";', b1)
+
+            conn2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn2.request("GET", f"/phone-mirror?ticket={stream_tk}&cmdTicket={cmd_tk}")
+            r2 = conn2.getresponse()
+            b2 = r2.read().decode("utf-8", errors="replace")
+            conn2.close()
+            self.assertEqual(r2.status, 200)
+            self.assertIn(f'const CMD_TICKET="{cmd_tk}";', b2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # #4: In-flight path reservation prevents concurrent upload/download TOCTOU overwrite
+        with tempfile.TemporaryDirectory() as td:
+            p1, c1 = tablet_server._safe_unique_upload_path(td, "dup.txt", reserve=True)
+            p2, c2 = tablet_server._safe_unique_upload_path(td, "dup.txt", reserve=True)
+            self.assertNotEqual(p1, p2)
+            self.assertEqual(c1, "dup.txt")
+            self.assertEqual(c2, "dup_1.txt")
+            tablet_server._release_upload_path(p1)
+            tablet_server._release_upload_path(p2)
+            p3, c3 = tablet_server._safe_unique_upload_path(td, "dup.txt", reserve=False)
+            self.assertEqual(c3, "dup.txt")
+
+            d1 = desktop_server._safe_unique_dest(td, "sync.jpg", reserve=True)
+            d2 = desktop_server._safe_unique_dest(td, "sync.jpg", reserve=True)
+            self.assertNotEqual(d1, d2)
+            desktop_server._release_unique_dest(d1)
+            desktop_server._release_unique_dest(d2)
+
+        # #6: geek_bridge._resolve_target rejects leading '-' and metacharacters
+        gb = geek_bridge.GeekBridge.__new__(geek_bridge.GeekBridge)
+        gb.list_all_devices = lambda: []
+        self.assertEqual(gb._resolve_target("adb:-s evil"), ("", None))
+        self.assertEqual(gb._resolve_target("hdc:127.0.0.1;whoami"), ("", None))
+        self.assertEqual(gb._resolve_target("adb:192.168.1.5:5555"), ("adb", "192.168.1.5:5555"))
+        self.assertEqual(gb._resolve_target("hdc:ABC_123-def"), ("hdc", "ABC_123-def"))
+
+        # #10: Evicting oldest peer (>12) revokes device & screen tickets
+        with tempfile.TemporaryDirectory() as td:
+            store = tablet_server.TabletPeerStore(os.path.join(td, "peers.json"))
+            revoked_peers = []
+            with mock.patch.object(tablet_server.DEVICE_MANAGER, "revoke_device", side_effect=lambda pid: revoked_peers.append(pid)), \
+                 mock.patch.object(tablet_server, "revoke_screen_tickets_for_peer") as mock_rev_tk:
+                first_id = ""
+                for i in range(13):
+                    tok, pid, err = store.pair_with_id_result(store.pin, f"Tab{i}", client_ip="127.0.0.1", client_id=f"cid_{i}")
+                    self.assertTrue(bool(tok), err)
+                    if i == 0:
+                        first_id = pid
+                self.assertIn(first_id, revoked_peers)
+                mock_rev_tk.assert_any_call(first_id)
+
+        # #11: _clear_known_phone_files_locked clears both set and order list
+        st = desktop_server.AppState.__new__(desktop_server.AppState)
+        st.lock = threading.Lock()
+        st.known_phone_files = {"a:1:1"}
+        st._known_phone_files_order = ["a:1:1"]
+        st._clear_known_phone_files_locked()
+        self.assertEqual(len(st.known_phone_files), 0)
+        self.assertEqual(len(st._known_phone_files_order), 0)
+
+        # #15: accepts_gzip rejects q=0, q=0.0, q=0.000
+        self.assertFalse(http_utils.GzipFileCache.accepts_gzip("gzip;q=0"))
+        self.assertFalse(http_utils.GzipFileCache.accepts_gzip("gzip;q=0.0"))
+        self.assertFalse(http_utils.GzipFileCache.accepts_gzip("gzip; q = 0.000"))
+        self.assertTrue(http_utils.GzipFileCache.accepts_gzip("gzip;q=0.5"))
+        self.assertTrue(http_utils.GzipFileCache.accepts_gzip("br, gzip"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
