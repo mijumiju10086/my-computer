@@ -1167,6 +1167,14 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertGreaterEqual(harmony_imu.count("public notifyClickImpulse(): void"), 2)
         self.assertIn("notifyActiveImuClickImpulse()", harmony_index)
 
+        # Round 2: AHRS & 1-Euro mathematical hardening (cutoff ceiling, quaternion step cap, vibration-resilient recovery, bias clamp)
+        self.assertIn("Math.min(35.0, minCutoff + beta * Math.abs(edx))", imu)
+        self.assertIn("Math.min(35.0, this.minCutoff + this.beta * Math.abs(edx))", harmony_imu)
+        self.assertIn("Math.min(1.5, wLen * dt)", imu)
+        self.assertIn("Math.min(1.5, wLen * dt)", harmony_imu)
+        self.assertIn("MAX_GYRO_BIAS_RAD = 0.50", imu)
+        self.assertIn("Math.max(-0.50, Math.min(0.50, this.biasX))", harmony_imu)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -57,7 +57,7 @@ class OneEuroFilter1D {
     const edx: number = ad * dx + (1.0 - ad) * this.prevDx;
     this.prevDx = edx;
 
-    const cutoff: number = this.minCutoff + this.beta * Math.abs(edx);
+    const cutoff: number = Math.min(35.0, this.minCutoff + this.beta * Math.abs(edx));
     const a: number = OneEuroFilter1D.alpha(cutoff, safeDt);
     const xf: number = a * x + (1.0 - a) * this.prevX;
     this.prevX = xf;
@@ -228,7 +228,7 @@ class FusionAhrsLite {
     const dotG: number = axu * this.gx + ayu * this.gy + azu * this.gz;
 
     if (!magOk) {
-      this.rejectTimerS = 0;
+      this.rejectTimerS = Math.max(0, this.rejectTimerS - dt * 2.0);
       return false;
     }
 
@@ -241,7 +241,7 @@ class FusionAhrsLite {
       }
       return false;
     }
-    this.rejectTimerS = 0;
+    this.rejectTimerS = Math.max(0, this.rejectTimerS - dt * 2.0);
 
     if (!allowCorrection || dotG < this.maxRejectCos) {
       return false;
@@ -282,7 +282,10 @@ class FusionAhrsLite {
 
   private integrateQuaternion(wx: number, wy: number, wz: number, dt: number): void {
     const wLen: number = Math.sqrt(wx * wx + wy * wy + wz * wz);
-    const theta: number = wLen * dt;
+    if (!Number.isFinite(wLen) || !Number.isFinite(dt) || dt <= 0) {
+      return;
+    }
+    const theta: number = Math.min(1.5, wLen * dt);
     if (theta < 1e-8) {
       return;
     }
@@ -2082,6 +2085,9 @@ export class GyroMouseTracker {
           this.biasY = meanY;
           this.biasZ = meanZ;
         }
+        this.biasX = Math.max(-0.50, Math.min(0.50, this.biasX));
+        this.biasY = Math.max(-0.50, Math.min(0.50, this.biasY));
+        this.biasZ = Math.max(-0.50, Math.min(0.50, this.biasZ));
         this.lastGyroMag = 0;
         this.gMoving = false;
         this.gQuietTimerS = 0;

@@ -67,7 +67,7 @@ public class ImuMouseTracker implements SensorEventListener {
             double edx = ad * dx + (1.0 - ad) * prevDx;
             prevDx = edx;
 
-            double cutoff = minCutoff + beta * Math.abs(edx);
+            double cutoff = Math.min(35.0, minCutoff + beta * Math.abs(edx));
             double a = alpha(cutoff, safeDt);
             double xf = a * x + (1.0 - a) * prevX;
             prevX = xf;
@@ -162,7 +162,7 @@ public class ImuMouseTracker implements SensorEventListener {
             double dotG = axu * gx + ayu * gy + azu * gz;
 
             if (!magOk) {
-                rejectTimerS = 0.0;
+                rejectTimerS = Math.max(0.0, rejectTimerS - dt * 2.0);
                 return false;
             }
             if (recoverMagOk && dotG < maxRejectCos && gyroMag < recoverGyroLimit) {
@@ -173,7 +173,7 @@ public class ImuMouseTracker implements SensorEventListener {
                 }
                 return false;
             }
-            rejectTimerS = 0.0;
+            rejectTimerS = Math.max(0.0, rejectTimerS - dt * 2.0);
 
             if (!allowCorrection || dotG < maxRejectCos) {
                 return false;
@@ -187,7 +187,8 @@ public class ImuMouseTracker implements SensorEventListener {
 
         void integrateQuaternion(double wx, double wy, double wz, double dt) {
             double wLen = Math.sqrt(wx * wx + wy * wy + wz * wz);
-            double theta = wLen * dt;
+            if (!Double.isFinite(wLen) || !Double.isFinite(dt) || dt <= 0.0) return;
+            double theta = Math.min(1.5, wLen * dt);
             if (theta < 1e-8) return;
             double half = 0.5 * theta;
             double s = Math.sin(half) / wLen;
@@ -317,6 +318,7 @@ public class ImuMouseTracker implements SensorEventListener {
     private static final double GYRO_QUIET_PARK_S = 0.045;
     private static final double CLICK_STABILIZE_WINDOW_S = 0.095;
     private static final double CLICK_BREAKOUT_RAD_S = 0.55;
+    private static final double MAX_GYRO_BIAS_RAD = 0.50;
 
     @Override
     public synchronized void onSensorChanged(SensorEvent event) {
@@ -788,6 +790,9 @@ public class ImuMouseTracker implements SensorEventListener {
                 } else {
                     gBiasX = meanX; gBiasY = meanY; gBiasZ = meanZ;
                 }
+                gBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, gBiasX));
+                gBiasY = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, gBiasY));
+                gBiasZ = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, gBiasZ));
                 gLastGyroMag = 0;
                 gMoving = false; gQuietTimerS = 0.0;
                 gAhrs.resetPrevGyroZero();
