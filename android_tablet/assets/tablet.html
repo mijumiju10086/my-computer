@@ -1197,6 +1197,30 @@
     align-items: center; justify-content: center; gap: 8px;
     color: #94A3B8; font-size: 13px; text-align: center; padding: 20px; pointer-events: none;
   }
+  /* Whole-page Apple Design Skill UI polish: optical type, tactile press, focus rings, system a11y */
+  html, body { font-optical-sizing: auto; -webkit-font-smoothing: antialiased; }
+  .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .pill-btn:active:not(:disabled), .deck-top-pill:active:not(:disabled) {
+    transform: scale(0.97); opacity: 0.85;
+  }
+  .btn:focus-visible, .icon-btn:focus-visible, .pill-btn:focus-visible, .deck-top-pill:focus-visible,
+  .text-in:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+    outline: 3px solid var(--theme-accent); outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0.08s !important; animation-duration: 0.01ms !important; }
+    .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .pill-btn:active:not(:disabled) { transform: none !important; }
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .conn-hero, .card, details.fold-panel, .modal, .modal-card, .status-pill, .icon-btn, .disp-bar, .btn:not(.primary):not(.ghost):not(.danger) {
+      background: var(--surface) !important;
+      backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+    }
+  }
+  @media (prefers-contrast: more) {
+    .conn-hero, .card, details.fold-panel, .modal, .modal-card, .btn:not(.primary), .icon-btn, .text-in {
+      border-width: 1.5px !important; border-color: var(--ink) !important;
+    }
+  }
 </style>
 </head>
 <body>

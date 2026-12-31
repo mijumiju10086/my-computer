@@ -1195,6 +1195,67 @@
         padding: 48px 0;
       }
     }
+    /* Real Interface Gallery */
+    .shots-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1.15fr 0.68fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+    .shot-card {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      border-radius: 20px;
+      overflow: hidden;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.065) 0%, rgba(16, 22, 34, 0.72) 100%);
+      border: 1px solid rgba(184, 224, 255, 0.16);
+      box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      transition: transform 0.22s ease, border-color 0.22s ease;
+    }
+    .shot-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(134, 200, 255, 0.36);
+    }
+    .shot-frame {
+      flex: 1;
+      padding: 12px 12px 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(80% 70% at 50% 0%, rgba(91, 168, 255, 0.12), transparent 72%);
+    }
+    .shot-frame img {
+      width: 100%;
+      height: auto;
+      max-height: 360px;
+      object-fit: contain;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      display: block;
+    }
+    .shot-caption {
+      padding: 14px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .shot-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+    .shot-sub {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    @media (max-width: 960px) {
+      .shots-grid { grid-template-columns: 1fr; }
+      .shot-frame img { max-height: 440px; }
+    }
   </style>
 </head>
 <body>
@@ -1500,6 +1561,48 @@
               <span>全端静音红线（查找仅震动）</span>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Real Interface Preview -->
+    <section id="screenshots">
+      <div class="container">
+        <div class="sec-head">
+          <div>
+            <div class="sec-kicker">REAL INTERFACE</div>
+            <h2 class="sec-title">多端真实运行界面</h2>
+          </div>
+          <p class="sec-desc">同一套液态玻璃与紧凑三列模式切换栏设计，在 Windows 控制台、平板浏览器与手机窄屏下自适应排布。</p>
+        </div>
+        <div class="shots-grid">
+          <figure class="shot-card">
+            <div class="shot-frame">
+              <img src="screenshots/windows-console.png" alt="Windows 11 控制台实时界面：6 位配对码与双二维码" loading="lazy" />
+            </div>
+            <figcaption class="shot-caption">
+              <div class="shot-title">Windows 11 桌面控制台</div>
+              <div class="shot-sub">一次性 6 位配对码、离线双二维码、剪贴板自动同步与一键防火墙放行。</div>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <div class="shot-frame">
+              <img src="screenshots/web-tablet.png" alt="平板与网页端控制界面：三列紧凑模式切换栏与双向剪贴板文件互传" loading="lazy" />
+            </div>
+            <figcaption class="shot-caption">
+              <div class="shot-title">平板 / 网页控制端</div>
+              <div class="shot-sub">单行三列紧凑模式切换（触控板 / 无线副屏 / 手柄模式），大屏自动隐藏飞鼠入口。</div>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <div class="shot-frame">
+              <img src="screenshots/mobile-compact.png" alt="手机端紧凑控制界面：三列等宽模式切换栏与手机专属位移/空中飞鼠测试入口" loading="lazy" />
+            </div>
+            <figcaption class="shot-caption">
+              <div class="shot-title">手机紧凑端</div>
+              <div class="shot-sub">窄屏三列横排不折行，下方提供 44px 手机专属位移 / 空中飞鼠（测试）入口。</div>
+            </figcaption>
+          </figure>
         </div>
       </div>
     </section>

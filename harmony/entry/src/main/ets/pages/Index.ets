@@ -7561,7 +7561,7 @@ struct Index {
                 .alignItems(VerticalAlign.Center)
               }
               .layoutWeight(1)
-              .height(40)
+              .height(44)
               .backgroundColor(this.bgInset())
               .borderRadius(12)
               .border({ width: 0.8, color: this.lineColor(), radius: 12 })
@@ -7586,7 +7586,7 @@ struct Index {
                 .alignItems(VerticalAlign.Center)
               }
               .layoutWeight(1)
-              .height(40)
+              .height(44)
               .backgroundColor(this.bgInset())
               .borderRadius(12)
               .border({ width: 0.8, color: this.lineColor(), radius: 12 })

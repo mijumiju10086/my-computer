@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Verify tablet.html single-source parity & UI redlines
+        shell: python
+        run: |
+          import hashlib, pathlib, sys
+          a = pathlib.Path("desktop/ui/tablet.html").read_bytes()
+          b = pathlib.Path("android_tablet/assets/tablet.html").read_bytes()
+          ha = hashlib.sha256(a).hexdigest()
+          hb = hashlib.sha256(b).hexdigest()
+          assert ha == hb, f"tablet.html mismatch: desktop={ha} vs android={hb}"
+          txt = a.decode("utf-8")
+          assert "@media (min-width: 900px) { .fly-entry-row { display: none !important; } }" in txt, "Missing tablet fly-mouse hide rule"
+          assert "body.form-compact .cta-row { grid-template-columns: repeat(3, minmax(0, 1fr));" in txt, "Missing 3-column compact mode switcher rule"
+          print(f"tablet.html parity & redlines OK ({ha[:16]})")
+
+      - name: Verify inline JS syntax across HTML pages
+        shell: python
+        run: |
+          import re, subprocess, pathlib
+          for rel in ("desktop/ui/tablet.html", "desktop/ui/index.html", "docs/index.html"):
+              html = pathlib.Path(rel).read_text(encoding="utf-8")
+              scripts = re.findall(r"<script(?![^>]*src=)[^>]*>(.*?)</script>", html, re.S | re.I)
+              for idx, sc in enumerate(scripts):
+                  r = subprocess.run(
+                      ["node", "-e", "const fs=require('fs'), vm=require('vm'); new vm.Script(fs.readFileSync(0,'utf8'));"],
+                      input=sc, capture_output=True, text=True, encoding="utf-8"
+                  )
+                  assert r.returncode == 0, f"{rel} script #{idx} syntax error: {r.stderr}"
+              print(f"{rel}: {len(scripts)} inline script(s) SYNTAX_OK")
+
+      - name: Run Python unit tests & AST static gates
+        shell: pwsh
+        run: python -m unittest discover -s desktop/tests -p "test_*.py" -v

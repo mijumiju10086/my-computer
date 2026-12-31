@@ -2,6 +2,15 @@
 
 Windows 11 电脑 ↔ HarmonyOS NEXT 手机 / 鸿蒙平板 ↔ Android 手机 / Android 平板 ↔ 网页版，100% 独立、零账号、纯局域网/USB 跨生态互联套件。各端功能保持一致（鸿蒙不支持的系统级功能除外）。
 
+- **官方网站与下载**：[https://mijumiju10086.github.io/my-computer/](https://mijumiju10086.github.io/my-computer/)
+- **最新版本**：[Release v2.2.4](https://github.com/mijumiju10086/my-computer/releases/tag/v2.2.4)
+
+## 实机界面预览
+
+| Windows 11 桌面控制台 | 平板 / 网页控制端 | 手机紧凑端 |
+| :---: | :---: | :---: |
+| ![Windows 控制台](docs/screenshots/windows-console.png) | ![平板与网页端](docs/screenshots/web-tablet.png) | ![手机紧凑端](docs/screenshots/mobile-compact.png) |
+
 ## 核心特性
 
 - **零门槛配对**：电脑自动生成 6 位一次性配对码与离线矢量二维码，支持 UDP `19812` 自动发现电脑，无需手动查 IP 或配置代理。
