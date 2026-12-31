@@ -264,6 +264,7 @@ public class ImuMouseTracker implements SensorEventListener {
     private double gLastGyroMag = 0.0;
     private boolean gMoving = false;
     private double gQuietTimerS = 0.0;
+    private double gClickGuardS = 0.0;
     private final OneEuroFilter1D gEuroX = new OneEuroFilter1D(1.15, 0.95, 1.5);
     private final OneEuroFilter1D gEuroY = new OneEuroFilter1D(1.15, 0.95, 1.5);
     private final float[] gWinX = new float[GYRO_WIN_LEN];
@@ -304,6 +305,7 @@ public class ImuMouseTracker implements SensorEventListener {
     private double aLiftTimerS = 0.0;
     private double aLandTimerS = 0.0;
     private boolean aLifted = false;
+    private double aClickGuardS = 0.0;
     private double aAccDx = 0, aAccDy = 0;
 
     private final float[] mappedBuf = new float[3];
@@ -313,6 +315,8 @@ public class ImuMouseTracker implements SensorEventListener {
     private static final double GYRO_WAKE_DEADZONE = 0.032;
     private static final double GYRO_SUSTAIN_DEADZONE = 0.018;
     private static final double GYRO_QUIET_PARK_S = 0.045;
+    private static final double CLICK_STABILIZE_WINDOW_S = 0.095;
+    private static final double CLICK_BREAKOUT_RAD_S = 0.55;
 
     @Override
     public synchronized void onSensorChanged(SensorEvent event) {
@@ -458,6 +462,15 @@ public class ImuMouseTracker implements SensorEventListener {
             aEuroX.reset(); aEuroY.reset();
             aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
         }
+    }
+
+    public synchronized void notifyClickImpulse() {
+        gClickGuardS = CLICK_STABILIZE_WINDOW_S;
+        aClickGuardS = CLICK_STABILIZE_WINDOW_S;
+        gAccDx = 0.0;
+        gAccDy = 0.0;
+        aAccDx = 0.0;
+        aAccDy = 0.0;
     }
 
     public synchronized void recalibrate() {
@@ -819,6 +832,17 @@ public class ImuMouseTracker implements SensorEventListener {
         double filtDx = gEuroX.filter(rawDx, dt);
         double filtDy = gEuroY.filter(rawDy, dt);
         double speed = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
+        if (gClickGuardS > 0.0) {
+            if (speed >= CLICK_BREAKOUT_RAD_S) {
+                gClickGuardS = 0.0;
+            } else {
+                gClickGuardS = Math.max(0.0, gClickGuardS - dt);
+                gAccDx = 0.0;
+                gAccDy = 0.0;
+                emitTelemetry("空中飞鼠 · 点击防抖锁定", "点击稳像 · " + currentHz + "Hz", true, 0, 0, false);
+                return;
+            }
+        }
         if (!gMoving) {
             if (speed > GYRO_WAKE_DEADZONE) {
                 gMoving = true;
@@ -1068,6 +1092,19 @@ public class ImuMouseTracker implements SensorEventListener {
         double fAx = aEuroX.filter(hAx, dt);
         double fAy = aEuroY.filter(hAy, dt);
         double hMag = Math.sqrt(fAx * fAx + fAy * fAy);
+
+        if (aClickGuardS > 0.0) {
+            if (hMag >= 0.90) {
+                aClickGuardS = 0.0;
+            } else {
+                aClickGuardS = Math.max(0.0, aClickGuardS - dt);
+                aVelX = 0.0; aVelY = 0.0;
+                aPrevAx = 0.0; aPrevAy = 0.0;
+                aAccDx = 0.0; aAccDy = 0.0;
+                emitTelemetry("位移飞鼠 · 点击防抖锁定", "点击稳像 · " + currentHz + "Hz", true, 0, 0, false);
+                return;
+            }
+        }
 
         if (aWinCount >= ACCEL_WIN_LEN && hMag < 0.20 && aLastGyroMag < 0.15) {
             double sX = 0, sY = 0, sZ = 0;

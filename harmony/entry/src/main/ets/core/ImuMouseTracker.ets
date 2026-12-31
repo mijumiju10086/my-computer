@@ -438,6 +438,7 @@ export class AccelMouseTracker {
   private postBrakeBlockSign: number = 0;
   private postBrakeQuietS: number = 0;
   private tapGuardS: number = 0;
+  private clickGuardS: number = 0;
   private ayOffset: number = 0;
   private dcBuf: Float32Array = new Float32Array(55);
   private dcIdx: number = 0;
@@ -536,8 +537,15 @@ export class AccelMouseTracker {
     }
   }
 
+  public notifyClickImpulse(): void {
+    this.clickGuardS = 0.095;
+    this.accDx = 0;
+    this.accDy = 0;
+  }
+
   public recalibrate(): void {
     this.calibrating = true;
+    this.clickGuardS = 0;
     this.resetCalibAccumulators();
     this.gyroBiasX = 0; this.gyroBiasY = 0; this.gyroBiasZ = 0;
     this.accBiasX = 0; this.accBiasY = 0; this.accBiasZ = 0;
@@ -943,6 +951,16 @@ export class AccelMouseTracker {
     if (this.invertAxes) rawDx = -rawDx;
     const filtDx: number = this.euroX.filter(rawDx, dt);
     const speed: number = Math.abs(filtDx);
+    if (this.clickGuardS > 0) {
+      if (speed >= 0.55) {
+        this.clickGuardS = 0;
+      } else {
+        this.clickGuardS = Math.max(0, this.clickGuardS - dt);
+        this.accDx = 0;
+        this.emitTelemetry('位移飞鼠 · 点击防抖锁定', `点击稳像 · ${this.currentHz}Hz`, true, 0, 0, false);
+        return;
+      }
+    }
     const wakeDeadzone: number = 0.042;
     const sustainDeadzone: number = 0.022;
     let sendX: number = 0;
@@ -1574,6 +1592,7 @@ export class GyroMouseTracker {
   private lastGyroMag: number = 0;
   private gMoving: boolean = false;
   private gQuietTimerS: number = 0;
+  private clickGuardS: number = 0;
 
   // 1€ adaptive smoothing filters (low tremor when aiming, instant response when flicking)
   // minCutoff=1.15 keeps low-speed aiming rock-steady; beta=0.95 keeps fast flicks responsive.
@@ -1653,9 +1672,16 @@ export class GyroMouseTracker {
     }
   }
 
+  public notifyClickImpulse(): void {
+    this.clickGuardS = 0.095;
+    this.accDx = 0;
+    this.accDy = 0;
+  }
+
   public recalibrate(): void {
     this.calibrating = true;
     this.calibCount = 0;
+    this.clickGuardS = 0;
     this.sumX = 0;
     this.sumY = 0;
     this.sumZ = 0;
@@ -2120,6 +2146,17 @@ export class GyroMouseTracker {
     const filtDy: number = this.euroY.filter(rawDy, dt);
 
     const speed: number = Math.sqrt(filtDx * filtDx + filtDy * filtDy);
+    if (this.clickGuardS > 0) {
+      if (speed >= 0.55) {
+        this.clickGuardS = 0;
+      } else {
+        this.clickGuardS = Math.max(0, this.clickGuardS - dt);
+        this.accDx = 0;
+        this.accDy = 0;
+        this.emitTelemetry('空中飞鼠 · 点击防抖锁定', `点击稳像 · ${this.currentHz}Hz`, true, 0, 0, false);
+        return;
+      }
+    }
     const wakeDeadzone: number = 0.032;
     const sustainDeadzone: number = 0.018;
     if (!this.gMoving) {

@@ -6575,6 +6575,9 @@
       else flyRightDown = down;
       if (isLeft && elLeftBtn) elLeftBtn.classList.toggle('down', down);
       if (!isLeft && elRightBtn) elRightBtn.classList.toggle('down', down);
+      if (down && window.AndroidBridge && window.AndroidBridge.notifyFlyMouseClickImpulse) {
+        try { window.AndroidBridge.notifyFlyMouseClickImpulse(); } catch (_) {}
+      }
       vib(down ? 12 : 6);
       sendCmd({ type: 'mouse_btn', button: isLeft ? 'left' : 'right', state: down ? 'down' : 'up' });
     }
@@ -6701,6 +6704,9 @@
       else flyVolRightDown = isDown;
       if (elCollapseBtn) {
         elCollapseBtn.classList.toggle('vol-active', flyVolLeftDown || flyVolRightDown);
+      }
+      if (isDown && window.AndroidBridge && window.AndroidBridge.notifyFlyMouseClickImpulse) {
+        try { window.AndroidBridge.notifyFlyMouseClickImpulse(); } catch (_) {}
       }
       vib(isDown ? 12 : 6);
       sendCmd({ type: 'mouse_btn', button: isLeft ? 'left' : 'right', state: isDown ? 'down' : 'up' });

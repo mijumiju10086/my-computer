@@ -2238,6 +2238,7 @@ struct Index {
     const isOptical: boolean = this.opticalMouseOpen;
     if (ev && ev.action === 1) {
       if (isOptical) {
+        this.notifyActiveImuClickImpulse();
         if (button === 'left') {
           this.opticalLeftDown = true;
         } else {
@@ -2449,6 +2450,14 @@ struct Index {
     } else {
       this.opticalRunning = true;
       this.syncVolumeMouseKeys();
+    }
+  }
+
+  private notifyActiveImuClickImpulse(): void {
+    if (this.opticalEngine === 'accel') {
+      this.accelTracker.notifyClickImpulse();
+    } else if (this.opticalEngine === 'gyro') {
+      this.gyroTracker.notifyClickImpulse();
     }
   }
 
@@ -6834,6 +6843,7 @@ struct Index {
                   if (this.mouseMoreMenuOpen) return;
                   if (ev.type === TouchType.Down && !this.opticalLeftDown) {
                     this.opticalLeftDown = true;
+                    this.notifyActiveImuClickImpulse();
                     this.hapticBubble('click');
                     this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'left', state: 'down' }));
                   } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalLeftDown) {
@@ -6864,6 +6874,7 @@ struct Index {
                   if (this.mouseMoreMenuOpen) return;
                   if (ev.type === TouchType.Down && !this.opticalRightDown) {
                     this.opticalRightDown = true;
+                    this.notifyActiveImuClickImpulse();
                     this.hapticBubble('click');
                     this.server.enqueuePcCommand(JSON.stringify({ type: 'mouse_btn', button: 'right', state: 'down' }));
                   } else if ((ev.type === TouchType.Up || ev.type === TouchType.Cancel) && this.opticalRightDown) {

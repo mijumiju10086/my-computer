@@ -1159,6 +1159,14 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("if (Math.abs(rawRoundX) > 160)", harmony_imu)
         self.assertIn("aLastGyroMag < 0.15", imu)
 
+        # Round 1: Click-stabilization / tap-jitter suppression guards
+        self.assertIn("CLICK_STABILIZE_WINDOW_S = 0.095", imu)
+        self.assertIn("public synchronized void notifyClickImpulse()", imu)
+        self.assertIn("notifyFlyMouseClickImpulse()", activity)
+        self.assertIn("notifyFlyMouseClickImpulse", html)
+        self.assertGreaterEqual(harmony_imu.count("public notifyClickImpulse(): void"), 2)
+        self.assertIn("notifyActiveImuClickImpulse()", harmony_index)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

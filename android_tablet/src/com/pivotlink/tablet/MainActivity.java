@@ -2085,6 +2085,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void notifyFlyMouseClickImpulse() {
+            clearPendingFlyMouseDeltas();
+            if (imuMouseTracker != null) {
+                imuMouseTracker.notifyClickImpulse();
+            }
+        }
+
+        @JavascriptInterface
         public void showSoftKeyboard() {
             runOnUiThread(() -> {
                 try {
