@@ -23,7 +23,10 @@ import time
 from typing import Any, Dict, List, Optional
 
 _BUNDLED_VDD_ZIP_SHA256 = "9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066"
+_BUNDLED_VDD_CAT_SHA256 = "EE3501E3120210E16CF198B57CAC55B23F4AD41A58F597199D99C47D6A5F5AC8"
+_BUNDLED_VDD_DLL_SHA256 = "B0E39E6EA01171F1DCA7B047D09100400F40883CE6A4FE1B37EB80AC095D7828"
 _BUNDLED_VDD_INF_SHA256 = "2CB2BBF71A3174BC37E5E12BE245EB8B767B6B3AAC0AB2B36DA55CCC61F943B9"
+_BUNDLED_VDD_XML_SHA256 = "F2D9D56CB62AB7F406B47B0C351AEBE8B22486E7567953D591F69D439E03A535"
 _BUNDLED_VDD_CERT_THUMBPRINTS = frozenset({"3CF8CF26D8BA266C3A483AB7D26D4A818E317D76"})
 _PNP_INSTANCE_ID_RE = re.compile(r"^[A-Za-z0-9\\&_.-]{1,256}$")
 
@@ -251,7 +254,10 @@ def _write_vdd_install_script() -> pathlib.Path:
     bundled_str = str(bundled).replace("'", "''")
     log_str = str(vdd_dir / "install.log").replace("'", "''")
     pinned_zip_sha = _BUNDLED_VDD_ZIP_SHA256
+    pinned_cat_sha = _BUNDLED_VDD_CAT_SHA256
+    pinned_dll_sha = _BUNDLED_VDD_DLL_SHA256
     pinned_inf_sha = _BUNDLED_VDD_INF_SHA256
+    pinned_xml_sha = _BUNDLED_VDD_XML_SHA256
     pinned_cert_tp = next(iter(_BUNDLED_VDD_CERT_THUMBPRINTS))
     ps_code = f'''
 $ErrorActionPreference = "Stop"
@@ -261,6 +267,20 @@ function Log([string]$m) {{
     Add-Content -Path $logFile -Value "[$ts] $m" -Encoding UTF8 -ErrorAction SilentlyContinue
 }}
 Log "Start bundled MIT VDD silent setup"
+
+$vddLockCreated = $false
+$vddLock = New-Object System.Threading.Mutex($false, 'Global\\MyComputer_VddInstall_v1', [ref]$vddLockCreated)
+$vddLockAcquired = $false
+try {{
+    try {{
+        $vddLockAcquired = $vddLock.WaitOne(0)
+    }} catch [System.Threading.AbandonedMutexException] {{
+        $vddLockAcquired = $true
+    }}
+    if (-not $vddLockAcquired) {{
+        Log "Another VDD install is already running; aborting."
+        exit 7
+    }}
 
 $existing = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object {{
     $_.FriendlyName -match 'Virtual Display Driver|IddSampleDriver|\\bMttVDD\\b|\\bSudoVDA\\b|SudoMaker' -and
@@ -293,9 +313,35 @@ Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force
 Log "Extracted bundled VDD to $targetDir"
 
 # Trust pinned driver catalog certificate only after mandatory exact thumbprint match
+$importedStores = New-Object System.Collections.Generic.List[string]
+$importedCert = $null
+function Rollback-ImportedCerts {{
+    if (-not $importedCert -or $importedStores.Count -eq 0) {{ return }}
+    foreach ($sn in $importedStores) {{
+        try {{
+            $st = New-Object System.Security.Cryptography.X509Certificates.X509Store($sn, 'LocalMachine')
+            $st.Open('ReadWrite')
+            $matches = $st.Certificates | Where-Object {{ $_.Thumbprint -eq $importedCert.Thumbprint }}
+            foreach ($mc in $matches) {{
+                $st.Remove($mc)
+            }}
+            $st.Close()
+            Log "Rolled back signer cert from LocalMachine\\$sn"
+        }} catch {{
+            Log "Cert rollback warning for LocalMachine\\$sn : $($_.Exception.Message)"
+        }}
+    }}
+    $importedStores.Clear()
+}}
+
 $catFile = Join-Path $targetDir 'MttVDD.cat'
 if (-not (Test-Path $catFile)) {{
     Log "Missing mandatory driver catalog: $catFile"
+    exit 4
+}}
+$actualCatHash = (Get-FileHash -Algorithm SHA256 -Path $catFile).Hash.ToUpperInvariant()
+if ($actualCatHash -ne '{pinned_cat_sha}') {{
+    Log "Driver catalog SHA-256 mismatch: $actualCatHash"
     exit 4
 }}
 try {{
@@ -310,11 +356,13 @@ try {{
         Log "Rejected unexpected driver cert thumbprint: $tp"
         exit 4
     }}
+    $importedCert = $cert
     foreach ($storeName in @('TrustedPublisher', 'Root')) {{
         $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
         $store.Open('ReadWrite')
         if (-not ($store.Certificates | Where-Object {{ $_.Thumbprint -eq $cert.Thumbprint }})) {{
             $store.Add($cert)
+            $importedStores.Add($storeName)
             Log "Imported pinned signer cert into LocalMachine\\$storeName"
         }}
         $store.Close()
@@ -322,25 +370,43 @@ try {{
     $sig = Get-AuthenticodeSignature -FilePath $catFile
     if (-not $sig -or $sig.Status -ne 'Valid') {{
         Log "Driver catalog signature invalid after pinned cert import (status=$($sig.Status))"
+        Rollback-ImportedCerts
         exit 4
     }}
 }} catch {{
     Log "Mandatory driver catalog validation failed: $($_.Exception.Message)"
+    Rollback-ImportedCerts
     exit 4
 }}
 
+$pinnedFiles = @(
+    @{{ Name = 'MttVDD.inf'; Hash = '{pinned_inf_sha}'; Label = 'Driver INF' }},
+    @{{ Name = 'MttVDD.dll'; Hash = '{pinned_dll_sha}'; Label = 'Driver DLL' }},
+    @{{ Name = 'vdd_settings.xml'; Hash = '{pinned_xml_sha}'; Label = 'Driver XML' }}
+)
+foreach ($pf in $pinnedFiles) {{
+    $fp = Join-Path $targetDir $pf.Name
+    if (-not (Test-Path $fp)) {{
+        Log "Missing mandatory $($pf.Label): $fp"
+        Rollback-ImportedCerts
+        exit 5
+    }}
+    $ah = (Get-FileHash -Algorithm SHA256 -Path $fp).Hash.ToUpperInvariant()
+    if ($ah -ne $pf.Hash) {{
+        Log "$($pf.Label) SHA-256 mismatch: $ah"
+        Rollback-ImportedCerts
+        exit 5
+    }}
+}}
 $infPath = Join-Path $targetDir 'MttVDD.inf'
-if (-not (Test-Path $infPath)) {{
-    Log "Missing mandatory driver INF: $infPath"
-    exit 5
-}}
-$actualInfHash = (Get-FileHash -Algorithm SHA256 -Path $infPath).Hash.ToUpperInvariant()
-if ($actualInfHash -ne '{pinned_inf_sha}') {{
-    Log "Driver INF SHA-256 mismatch: $actualInfHash"
-    exit 5
-}}
 $pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
-Log "pnputil: $pnpOut"
+$pnpCode = $LASTEXITCODE
+Log "pnputil (exit=$pnpCode): $pnpOut"
+if ($pnpCode -ne 0 -and $pnpCode -ne 3010) {{
+    Log "pnputil failed with exit code $pnpCode"
+    Rollback-ImportedCerts
+    exit 6
+}}
 
 # Create root-enumerated Display device node (Root\\MttVDD) and bind MttVDD.inf without external devcon
 $csCode = @"
@@ -414,9 +480,20 @@ public static class VddDevInstaller {{
 Add-Type -TypeDefinition $csCode -Language CSharp
 $instRes = [VddDevInstaller]::Install('Root\\MttVDD', $infPath)
 Log "VddDevInstaller: $instRes"
+if ($instRes -ne 'OK' -and $instRes -ne 'OK_REBOOT') {{
+    Log "VddDevInstaller failed: $instRes"
+    Rollback-ImportedCerts
+    exit 8
+}}
 Start-Sleep -Seconds 1
 & DisplaySwitch.exe /extend
 Log "Requested DisplaySwitch /extend"
+}} finally {{
+    if ($vddLockAcquired) {{
+        try {{ $vddLock.ReleaseMutex() }} catch {{ }}
+    }}
+    if ($vddLock) {{ $vddLock.Dispose() }}
+}}
 '''
     script_path.write_text(ps_code.strip() + "\n", encoding="utf-8-sig")
     _restrict_vdd_acl(script_path)

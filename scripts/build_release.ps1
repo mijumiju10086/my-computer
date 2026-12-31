@@ -136,97 +136,126 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "  Setup installer ready: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
 
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $ChecksumsPath = Join-Path $DistDir "SHA256SUMS.txt"
-$sumTargets = @($ZipPath, $SetupExe)
-if (Test-Path $ApkPath) {
-    $sumTargets += $ApkPath
-}
-$sumLines = foreach ($f in $sumTargets) {
+$sumEntries = @()
+foreach ($f in @($ZipPath, $SetupExe)) {
     $fh = (Get-FileHash -Path $f -Algorithm SHA256).Hash
-    "$fh  $(Split-Path -Leaf $f)"
+    $sumEntries += "$fh  $(Split-Path -Leaf $f)"
 }
-$sumLines | Set-Content -Path $ChecksumsPath -Encoding UTF8
-Write-Host "  SHA256SUMS written: $ChecksumsPath ($($sumLines.Count) entries)"
+if (Test-Path $ApkPath) {
+    $apkDist = Join-Path $DistDir "MyComputerTablet.apk"
+    Copy-Item -Path $ApkPath -Destination $apkDist -Force
+    $fh = (Get-FileHash -Path $apkDist -Algorithm SHA256).Hash
+    $sumEntries += "$fh  MyComputerTablet.apk"
+}
+if (Test-Path $OutExe) {
+    $fh = (Get-FileHash -Path $OutExe -Algorithm SHA256).Hash
+    $sumEntries += "$fh  ../My Computer.exe"
+}
+[System.IO.File]::WriteAllLines($ChecksumsPath, [string[]]$sumEntries, $Utf8NoBom)
+Write-Host "  SHA256SUMS written (UTF-8 no BOM): $ChecksumsPath ($($sumEntries.Count) entries)"
 
 $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
-    Write-Host "[Sync] Updating installed app directory: $InstalledDir"
-    New-Item -ItemType Directory -Path (Join-Path $InstalledDir "desktop\ui") -Force | Out-Null
-    Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | Copy-Item -Destination (Join-Path $InstalledDir "desktop") -Force
-    Copy-Item (Join-Path $Root "desktop\ui\index.html") (Join-Path $InstalledDir "desktop\ui") -Force
-    Copy-Item (Join-Path $Root "desktop\ui\tablet.html") (Join-Path $InstalledDir "desktop\ui") -Force
+    Write-Host "[Sync] Updating installed app directory with full staging & rollback: $InstalledDir"
+    $StageSyncDir = Join-Path $InstalledDir ".sync_staging"
+    $BackupSyncDir = Join-Path $InstalledDir ".sync_backup"
+    if (Test-Path $StageSyncDir) { Remove-Item -Recurse -Force $StageSyncDir }
+    if (Test-Path $BackupSyncDir) { Remove-Item -Recurse -Force $BackupSyncDir }
+    New-Item -ItemType Directory -Path $StageSyncDir -Force | Out-Null
+    New-Item -ItemType Directory -Path $BackupSyncDir -Force | Out-Null
+
+    $syncMap = New-Object System.Collections.Generic.List[object]
+    Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | ForEach-Object {
+        $syncMap.Add(@{ Src = $_.FullName; Rel = "desktop\$($_.Name)" })
+    }
+    $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\index.html"); Rel = "desktop\ui\index.html" })
+    $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\tablet.html"); Rel = "desktop\ui\tablet.html" })
     if (Test-Path (Join-Path $Root "desktop\ui\icon.png")) {
-        Copy-Item (Join-Path $Root "desktop\ui\icon.png") (Join-Path $InstalledDir "desktop\ui\icon.png") -Force
+        $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\icon.png"); Rel = "desktop\ui\icon.png" })
     }
     if (Test-Path (Join-Path $Root "desktop\mc_adb_grab.dex")) {
-        Copy-Item (Join-Path $Root "desktop\mc_adb_grab.dex") (Join-Path $InstalledDir "desktop\mc_adb_grab.dex") -Force
+        $syncMap.Add(@{ Src = (Join-Path $Root "desktop\mc_adb_grab.dex"); Rel = "desktop\mc_adb_grab.dex" })
     }
     if (Test-Path (Join-Path $Root "desktop\vdd_bundle")) {
-        $InstVdd = Join-Path $InstalledDir "desktop\vdd_bundle"
-        if (Test-Path $InstVdd) { Remove-Item -Recurse -Force $InstVdd }
-        Copy-Item -Path (Join-Path $Root "desktop\vdd_bundle") -Destination $InstVdd -Recurse -Force
+        Get-ChildItem (Join-Path $Root "desktop\vdd_bundle") -File | ForEach-Object {
+            $syncMap.Add(@{ Src = $_.FullName; Rel = "desktop\vdd_bundle\$($_.Name)" })
+        }
     }
     if (Test-Path $ApkPath) {
-        New-Item -ItemType Directory -Path (Join-Path $InstalledDir "android_tablet\build") -Force | Out-Null
-        Copy-Item $ApkPath (Join-Path $InstalledDir "android_tablet\build\MyComputerTablet.apk") -Force
-        Copy-Item $ApkPath (Join-Path $InstalledDir "desktop\ui\MyComputerTablet.apk") -Force
+        $syncMap.Add(@{ Src = $ApkPath; Rel = "android_tablet\build\MyComputerTablet.apk" })
+        $syncMap.Add(@{ Src = $ApkPath; Rel = "desktop\ui\MyComputerTablet.apk" })
     }
-    $InstExe = Join-Path $InstalledDir "My Computer.exe"
-    $BackupExe = "$InstExe.bak"
+    $syncMap.Add(@{ Src = $OutExe; Rel = "My Computer.exe" })
+
+    $expectedHashes = [ordered]@{}
+    foreach ($item in $syncMap) {
+        $stagePath = Join-Path $StageSyncDir $item.Rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $stagePath) -Force | Out-Null
+        Copy-Item -Path $item.Src -Destination $stagePath -Force
+        $expectedHashes[$item.Rel] = (Get-FileHash -Path $stagePath -Algorithm SHA256).Hash
+    }
+
+    $backedUpRels = @()
+    $createdNewRels = @()
+    foreach ($item in $syncMap) {
+        $dstPath = Join-Path $InstalledDir $item.Rel
+        if (Test-Path $dstPath) {
+            $bakPath = Join-Path $BackupSyncDir $item.Rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $bakPath) -Force | Out-Null
+            Copy-Item -Path $dstPath -Destination $bakPath -Force
+            $backedUpRels += $item.Rel
+        } else {
+            $createdNewRels += $item.Rel
+        }
+    }
+
     $runningTray = Get-Process -Name "My Computer" -ErrorAction SilentlyContinue
     if ($runningTray) {
         $runningTray | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
     }
-    if (Test-Path $InstExe) {
-        Copy-Item -Path $InstExe -Destination $BackupExe -Force
-    }
+
     try {
-        Copy-Item -Path $OutExe -Destination $InstExe -Force
-        $srcExeHash = (Get-FileHash -Path $OutExe -Algorithm SHA256).Hash
-        $dstExeHash = (Get-FileHash -Path $InstExe -Algorithm SHA256).Hash
-        if ($srcExeHash -ne $dstExeHash) {
-            throw "My Computer.exe hash mismatch after sync!"
+        foreach ($item in $syncMap) {
+            $stagePath = Join-Path $StageSyncDir $item.Rel
+            $dstPath = Join-Path $InstalledDir $item.Rel
+            New-Item -ItemType Directory -Path (Split-Path -Parent $dstPath) -Force | Out-Null
+            Copy-Item -Path $stagePath -Destination $dstPath -Force
         }
-        if (Test-Path $BackupExe) { Remove-Item -Path $BackupExe -Force -ErrorAction SilentlyContinue }
+        foreach ($rel in $expectedHashes.Keys) {
+            $dstPath = Join-Path $InstalledDir $rel
+            $actualHash = (Get-FileHash -Path $dstPath -Algorithm SHA256).Hash
+            if ($actualHash -ne $expectedHashes[$rel]) {
+                throw "Installed file hash mismatch after sync: $rel"
+            }
+        }
+        $manifest = [ordered]@{
+            version = $Version
+            syncedAt = (Get-Date).ToString("o")
+            files = $expectedHashes
+        }
+        $manifestPath = Join-Path $InstalledDir "install-manifest.json"
+        [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 4), $Utf8NoBom)
+        Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
+        Write-Host "  Installed directory synced successfully ($($expectedHashes.Count) files verified, install-manifest.json written)."
     } catch {
-        if (Test-Path $BackupExe) {
-            Copy-Item -Path $BackupExe -Destination $InstExe -Force
-            Remove-Item -Path $BackupExe -Force -ErrorAction SilentlyContinue
+        Write-Warning "Sync failed, rolling back all $($backedUpRels.Count) backed-up files..."
+        foreach ($rel in $backedUpRels) {
+            $bakPath = Join-Path $BackupSyncDir $rel
+            $dstPath = Join-Path $InstalledDir $rel
+            if (Test-Path $bakPath) {
+                Copy-Item -Path $bakPath -Destination $dstPath -Force -ErrorAction SilentlyContinue
+            }
         }
+        foreach ($rel in $createdNewRels) {
+            $dstPath = Join-Path $InstalledDir $rel
+            if (Test-Path $dstPath) { Remove-Item -Path $dstPath -Force -ErrorAction SilentlyContinue }
+        }
+        Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
         throw
     }
-
-    $manifestEntries = [ordered]@{}
-    $relCandidates = @(
-        "My Computer.exe",
-        "desktop\ui\index.html",
-        "desktop\ui\tablet.html",
-        "desktop\ui\icon.png",
-        "desktop\mc_adb_grab.dex",
-        "desktop\ui\MyComputerTablet.apk",
-        "android_tablet\build\MyComputerTablet.apk"
-    )
-    Get-ChildItem (Join-Path $InstalledDir "desktop") -Filter "*.py" | ForEach-Object {
-        $relCandidates += "desktop\$($_.Name)"
-    }
-    if (Test-Path (Join-Path $InstalledDir "desktop\vdd_bundle")) {
-        Get-ChildItem (Join-Path $InstalledDir "desktop\vdd_bundle") -File | ForEach-Object {
-            $relCandidates += "desktop\vdd_bundle\$($_.Name)"
-        }
-    }
-    foreach ($rel in ($relCandidates | Select-Object -Unique)) {
-        $full = Join-Path $InstalledDir $rel
-        if (Test-Path $full) {
-            $manifestEntries[$rel] = (Get-FileHash -Path $full -Algorithm SHA256).Hash
-        }
-    }
-    $manifest = [ordered]@{
-        version = $Version
-        syncedAt = (Get-Date).ToString("o")
-        files = $manifestEntries
-    }
-    $manifestPath = Join-Path $InstalledDir "install-manifest.json"
-    $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
-    Write-Host "  Installed directory synced successfully (including My Computer.exe & install-manifest.json)."
 }

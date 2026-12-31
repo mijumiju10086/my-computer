@@ -7,6 +7,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -32,11 +34,44 @@ namespace MyComputerApp
         private const int ServerPort = 19800;
         private const string AppUrl = "http://127.0.0.1:19800";
 
+        private static Mutex OpenOrCreateSharedMutex(string globalName, bool initiallyOwned, out bool createdNew)
+        {
+            MutexSecurity security = new MutexSecurity();
+            security.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                MutexRights.Modify | MutexRights.Synchronize,
+                AccessControlType.Allow));
+            security.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                MutexRights.FullControl,
+                AccessControlType.Allow));
+            security.AddAccessRule(new MutexAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                MutexRights.FullControl,
+                AccessControlType.Allow));
+
+            try
+            {
+                return new Mutex(initiallyOwned, globalName, out createdNew, security);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                string localName = globalName.StartsWith(@"Global\", StringComparison.OrdinalIgnoreCase)
+                    ? @"Local\" + globalName.Substring(7)
+                    : globalName;
+                return new Mutex(initiallyOwned, localName, out createdNew);
+            }
+            catch (PlatformNotSupportedException)
+            {
+                return new Mutex(initiallyOwned, globalName, out createdNew);
+            }
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
             bool createdNew;
-            using (Mutex mutex = new Mutex(true, MutexName, out createdNew))
+            using (Mutex mutex = OpenOrCreateSharedMutex(MutexName, true, out createdNew))
             {
                 bool silentStart = false;
                 foreach (string a in args)
@@ -285,7 +320,8 @@ namespace MyComputerApp
             if (!IsPortListening(ServerPort))
             {
                 bool acquired = false;
-                using (Mutex startMutex = new Mutex(false, ServerStartMutexName))
+                bool dummyCreated;
+                using (Mutex startMutex = OpenOrCreateSharedMutex(ServerStartMutexName, false, out dummyCreated))
                 {
                     try
                     {
@@ -297,6 +333,15 @@ namespace MyComputerApp
                     }
                     if (!acquired)
                     {
+                        if (!WaitForServerPort(1500, null))
+                        {
+                            MessageBox.Show(
+                                "My Computer 后台服务正在启动或等待锁超时，请稍候重试。",
+                                "My Computer",
+                                MessageBoxButtons.OK,
+                                MessageBoxIcon.Information
+                            );
+                        }
                         return;
                     }
                     try
@@ -706,7 +751,8 @@ namespace MyComputerApp
                         return;
                     }
                     bool acquired = false;
-                    using (Mutex startMutex = new Mutex(false, ServerStartMutexName))
+                    bool dummyCreated;
+                    using (Mutex startMutex = OpenOrCreateSharedMutex(ServerStartMutexName, false, out dummyCreated))
                     {
                         try
                         {
@@ -718,6 +764,16 @@ namespace MyComputerApp
                         }
                         if (!acquired)
                         {
+                            if (!IsServerHttpReady() && showErrorDialog)
+                            {
+                                errorShown = true;
+                                MessageBox.Show(
+                                    "My Computer 后台服务正在启动或等待互斥锁超时，请稍候重试。",
+                                    "My Computer",
+                                    MessageBoxButtons.OK,
+                                    MessageBoxIcon.Information
+                                );
+                            }
                             return;
                         }
                         try

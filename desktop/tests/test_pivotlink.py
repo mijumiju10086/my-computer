@@ -1575,7 +1575,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         # 5) MyComputerTray.cs guards BOTH EnsureServerReadyAndLaunch & EnsureServerRunning with ServerStartMutexName
         tray_src = (Path(server.__file__).resolve().parent / "MyComputerTray.cs").read_text(encoding="utf-8")
         self.assertIn(r'ServerStartMutexName = @"Global\MyComputer_ServerStart_v1"', tray_src)
-        self.assertEqual(tray_src.count("new Mutex(false, ServerStartMutexName)"), 2)
+        self.assertEqual(tray_src.count("OpenOrCreateSharedMutex(ServerStartMutexName, false, out dummyCreated)"), 2)
 
         # 6) No bare int(self.headers.get("Content-Length") or 0) left in server.py or tablet_server.py
         self.assertNotIn('int(self.headers.get("Content-Length")', s_src)
@@ -1614,22 +1614,67 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn(r'ServerStartMutexName = @"Global\MyComputer_ServerStart_v1"', tray_src)
         self.assertGreaterEqual(tray_src.count("if (!acquired)"), 2)
 
-        # 3) vdd_manager.py cert import order, INF SHA-256 pinning, and tightened FriendlyName regex
+        # 3) vdd_manager.py cert import order, INF/DLL/XML/CAT SHA-256 pinning, and tightened FriendlyName regex
         vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
         self.assertIn("_BUNDLED_VDD_INF_SHA256", vdd_src)
-        self.assertIn("Driver INF SHA-256 mismatch", vdd_src)
+        self.assertIn("_BUNDLED_VDD_DLL_SHA256", vdd_src)
+        self.assertIn("_BUNDLED_VDD_XML_SHA256", vdd_src)
+        self.assertIn("_BUNDLED_VDD_CAT_SHA256", vdd_src)
+        self.assertIn("SHA-256 mismatch: $ah", vdd_src)
         self.assertLess(vdd_src.index("$store.Add($cert)"), vdd_src.index("Driver catalog signature invalid after pinned cert import"))
-        self.assertLess(vdd_src.index("Driver INF SHA-256 mismatch"), vdd_src.index("pnputil.exe /add-driver $infPath"))
+        self.assertLess(vdd_src.index("SHA-256 mismatch: $ah"), vdd_src.index("pnputil.exe /add-driver $infPath"))
         self.assertIn("\\\\bMttVDD\\\\b", vdd_src)
 
-        # 4) build_release.ps1 SHA256SUMS, extra asset sync, exe backup/rollback, and install-manifest.json
+        # 4) build_release.ps1 SHA256SUMS, extra asset sync, full staging/backup rollback, and install-manifest.json
         rel_ps = (Path(server.__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
         self.assertIn("SHA256SUMS.txt", rel_ps)
         self.assertIn("vdd_bundle", rel_ps)
         self.assertIn("icon.png", rel_ps)
         self.assertIn("mc_adb_grab.dex", rel_ps)
-        self.assertIn("$BackupExe", rel_ps)
+        self.assertIn("$BackupSyncDir", rel_ps)
+        self.assertIn("$StageSyncDir", rel_ps)
         self.assertIn("install-manifest.json", rel_ps)
+
+    def test_round19_audit_fixes(self) -> None:
+        """Verify mutex DACL/fallback/timeout feedback, VDD rollback/lock/exit codes/dll+xml hashes, no-BOM SHA256SUMS & single-instance mutex integration."""
+        import ctypes, os
+        from pathlib import Path
+        from desktop import server, vdd_manager
+
+        tray_src = (Path(server.__file__).resolve().parent / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("MutexSecurity", tray_src)
+        self.assertIn("UnauthorizedAccessException", tray_src)
+        self.assertIn("AuthenticatedUserSid", tray_src)
+        self.assertIn("等待锁超时", tray_src)
+        self.assertIn("等待互斥锁超时", tray_src)
+
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("Global\\\\MyComputer_VddInstall_v1", vdd_src)
+        self.assertIn("Rollback-ImportedCerts", vdd_src)
+        self.assertIn("$pnpCode = $LASTEXITCODE", vdd_src)
+        self.assertIn("if ($instRes -ne 'OK' -and $instRes -ne 'OK_REBOOT')", vdd_src)
+
+        rel_ps = (Path(server.__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("UTF8Encoding($false)", rel_ps)
+        self.assertIn("../My Computer.exe", rel_ps)
+
+        # Live Windows single-instance named mutex integration test (isolated test name)
+        if os.name == "nt":
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+            k32.CreateMutexW.restype = ctypes.c_void_p
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+            k32.CloseHandle.restype = ctypes.c_bool
+            name = f"Local\\MyComputer_Test_SingleInstance_{os.getpid()}"
+            h1 = k32.CreateMutexW(None, True, name)
+            self.assertTrue(h1)
+            self.assertNotEqual(ctypes.get_last_error(), 183)
+            h2 = k32.CreateMutexW(None, False, name)
+            err2 = ctypes.get_last_error()
+            if h2:
+                k32.CloseHandle(h2)
+            k32.CloseHandle(h1)
+            self.assertEqual(err2, 183)
 
 
 if __name__ == "__main__":
