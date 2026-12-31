@@ -582,21 +582,52 @@ namespace MyComputerInstallerApp
                 catch { }
             }
 
-            // Clean up pinned Virtual Display Driver self-signed certificate if installed
+            // Clean up pinned Virtual Display Driver self-signed certificate if installed (elevate if present)
             const string vddCertThumbprint = "3CF8CF26D8BA266C3A483AB7D26D4A818E317D76";
+            bool hasTrustedPub = false;
+            bool hasRoot = false;
             foreach (StoreName storeName in new[] { StoreName.TrustedPublisher, StoreName.Root })
             {
                 try
                 {
                     using (X509Store store = new X509Store(storeName, StoreLocation.LocalMachine))
                     {
-                        store.Open(OpenFlags.ReadWrite);
+                        store.Open(OpenFlags.ReadOnly);
                         X509Certificate2Collection matches = store.Certificates.Find(
                             X509FindType.FindByThumbprint, vddCertThumbprint, false);
                         if (matches.Count > 0)
                         {
-                            store.RemoveRange(matches);
+                            if (storeName == StoreName.TrustedPublisher) hasTrustedPub = true;
+                            else hasRoot = true;
                         }
+                    }
+                }
+                catch { }
+            }
+            if (hasTrustedPub || hasRoot)
+            {
+                try
+                {
+                    System.Text.StringBuilder certCmd = new System.Text.StringBuilder();
+                    if (hasTrustedPub)
+                    {
+                        certCmd.AppendFormat("certutil -delstore TrustedPublisher {0} >nul 2>&1", vddCertThumbprint);
+                    }
+                    if (hasRoot)
+                    {
+                        if (certCmd.Length > 0) certCmd.Append(" & ");
+                        certCmd.AppendFormat("certutil -delstore Root {0} >nul 2>&1", vddCertThumbprint);
+                    }
+                    using (Process p = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "cmd.exe",
+                        Arguments = "/c " + certCmd.ToString(),
+                        Verb = "runas",
+                        WindowStyle = ProcessWindowStyle.Hidden,
+                        UseShellExecute = true
+                    }))
+                    {
+                        if (p != null) p.WaitForExit(15000);
                     }
                 }
                 catch { }

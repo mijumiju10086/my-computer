@@ -327,11 +327,15 @@ export class UinputInjector {
     return `'${text.replace(/'/g, "'\\''")}'`;
   }
 
+  private asStr(v: Object | string | undefined, fallback: string = ''): string {
+    return typeof v === 'string' ? v : fallback;
+  }
+
   public async dispatchCommand(cmd: RemoteCmdPayload): Promise<boolean> {
     if (!this.isConnected()) {
       return false;
     }
-    const t: string = (cmd.type ?? '').trim().toLowerCase();
+    const t: string = this.asStr(cmd.type).trim().toLowerCase();
     if (t === 'move') {
       const dx: number = typeof cmd.dx === 'number' && Number.isFinite(cmd.dx) ? cmd.dx : 0;
       const dy: number = typeof cmd.dy === 'number' && Number.isFinite(cmd.dy) ? cmd.dy : 0;
@@ -341,7 +345,7 @@ export class UinputInjector {
       return true;
     }
     if (t === 'click') {
-      const btn: number = this.mapButtonCode(cmd.button ?? 'left');
+      const btn: number = this.mapButtonCode(this.asStr(cmd.button, 'left'));
       return await this.runShell(`uinput -M -c ${btn}`);
     }
     if (t === 'right_click') {
@@ -351,16 +355,16 @@ export class UinputInjector {
       return await this.runShell('uinput -M -c 0 -i 50 -c 0');
     }
     if (t === 'mouse_btn') {
-      const btn: number = this.mapButtonCode(cmd.button ?? 'left');
-      const st: string = (cmd.state ?? 'down').trim().toLowerCase();
+      const btn: number = this.mapButtonCode(this.asStr(cmd.button, 'left'));
+      const st: string = this.asStr(cmd.state, 'down').trim().toLowerCase();
       return await this.runShell(st === 'up' ? `uinput -M -u ${btn}` : `uinput -M -d ${btn}`);
     }
     if (t === 'mouse_down') {
-      const btn: number = this.mapButtonCode(cmd.button ?? 'left');
+      const btn: number = this.mapButtonCode(this.asStr(cmd.button, 'left'));
       return await this.runShell(`uinput -M -d ${btn}`);
     }
     if (t === 'mouse_up') {
-      const btn: number = this.mapButtonCode(cmd.button ?? 'left');
+      const btn: number = this.mapButtonCode(this.asStr(cmd.button, 'left'));
       return await this.runShell(`uinput -M -u ${btn}`);
     }
     if (t === 'scroll' || t === 'hscroll') {
@@ -379,12 +383,13 @@ export class UinputInjector {
       let shellCmd: string = '';
       if (typeof cmd.vk === 'number' && Number.isFinite(cmd.vk) && cmd.vk > 0) {
         const code: number = this.mapVkToKeyCode(Math.floor(cmd.vk));
+        const modStr: string = this.asStr(cmd.mod);
         const modList: string[] = Array.isArray(cmd.mods)
-          ? cmd.mods
-          : ((cmd.mod ?? '').trim().length > 0 ? (cmd.mod ?? '').toLowerCase().split('+') : []);
+          ? cmd.mods.filter((m): boolean => typeof m === 'string') as string[]
+          : (modStr.trim().length > 0 ? modStr.toLowerCase().split('+') : []);
         shellCmd = this.buildKeyComboFromCode(code, modList);
       } else {
-        shellCmd = this.buildKeyComboCmd(cmd.key ?? '', cmd.mod ?? '');
+        shellCmd = this.buildKeyComboCmd(this.asStr(cmd.key), this.asStr(cmd.mod));
       }
       if (shellCmd.length === 0) {
         return false;
@@ -392,7 +397,7 @@ export class UinputInjector {
       return await this.runShell(shellCmd);
     }
     if (t === 'text') {
-      const rawText: string = (cmd.text ?? '').slice(0, 2000);
+      const rawText: string = this.asStr(cmd.text).slice(0, 2000);
       if (rawText.length === 0) {
         return true;
       }
@@ -410,7 +415,7 @@ export class UinputInjector {
       }
     }
     if (t === 'action') {
-      const act: string = (cmd.action ?? cmd.name ?? '').trim().toLowerCase();
+      const act: string = (this.asStr(cmd.action) || this.asStr(cmd.name)).trim().toLowerCase();
       let shellCmd: string = '';
       switch (act) {
         case 'copy': shellCmd = this.buildKeyComboCmd('c', 'ctrl'); break;

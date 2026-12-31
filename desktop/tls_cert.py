@@ -17,6 +17,7 @@ import platform
 import shutil
 import ssl
 import subprocess
+import threading
 from typing import Iterable, List, Optional, Tuple
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -150,7 +151,7 @@ def _restrict_private_key_permissions(path: str) -> None:
 
 
 def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> None:
-    tmp = path + ".tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     if restrict_acl and os.name != "nt":
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:

@@ -68,6 +68,19 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SERVER_VERSION = read_app_version(BASE_DIR)
 _HTML_GZIP_CACHE = GzipFileCache(compresslevel=6, min_bytes=1024)
 PAIR_RATE_LIMITER = SlidingWindowRateLimiter(max_requests=12, window_sec=60.0)
+APK_RATE_LIMITER = SlidingWindowRateLimiter(max_requests=10, window_sec=60.0)
+
+
+def _resolve_apk_path() -> str:
+    root_dir = os.path.dirname(BASE_DIR)
+    for cand in (
+        os.path.join(BASE_DIR, "ui", "MyComputerTablet.apk"),
+        os.path.join(root_dir, "android_tablet", "build", "MyComputerTablet.apk"),
+        os.path.join(root_dir, "MyComputerTablet.apk"),
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return ""
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
 _UI_ICON_FILE = os.path.join(BASE_DIR, "ui", "icon.png")
 _LEGACY_ICON_FILE = os.path.abspath(
@@ -132,6 +145,10 @@ def record_file_source(filename: str, device_id: str, device_name: str, device_t
                     data = raw
             except Exception:
                 data = {}
+        # Prune stale entries for files that no longer exist in RECEIVED_DIR
+        stale_keys = [k for k in data.keys() if not os.path.isfile(os.path.join(RECEIVED_DIR, os.path.basename(k)))]
+        for k in stale_keys:
+            data.pop(k, None)
         data[os.path.basename(filename)] = {
             "deviceId": str(device_id or ""),
             "deviceName": str(device_name or "平板"),
@@ -404,12 +421,16 @@ class TabletPeerStore:
             cnt = self._failed_by_ip.get(ip_key, 0) + 1
             self._failed_by_ip[ip_key] = cnt
             self._failed_pin_count += 1
-            if cnt >= 5:
+            triggered_global = self._failed_pin_count >= 5
+            triggered_ip = cnt >= 5
+            if triggered_ip:
                 self._failed_by_ip[ip_key] = 0
                 self._locked_until_by_ip[ip_key] = now + 60.0
-                if self._failed_pin_count >= 5:
-                    self._failed_pin_count = 0
-                    self._rotate_pin()
+            if triggered_global:
+                self._failed_pin_count = 0
+                self._pin_locked_until = now + 60.0
+                self._rotate_pin()
+            if triggered_global or triggered_ip:
                 msg = "配对码连续错误 5 次，已刷新配对码并锁定 60 秒"
                 self._last_pin_error = msg
                 return False, msg
@@ -654,7 +675,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Tablet-Token, X-MyComputer-Token")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, X-Tablet-Token, X-MyComputer-Token, X-Screen-Ticket, "
+                "X-Tablet-Latency-Ms, X-Tablet-Battery, X-Tablet-Charging",
+            )
             self.send_header("Access-Control-Expose-Headers", "X-Screen-Meta")
             self.send_header("Access-Control-Allow-Private-Network", "true")
             self.send_header("Access-Control-Max-Age", "86400")
@@ -1037,8 +1062,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/download_apk":
-            apk_fp = os.path.join(os.path.dirname(BASE_DIR), "android_tablet", "build", "MyComputerTablet.apk")
-            if not os.path.isfile(apk_fp):
+            client_ip = str(self.client_address[0] if self.client_address else "global")
+            allowed, retry_after = APK_RATE_LIMITER.allow(client_ip)
+            if not allowed:
+                self._send_json(429, {"ok": False, "error": f"下载过于频繁，请 {retry_after} 秒后重试"})
+                return
+            apk_fp = _resolve_apk_path()
+            if not apk_fp:
                 self._send_json(404, {"ok": False, "error": "APK 尚未构建"})
                 return
             size = os.path.getsize(apk_fp)

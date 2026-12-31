@@ -96,8 +96,12 @@ _VDD_ACTIVE_CACHE: tuple = (0.0, False)
 
 
 def _config_path() -> pathlib.Path:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    d = pathlib.Path(base) / "MyComputer"
+    custom = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
+    if custom:
+        d = pathlib.Path(custom)
+    else:
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        d = pathlib.Path(base) / "MyComputer"
     d.mkdir(parents=True, exist_ok=True)
     return d / "vdd_config.json"
 
@@ -231,8 +235,12 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
 
 
 def _write_vdd_install_script() -> pathlib.Path:
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    vdd_dir = pathlib.Path(base) / "MyComputer" / "vdd"
+    custom = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
+    if custom:
+        vdd_dir = pathlib.Path(custom) / "vdd"
+    else:
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        vdd_dir = pathlib.Path(base) / "MyComputer" / "vdd"
     vdd_dir.mkdir(parents=True, exist_ok=True)
     _restrict_vdd_acl(vdd_dir)
     script_path = vdd_dir / "install_open_vdd.ps1"

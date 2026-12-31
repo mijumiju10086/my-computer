@@ -969,6 +969,48 @@ class TestV220Modules(unittest.TestCase):
         handler.headers = {"Host": "127.0.0.1:19800", "Origin": "http://127.0.0.1:9999"}
         self.assertFalse(handler._is_valid_host_and_origin())
 
+    def test_audit_r12_pin_lock_cors_and_env_hardening(self):
+        import os
+        import tempfile
+        from unittest import mock
+        import server as desktop_server
+        import tablet_server
+        import vdd_manager
+
+        # #1: Global PIN lockout triggers across distinct source IPs (5 attempts -> rotate + global lock)
+        with tempfile.TemporaryDirectory() as td:
+            store = tablet_server.TabletPeerStore(os.path.join(td, "peers.json"))
+            orig_pin = store.pin
+            for i in range(5):
+                tok, pid, err = store.pair_with_id_result(
+                    "000000", f"Attacker{i}", client_ip=f"10.0.0.{i + 1}", client_id=f"atk_{i}"
+                )
+                self.assertIsNone(tok)
+            self.assertNotEqual(store.pin, orig_pin)
+            self.assertGreater(store._pin_locked_until, 0.0)
+            # Even from a fresh IP, global lock must reject
+            tok_after, _, err_after = store.pair_with_id_result(
+                store.pin, "Legit", client_ip="10.0.0.99", client_id="legit"
+            )
+            self.assertIsNone(tok_after)
+            self.assertIn("错误次数过多", err_after or store._last_pin_error)
+
+        # #6: Origin default port (80) cannot bypass port check on 19800
+        handler = desktop_server.PivotLinkHandler.__new__(desktop_server.PivotLinkHandler)
+        handler.server = mock.MagicMock(server_port=19800)
+        handler.headers = {"Host": "127.0.0.1:19800", "Origin": "http://127.0.0.1"}
+        self.assertFalse(handler._is_valid_host_and_origin())
+
+        # #8: vdd_manager respects MYCOMPUTER_DATA_DIR
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.dict(os.environ, {"MYCOMPUTER_DATA_DIR": td}):
+                cfg = vdd_manager._config_path()
+                self.assertEqual(str(cfg), os.path.join(td, "vdd_config.json"))
+
+        # #5: _resolve_apk_path returns existing APK when built
+        apk_p = tablet_server._resolve_apk_path()
+        self.assertTrue(bool(apk_p) and os.path.isfile(apk_p))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

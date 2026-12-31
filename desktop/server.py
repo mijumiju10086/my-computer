@@ -55,6 +55,17 @@ LOCAL_PORT = int(os.environ.get("PIVOTLINK_UI_PORT", "19800"))
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
+
+
+def _resolve_apk_path() -> str:
+    for cand in (
+        os.path.join(BASE_DIR, "ui", "MyComputerTablet.apk"),
+        APK_PATH,
+        os.path.join(PROJECT_ROOT, "MyComputerTablet.apk"),
+    ):
+        if os.path.isfile(cand):
+            return cand
+    return ""
 _net_profile_cache: Dict[str, Any] = {"ts": 0.0, "profile": "Unknown"}
 _net_profile_lock = threading.Lock()
 _net_profile_wake = threading.Event()
@@ -352,7 +363,7 @@ def _parse_int(val: Any, default: int = 0, min_val: Optional[int] = None, max_va
 def _write_local_token_file() -> None:
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        tmp = f"{LOCAL_TOKEN_FILE}.{os.getpid()}.tmp"
+        tmp = f"{LOCAL_TOKEN_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
         if os.name != "nt":
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -360,6 +371,22 @@ def _write_local_token_file() -> None:
                 f.flush()
                 os.fsync(f.fileno())
         else:
+            # Pre-create empty temp file and tighten ACL before writing token material (avoid TOCTOU)
+            with open(tmp, "wb"):
+                pass
+            user = os.environ.get("USERNAME", "").strip()
+            domain = os.environ.get("USERDOMAIN", "").strip()
+            principal = f"{domain}\\{user}" if (domain and user) else user
+            if principal:
+                try:
+                    subprocess.run(
+                        ["icacls", tmp, "/inheritance:r", "/grant:r", f"{principal}:(F)"],
+                        capture_output=True,
+                        timeout=5,
+                        creationflags=0x08000000,
+                    )
+                except Exception:
+                    pass
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(LOCAL_TOKEN)
                 f.flush()
@@ -370,20 +397,6 @@ def _write_local_token_file() -> None:
                 os.chmod(LOCAL_TOKEN_FILE, 0o600)
             except OSError:
                 pass
-        else:
-            user = os.environ.get("USERNAME", "").strip()
-            domain = os.environ.get("USERDOMAIN", "").strip()
-            principal = f"{domain}\\{user}" if (domain and user) else user
-            if principal:
-                try:
-                    subprocess.run(
-                        ["icacls", LOCAL_TOKEN_FILE, "/inheritance:r", "/grant:r", f"{principal}:(F)"],
-                        capture_output=True,
-                        timeout=5,
-                        creationflags=0x08000000,
-                    )
-                except Exception:
-                    pass
     except Exception:
         pass
 
@@ -1379,6 +1392,13 @@ def _revoke_harmony_session(did: str = "") -> bool:
 
 
 class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
+    def setup(self) -> None:
+        super().setup()
+        try:
+            self.connection.settimeout(30.0)
+        except Exception:
+            pass
+
     def log_message(self, format: str, *args: Any) -> None:
         return
 
@@ -1395,7 +1415,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             if p.scheme != "http" or (p.hostname or "").lower() not in ("127.0.0.1", "localhost"):
                 return False
             expected_port = getattr(getattr(self, "server", None), "server_port", None) or LOCAL_PORT
-            if p.port is not None and p.port != expected_port:
+            origin_port = p.port if p.port is not None else (443 if p.scheme == "https" else 80)
+            if origin_port != expected_port:
                 return False
         return True
 
@@ -1560,7 +1581,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "version": APP_VERSION,
                     "networkProfile": net_prof,
                     "firewallWarn": (os.name == "nt") and (net_prof not in ("Allowed", "Unknown")),
-                    "apkAvailable": os.path.isfile(APK_PATH),
+                    "apkAvailable": bool(_resolve_apk_path()),
                     "host": STATE.host,
                     "port": STATE.port,
                     "paired": bool(STATE.host and STATE.token),
