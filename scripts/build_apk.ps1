@@ -17,8 +17,21 @@ $cls=Get-ChildItem "$B\classes" -Recurse -Filter *.class | Select-Object -Expand
 Copy-Item "$B\unsigned.apk" "$B\withdex.apk"
 Push-Location "$B\dex"; & "$BT\aapt.exe" add ..\withdex.apk classes.dex | Out-Null; Pop-Location; if($LASTEXITCODE){throw 'aapt add'}
 & "$BT\zipalign.exe" -f -p 4 "$B\withdex.apk" "$B\aligned.apk"; if($LASTEXITCODE){throw 'zipalign'}
-$pw=$null; foreach($p in @('android','mycomputer','pivotlink','mycomputer123','123456','password')){ & "$BT\apksigner.bat" sign --ks android_tablet\build\mycomputer_tablet.jks --ks-pass "pass:$p" --key-pass "pass:$p" --out "$B\signed.apk" "$B\aligned.apk" 2>$null; if($LASTEXITCODE -eq 0){$pw=$p;break} }
-if(-not $pw){throw 'keystore password not found'}
+$pwFile = Join-Path $Root '.signing-local\apk_ks_pass.txt'
+$clearEnv = $false
+if (-not $env:APK_KS_PASS -and (Test-Path $pwFile)) {
+    $env:APK_KS_PASS = (Get-Content -Raw $pwFile).Trim()
+    $clearEnv = $true
+}
+if (-not $env:APK_KS_PASS) {
+    throw 'Missing APK signing password: set $env:APK_KS_PASS or create gitignored .signing-local\apk_ks_pass.txt'
+}
+try {
+    & "$BT\apksigner.bat" sign --ks android_tablet\build\mycomputer_tablet.jks --ks-pass env:APK_KS_PASS --key-pass env:APK_KS_PASS --out "$B\signed.apk" "$B\aligned.apk"
+    if ($LASTEXITCODE -ne 0) { throw 'apksigner failed' }
+} finally {
+    if ($clearEnv) { Remove-Item Env:APK_KS_PASS -ErrorAction SilentlyContinue }
+}
 Write-Host 'signed ok'
 & "$BT\apksigner.bat" verify --verbose "$B\signed.apk"
 Copy-Item "$B\signed.apk" android_tablet\build\MyComputerTablet.apk -Force

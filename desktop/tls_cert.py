@@ -128,26 +128,39 @@ $obj | ConvertTo-Json -Compress
     return hashlib.sha256(cert_der).hexdigest().upper()
 
 
+def _restrict_private_key_permissions(path: str) -> None:
+    try:
+        if os.name == "nt":
+            user = os.environ.get("USERNAME", "").strip()
+            if user:
+                res = subprocess.run(
+                    ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(F)"],
+                    capture_output=True,
+                    timeout=5,
+                    creationflags=0x08000000,
+                )
+                if res.returncode != 0:
+                    print(f"[tls_cert] warning: failed to restrict ACL on {path}", flush=True)
+        else:
+            os.chmod(path, 0o600)
+    except Exception as exc:
+        print(f"[tls_cert] warning: key ACL restriction failed: {exc}", flush=True)
+
+
 def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> None:
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(content)
+    if restrict_acl and os.name != "nt":
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+    else:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(content)
+        if restrict_acl:
+            _restrict_private_key_permissions(tmp)
     os.replace(tmp, path)
     if restrict_acl:
-        try:
-            if os.name == "nt":
-                user = os.environ.get("USERNAME", "")
-                if user:
-                    subprocess.run(
-                        ["icacls", path, "/inheritance:r", "/grant:r", f"{user}:(F)"],
-                        capture_output=True,
-                        timeout=5,
-                        creationflags=0x08000000,
-                    )
-            else:
-                os.chmod(path, 0o600)
-        except Exception:
-            pass
+        _restrict_private_key_permissions(path)
 
 
 def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
@@ -182,6 +195,7 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
     )
     if res.returncode != 0:
         raise RuntimeError(f"openssl cert gen failed: {res.stderr.strip()[:200]}")
+    _restrict_private_key_permissions(key_path)
     return _pem_cert_fingerprint(cert_path)
 
 

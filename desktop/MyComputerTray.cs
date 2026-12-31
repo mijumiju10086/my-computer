@@ -558,16 +558,23 @@ namespace MyComputerApp
                 {
                     ThreadPool.QueueUserWorkItem(_ =>
                     {
-                        try
+                        lock (_serverLock)
                         {
-                            if (_serverProc != null && !_serverProc.HasExited)
+                            try
                             {
-                                _serverProc.Kill();
-                                _serverProc.WaitForExit(1500);
+                                if (_serverProc != null)
+                                {
+                                    if (!_serverProc.HasExited)
+                                    {
+                                        _serverProc.Kill();
+                                        _serverProc.WaitForExit(1500);
+                                    }
+                                    _serverProc.Dispose();
+                                }
                             }
+                            catch { }
+                            _serverProc = null;
                         }
-                        catch { }
-                        _serverProc = null;
                         EnsureServerRunning(true);
                         RefreshTrayStatus();
                     });
@@ -741,10 +748,13 @@ namespace MyComputerApp
                     if (tip.Length > 63) tip = tip.Substring(0, 63);
                     try
                     {
-                        if (_tray != null) _tray.Text = tip;
                         if (_statusItem != null && _statusItem.Owner != null && !_statusItem.Owner.IsDisposed)
                         {
-                            _statusItem.Owner.BeginInvoke((Action)(() => _statusItem.Text = label));
+                            _statusItem.Owner.BeginInvoke((Action)(() =>
+                            {
+                                if (_tray != null) _tray.Text = tip;
+                                if (_statusItem != null) _statusItem.Text = label;
+                            }));
                         }
                     }
                     catch

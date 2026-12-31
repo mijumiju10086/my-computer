@@ -274,7 +274,7 @@ class TestV220Modules(unittest.TestCase):
         # 1. P2-NEW-01: No plaintext PIN_FILE disk write & CORS origin restriction
         tablet_srv_src = (DESKTOP_DIR / "tablet_server.py").read_text(encoding="utf-8")
         self.assertNotIn("tablet_pin.txt", tablet_srv_src)
-        self.assertTrue(tablet_server._is_allowed_cors_origin("null"))
+        self.assertFalse(tablet_server._is_allowed_cors_origin("null"))
         self.assertTrue(tablet_server._is_allowed_cors_origin("http://192.168.1.5:19801"))
         self.assertTrue(tablet_server._is_allowed_cors_origin("https://127.0.0.1:19802"))
         self.assertFalse(tablet_server._is_allowed_cors_origin("https://evil.example.com"))
@@ -683,15 +683,45 @@ class TestV220Modules(unittest.TestCase):
                 with mock.patch.object(vdd_manager, "_get_active_display_adapters", return_value=None):
                     self.assertTrue(vdd_manager.has_physical_external_monitor())
 
-                # Ticket must NOT grant access to general /api/* routes, and X-Local-Token must NOT work on 19801
+                # Ticket must NOT grant access to general /api/* routes, and read-only stream ticket must NOT grant POST /api/cmd
                 st, _, _ = req("GET", "/api/peers", {"X-Screen-Ticket": tk})
                 self.assertEqual(st, 401)
                 st, _, _ = req("GET", "/api/peers", {"X-Local-Token": tok_phone})
+                self.assertEqual(st, 401)
+                st, _, _ = req("POST", "/api/cmd", {"X-Screen-Ticket": tk}, {"type": "heartbeat"})
                 self.assertEqual(st, 401)
                 st, _, _ = req("POST", "/api/screen/vdd", {"X-Screen-Ticket": tk}, {"action": "enable"})
                 self.assertEqual(st, 401)
                 st, _, _ = req("POST", "/api/clipboard", {"X-Screen-Ticket": tk}, {"text": "hi"})
                 self.assertEqual(st, 401)
+
+                # Scoped cmd ticket works on POST /api/cmd and is rejected on GET /api/screen/stream
+                import screen_stream
+                cmd_tk = screen_stream.issue_screen_ticket(peer_id="mirror_p", scope="cmd")
+                self.assertFalse(screen_stream.verify_screen_ticket(cmd_tk, required_scope="stream"))
+                self.assertTrue(screen_stream.verify_screen_ticket(cmd_tk, required_scope="cmd"))
+                st, _, _ = req("POST", "/api/cmd", {"X-Screen-Ticket": cmd_tk}, {"type": "heartbeat"})
+                self.assertEqual(st, 200)
+                screen_stream.revoke_screen_tickets_for_peer("mirror_p")
+
+                # Remote LAN /api/screen/vdd action=install is blocked (403)
+                tok_tab, _id_tab = test_peers.pair_with_id(test_peers.pin, "Android Tablet", client_ip="127.0.0.1", client_id="cid_tab")
+                self.assertIsNotNone(tok_tab)
+                st, _, _ = req("POST", "/api/screen/vdd", {"X-Tablet-Token": tok_tab}, {"action": "install"})
+                self.assertEqual(st, 403)
+
+                # /api/ping rejects non-finite latencyMs (Infinity/NaN)
+                st, _, _ = req("GET", "/api/ping?latencyMs=inf", {"X-Tablet-Token": tok_tab})
+                self.assertEqual(st, 200)
+                st, _, _ = req("GET", "/api/peers", {"X-Tablet-Token": tok_tab})
+                self.assertEqual(st, 200)
+
+                # VDD integrity & PnP InstanceId regex validation
+                bundled_zip = vdd_manager._bundled_vdd_zip()
+                if bundled_zip is not None:
+                    self.assertTrue(vdd_manager._verify_bundled_vdd_zip(bundled_zip))
+                self.assertIsNone(vdd_manager._PNP_INSTANCE_ID_RE.match("ROOT\\DISPLAY\\0000'; calc.exe"))
+                self.assertIsNotNone(vdd_manager._PNP_INSTANCE_ID_RE.match("ROOT\\DISPLAY\\0000"))
 
                 # P1-1: GET /api/screen/stream with header-only X-Screen-Ticket (no ?ticket=) must stream frame 1
                 with mock.patch.object(tablet_server, "capture_jpeg", return_value=(b"\xff\xd8\xff\xd9", {"reused": False})):

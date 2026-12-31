@@ -75,6 +75,13 @@ class SlidingWindowRateLimiter:
         k = (key or "global").strip() or "global"
         cutoff = ts - self._window_sec
         with self._lock:
+            if len(self._hits) > 512:
+                stale = [
+                    hk for hk, hq in self._hits.items()
+                    if not hq or hq[-1] <= cutoff
+                ]
+                for hk in stale:
+                    self._hits.pop(hk, None)
             q = self._hits.get(k)
             if q is None:
                 q = deque()

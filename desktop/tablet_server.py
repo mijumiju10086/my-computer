@@ -18,6 +18,7 @@ import hmac
 import http.server
 import ipaddress
 import json
+import math
 import os
 import re
 import secrets
@@ -203,7 +204,7 @@ def _is_allowed_cors_origin(origin: str) -> bool:
     o = str(origin or "").strip()
     if not o:
         return False
-    if o == "null" or o.startswith("file://"):
+    if o.startswith("file://"):
         return True
     try:
         u = urllib.parse.urlparse(o)
@@ -246,6 +247,9 @@ def _is_private_or_loopback_ip(ip_str: str) -> bool:
         return False
 
 
+_UPLOAD_PATH_LOCK = threading.Lock()
+
+
 def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
     base = os.path.basename(str(raw_name or "").replace("\\", "/"))
     cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", base).replace("..", "_").strip(" .")
@@ -258,12 +262,13 @@ def _safe_unique_upload_path(target_dir: str, raw_name: str) -> tuple[str, str]:
     if first_part in _WINDOWS_RESERVED_NAMES:
         cleaned = f"_{cleaned}"
     stem, ext = os.path.splitext(cleaned)
-    candidate = cleaned
-    idx = 1
-    while os.path.exists(os.path.join(target_dir, candidate)):
-        candidate = f"{stem}_{idx}{ext}"
-        idx += 1
-    return os.path.join(target_dir, candidate), candidate
+    with _UPLOAD_PATH_LOCK:
+        candidate = cleaned
+        idx = 1
+        while os.path.exists(os.path.join(target_dir, candidate)):
+            candidate = f"{stem}_{idx}{ext}"
+            idx += 1
+        return os.path.join(target_dir, candidate), candidate
 
 
 def detect_pc_lan_ip() -> str:
@@ -359,6 +364,14 @@ class TabletPeerStore:
 
     def _check_pin_locked(self, pin: str, client_ip: str = "global") -> Tuple[bool, str]:
         now = time.time()
+        if len(self._locked_until_by_ip) > 512:
+            for k in [k for k, t in self._locked_until_by_ip.items() if t <= now]:
+                self._locked_until_by_ip.pop(k, None)
+                self._failed_by_ip.pop(k, None)
+        if len(self._failed_by_ip) > 512:
+            for k in list(self._failed_by_ip.keys()):
+                if self._locked_until_by_ip.get(k, 0.0) <= now:
+                    self._failed_by_ip.pop(k, None)
         ip_key = client_ip or "global"
         ip_lock = self._locked_until_by_ip.get(ip_key, 0.0)
         if now < ip_lock:
@@ -491,7 +504,7 @@ class TabletPeerStore:
                 prev_ip = str(rec.get("ip") or "")
                 if clean_ip not in ("127.0.0.1", "::1") or not prev_ip:
                     rec["ip"] = clean_ip
-            if latency_ms is not None and latency_ms >= 0:
+            if latency_ms is not None and math.isfinite(latency_ms) and 0.0 <= latency_ms <= 60000.0:
                 rec["latencyMs"] = round(float(latency_ms), 1)
             if battery is not None and 0 <= int(battery) <= 100:
                 rec["battery"] = int(battery)
@@ -623,7 +636,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
     def _send_json(self, status: int, data: Dict[str, Any]) -> None:
-        raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.send_response(status)
         self._send_cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -680,8 +693,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 pass
         if not pid and allow_screen_ticket:
             stik = (self.headers.get("X-Screen-Ticket") or "").strip()
-            if stik and verify_screen_ticket(stik):
-                pid = resolve_screen_ticket_peer(stik) or "screen_ticket"
+            if stik and verify_screen_ticket(stik, required_scope="cmd"):
+                pid = resolve_screen_ticket_peer(stik, required_scope="cmd") or "screen_ticket"
         if pid:
             cip = str(self.client_address[0] if self.client_address else "").strip()
             if cip and not pid.startswith("harmony:") and pid not in ("harmony_paired", "screen_ticket"):
@@ -751,9 +764,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             raw_mode = (qs.get("mode") or ["fast"])[0].strip().lower()
             mode = raw_mode if raw_mode in ("turbo", "fast", "sharp") else "fast"
             native_dock = (qs.get("nativeDock") or ["0"])[0].strip() == "1"
-            if not (ticket and verify_screen_ticket(ticket)):
+            if not (ticket and verify_screen_ticket(ticket, required_scope="stream")):
                 self._send_json(401, {"ok": False, "error": "unauthorized"})
                 return
+            mirror_peer_id = resolve_screen_ticket_peer(ticket, required_scope="stream")
+            cmd_ticket = issue_screen_ticket(peer_id=mirror_peer_id, scope="cmd")
             html_page = (
                 "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
@@ -802,6 +817,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "<button class='btn ext' id='btnZoomReset' style='display:none'>1×</button>"
                 "</div><script>"
                 f"const TICKET={json.dumps(ticket)};"
+                f"const CMD_TICKET={json.dumps(cmd_ticket)};"
                 f"let curMode={json.dumps(mode)};"
                 "let ctrlMode='direct',fitMode='contain',zoom=1,panX=0,panY=0,srcW=1920,srcH=1080;"
                 "const cvs=document.getElementById('scrCvs'),ctx=cvs.getContext('2d',{alpha:false,desynchronized:true});"
@@ -850,7 +866,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "startStream();"
                 "const cmdQueue=[];let cmdInflight=false;"
                 "function drainCmdQueue(){if(cmdInflight||!cmdQueue.length)return;cmdInflight=true;const payload=cmdQueue.shift();"
-                "fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-Screen-Ticket':TICKET},body:JSON.stringify(payload)})"
+                "fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json','X-Screen-Ticket':CMD_TICKET},body:JSON.stringify(payload)})"
                 ".catch(()=>{}).finally(()=>{cmdInflight=false;if(cmdQueue.length)drainCmdQueue();});}"
                 "function sendCmd(payload){if(!payload)return;if(payload.type==='move'&&cmdQueue.length&&cmdQueue[cmdQueue.length-1].type==='move'){"
                 "cmdQueue[cmdQueue.length-1].dx+=payload.dx;cmdQueue[cmdQueue.length-1].dy+=payload.dy;return;}"
@@ -1184,7 +1200,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             chg_val: Optional[bool] = None
             try:
                 if str(lat_raw).strip():
-                    lat_val = float(str(lat_raw).strip())
+                    cand_lat = float(str(lat_raw).strip())
+                    if math.isfinite(cand_lat) and 0.0 <= cand_lat <= 60000.0:
+                        lat_val = cand_lat
             except ValueError:
                 lat_val = None
             try:
@@ -1699,7 +1717,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 return
             _audit_action("screen.vdd", caller_id, cip, action)
             if action == "install":
-                self._send_json(200, install_vdd_uac())
+                self._send_json(403, {"ok": False, "error": "虚拟拓展屏驱动安装仅支持在电脑端本地触发，请前往桌面端操作"})
             elif action == "enable":
                 self._send_json(200, enable_extend_display())
             elif action == "disable":

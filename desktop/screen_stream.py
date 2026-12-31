@@ -37,49 +37,68 @@ _gdi_hbmp_cache: Dict[Tuple[int, int], Any] = {}
 _GDI_HBMP_CACHE_MAX = 3
 
 _ticket_lock = threading.Lock()
-_screen_tickets: Dict[str, Tuple[float, str]] = {}
+# Maps ticket -> (sliding_exp_monotonic, created_at_monotonic, peer_id, scope)
+_screen_tickets: Dict[str, Tuple[float, float, str, str]] = {}
 _TICKET_TTL_SEC = 600.0
+_TICKET_MAX_TTL_SEC = 1800.0
 
 
-def issue_screen_ticket(peer_id: str = "") -> str:
-    """Issue a short-lived, screen-stream-only ticket bound to an optional peer_id."""
+def issue_screen_ticket(peer_id: str = "", scope: str = "stream") -> str:
+    """Issue a short-lived, scoped ticket ('stream' read-only or 'cmd' mirror-only) with absolute max TTL."""
     now = time.monotonic()
     tok = secrets.token_hex(16)
     pid = str(peer_id or "").strip()
+    sc = "cmd" if scope == "cmd" else "stream"
     with _ticket_lock:
-        expired = [k for k, (exp, _p) in _screen_tickets.items() if exp <= now]
+        expired = [
+            k for k, (exp, created, _p, _s) in _screen_tickets.items()
+            if exp <= now or (created + _TICKET_MAX_TTL_SEC) <= now
+        ]
         for k in expired:
             _screen_tickets.pop(k, None)
-        if len(_screen_tickets) >= 16:
+        if len(_screen_tickets) >= 32:
             oldest = min(_screen_tickets, key=lambda k: _screen_tickets[k][0])
             _screen_tickets.pop(oldest, None)
-        _screen_tickets[tok] = (now + _TICKET_TTL_SEC, pid)
+        _screen_tickets[tok] = (now + _TICKET_TTL_SEC, now, pid, sc)
     return tok
 
 
-def verify_screen_ticket(ticket: str) -> bool:
+def verify_screen_ticket(ticket: str, required_scope: str = "stream") -> bool:
     if not ticket:
         return False
     now = time.monotonic()
+    req_sc = "cmd" if required_scope == "cmd" else "stream"
     with _ticket_lock:
         entry = _screen_tickets.get(ticket)
-        if entry is None or entry[0] <= now:
+        if entry is None:
+            return False
+        exp, created, pid, sc = entry
+        abs_exp = created + _TICKET_MAX_TTL_SEC
+        if exp <= now or abs_exp <= now:
             _screen_tickets.pop(ticket, None)
             return False
-        _screen_tickets[ticket] = (now + _TICKET_TTL_SEC, entry[1])
+        if sc != req_sc:
+            return False
+        new_exp = min(now + _TICKET_TTL_SEC, abs_exp)
+        _screen_tickets[ticket] = (new_exp, created, pid, sc)
         return True
 
 
-def resolve_screen_ticket_peer(ticket: str) -> str:
+def resolve_screen_ticket_peer(ticket: str, required_scope: Optional[str] = None) -> str:
     if not ticket:
         return ""
     now = time.monotonic()
     with _ticket_lock:
         entry = _screen_tickets.get(ticket)
-        if entry is None or entry[0] <= now:
+        if entry is None:
+            return ""
+        exp, created, pid, sc = entry
+        if exp <= now or (created + _TICKET_MAX_TTL_SEC) <= now:
             _screen_tickets.pop(ticket, None)
             return ""
-        return str(entry[1] or "")
+        if required_scope is not None and sc != required_scope:
+            return ""
+        return str(pid or "")
 
 
 def revoke_screen_tickets_for_peer(peer_id: str) -> int:
@@ -87,7 +106,7 @@ def revoke_screen_tickets_for_peer(peer_id: str) -> int:
     if not pid:
         return 0
     with _ticket_lock:
-        to_remove = [k for k, (_exp, p) in _screen_tickets.items() if p == pid]
+        to_remove = [k for k, (_exp, _c, p, _s) in _screen_tickets.items() if p == pid]
         for k in to_remove:
             _screen_tickets.pop(k, None)
         return len(to_remove)

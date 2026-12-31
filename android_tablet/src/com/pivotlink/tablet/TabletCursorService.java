@@ -224,21 +224,49 @@ public class TabletCursorService extends AccessibilityService {
         this.cursorSpeed = clamp(speed, 0.6f, 2.5f);
     }
 
+    private final Object moveCoalesceLock = new Object();
+    private int pendingMoveDx = 0;
+    private int pendingMoveDy = 0;
+    private boolean moveFlushScheduled = false;
+    private final Runnable moveFlushRunnable = new Runnable() {
+        @Override
+        public void run() {
+            int dx;
+            int dy;
+            synchronized (moveCoalesceLock) {
+                dx = pendingMoveDx;
+                dy = pendingMoveDy;
+                pendingMoveDx = 0;
+                pendingMoveDy = 0;
+                moveFlushScheduled = false;
+            }
+            if (dx == 0 && dy == 0) {
+                return;
+            }
+            // User-configurable pointer speed scaling for tablet screens
+            float sp = cursorSpeed;
+            cursorX = clamp(cursorX + dx * sp, 2f, Math.max(2f, screenW - 3f));
+            cursorY = clamp(cursorY + dy * sp, 2f, Math.max(2f, screenH - 3f));
+            updateOverlayPosition();
+        }
+    };
+
     public void handleMove(final int dx, final int dy) {
         if (dx == 0 && dy == 0) {
             return;
         }
-        mainHandler.post(new Runnable() {
-            @Override
-            public void run() {
-                refreshScreenSize();
-                // User-configurable pointer speed scaling for tablet screens
-                float sp = cursorSpeed;
-                cursorX = clamp(cursorX + dx * sp, 2f, Math.max(2f, screenW - 3f));
-                cursorY = clamp(cursorY + dy * sp, 2f, Math.max(2f, screenH - 3f));
-                updateOverlayPosition();
+        boolean scheduleNow = false;
+        synchronized (moveCoalesceLock) {
+            pendingMoveDx += dx;
+            pendingMoveDy += dy;
+            if (!moveFlushScheduled) {
+                moveFlushScheduled = true;
+                scheduleNow = true;
             }
-        });
+        }
+        if (scheduleNow) {
+            mainHandler.postDelayed(moveFlushRunnable, 12L);
+        }
     }
 
     public void handleClick(final String button) {

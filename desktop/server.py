@@ -349,16 +349,35 @@ def _write_local_token_file() -> None:
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp = f"{LOCAL_TOKEN_FILE}.{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(LOCAL_TOKEN)
-            f.flush()
-            os.fsync(f.fileno())
+        if os.name != "nt":
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(LOCAL_TOKEN)
+                f.flush()
+                os.fsync(f.fileno())
+        else:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(LOCAL_TOKEN)
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(tmp, LOCAL_TOKEN_FILE)
         if os.name != "nt":
             try:
                 os.chmod(LOCAL_TOKEN_FILE, 0o600)
             except OSError:
                 pass
+        else:
+            user = os.environ.get("USERNAME", "").strip()
+            if user:
+                try:
+                    subprocess.run(
+                        ["icacls", LOCAL_TOKEN_FILE, "/inheritance:r", "/grant:r", f"{user}:(F)"],
+                        capture_output=True,
+                        timeout=5,
+                        creationflags=0x08000000,
+                    )
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -394,15 +413,19 @@ def _is_dangerous_desktop_name(raw_name: str) -> bool:
     return ext in DANGEROUS_DESKTOP_EXTS
 
 
+_UNIQUE_DEST_LOCK = threading.Lock()
+
+
 def _safe_unique_dest(target_dir: str, raw_name: str) -> str:
     clean = _sanitize_filename(raw_name)
     base, ext = os.path.splitext(clean)
-    cand = os.path.join(target_dir, clean)
-    idx = 1
-    while os.path.exists(cand) or os.path.islink(cand):
-        cand = os.path.join(target_dir, f"{base} ({idx}){ext}")
-        idx += 1
-    return cand
+    with _UNIQUE_DEST_LOCK:
+        cand = os.path.join(target_dir, clean)
+        idx = 1
+        while os.path.exists(cand) or os.path.islink(cand):
+            cand = os.path.join(target_dir, f"{base} ({idx}){ext}")
+            idx += 1
+        return cand
 
 
 class _DATA_BLOB(ctypes.Structure):

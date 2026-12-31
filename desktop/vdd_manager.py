@@ -10,14 +10,58 @@ when the tablet secondary display disconnects (preventing lost cursors).
 from __future__ import annotations
 
 import atexit
+import base64
+import hashlib
 import json
 import os
 import pathlib
 import platform
+import re
 import subprocess
 import threading
 import time
 from typing import Any, Dict, List, Optional
+
+_BUNDLED_VDD_ZIP_SHA256 = "9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066"
+_BUNDLED_VDD_CERT_THUMBPRINTS = frozenset({"3CF8CF26D8BA266C3A483AB7D26D4A818E317D76"})
+_PNP_INSTANCE_ID_RE = re.compile(r"^[A-Za-z0-9\\&_.-]{1,256}$")
+
+
+def _encode_ps_command(script: str) -> str:
+    return base64.b64encode(script.encode("utf-16le")).decode("ascii")
+
+
+def _verify_bundled_vdd_zip(zip_path: pathlib.Path) -> bool:
+    try:
+        h = hashlib.sha256(zip_path.read_bytes()).hexdigest().upper()
+        return h == _BUNDLED_VDD_ZIP_SHA256
+    except OSError:
+        return False
+
+
+def _restrict_vdd_acl(path: pathlib.Path) -> None:
+    if os.name != "nt":
+        return
+    try:
+        user = os.environ.get("USERNAME", "").strip()
+        if not user:
+            return
+        subprocess.run(
+            [
+                "icacls",
+                str(path),
+                "/inheritance:r",
+                "/grant:r",
+                f"{user}:(F)",
+                "Administrators:(F)",
+                "SYSTEM:(F)",
+            ],
+            capture_output=True,
+            timeout=5,
+            creationflags=0x08000000,
+        )
+    except Exception:
+        pass
 
 IS_WINDOWS: bool = platform.system() == "Windows"
 CREATE_NO_WINDOW: int = 0x08000000 if IS_WINDOWS else 0
@@ -187,10 +231,15 @@ def _write_vdd_install_script() -> pathlib.Path:
     base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     vdd_dir = pathlib.Path(base) / "MyComputer" / "vdd"
     vdd_dir.mkdir(parents=True, exist_ok=True)
+    _restrict_vdd_acl(vdd_dir)
     script_path = vdd_dir / "install_open_vdd.ps1"
     bundled = _bundled_vdd_zip()
-    bundled_str = str(bundled).replace("'", "''") if bundled else ""
+    if bundled is None or not _verify_bundled_vdd_zip(bundled):
+        raise ValueError("内置虚拟屏驱动包完整性校验失败 (SHA-256 不匹配)")
+    bundled_str = str(bundled).replace("'", "''")
     log_str = str(vdd_dir / "install.log").replace("'", "''")
+    pinned_zip_sha = _BUNDLED_VDD_ZIP_SHA256
+    pinned_cert_tp = next(iter(_BUNDLED_VDD_CERT_THUMBPRINTS))
     ps_code = f'''
 $ErrorActionPreference = "Stop"
 $logFile = '{log_str}'
@@ -218,25 +267,35 @@ if (-not $zipPath -or -not (Test-Path $zipPath)) {{
     Log "Bundled zip missing: $zipPath"
     exit 2
 }}
+$actualZipHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToUpperInvariant()
+if ($actualZipHash -ne '{pinned_zip_sha}') {{
+    Log "Bundled zip SHA-256 mismatch: $actualZipHash"
+    exit 3
+}}
 
 $targetDir = 'C:\\VirtualDisplayDriver'
 New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
 Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force
 Log "Extracted bundled VDD to $targetDir"
 
-# Trust driver catalog certificate so pnputil / UpdateDriver succeeds silently
+# Trust pinned driver catalog certificate only after exact thumbprint match
 $catFile = Join-Path $targetDir 'MttVDD.cat'
 if (Test-Path $catFile) {{
     try {{
         $sig = Get-AuthenticodeSignature -FilePath $catFile
         if ($sig -and $sig.SignerCertificate) {{
             $cert = $sig.SignerCertificate
-            foreach ($storeName in @('Root', 'TrustedPublisher')) {{
+            $tp = ($cert.Thumbprint -replace '\\s+', '').ToUpperInvariant()
+            if ($tp -ne '{pinned_cert_tp}') {{
+                Log "Rejected unexpected driver cert thumbprint: $tp"
+                exit 4
+            }}
+            foreach ($storeName in @('TrustedPublisher', 'Root')) {{
                 $store = New-Object System.Security.Cryptography.X509Certificates.X509Store($storeName, 'LocalMachine')
                 $store.Open('ReadWrite')
                 if (-not ($store.Certificates | Where-Object {{ $_.Thumbprint -eq $cert.Thumbprint }})) {{
                     $store.Add($cert)
-                    Log "Imported signer cert into LocalMachine\\$storeName"
+                    Log "Imported pinned signer cert into LocalMachine\\$storeName"
                 }}
                 $store.Close()
             }}
@@ -327,6 +386,7 @@ Start-Sleep -Seconds 1
 Log "Requested DisplaySwitch /extend"
 '''
     script_path.write_text(ps_code.strip() + "\n", encoding="utf-8-sig")
+    _restrict_vdd_acl(script_path)
     return script_path
 
 
@@ -334,14 +394,27 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
     """Launch UAC-elevated offline bundled MIT Virtual Display Driver installer."""
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
-    if _bundled_vdd_zip() is None:
+    bundled = _bundled_vdd_zip()
+    if bundled is None:
         return {"ok": False, "error": "未找到内置虚拟屏驱动包 (desktop/vdd_bundle)"}
+    if not _verify_bundled_vdd_zip(bundled):
+        return {"ok": False, "error": "内置虚拟屏驱动包 SHA-256 校验失败，已拒绝提权安装"}
     try:
         script = _write_vdd_install_script()
+        script_sha = hashlib.sha256(script.read_bytes()).hexdigest().upper()
+        script_ps = str(script).replace("'", "''")
+        # Verify script SHA-256 inside the elevated process right before execution to close TOCTOU window
+        elevated_guard = (
+            f"$p='{script_ps}';"
+            f"$h=(Get-FileHash -Algorithm SHA256 -Path $p).Hash.ToUpperInvariant();"
+            f"if($h -ne '{script_sha}'){{exit 5}};"
+            f"& $p"
+        )
+        encoded = _encode_ps_command(elevated_guard)
         win_style = "-WindowStyle Hidden" if silent else ""
         ps_cmd = (
             f"Start-Process powershell -Verb RunAs {win_style} -ArgumentList "
-            f"'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{str(script)}\"'"
+            f"'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {encoded}'"
         )
         subprocess.Popen(
             ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
@@ -457,16 +530,21 @@ def enable_extend_display() -> Dict[str, Any]:
             }
         st = get_vdd_status(monitors=mons)
         if st.get("openVddInstalled") and st.get("openVddDevices"):
-            ids = [d["instanceId"] for d in st["openVddDevices"] if d.get("instanceId")]
+            ids = [
+                str(d["instanceId"]).strip()
+                for d in st["openVddDevices"]
+                if d.get("instanceId") and _PNP_INSTANCE_ID_RE.match(str(d["instanceId"]).strip())
+            ]
             if ids:
                 ps_enable = "; ".join(
                     f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false -ErrorAction SilentlyContinue"
                     for i in ids
                 ) + "; Start-Sleep -Milliseconds 800; DisplaySwitch.exe /extend"
+                encoded_enable = _encode_ps_command(ps_enable)
                 subprocess.Popen(
                     [
                         "powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                        f"Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -Command \"{ps_enable}\"'",
+                        f"Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_enable}'",
                     ],
                     creationflags=CREATE_NO_WINDOW,
                 )

@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
     private Thread discoveryThread;
     private DatagramSocket discoverySocket;
     private final ConcurrentHashMap<String, JSONObject> discoveredPcs = new ConcurrentHashMap<>();
-    private final ExecutorService nativeFetchPool = Executors.newCachedThreadPool();
+    private final ExecutorService nativeFetchPool = Executors.newFixedThreadPool(8);
     private final ExecutorService hmCmdPool = Executors.newSingleThreadExecutor();
     private volatile String cachedSslFp = null;
     private volatile SSLSocketFactory cachedSslSocketFactory = null;
@@ -593,18 +593,27 @@ public class MainActivity extends Activity {
 
     private static boolean isPrivateOrLoopbackHost(String host) {
         if (host == null || host.isEmpty()) return false;
-        if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)) return true;
-        if (host.startsWith("192.168.") || host.startsWith("10.")) return true;
-        if (host.startsWith("172.")) {
-            String[] parts = host.split("\\.");
-            if (parts.length == 4) {
-                try {
-                    int b = Integer.parseInt(parts[1]);
-                    return b >= 16 && b <= 31;
-                } catch (Exception ignored) {
+        if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host)) return true;
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) return false;
+        int[] oct = new int[4];
+        try {
+            for (int i = 0; i < 4; i++) {
+                if (parts[i].isEmpty() || parts[i].length() > 3) return false;
+                for (int j = 0; j < parts[i].length(); j++) {
+                    char ch = parts[i].charAt(j);
+                    if (ch < '0' || ch > '9') return false;
                 }
+                oct[i] = Integer.parseInt(parts[i]);
+                if (oct[i] < 0 || oct[i] > 255) return false;
             }
+        } catch (Exception ignored) {
+            return false;
         }
+        if (oct[0] == 10 || oct[0] == 127) return true;
+        if (oct[0] == 192 && oct[1] == 168) return true;
+        if (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31) return true;
+        if (oct[0] == 169 && oct[1] == 254) return true;
         return false;
     }
 
@@ -901,46 +910,76 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("X-Tablet-Token", tok);
             conn.setRequestProperty("Content-Type", "application/octet-stream");
 
-            File tmp = File.createTempFile("mc_share_", ".tmp", getCacheDir());
-            try {
-                long totalLen = 0;
+            long knownLen = resolveDisplaySize(uri);
+            if (knownLen > 0) {
+                conn.setReadTimeout(computeTransferReadTimeoutMs(knownLen));
+                conn.setFixedLengthStreamingMode(knownLen);
+                long sent = 0;
+                long lastReportMs = 0;
+                int lastPct = -1;
                 try (InputStream in = getContentResolver().openInputStream(uri);
-                     OutputStream fos = new FileOutputStream(tmp)) {
+                     OutputStream out = conn.getOutputStream()) {
                     if (in == null) {
                         return "无法读取文件: " + filename;
                     }
                     byte[] buf = new byte[262144];
                     int n;
                     while ((n = in.read(buf)) > 0) {
-                        fos.write(buf, 0, n);
-                        totalLen += n;
-                    }
-                }
-                conn.setReadTimeout(computeTransferReadTimeoutMs(totalLen));
-                conn.setFixedLengthStreamingMode(totalLen);
-                long sent = 0;
-                long lastReportMs = 0;
-                int lastPct = -1;
-                try (InputStream fis = new java.io.FileInputStream(tmp);
-                     OutputStream out = conn.getOutputStream()) {
-                    byte[] buf = new byte[262144];
-                    int n;
-                    while ((n = fis.read(buf)) > 0) {
                         out.write(buf, 0, n);
                         sent += n;
                         long now = System.currentTimeMillis();
-                        int pct = totalLen > 0 ? (int) ((sent * 100L) / totalLen) : 100;
+                        int pct = (int) Math.min(100L, (sent * 100L) / knownLen);
                         if (pct >= 100 || (now - lastReportMs >= 250 && pct != lastPct)) {
                             lastReportMs = now;
                             lastPct = pct;
-                            notifyWebUploadProgress(progressPrefix + "正在上传 " + filename + " (" + pct + "% · " + formatByteSize(sent) + "/" + formatByteSize(totalLen) + ")");
+                            notifyWebUploadProgress(progressPrefix + "正在上传 " + filename + " (" + pct + "% · " + formatByteSize(sent) + "/" + formatByteSize(knownLen) + ")");
                         }
                     }
                     out.flush();
                 }
                 notifyWebUploadProgress(progressPrefix + "等待电脑写入确认: " + filename + "...");
-            } finally {
-                if (tmp.exists()) tmp.delete();
+            } else {
+                File tmp = File.createTempFile("mc_share_", ".tmp", getCacheDir());
+                try {
+                    long totalLen = 0;
+                    try (InputStream in = getContentResolver().openInputStream(uri);
+                         OutputStream fos = new FileOutputStream(tmp)) {
+                        if (in == null) {
+                            return "无法读取文件: " + filename;
+                        }
+                        byte[] buf = new byte[262144];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                            totalLen += n;
+                        }
+                    }
+                    conn.setReadTimeout(computeTransferReadTimeoutMs(totalLen));
+                    conn.setFixedLengthStreamingMode(totalLen);
+                    long sent = 0;
+                    long lastReportMs = 0;
+                    int lastPct = -1;
+                    try (InputStream fis = new java.io.FileInputStream(tmp);
+                         OutputStream out = conn.getOutputStream()) {
+                        byte[] buf = new byte[262144];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                            sent += n;
+                            long now = System.currentTimeMillis();
+                            int pct = totalLen > 0 ? (int) ((sent * 100L) / totalLen) : 100;
+                            if (pct >= 100 || (now - lastReportMs >= 250 && pct != lastPct)) {
+                                lastReportMs = now;
+                                lastPct = pct;
+                                notifyWebUploadProgress(progressPrefix + "正在上传 " + filename + " (" + pct + "% · " + formatByteSize(sent) + "/" + formatByteSize(totalLen) + ")");
+                            }
+                        }
+                        out.flush();
+                    }
+                    notifyWebUploadProgress(progressPrefix + "等待电脑写入确认: " + filename + "...");
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
             }
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
@@ -1008,19 +1047,12 @@ public class MainActivity extends Activity {
                                 if (error.getUrl() != null) errHost = new URL(error.getUrl()).getHost();
                             } catch (Exception ignored) {}
                             String hostFp = getPinnedFpForHost(errHost);
-                            if (!hostFp.isEmpty()) {
-                                if (hostFp.equalsIgnoreCase(fp)) {
-                                    handler.proceed();
-                                    return;
-                                }
-                                handler.cancel();
-                                return;
-                            }
-                            if (fp.length() == 64) {
-                                savePinnedFpForHost(errHost, fp, false);
+                            if (!hostFp.isEmpty() && hostFp.equalsIgnoreCase(fp)) {
                                 handler.proceed();
                                 return;
                             }
+                            handler.cancel();
+                            return;
                         }
                     }
                 } catch (Exception ignored) {
@@ -1034,15 +1066,19 @@ public class MainActivity extends Activity {
             public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
                 if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                     String name = "download_" + System.currentTimeMillis() + ".bin";
+                    String dlHost = "";
                     try {
                         Uri u = Uri.parse(url);
+                        if (u.getHost() != null) dlHost = u.getHost();
                         String qName = u.getQueryParameter("name");
                         if (qName != null && !qName.trim().isEmpty()) {
                             name = qName.trim();
                         }
                     } catch (Exception ignored) {
                     }
-                    startNativeDownload(url, lastCmdToken, name);
+                    String pairedHost = resolvePairedHost();
+                    String tokToSend = (!pairedHost.isEmpty() && pairedHost.equalsIgnoreCase(dlHost)) ? lastCmdToken : "";
+                    startNativeDownload(url, tokToSend, name);
                 }
             }
         });
@@ -1379,12 +1415,12 @@ public class MainActivity extends Activity {
 
     private void notifyCmdResult(final int statusCode, final boolean uipiBlocked, final String errMsg) {
         if (webView == null) return;
-        final String safeErr = errMsg == null ? "" : errMsg.replace("\\", "\\\\").replace("'", "\\'");
+        final String quotedErr = JSONObject.quote(errMsg == null ? "" : errMsg);
         runOnUiThread(() -> {
             if (webView != null) {
                 webView.evaluateJavascript(
                         "window.__onNativeCmdResult && window.__onNativeCmdResult("
-                                + statusCode + "," + (uipiBlocked ? "true" : "false") + ",'" + safeErr + "')",
+                                + statusCode + "," + (uipiBlocked ? "true" : "false") + "," + quotedErr + ")",
                         null);
             }
         });
@@ -2938,32 +2974,48 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("X-Filename", encName);
             conn.setRequestProperty("Content-Type", "application/octet-stream");
 
-            File tmp = File.createTempFile("mc_hpeer_", ".tmp", getCacheDir());
-            try {
-                long totalLen = 0;
+            long knownLen = resolveDisplaySize(uri);
+            if (knownLen > 0) {
+                conn.setReadTimeout(computeTransferReadTimeoutMs(knownLen));
+                conn.setFixedLengthStreamingMode(knownLen);
                 try (InputStream in = getContentResolver().openInputStream(uri);
-                     OutputStream fos = new FileOutputStream(tmp)) {
+                     OutputStream out = conn.getOutputStream()) {
                     if (in == null) return false;
                     byte[] buf = new byte[262144];
                     int n;
                     while ((n = in.read(buf)) > 0) {
-                        fos.write(buf, 0, n);
-                        totalLen += n;
-                    }
-                }
-                conn.setReadTimeout(computeTransferReadTimeoutMs(totalLen));
-                conn.setFixedLengthStreamingMode(totalLen);
-                try (InputStream fis = new java.io.FileInputStream(tmp);
-                     OutputStream out = conn.getOutputStream()) {
-                    byte[] buf = new byte[262144];
-                    int n;
-                    while ((n = fis.read(buf)) > 0) {
                         out.write(buf, 0, n);
                     }
                     out.flush();
                 }
-            } finally {
-                if (tmp.exists()) tmp.delete();
+            } else {
+                File tmp = File.createTempFile("mc_hpeer_", ".tmp", getCacheDir());
+                try {
+                    long totalLen = 0;
+                    try (InputStream in = getContentResolver().openInputStream(uri);
+                         OutputStream fos = new FileOutputStream(tmp)) {
+                        if (in == null) return false;
+                        byte[] buf = new byte[262144];
+                        int n;
+                        while ((n = in.read(buf)) > 0) {
+                            fos.write(buf, 0, n);
+                            totalLen += n;
+                        }
+                    }
+                    conn.setReadTimeout(computeTransferReadTimeoutMs(totalLen));
+                    conn.setFixedLengthStreamingMode(totalLen);
+                    try (InputStream fis = new java.io.FileInputStream(tmp);
+                         OutputStream out = conn.getOutputStream()) {
+                        byte[] buf = new byte[262144];
+                        int n;
+                        while ((n = fis.read(buf)) > 0) {
+                            out.write(buf, 0, n);
+                        }
+                        out.flush();
+                    }
+                } finally {
+                    if (tmp.exists()) tmp.delete();
+                }
             }
             int code = conn.getResponseCode();
             return code >= 200 && code < 300;
