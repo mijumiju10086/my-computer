@@ -6638,6 +6638,14 @@
       flyRunningIntent = false;
       updateFlyTitles();
       showScreen('flymouse');
+      if (!authed || !token) {
+        flyPaused = true;
+        if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
+        if (elStatus) elStatus.textContent = '未连接电脑';
+        if (elMetric) elMetric.textContent = '请先连接后再使用';
+        setFlyErr('未连接到电脑，请先连接后再启动飞鼠');
+        return;
+      }
       try {
         if (window.AndroidBridge && typeof window.AndroidBridge.startFlyMouse === 'function') {
           if (typeof window.AndroidBridge.setFlyMouseDpi === 'function') window.AndroidBridge.setFlyMouseDpi(flyDpi);
@@ -6827,7 +6835,8 @@
     }
     if (elDpiSlider) {
       elDpiSlider.addEventListener('input', function() {
-        flyDpi = Math.round(parseFloat(elDpiSlider.value) * 10) / 10;
+        var rawDpi = parseFloat(elDpiSlider.value);
+        flyDpi = Number.isFinite(rawDpi) ? Math.max(0.4, Math.min(6.0, Math.round(rawDpi * 10) / 10)) : 1.2;
         if (elDpiVal) elDpiVal.textContent = flyDpi.toFixed(1) + 'x';
         try { localStorage.setItem('mc_fly_dpi', String(flyDpi)); } catch (_) {}
         try {

@@ -1077,7 +1077,7 @@ export class AccelMouseTracker {
       if (!Number.isFinite(this.accDx)) this.accDx = 0;
       sendX = Math.round(this.accDx);
       this.accDx -= sendX;
-      const maxXStep: number = Math.round(28 * dpi);
+      const maxXStep: number = Math.min(160, Math.round(28 * dpi));
       if (sendX > maxXStep) { this.accDx = 0; sendX = maxXStep; }
       if (sendX < -maxXStep) { this.accDx = 0; sendX = -maxXStep; }
       if (sendX !== 0 && this.onDelta) this.onDelta(sendX, 0);
@@ -1559,9 +1559,9 @@ export class AccelMouseTracker {
     const varZ: number = Math.max(0, this.sumAzz / n - mz * mz);
     this.noiseStd = Math.max(0.03, Math.min(0.12, Math.sqrt(Math.max(varX, Math.max(varY, varZ)))));
 
-    this.gyroBiasX = this.sumWx / this.gCalibCount;
-    this.gyroBiasY = this.sumWy / this.gCalibCount;
-    this.gyroBiasZ = this.sumWz / this.gCalibCount;
+    this.gyroBiasX = Math.max(-0.50, Math.min(0.50, this.sumWx / this.gCalibCount));
+    this.gyroBiasY = Math.max(-0.50, Math.min(0.50, this.sumWy / this.gCalibCount));
+    this.gyroBiasZ = Math.max(-0.50, Math.min(0.50, this.sumWz / this.gCalibCount));
 
     this.gMag0 = gm;
     this.ahrs.setGravity(mx / gm, my / gm, mz / gm);
@@ -1901,7 +1901,7 @@ export class GyroMouseTracker {
         // Acceleration rejection: ignore gravity pull whenever |a| deviates from 1g during wrist flicks
         this.ahrs.fuseAccel(
           d.x, d.y, d.z, this.gRefMag, gMagCheck, aDt,
-          true, 0.85, 0.45, 0.45
+          true, 0.85, 0.45, 0.45, 0.25
         );
         this.upX = this.ahrs.gx;
         this.upY = this.ahrs.gy;
@@ -1912,6 +1912,7 @@ export class GyroMouseTracker {
       sensor.on(sensor.SensorId.ACCELEROMETER, this.boundAccelCb, { interval: 20000000 });
     } catch (_e) {
       this.boundAccelCb = null;
+      hilog.warn(DOMAIN, TAG, 'GyroMouseTracker accel unavailable, falling back to gyro-only: %{public}s', JSON.stringify(_e));
     }
 
     // 2) Attach 100Hz gyroscope
@@ -1943,13 +1944,7 @@ export class GyroMouseTracker {
     }
   }
 
-  public stop(): void {
-    if (!this.running) {
-      this.stopAccelHelper();
-      return;
-    }
-    this.running = false;
-    this.stopAccelHelper();
+  private stopGyroHelper(): void {
     if (this.boundGyroCb) {
       try {
         sensor.off(sensor.SensorId.GYROSCOPE, this.boundGyroCb);
@@ -1957,6 +1952,17 @@ export class GyroMouseTracker {
       }
       this.boundGyroCb = null;
     }
+  }
+
+  public stop(): void {
+    if (!this.running) {
+      this.stopAccelHelper();
+      this.stopGyroHelper();
+      return;
+    }
+    this.running = false;
+    this.stopAccelHelper();
+    this.stopGyroHelper();
     this.calibrating = true;
     this.calibCount = 0;
     this.sumX = 0;

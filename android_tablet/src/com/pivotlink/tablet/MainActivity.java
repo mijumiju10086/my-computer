@@ -175,30 +175,32 @@ public class MainActivity extends Activity {
     private static final long FLY_DELTA_FRAME_MS = 16L;
     private final TabletPointerReceiver.StatusListener phoneStatusListener = this::dispatchPhoneTouchpadStatusToWeb;
 
-    private synchronized ImuMouseTracker getOrCreateImuMouseTracker() {
-        if (activityDestroyed) {
-            return null;
-        }
-        if (imuMouseTracker == null) {
-            imuMouseTracker = new ImuMouseTracker(getApplicationContext(), new ImuMouseTracker.Listener() {
-                @Override
-                public void onDelta(final int dx, final int dy) {
-                    enqueueFlyMouseDelta(dx, dy);
-                }
-
-                @Override
-                public void onTelemetry(final String json) {
-                    if (activityDestroyed || isFinishing() || isDestroyed() || webView == null) {
-                        return;
+    private ImuMouseTracker getOrCreateImuMouseTracker() {
+        synchronized (flyMouseLifecycleLock) {
+            if (activityDestroyed) {
+                return null;
+            }
+            if (imuMouseTracker == null) {
+                imuMouseTracker = new ImuMouseTracker(getApplicationContext(), new ImuMouseTracker.Listener() {
+                    @Override
+                    public void onDelta(final int dx, final int dy) {
+                        enqueueFlyMouseDelta(dx, dy);
                     }
-                    webView.evaluateJavascript(
-                            "if(window.__onFlyMouseTelemetry){try{window.__onFlyMouseTelemetry("
-                                    + JSONObject.quote(json) + ");}catch(_e){}}",
-                            null);
-                }
-            });
+
+                    @Override
+                    public void onTelemetry(final String json) {
+                        if (activityDestroyed || isFinishing() || isDestroyed() || webView == null) {
+                            return;
+                        }
+                        webView.evaluateJavascript(
+                                "if(window.__onFlyMouseTelemetry){try{window.__onFlyMouseTelemetry("
+                                        + JSONObject.quote(json) + ");}catch(_e){}}",
+                                null);
+                    }
+                });
+            }
+            return imuMouseTracker;
         }
-        return imuMouseTracker;
     }
 
     private void enqueueFlyMouseDelta(int dx, int dy) {
@@ -231,10 +233,17 @@ public class MainActivity extends Activity {
             pendingFlyMouseDx -= dx;
             pendingFlyMouseDy -= dy;
         }
-        if ((dx != 0L || dy != 0L) && !activityDestroyed && !isFinishing() && !isDestroyed() && webView != null) {
-            webView.evaluateJavascript(
-                    "if(window.__onFlyMouseDelta){window.__onFlyMouseDelta(" + dx + "," + dy + ");}",
-                    null);
+        if ((dx != 0L || dy != 0L) && !activityDestroyed && !isFinishing() && !isDestroyed()) {
+            final String u = lastCmdUrl;
+            final String tok = lastCmdToken;
+            if (!btConnected && flyMouseRunIntent && u != null && !u.isEmpty()
+                    && tok != null && !tok.isEmpty() && isAllowedLanHttpUrl(u)) {
+                dispatchNativeCmd(u, tok, "{\"type\":\"move\",\"dx\":" + dx + ",\"dy\":" + dy + "}");
+            } else if (webView != null) {
+                webView.evaluateJavascript(
+                        "if(window.__onFlyMouseDelta){window.__onFlyMouseDelta(" + dx + "," + dy + ");}",
+                        null);
+            }
         }
         synchronized (flyMouseDeltaLock) {
             if (pendingFlyMouseDx != 0L || pendingFlyMouseDy != 0L) {
@@ -1364,7 +1373,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         ImuMouseTracker toShutdown;
-        synchronized (this) {
+        synchronized (flyMouseLifecycleLock) {
             activityDestroyed = true;
             toShutdown = imuMouseTracker;
             imuMouseTracker = null;
@@ -2171,8 +2180,9 @@ public class MainActivity extends Activity {
                 tracker.setDisplayRotation(getCurrentDisplayRotation());
                 tracker.setDpiScale(flyMouseDpi);
                 tracker.setInvertAxes(flyMouseInvert);
-                String error = tracker.start(mode);
-                flyMouseMode = "accel".equals(mode) ? "accel" : "gyro";
+                final String normMode = "accel".equals(mode) ? "accel" : "gyro";
+                flyMouseMode = normMode;
+                String error = tracker.start(normMode);
                 flyMouseRunIntent = error == null || error.isEmpty();
                 return error == null ? "" : error;
             }
@@ -2193,19 +2203,23 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void recalibrateFlyMouse() {
-            ImuMouseTracker t = imuMouseTracker;
-            if (t != null) {
-                t.recalibrate();
+            synchronized (flyMouseLifecycleLock) {
+                ImuMouseTracker t = imuMouseTracker;
+                if (t != null) {
+                    t.recalibrate();
+                }
             }
         }
 
         @JavascriptInterface
         public void setFlyMouseDpi(final double scale) {
             double safe = Double.isFinite(scale) ? Math.max(0.4, Math.min(6.0, scale)) : 1.2;
-            flyMouseDpi = safe;
-            ImuMouseTracker t = imuMouseTracker;
-            if (t != null) {
-                t.setDpiScale(safe);
+            synchronized (flyMouseLifecycleLock) {
+                flyMouseDpi = safe;
+                ImuMouseTracker t = imuMouseTracker;
+                if (t != null) {
+                    t.setDpiScale(safe);
+                }
             }
         }
 
@@ -2233,27 +2247,33 @@ public class MainActivity extends Activity {
                 }
                 return;
             }
-            ImuMouseTracker t = imuMouseTracker;
-            if (t != null) {
-                t.setPaused(true);
+            synchronized (flyMouseLifecycleLock) {
+                ImuMouseTracker t = imuMouseTracker;
+                if (t != null) {
+                    t.setPaused(true);
+                }
             }
             clearPendingFlyMouseDeltas();
         }
 
         @JavascriptInterface
         public void setFlyMouseInvertAxes(final boolean invert) {
-            flyMouseInvert = invert;
-            ImuMouseTracker t = imuMouseTracker;
-            if (t != null) {
-                t.setInvertAxes(invert);
+            synchronized (flyMouseLifecycleLock) {
+                flyMouseInvert = invert;
+                ImuMouseTracker t = imuMouseTracker;
+                if (t != null) {
+                    t.setInvertAxes(invert);
+                }
             }
         }
 
         @JavascriptInterface
         public void notifyFlyMouseClickImpulse() {
-            ImuMouseTracker t = imuMouseTracker;
-            if (t != null) {
-                t.notifyClickImpulse();
+            synchronized (flyMouseLifecycleLock) {
+                ImuMouseTracker t = imuMouseTracker;
+                if (t != null) {
+                    t.notifyClickImpulse();
+                }
             }
             clearPendingFlyMouseDeltas();
         }

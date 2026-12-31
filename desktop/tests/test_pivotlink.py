@@ -1311,6 +1311,39 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("SystemClock.elapsedRealtime()", imu)
         self.assertNotIn("System.currentTimeMillis()", imu)
 
+        # 7) Static security/stability audit remediation (#1-#7, #9, Opt #1-#3)
+        # #1: Unified flyMouseLifecycleLock across getOrCreateImuMouseTracker, onDestroy, and bridge methods
+        self.assertNotIn("private synchronized ImuMouseTracker getOrCreateImuMouseTracker()", activity)
+        self.assertIn("private ImuMouseTracker getOrCreateImuMouseTracker()", activity)
+        destroy_block = activity[activity.index("protected void onDestroy()"):activity.index("toShutdown.shutdown();")]
+        self.assertIn("synchronized (flyMouseLifecycleLock)", destroy_block)
+        self.assertNotIn("synchronized (this)", destroy_block)
+        recalib_block = activity[activity.index("public void recalibrateFlyMouse()"):activity.index("public void setFlyMouseDpi(")]
+        self.assertIn("synchronized (flyMouseLifecycleLock)", recalib_block)
+        click_block = activity[activity.index("public void notifyFlyMouseClickImpulse()"):activity.index("public void showSoftKeyboard()")]
+        self.assertIn("synchronized (flyMouseLifecycleLock)", click_block)
+        # #3: HarmonyOS AccelMouseTracker gyroBias clamp [-0.50, 0.50] & maxXStep <= 160
+        self.assertIn("const maxXStep: number = Math.min(160, Math.round(28 * dpi));", harmony_imu)
+        self.assertIn("this.gyroBiasX = Math.max(-0.50, Math.min(0.50, this.sumWx / this.gCalibCount));", harmony_imu)
+        # #4 & #9: Android stop() skips telemetry on shutdown & onSensorChanged checks event.sensor == null
+        self.assertIn("if (wasRunning && !shutDown)", imu)
+        self.assertIn("event.sensor == null", imu)
+        # #5: startFlyMouse normalizes and assigns flyMouseMode before tracker.start(normMode)
+        start_block = activity[activity.index("public String startFlyMouse("):activity.index("public void stopFlyMouse()")]
+        self.assertLess(start_block.index("flyMouseMode = normMode;"), start_block.index("tracker.start(normMode)"))
+        # #6 & Opt #2 & Opt #3: HarmonyOS GyroMouseTracker accel warn, stopGyroHelper(), explicit fuseAccel 11th arg
+        self.assertIn("GyroMouseTracker accel unavailable, falling back to gyro-only", harmony_imu)
+        self.assertIn("private stopGyroHelper(): void", harmony_imu)
+        self.assertIn("true, 0.85, 0.45, 0.45, 0.25", harmony_imu)
+        # #7: tablet.html DPI finite/clamp guard and disconnected check before starting fly mouse
+        tablet_html = desktop_html.read_text(encoding="utf-8")
+        self.assertIn("Number.isFinite(rawDpi) ? Math.max(0.4, Math.min(6.0,", tablet_html)
+        self.assertIn("未连接到电脑，请先连接后再启动飞鼠", tablet_html)
+        # Opt #1: flushFlyMouseDeltas native fast-path into dispatchNativeCmd when LAN HTTP is primed and not BT
+        flush_block = activity[activity.index("private void flushFlyMouseDeltas()"):activity.index("private void clearPendingFlyMouseDeltas()")]
+        self.assertIn("dispatchNativeCmd(u, tok,", flush_block)
+        self.assertIn("!btConnected && flyMouseRunIntent", flush_block)
+
     def test_pc_control_uipi_tls_and_heartbeat_watchdog(self) -> None:
         """Behavioral check: UIPI flag is thread-local and heartbeat refreshes held-input watchdog."""
         import threading

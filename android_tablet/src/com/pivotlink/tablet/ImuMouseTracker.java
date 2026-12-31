@@ -14,13 +14,14 @@ import android.view.Surface;
 import org.json.JSONObject;
 
 /**
- * Android native IMU Fly-Mouse tracker ported faithfully from HarmonyOS ImuMouseTracker.ets:
- * - GyroMouseTracker (空中飞鼠): FusionAhrsLite 6-axis acceleration-rejected world-up projection
- *   + 1€ adaptive smoothing filter + 18-sample variance-based stationary ZUPT auto-zero
- *   + wide-dynamic smoothstep DPI curve (0.4x ~ 6.0x).
- * - AccelMouseTracker (位移飞鼠): Fixed initial reference frame + midpoint gyro orientation
- *   tracking + rest anchoring + trapezoidal push/brake velocity integration with fast rest decay
- *   + lift-to-reset freeze.
+ * Android native IMU Fly-Mouse tracker:
+ * - GyroMouseTracker (空中飞鼠): Ported from HarmonyOS ImuMouseTracker.ets — FusionAhrsLite 6-axis
+ *   acceleration-rejected world-up projection + 1€ adaptive smoothing filter + 18-sample
+ *   variance-based stationary ZUPT auto-zero + wide-dynamic smoothstep DPI curve (0.4x ~ 6.0x).
+ * - AccelMouseTracker (位移飞鼠): Android-specific fixed-frame continuous tangent-basis +
+ *   midpoint gyro orientation tracking + rest anchoring + trapezoidal push/brake velocity
+ *   integration with fast rest decay + lift-to-reset freeze (diverges from HarmonyOS's
+ *   Gyro-X + Accel-Y hybrid mode).
  *
  * Output deltas reuse the existing WebSocket/HTTP mouse move protocol ({type: 'move', dx, dy}).
  */
@@ -333,7 +334,8 @@ public class ImuMouseTracker implements SensorEventListener {
 
     @Override
     public synchronized void onSensorChanged(SensorEvent event) {
-        if (!running || sensorUnreliable || event == null || event.values == null || event.values.length < 3) {
+        if (!running || sensorUnreliable || event == null || event.sensor == null
+                || event.values == null || event.values.length < 3) {
             return;
         }
         int type = event.sensor.getType();
@@ -602,7 +604,7 @@ public class ImuMouseTracker implements SensorEventListener {
         aMoving = false; aClickGuardS = 0.0;
         aLifted = false; aLiftTimerS = 0.0; aLandTimerS = 0.0;
         mainHandler.removeCallbacksAndMessages(null);
-        if (wasRunning) {
+        if (wasRunning && !shutDown) {
             emitTelemetry("已停止", "0Hz", false, 0, 0, true);
         }
     }
