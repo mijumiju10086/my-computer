@@ -87,7 +87,18 @@ namespace MyComputerApp
                     createdNew = false;
                     if (initiallyOwned)
                     {
-                        try { existing.WaitOne(0); } catch (AbandonedMutexException) { }
+                        try
+                        {
+                            if (existing.WaitOne(0))
+                            {
+                                createdNew = true;
+                            }
+                        }
+                        catch (AbandonedMutexException)
+                        {
+                            createdNew = true;
+                            LogTrayEvent("Recovered abandoned mutex: " + globalName);
+                        }
                     }
                     LogTrayEvent("Opened existing global mutex via OpenExisting: " + globalName);
                     return existing;
@@ -108,32 +119,41 @@ namespace MyComputerApp
         }
 
         [STAThread]
-        private static void Main(string[] args)
+        private static int Main(string[] args)
         {
-            bool createdNew;
-            using (Mutex mutex = OpenOrCreateSharedMutex(MutexName, true, out createdNew))
+            try
             {
-                bool silentStart = false;
-                foreach (string a in args)
+                bool createdNew;
+                using (Mutex mutex = OpenOrCreateSharedMutex(MutexName, true, out createdNew))
                 {
-                    if (string.Equals(a, "--silent-start", StringComparison.OrdinalIgnoreCase))
+                    bool silentStart = false;
+                    foreach (string a in args)
                     {
-                        silentStart = true;
+                        if (string.Equals(a, "--silent-start", StringComparison.OrdinalIgnoreCase))
+                        {
+                            silentStart = true;
+                        }
                     }
-                }
 
-                if (!createdNew)
-                {
-                    if (!silentStart)
+                    if (!createdNew)
                     {
-                        EnsureServerReadyAndLaunch();
+                        if (!silentStart)
+                        {
+                            EnsureServerReadyAndLaunch();
+                        }
+                        return 0;
                     }
-                    return;
-                }
 
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayContext(silentStart));
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    Application.Run(new TrayContext(silentStart));
+                    return 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogTrayEvent("Fatal startup error: " + ex.Message);
+                return 1;
             }
         }
 

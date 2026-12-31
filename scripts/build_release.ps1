@@ -137,6 +137,21 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Setup installer ready: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
 
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+function Write-Utf8NoBomAtomic([string]$targetPath, [string]$content) {
+    $tmpPath = "$targetPath.tmp"
+    $bytes = $Utf8NoBom.GetBytes($content)
+    $fs = New-Object System.IO.FileStream($tmpPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {
+        $fs.Write($bytes, 0, $bytes.Length)
+        $fs.Flush($true)
+    } finally {
+        $fs.Dispose()
+    }
+    if (-not (Test-Path $tmpPath) -or (Get-Item $tmpPath).Length -le 0) {
+        throw "Atomic write failed for $targetPath"
+    }
+    Move-Item -Path $tmpPath -Destination $targetPath -Force
+}
 $ChecksumsPath = Join-Path $DistDir "SHA256SUMS.txt"
 $sumEntries = @()
 foreach ($f in @($ZipPath, $SetupExe)) {
@@ -154,12 +169,8 @@ if (Test-Path $OutExe) {
     $sumEntries += "$fh  ../My Computer.exe"
 }
 $ChecksumsTmp = "$ChecksumsPath.tmp"
-[System.IO.File]::WriteAllLines($ChecksumsTmp, [string[]]$sumEntries, $Utf8NoBom)
-if (-not (Test-Path $ChecksumsTmp) -or (Get-Item $ChecksumsTmp).Length -le 0) {
-    throw "Failed to write SHA256SUMS.txt.tmp"
-}
-Move-Item -Path $ChecksumsTmp -Destination $ChecksumsPath -Force
-Write-Host "  SHA256SUMS written atomically (UTF-8 no BOM): $ChecksumsPath ($($sumEntries.Count) entries)"
+Write-Utf8NoBomAtomic -targetPath $ChecksumsPath -content (($sumEntries -join "`n") + "`n")
+Write-Host "  SHA256SUMS written atomically (UTF-8 no BOM + fsync): $ChecksumsPath ($($sumEntries.Count) entries)"
 
 $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
@@ -220,8 +231,10 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     $manifestPath = Join-Path $InstalledDir "install-manifest.json"
     $manifestBak = Join-Path $BackupSyncDir "install-manifest.json"
     $manifestExisted = Test-Path $manifestPath
+    $manifestBakHash = $null
     if ($manifestExisted) {
         Copy-Item -Path $manifestPath -Destination $manifestBak -Force
+        $manifestBakHash = (Get-FileHash -Path $manifestBak -Algorithm SHA256).Hash
     }
 
     $runningTray = Get-Process -Name "My Computer" -ErrorAction SilentlyContinue
@@ -250,7 +263,15 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
             files = $expectedHashes
         }
         $manifestTmp = "$manifestPath.tmp"
-        [System.IO.File]::WriteAllText($manifestTmp, ($manifest | ConvertTo-Json -Depth 4), $Utf8NoBom)
+        $manifestJson = $manifest | ConvertTo-Json -Depth 4
+        $fsMf = New-Object System.IO.FileStream($manifestTmp, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            $mfBytes = $Utf8NoBom.GetBytes($manifestJson)
+            $fsMf.Write($mfBytes, 0, $mfBytes.Length)
+            $fsMf.Flush($true)
+        } finally {
+            $fsMf.Dispose()
+        }
         $parsedManifest = Get-Content -Path $manifestTmp -Raw -Encoding UTF8 | ConvertFrom-Json
         if (-not $parsedManifest.files -or @($parsedManifest.files.PSObject.Properties).Count -ne $expectedHashes.Count) {
             throw "install-manifest.json.tmp validation failed!"
@@ -258,8 +279,9 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         Move-Item -Path $manifestTmp -Destination $manifestPath -Force
         Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
-        Write-Host "  Installed directory synced successfully ($($expectedHashes.Count) files verified, install-manifest.json written atomically)."
+        Write-Host "  Installed directory synced successfully ($($expectedHashes.Count) files verified, install-manifest.json written atomically + fsync)."
     } catch {
+        $rollbackAllOk = $true
         Write-Warning "Sync failed, rolling back all $($backedUpRels.Count) backed-up files..."
         foreach ($rel in $backedUpRels) {
             $bakPath = Join-Path $BackupSyncDir $rel
@@ -268,13 +290,27 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
                 Copy-Item -Path $bakPath -Destination $dstPath -Force -ErrorAction SilentlyContinue
                 $restoredHash = (Get-FileHash -Path $dstPath -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
                 if ($restoredHash -ne $backedUpHashes[$rel]) {
+                    $rollbackAllOk = $false
                     Write-Warning "Rollback hash verification failed for $rel"
                 }
+            } else {
+                $rollbackAllOk = $false
+                Write-Warning "Backup missing for $rel"
             }
         }
-        if ($manifestExisted -and (Test-Path $manifestBak)) {
-            Copy-Item -Path $manifestBak -Destination $manifestPath -Force -ErrorAction SilentlyContinue
-        } elseif ((-not $manifestExisted) -and (Test-Path $manifestPath)) {
+        if ($manifestExisted) {
+            if (Test-Path $manifestBak) {
+                Copy-Item -Path $manifestBak -Destination $manifestPath -Force -ErrorAction SilentlyContinue
+                $restoredMfHash = (Get-FileHash -Path $manifestPath -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
+                if ($restoredMfHash -ne $manifestBakHash) {
+                    $rollbackAllOk = $false
+                    Write-Warning "Rollback hash verification failed for install-manifest.json"
+                }
+            } else {
+                $rollbackAllOk = $false
+                Write-Warning "Backup missing for install-manifest.json"
+            }
+        } elseif (Test-Path $manifestPath) {
             Remove-Item -Path $manifestPath -Force -ErrorAction SilentlyContinue
         }
         foreach ($rel in $createdNewRels) {
@@ -283,7 +319,11 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         }
         if (Test-Path "$manifestPath.tmp") { Remove-Item -Path "$manifestPath.tmp" -Force -ErrorAction SilentlyContinue }
         Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
-        Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
+        if ($rollbackAllOk) {
+            Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
+        } else {
+            Write-Warning "Rollback incomplete; preserving backup directory for manual recovery: $BackupSyncDir"
+        }
         throw
     }
 }

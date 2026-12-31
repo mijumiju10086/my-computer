@@ -1713,6 +1713,53 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             lines = [ln for ln in raw.decode("utf-8").splitlines() if ln.strip()]
             self.assertGreaterEqual(len(lines), 3)
 
+    def test_round21_behavioral_and_audit_fixes(self) -> None:
+        """Verify R1-R7: VDD all-path exit/rollback/pre-existing DriverStore guard, mutex abandoned recovery & exit codes, fsync atomic manifest & backup preservation."""
+        import json, os, tempfile
+        from pathlib import Path
+        from desktop import server, vdd_manager
+
+        root = Path(server.__file__).resolve().parents[1]
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("$preExistingOemInfs", vdd_src)
+        self.assertIn("Write-ExitStatus 0 \"Existing open VDD enabled\"", vdd_src)
+        self.assertIn("Write-ExitStatus 2 \"Bundled zip missing\"", vdd_src)
+        self.assertIn("Write-ExitStatus 3 \"Bundled zip SHA-256 mismatch\"", vdd_src)
+        self.assertIn("Write-ExitStatus 9 \"Unhandled error:", vdd_src)
+        self.assertNotIn("[void](Rollback-ImportedCerts)", vdd_src)
+        self.assertGreaterEqual(vdd_src.count("$rbOk = Rollback-ImportedCerts"), 5)
+
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("private static int Main(string[] args)", tray_src)
+        self.assertIn("Recovered abandoned mutex", tray_src)
+        self.assertIn("Fatal startup error", tray_src)
+
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("Flush($true)", rel_ps)
+        self.assertIn("$rollbackAllOk", rel_ps)
+        self.assertIn("$manifestBakHash", rel_ps)
+        self.assertIn("preserving backup directory for manual recovery", rel_ps)
+
+        # Behavioral test: vdd_manager.get_vdd_status() surfaces install_exit.json from MYCOMPUTER_DATA_DIR
+        old_env = os.environ.get("MYCOMPUTER_DATA_DIR")
+        with tempfile.TemporaryDirectory() as td:
+            vdd_dir = Path(td) / "vdd"
+            vdd_dir.mkdir(parents=True, exist_ok=True)
+            (vdd_dir / "install_exit.json").write_text(
+                json.dumps({"exitCode": 6, "message": "pnputil failed (exit=259)"}),
+                encoding="utf-8",
+            )
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                st = vdd_manager.get_vdd_status(monitors=[{"index": 0, "primary": True}])
+                self.assertEqual(st.get("lastInstallExitCode"), 6)
+                self.assertIn("pnputil failed", st.get("lastInstallError") or "")
+            finally:
+                if old_env is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_env
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

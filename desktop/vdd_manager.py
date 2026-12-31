@@ -331,17 +331,20 @@ if ($existing) {{
     Start-Sleep -Milliseconds 800
     & DisplaySwitch.exe /extend
     Log "Done enabling existing VDD"
+    Write-ExitStatus 0 "Existing open VDD enabled"
     exit 0
 }}
 
 $zipPath = '{bundled_str}'
 if (-not $zipPath -or -not (Test-Path $zipPath)) {{
     Log "Bundled zip missing: $zipPath"
+    Write-ExitStatus 2 "Bundled zip missing"
     exit 2
 }}
 $actualZipHash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToUpperInvariant()
 if ($actualZipHash -ne '{pinned_zip_sha}') {{
     Log "Bundled zip SHA-256 mismatch: $actualZipHash"
+    Write-ExitStatus 3 "Bundled zip SHA-256 mismatch"
     exit 3
 }}
 
@@ -379,23 +382,27 @@ function Rollback-ImportedCerts {{
 $catFile = Join-Path $targetDir 'MttVDD.cat'
 if (-not (Test-Path $catFile)) {{
     Log "Missing mandatory driver catalog: $catFile"
+    Write-ExitStatus 4 "Missing mandatory driver catalog"
     exit 4
 }}
 $actualCatHash = (Get-FileHash -Algorithm SHA256 -Path $catFile).Hash.ToUpperInvariant()
 if ($actualCatHash -ne '{pinned_cat_sha}') {{
     Log "Driver catalog SHA-256 mismatch: $actualCatHash"
+    Write-ExitStatus 4 "Driver catalog SHA-256 mismatch"
     exit 4
 }}
 try {{
     $sig = Get-AuthenticodeSignature -FilePath $catFile
     if (-not $sig -or -not $sig.SignerCertificate) {{
         Log "Driver catalog missing SignerCertificate (status=$($sig.Status))"
+        Write-ExitStatus 4 "Driver catalog missing SignerCertificate"
         exit 4
     }}
     $cert = $sig.SignerCertificate
     $tp = ($cert.Thumbprint -replace '\\s+', '').ToUpperInvariant()
     if ($tp -ne '{pinned_cert_tp}') {{
         Log "Rejected unexpected driver cert thumbprint: $tp"
+        Write-ExitStatus 4 "Unexpected driver cert thumbprint"
         exit 4
     }}
     $importedCert = $cert
@@ -412,12 +419,14 @@ try {{
     $sig = Get-AuthenticodeSignature -FilePath $catFile
     if (-not $sig -or $sig.Status -ne 'Valid') {{
         Log "Driver catalog signature invalid after pinned cert import (status=$($sig.Status))"
-        Rollback-ImportedCerts
+        $rbOk = Rollback-ImportedCerts
+        Write-ExitStatus 4 "Driver catalog signature invalid after import (certRollbackOk=$rbOk)"
         exit 4
     }}
 }} catch {{
     Log "Mandatory driver catalog validation failed: $($_.Exception.Message)"
-    Rollback-ImportedCerts
+    $rbOk = Rollback-ImportedCerts
+    Write-ExitStatus 4 "Catalog validation failed (certRollbackOk=$rbOk)"
     exit 4
 }}
 
@@ -430,28 +439,42 @@ foreach ($pf in $pinnedFiles) {{
     $fp = Join-Path $targetDir $pf.Name
     if (-not (Test-Path $fp)) {{
         Log "Missing mandatory $($pf.Label): $fp"
-        Rollback-ImportedCerts
+        $rbOk = Rollback-ImportedCerts
+        Write-ExitStatus 5 "Missing $($pf.Label) (certRollbackOk=$rbOk)"
         exit 5
     }}
     $ah = (Get-FileHash -Algorithm SHA256 -Path $fp).Hash.ToUpperInvariant()
     if ($ah -ne $pf.Hash) {{
         Log "$($pf.Label) SHA-256 mismatch: $ah"
-        Rollback-ImportedCerts
+        $rbOk = Rollback-ImportedCerts
+        Write-ExitStatus 5 "$($pf.Label) SHA-256 mismatch (certRollbackOk=$rbOk)"
         exit 5
     }}
 }}
 $infPath = Join-Path $targetDir 'MttVDD.inf'
+$preExistingOemInfs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+try {{
+    $enumOut = & pnputil.exe /enum-drivers 2>&1 | Out-String
+    foreach ($m in [regex]::Matches($enumOut, '(oem\\d+\\.inf)', 'IgnoreCase')) {{
+        [void]$preExistingOemInfs.Add($m.Groups[1].Value)
+    }}
+}} catch {{ }}
 $pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
 $pnpCode = $LASTEXITCODE
 Log "pnputil (exit=$pnpCode): $pnpOut"
 $oemInf = $null
 if ($pnpOut -match '(oem\\d+\\.inf)') {{
-    $oemInf = $Matches[1]
+    $cand = $Matches[1]
+    if (-not $preExistingOemInfs.Contains($cand)) {{
+        $oemInf = $cand
+    }} else {{
+        Log "Published driver $cand already existed prior to this run; skipping delete-on-failure guard."
+    }}
 }}
 if ($pnpCode -ne 0 -and $pnpCode -ne 3010) {{
     Log "pnputil failed with exit code $pnpCode"
-    [void](Rollback-ImportedCerts)
-    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode)"
+    $rbOk = Rollback-ImportedCerts
+    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode, certRollbackOk=$rbOk)"
     exit 6
 }}
 
@@ -541,6 +564,16 @@ Start-Sleep -Seconds 1
 & DisplaySwitch.exe /extend
 Log "Requested DisplaySwitch /extend"
 Write-ExitStatus 0 $instRes
+}} catch {{
+    $unhandled = $_.Exception.Message
+    Log "Unhandled VDD setup exception: $unhandled"
+    if ($oemInf) {{
+        $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
+        Log "Unhandled cleanup ($oemInf, exit=$LASTEXITCODE): $delOut"
+    }}
+    $rbOk = if (Get-Command Rollback-ImportedCerts -ErrorAction SilentlyContinue) {{ Rollback-ImportedCerts }} else {{ $true }}
+    Write-ExitStatus 9 "Unhandled error: $unhandled (certRollbackOk=$rbOk)"
+    exit 9
 }} finally {{
     if ($vddLockAcquired) {{
         try {{ $vddLock.ReleaseMutex() }} catch {{ }}
