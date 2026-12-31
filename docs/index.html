@@ -3,45 +3,74 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#07080B" />
+  <meta name="theme-color" content="#040507" />
   <meta name="description" content="My Computer v2.2.4 — Windows 11、HarmonyOS NEXT、Android 与网页版跨生态局域网互联套件。零账号、纯局域网/USB、低延迟触控板、双向文件剪贴板与手机飞鼠。" />
   <title>My Computer — 跨生态纯局域网互联套件</title>
   <link rel="icon" type="image/png" href="icon.png" />
   <style>
     :root {
-      /* Monochrome obsidian + frosted glass base */
-      --bg-0: #07080B;
-      --bg-1: #0D0F14;
-      --bg-2: #14171F;
-      --surface-glass: rgba(19, 21, 28, 0.58);
-      --surface-glass-strong: rgba(23, 26, 35, 0.78);
-      --surface-glass-hover: rgba(30, 34, 46, 0.74);
-      --border-subtle: rgba(255, 255, 255, 0.085);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --ink-1: #F8FAFC;
-      --ink-2: #B3B9C6;
-      --ink-3: #767E90;
+      /* Layer 0: True neutral obsidian / graphite / titanium monochrome base */
+      --bg-0: #040507;
+      --bg-1: #090A0E;
+      --bg-2: #111319;
+      --well-0: #06070A;
+      --well-bg: linear-gradient(180deg, rgba(4, 5, 8, 0.88) 0%, rgba(9, 10, 14, 0.82) 100%);
 
-      /* App-icon inspired bright icy-blue frosted glass accents (docs/app_icon_1024.png) */
-      --blue-ice: #B8E0FF;
-      --blue-bright: #5BA8FF;
-      --blue-mid: #3F7FE0;
-      --blue-deep: #2E5285;
-      --grad-btn: linear-gradient(135deg, #86C8FF 0%, #4C96F7 52%, #3169C4 100%);
-      --grad-btn-hover: linear-gradient(135deg, #9DD4FF 0%, #5CA3FF 52%, #3A76D6 100%);
-      --grad-rim: linear-gradient(135deg, rgba(184, 224, 255, 0.42), rgba(91, 168, 255, 0.14) 45%, rgba(255, 255, 255, 0.05));
-      --glow-blue: rgba(91, 168, 255, 0.24);
+      /* Layer 2: Machined frosted glass & brushed titanium surfaces */
+      --surface-glass: linear-gradient(166deg, rgba(31, 34, 42, 0.62) 0%, rgba(14, 15, 20, 0.86) 54%, rgba(9, 10, 14, 0.94) 100%);
+      --surface-glass-hover: linear-gradient(166deg, rgba(39, 43, 53, 0.72) 0%, rgba(17, 19, 25, 0.90) 54%, rgba(11, 13, 18, 0.96) 100%);
+      --surface-glass-strong: linear-gradient(165deg, rgba(34, 38, 47, 0.84) 0%, rgba(13, 15, 20, 0.95) 100%);
 
-      /* Monochrome test badge matching HarmonyOS & Android app UI */
-      --pill-bg: #27272A;
-      --pill-ink: #D4D4D8;
-      --pill-border: #3F3F46;
+      /* Machined borders & specular edges */
+      --border-hairline: rgba(255, 255, 255, 0.075);
+      --border-subtle: rgba(255, 255, 255, 0.10);
+      --border-mid: rgba(255, 255, 255, 0.16);
+      --border-strong: rgba(255, 255, 255, 0.24);
+      --rim-specular: rgba(255, 255, 255, 0.20);
 
-      --radius-xl: 26px;
-      --radius-lg: 18px;
+      /* High-contrast neutral titanium ink hierarchy */
+      --ink-1: #F6F8FB;
+      --ink-2: #A6ADB9;
+      --ink-3: #6D7483;
+
+      /* Layer 3: Surgical bright-blue liquid-glass accent (from docs/app_icon_1024.png) */
+      --blue-ice: #CFEAFF;
+      --blue-bright: #4EA8FF;
+      --blue-mid: #287EFF;
+      --blue-deep: #1752C4;
+      --blue-glow: rgba(78, 168, 255, 0.30);
+      --blue-soft: rgba(78, 168, 255, 0.11);
+      --blue-rim: rgba(176, 224, 255, 0.38);
+      --grad-btn: linear-gradient(135deg, #7EC7FF 0%, #3E94FF 46%, #1D61DC 100%);
+      --grad-btn-hover: linear-gradient(135deg, #98D4FF 0%, #52A2FF 46%, #266EEA 100%);
+
+      /* Monochrome test badge matching HarmonyOS & Android app UI redline */
+      --pill-bg: #1E2026;
+      --pill-ink: #D8DCE5;
+      --pill-border: #383C46;
+
+      --radius-2xl: 28px;
+      --radius-xl: 22px;
+      --radius-lg: 16px;
       --radius-md: 12px;
-      --shadow-glass: 0 26px 70px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.1);
-      --shadow-soft: 0 14px 36px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      --radius-sm: 9px;
+
+      /* Multi-layered physical elevation & optical depth shadows */
+      --shadow-chassis:
+        0 48px 110px -26px rgba(0, 0, 0, 0.94),
+        0 18px 42px -14px rgba(0, 0, 0, 0.78),
+        inset 0 1px 0 rgba(255, 255, 255, 0.20),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+      --shadow-card:
+        0 26px 60px -24px rgba(0, 0, 0, 0.88),
+        0 10px 22px -12px rgba(0, 0, 0, 0.68),
+        inset 0 1px 0 rgba(255, 255, 255, 0.15),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.52);
+      --shadow-well:
+        inset 0 2px 12px rgba(0, 0, 0, 0.78),
+        inset 0 1px 0 rgba(0, 0, 0, 0.65),
+        0 1px 0 rgba(255, 255, 255, 0.06);
+
       --max-w: 1140px;
     }
 
@@ -57,6 +86,7 @@
       color: var(--ink-1);
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", sans-serif;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       text-rendering: optimizeLegibility;
       overflow-x: hidden;
     }
@@ -64,9 +94,10 @@
     body {
       min-height: 100vh;
       background:
-        radial-gradient(960px 520px at 50% -10%, rgba(91, 168, 255, 0.14), transparent 64%),
-        radial-gradient(620px 420px at 84% 18%, rgba(184, 224, 255, 0.07), transparent 68%),
-        radial-gradient(560px 380px at 12% 58%, rgba(63, 127, 224, 0.065), transparent 70%),
+        radial-gradient(960px 460px at 50% -6%, rgba(78, 168, 255, 0.14), transparent 62%),
+        radial-gradient(580px 300px at 50% 2%, rgba(255, 255, 255, 0.055), transparent 66%),
+        radial-gradient(540px 380px at 90% 38%, rgba(78, 168, 255, 0.045), transparent 72%),
+        radial-gradient(520px 360px at 8% 72%, rgba(255, 255, 255, 0.03), transparent 74%),
         var(--bg-0);
       color: var(--ink-1);
       line-height: 1.65;
@@ -74,17 +105,44 @@
       position: relative;
     }
 
+    /* Precision architectural micro-grid + intersection ticks */
     .bg-grid {
       position: fixed;
       inset: 0;
       pointer-events: none;
       z-index: 0;
       background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.028) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+        radial-gradient(circle at 0 0, rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+        linear-gradient(to right, rgba(255, 255, 255, 0.022) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.022) 1px, transparent 1px);
       background-size: 64px 64px;
-      mask-image: radial-gradient(ellipse 86% 68% at 50% 18%, #000 18%, transparent 80%);
-      -webkit-mask-image: radial-gradient(ellipse 86% 68% at 50% 18%, #000 18%, transparent 80%);
+      mask-image: radial-gradient(ellipse 88% 66% at 50% 14%, #000 14%, transparent 80%);
+      -webkit-mask-image: radial-gradient(ellipse 88% 66% at 50% 14%, #000 14%, transparent 80%);
+    }
+
+    /* Subtle anodized studio grain texture for physical material depth */
+    .bg-grain {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.036;
+      background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      background-size: 180px 180px;
+    }
+
+    /* Top optical scroll progress hairline */
+    .scroll-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 2px;
+      width: 0%;
+      z-index: 90;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.4), var(--blue-bright), var(--blue-ice));
+      box-shadow: 0 0 14px rgba(78, 168, 255, 0.85);
+      pointer-events: none;
+      transition: width 0.08s linear;
     }
 
     a {
@@ -92,14 +150,23 @@
       text-decoration: none;
     }
 
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible,
+    [tabindex="0"]:focus-visible {
+      outline: 2px solid var(--blue-bright);
+      outline-offset: 2px;
+    }
+
     code {
       font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
-      font-size: 0.9em;
-      padding: 1px 6px;
+      font-size: 0.86em;
+      padding: 2px 7px;
       border-radius: 6px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #E2E8F0;
+      background: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
+      color: #E7EBF3;
     }
 
     .container {
@@ -111,47 +178,87 @@
       z-index: 1;
     }
 
-    /* Monochrome test badge matching HarmonyOS & Android app UI */
+    /* Etched architectural hairline divider */
+    .sec-divider {
+      height: 1px;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      position: relative;
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.09) 25%, rgba(207, 234, 255, 0.22) 50%, rgba(255, 255, 255, 0.09) 75%, transparent 100%);
+    }
+
+    .sec-divider::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: -2px;
+      transform: translateX(-50%);
+      width: 28px;
+      height: 5px;
+      border-radius: 999px;
+      background: radial-gradient(circle, rgba(78, 168, 255, 0.45) 0%, transparent 72%);
+      pointer-events: none;
+    }
+
+    /* Monochrome test badge matching HarmonyOS & Android app UI redline */
     .test-badge {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 1px 7px;
+      padding: 1px 8px;
       font-size: 11px;
       font-weight: 600;
       line-height: 1.5;
       letter-spacing: 0.02em;
       color: var(--pill-ink);
-      background: var(--pill-bg);
+      background: linear-gradient(180deg, #272A32 0%, #1A1C22 100%);
       border: 1px solid var(--pill-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 3px rgba(0, 0, 0, 0.45);
       border-radius: 999px;
       vertical-align: middle;
       white-space: nowrap;
     }
 
-    /* Navigation */
+    /* Floating Machined Glass Navigation */
     .nav-wrap {
       position: sticky;
       top: 0;
-      z-index: 50;
+      z-index: 60;
       padding: 14px 20px;
+      transition: padding 0.25s ease;
+    }
+
+    .nav-wrap.scrolled {
+      padding: 10px 20px;
     }
 
     .nav {
       max-width: var(--max-w);
       margin: 0 auto;
       height: 58px;
-      padding: 0 14px 0 14px;
+      padding: 0 10px 0 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      background: rgba(13, 15, 21, 0.72);
-      border: 1px solid rgba(184, 224, 255, 0.13);
+      background: linear-gradient(180deg, rgba(25, 27, 34, 0.80) 0%, rgba(11, 12, 16, 0.88) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
       border-radius: 999px;
-      backdrop-filter: blur(24px) saturate(160%);
-      -webkit-backdrop-filter: blur(24px) saturate(160%);
-      box-shadow: 0 12px 38px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(184, 224, 255, 0.14);
+      backdrop-filter: blur(28px) saturate(150%);
+      -webkit-backdrop-filter: blur(28px) saturate(150%);
+      box-shadow:
+        0 20px 50px rgba(0, 0, 0, 0.72),
+        inset 0 1px 0 rgba(255, 255, 255, 0.18),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+      transition: background 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .nav-wrap.scrolled .nav {
+      background: linear-gradient(180deg, rgba(17, 19, 24, 0.92) 0%, rgba(9, 10, 14, 0.96) 100%);
+      border-color: rgba(255, 255, 255, 0.15);
+      box-shadow:
+        0 22px 58px rgba(0, 0, 0, 0.84),
+        inset 0 1px 0 rgba(255, 255, 255, 0.20);
     }
 
     .brand {
@@ -160,44 +267,71 @@
       gap: 10px;
       font-weight: 650;
       font-size: 15px;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .brand-icon-wrap {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      padding: 1px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.38), rgba(78, 168, 255, 0.42), rgba(255, 255, 255, 0.08));
+      box-shadow: 0 4px 14px rgba(40, 126, 255, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .brand img {
       width: 30px;
       height: 30px;
-      border-radius: 9px;
-      border: 1px solid rgba(184, 224, 255, 0.28);
-      box-shadow: 0 4px 14px rgba(76, 150, 247, 0.28);
+      border-radius: 8px;
+      display: block;
     }
 
     .brand-ver {
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
       font-size: 11px;
       font-weight: 600;
-      color: var(--blue-ice);
+      color: var(--ink-2);
       padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(91, 168, 255, 0.12);
-      border: 1px solid rgba(184, 224, 255, 0.24);
+      background: rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.55);
     }
 
     .nav-links {
       display: flex;
       align-items: center;
-      gap: 4px;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.55);
     }
 
     .nav-links a {
-      font-size: 13.5px;
+      font-size: 13px;
+      font-weight: 500;
       color: var(--ink-2);
-      padding: 7px 12px;
+      padding: 6px 12px;
       border-radius: 999px;
-      transition: color 0.18s ease, background 0.18s ease;
+      transition: color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
     }
 
     .nav-links a:hover {
       color: var(--ink-1);
       background: rgba(255, 255, 255, 0.065);
+    }
+
+    .nav-links a.active {
+      color: #FFFFFF;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.08) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 2px 8px rgba(0, 0, 0, 0.45);
     }
 
     .nav-actions {
@@ -206,6 +340,7 @@
       gap: 8px;
     }
 
+    /* Tactile Buttons — Liquid Blue Glass & Brushed Titanium Aluminum */
     .btn {
       display: inline-flex;
       align-items: center;
@@ -213,39 +348,85 @@
       gap: 8px;
       font-size: 13.5px;
       font-weight: 600;
-      padding: 9px 17px;
+      padding: 9px 18px;
       border-radius: 999px;
       border: 1px solid transparent;
       cursor: pointer;
-      transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, color 0.18s ease;
       white-space: nowrap;
     }
 
-    /* Bright icy-blue gradient accent button inspired by app_icon_1024.png */
+    .btn:active {
+      transform: translateY(0) scale(0.982);
+    }
+
     .btn-primary {
       background: var(--grad-btn);
       color: #FFFFFF;
-      border-color: rgba(184, 224, 255, 0.36);
-      box-shadow: 0 8px 26px rgba(76, 150, 247, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+      border-color: rgba(207, 234, 255, 0.48);
+      box-shadow:
+        0 12px 30px -6px rgba(40, 126, 255, 0.56),
+        0 2px 6px rgba(0, 0, 0, 0.5),
+        inset 0 1px 0 rgba(255, 255, 255, 0.54),
+        inset 0 -1px 0 rgba(10, 38, 108, 0.62);
+      text-shadow: 0 1px 2px rgba(8, 30, 82, 0.38);
+    }
+
+    .btn-primary::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.26) 0%, transparent 52%);
+      pointer-events: none;
+    }
+
+    .btn-primary::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 65%;
+      height: 100%;
+      background: linear-gradient(105deg, transparent 0%, rgba(255, 255, 255, 0.32) 50%, transparent 100%);
+      transition: left 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
     }
 
     .btn-primary:hover {
       background: var(--grad-btn-hover);
       transform: translateY(-1px);
-      box-shadow: 0 12px 32px rgba(91, 168, 255, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.46);
+      box-shadow:
+        0 16px 38px -6px rgba(78, 168, 255, 0.66),
+        0 4px 12px rgba(0, 0, 0, 0.55),
+        inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    }
+
+    .btn-primary:hover::after {
+      left: 145%;
     }
 
     .btn-ghost {
-      background: rgba(255, 255, 255, 0.045);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.03) 100%);
       color: var(--ink-1);
-      border-color: var(--border-subtle);
-      backdrop-filter: blur(12px);
+      border-color: rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow:
+        0 6px 18px rgba(0, 0, 0, 0.42),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.4);
     }
 
     .btn-ghost:hover {
-      background: rgba(91, 168, 255, 0.1);
-      border-color: rgba(184, 224, 255, 0.28);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.06) 100%);
+      border-color: rgba(207, 234, 255, 0.36);
       transform: translateY(-1px);
+      box-shadow:
+        0 10px 26px rgba(0, 0, 0, 0.52),
+        0 0 20px rgba(78, 168, 255, 0.16),
+        inset 0 1px 0 rgba(255, 255, 255, 0.24);
     }
 
     .menu-toggle {
@@ -253,8 +434,8 @@
       width: 36px;
       height: 36px;
       border-radius: 999px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-mid);
+      background: rgba(255, 255, 255, 0.06);
       color: var(--ink-1);
       align-items: center;
       justify-content: center;
@@ -265,12 +446,13 @@
       display: none;
       max-width: var(--max-w);
       margin: 8px auto 0;
-      padding: 12px;
+      padding: 10px;
       border-radius: var(--radius-lg);
-      background: rgba(13, 15, 21, 0.94);
-      border: 1px solid rgba(184, 224, 255, 0.18);
-      backdrop-filter: blur(24px);
-      -webkit-backdrop-filter: blur(24px);
+      background: rgba(11, 12, 16, 0.96);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      backdrop-filter: blur(26px);
+      -webkit-backdrop-filter: blur(26px);
+      box-shadow: var(--shadow-chassis);
       flex-direction: column;
       gap: 4px;
     }
@@ -287,60 +469,109 @@
     }
 
     .mobile-drawer a:hover {
-      background: rgba(91, 168, 255, 0.12);
+      background: rgba(78, 168, 255, 0.12);
       color: var(--ink-1);
     }
 
     /* Hero */
     .hero {
-      padding: 62px 0 46px;
+      padding: 36px 0 54px;
     }
 
     .hero-top {
-      max-width: 780px;
+      max-width: 820px;
       margin: 0 auto;
       text-align: center;
     }
 
-    .eyebrow {
+    /* CNC Chamfered Floating Glass Emblem echoing app_icon_1024.png */
+    .hero-emblem-row {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      padding: 5px 14px 5px 9px;
-      border-radius: 999px;
-      background: rgba(19, 22, 30, 0.72);
-      border: 1px solid rgba(184, 224, 255, 0.2);
+      gap: 14px;
+      margin-bottom: 22px;
+      padding: 6px 16px 6px 6px;
+      border-radius: 20px;
+      background: linear-gradient(180deg, rgba(28, 31, 38, 0.80) 0%, rgba(12, 13, 18, 0.90) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 18px 40px -12px rgba(0, 0, 0, 0.85),
+        0 0 34px -8px rgba(78, 168, 255, 0.24),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    .hero-emblem {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      padding: 2px;
+      background: linear-gradient(150deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.06) 48%, rgba(78, 168, 255, 0.34) 100%);
+      box-shadow: 0 6px 16px rgba(40, 126, 255, 0.28);
+      flex-shrink: 0;
+    }
+
+    .hero-emblem img {
+      width: 100%;
+      height: 100%;
+      border-radius: 10px;
+      display: block;
+    }
+
+    .eyebrow-text {
+      display: flex;
+      align-items: center;
+      gap: 9px;
       font-size: 12.5px;
       color: var(--ink-2);
-      margin-bottom: 24px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(184, 224, 255, 0.18);
+      text-align: left;
+    }
+
+    .eyebrow-text strong {
+      color: var(--ink-1);
+      font-weight: 620;
     }
 
     .eyebrow-dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
-      background: #86C8FF;
-      box-shadow: 0 0 12px rgba(91, 168, 255, 0.9);
+      background: var(--blue-bright);
+      box-shadow: 0 0 0 3px rgba(78, 168, 255, 0.18), 0 0 14px rgba(78, 168, 255, 0.95);
+      animation: dotBreath 2.8s ease-in-out infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes dotBreath {
+      0%, 100% { box-shadow: 0 0 0 3px rgba(78, 168, 255, 0.16), 0 0 12px rgba(78, 168, 255, 0.85); }
+      50% { box-shadow: 0 0 0 5px rgba(78, 168, 255, 0.30), 0 0 18px rgba(207, 234, 255, 1); }
     }
 
     h1 {
-      font-size: clamp(36px, 6vw, 64px);
+      font-size: clamp(36px, 5.6vw, 60px);
       font-weight: 700;
-      line-height: 1.09;
-      letter-spacing: -0.035em;
-      background: linear-gradient(180deg, #FFFFFF 0%, #E2ECF7 62%, #9CB4CF 100%);
+      line-height: 1.1;
+      letter-spacing: -0.038em;
+      background: linear-gradient(180deg, #FFFFFF 0%, #EFF2F7 56%, #99A1B0 100%);
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
-      margin-bottom: 20px;
+      margin-bottom: 18px;
+    }
+
+    .h1-accent {
+      background: linear-gradient(135deg, #FFFFFF 0%, #CFEAFF 38%, #54ADFF 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      filter: drop-shadow(0 0 28px rgba(78, 168, 255, 0.24));
     }
 
     .hero-sub {
-      font-size: clamp(15px, 2vw, 18px);
+      font-size: clamp(15px, 1.85vw, 17px);
       color: var(--ink-2);
-      max-width: 650px;
-      margin: 0 auto 30px;
+      max-width: 620px;
+      margin: 0 auto 26px;
       line-height: 1.72;
     }
 
@@ -350,7 +581,7 @@
       align-items: center;
       justify-content: center;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 24px;
     }
 
     .hero-cta .btn {
@@ -358,33 +589,81 @@
       font-size: 14.5px;
     }
 
-    .hero-meta {
-      display: flex;
+    /* Clean Etched Architectural Spec Bar (replaces nested pill-in-pill) */
+    .hero-spec-bar {
+      display: inline-flex;
       flex-wrap: wrap;
+      align-items: center;
       justify-content: center;
-      gap: 10px 20px;
-      font-size: 12.5px;
-      color: var(--ink-3);
+      border-radius: 14px;
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      box-shadow: var(--shadow-well);
+      overflow: hidden;
     }
 
-    /* Interactive Frosted Dual-Screen Glass Stage */
-    .stage-shell {
-      margin-top: 48px;
+    .hero-spec-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      font-size: 12.2px;
+      color: var(--ink-2);
       position: relative;
-      border-radius: var(--radius-xl);
+    }
+
+    .hero-spec-item + .hero-spec-item::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 24%;
+      bottom: 24%;
+      width: 1px;
+      background: rgba(255, 255, 255, 0.10);
+    }
+
+    .hero-spec-item i {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--blue-bright);
+      box-shadow: 0 0 8px rgba(78, 168, 255, 0.85);
+      display: inline-block;
+    }
+
+    /* Interactive Machined Dual-Screen Optical Glass Stage */
+    .stage-shell {
+      margin-top: 38px;
+      position: relative;
+      border-radius: var(--radius-2xl);
       padding: 1px;
-      background: var(--grad-rim);
-      box-shadow: 0 38px 96px rgba(0, 0, 0, 0.68), 0 0 80px rgba(76, 150, 247, 0.08);
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.28) 0%, rgba(207, 234, 255, 0.26) 24%, rgba(255, 255, 255, 0.06) 60%, rgba(78, 168, 255, 0.18) 100%);
+      box-shadow: var(--shadow-chassis), 0 0 110px -28px rgba(40, 126, 255, 0.20);
+      overflow: hidden;
+    }
+
+    /* Precision top specular catchlight */
+    .stage-shell::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 12%;
+      right: 12%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65) 32%, rgba(140, 210, 255, 0.96) 50%, rgba(255, 255, 255, 0.65) 68%, transparent);
+      z-index: 4;
+      pointer-events: none;
     }
 
     .stage-inner {
-      border-radius: calc(var(--radius-xl) - 1px);
+      border-radius: calc(var(--radius-2xl) - 1px);
       background:
-        radial-gradient(560px 260px at 50% 0%, rgba(91, 168, 255, 0.12), transparent 72%),
-        rgba(13, 15, 21, 0.88);
-      backdrop-filter: blur(28px) saturate(150%);
-      -webkit-backdrop-filter: blur(28px) saturate(150%);
-      padding: 22px;
+        radial-gradient(660px 280px at 50% -12%, rgba(78, 168, 255, 0.12), transparent 72%),
+        linear-gradient(180deg, rgba(18, 20, 26, 0.95) 0%, rgba(9, 10, 14, 0.98) 100%);
+      backdrop-filter: blur(32px) saturate(145%);
+      -webkit-backdrop-filter: blur(32px) saturate(145%);
+      padding: 20px 22px 22px;
+      position: relative;
     }
 
     .stage-bar {
@@ -393,17 +672,18 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding-bottom: 18px;
-      border-bottom: 1px solid var(--border-subtle);
-      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 18px;
     }
 
     .stage-tabs {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
-      background: rgba(255, 255, 255, 0.035);
-      border: 1px solid var(--border-subtle);
+      gap: 4px;
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: var(--shadow-well);
       padding: 4px;
       border-radius: 999px;
     }
@@ -413,25 +693,30 @@
       background: transparent;
       color: var(--ink-2);
       font-size: 13px;
-      font-weight: 550;
+      font-weight: 560;
       padding: 7px 14px;
       border-radius: 999px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
-      transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+      transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     }
 
     .stage-tab:hover {
       color: var(--ink-1);
+      background: rgba(255, 255, 255, 0.05);
     }
 
     .stage-tab.active {
-      background: linear-gradient(135deg, rgba(134, 200, 255, 0.22), rgba(76, 150, 247, 0.16));
-      border-color: rgba(184, 224, 255, 0.32);
+      background: linear-gradient(180deg, rgba(78, 168, 255, 0.26) 0%, rgba(29, 97, 220, 0.20) 100%);
+      border-color: rgba(176, 224, 255, 0.42);
       color: #FFFFFF;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      box-shadow:
+        0 4px 14px rgba(0, 0, 0, 0.42),
+        0 0 18px -4px rgba(78, 168, 255, 0.35),
+        inset 0 1px 0 rgba(255, 255, 255, 0.32);
     }
 
     .stage-telemetry {
@@ -439,42 +724,102 @@
       align-items: center;
       gap: 10px;
       font-family: ui-monospace, "SF Mono", "Cascadia Code", Consolas, monospace;
-      font-size: 12px;
+      font-size: 11.6px;
+      font-variant-numeric: tabular-nums;
     }
 
     .telemetry-chip {
-      padding: 4px 11px;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 13px;
       border-radius: 999px;
-      background: rgba(91, 168, 255, 0.08);
-      border: 1px solid rgba(184, 224, 255, 0.2);
-      color: var(--blue-ice);
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.095);
+      box-shadow: var(--shadow-well);
+      color: var(--ink-2);
+    }
+
+    .telemetry-chip::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--blue-bright);
+      box-shadow: 0 0 10px rgba(78, 168, 255, 0.95);
+      flex-shrink: 0;
     }
 
     .stage-canvas {
       display: grid;
-      grid-template-columns: 1.25fr 1fr;
-      gap: 20px;
+      grid-template-columns: 1.32fr 0.96fr;
+      gap: 18px;
       align-items: stretch;
     }
 
-    /* Dual-screen layered frosted glass visual echoing docs/app_icon_1024.png */
+    /* Recessed Optical Hardware Chamber echoing app_icon_1024.png */
     .device-visual {
       position: relative;
-      min-height: 300px;
-      border-radius: var(--radius-lg);
+      min-height: 318px;
+      border-radius: var(--radius-xl);
       background:
-        radial-gradient(420px 240px at 32% 28%, rgba(134, 200, 255, 0.16), transparent 68%),
-        radial-gradient(360px 220px at 76% 74%, rgba(55, 80, 119, 0.28), transparent 72%),
-        rgba(9, 11, 16, 0.86);
-      border: 1px solid rgba(184, 224, 255, 0.14);
-      padding: 24px;
+        radial-gradient(420px 230px at 36% 24%, rgba(78, 168, 255, 0.16), transparent 68%),
+        radial-gradient(320px 220px at 74% 80%, rgba(255, 255, 255, 0.045), transparent 72%),
+        linear-gradient(180deg, #06070B 0%, #090B10 100%);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      box-shadow: var(--shadow-well);
+      padding: 28px 22px 34px;
       display: flex;
       align-items: center;
       justify-content: center;
       overflow: hidden;
     }
 
-    /* Subtle frosted glass dual-screen silhouette behind nodes */
+    /* Subtle precision dot matrix inside optical bench */
+    .device-visual::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        radial-gradient(circle at 50% 50%, rgba(255, 255, 255, 0.085) 1px, transparent 1px);
+      background-size: 20px 20px;
+      mask-image: radial-gradient(ellipse 78% 76% at 50% 50%, #000 12%, transparent 82%);
+      -webkit-mask-image: radial-gradient(ellipse 78% 76% at 50% 50%, #000 12%, transparent 82%);
+      pointer-events: none;
+    }
+
+    /* Corner registration marks & bottom optical scale ruler */
+    .bench-mark {
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-color: rgba(255, 255, 255, 0.18);
+      border-style: solid;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .bench-mark.tl { top: 12px; left: 12px; border-width: 1px 0 0 1px; }
+    .bench-mark.tr { top: 12px; right: 12px; border-width: 1px 1px 0 0; }
+    .bench-mark.bl { bottom: 12px; left: 12px; border-width: 0 0 1px 1px; }
+    .bench-mark.br { bottom: 12px; right: 12px; border-width: 0 1px 1px 0; }
+
+    .bench-scale {
+      position: absolute;
+      bottom: 10px;
+      left: 24px;
+      right: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: rgba(255, 255, 255, 0.28);
+      pointer-events: none;
+      z-index: 2;
+    }
+
+    /* Dual-screen frosted silver + luminous blue liquid-glass sculpture echoing app_icon_1024.png */
     .glass-layers-bg {
       position: absolute;
       inset: 0;
@@ -484,86 +829,162 @@
 
     .glass-plate-back {
       position: absolute;
-      width: 240px;
-      height: 150px;
+      width: 266px;
+      height: 162px;
       left: 50%;
       top: 50%;
-      transform: translate(-66%, -60%) rotate(-3deg);
-      border-radius: 20px;
-      background: linear-gradient(145deg, rgba(184, 224, 255, 0.14), rgba(57, 89, 128, 0.08));
-      border: 1px solid rgba(184, 224, 255, 0.18);
-      filter: blur(0.4px);
+      transform: translate(-64%, -60%) rotate(-3.5deg);
+      border-radius: 24px;
+      background: linear-gradient(145deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.03) 60%, rgba(255, 255, 255, 0.01) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow:
+        0 20px 40px rgba(0, 0, 0, 0.5),
+        inset 0 1px 0 rgba(255, 255, 255, 0.30);
     }
 
     .glass-plate-front {
       position: absolute;
-      width: 240px;
-      height: 150px;
+      width: 266px;
+      height: 162px;
       left: 50%;
       top: 50%;
-      transform: translate(-34%, -38%) rotate(2deg);
-      border-radius: 20px;
-      background: linear-gradient(145deg, rgba(134, 200, 255, 0.1), rgba(46, 82, 133, 0.16));
-      border: 1px solid rgba(184, 224, 255, 0.22);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
+      transform: translate(-36%, -34%) rotate(2.5deg);
+      border-radius: 24px;
+      background: linear-gradient(135deg, rgba(126, 199, 255, 0.24) 0%, rgba(40, 126, 255, 0.14) 50%, rgba(16, 48, 120, 0.06) 100%);
+      border: 1px solid rgba(190, 230, 255, 0.38);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow:
+        0 24px 50px rgba(0, 0, 0, 0.58),
+        0 0 44px -8px rgba(78, 168, 255, 0.26),
+        inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    }
+
+    .glass-plate-front::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: linear-gradient(125deg, rgba(255, 255, 255, 0.18) 0%, transparent 42%);
     }
 
     .mesh-layout {
       position: relative;
-      z-index: 1;
+      z-index: 3;
       width: 100%;
       display: grid;
-      grid-template-columns: 1fr auto 1.22fr auto 1fr;
-      align-items: center;
+      grid-template-columns: 1fr auto 1.16fr auto 1fr;
+      align-items: stretch;
       gap: 10px;
     }
 
     .dev-node {
-      border-radius: 16px;
-      padding: 16px 14px;
-      background: rgba(15, 18, 26, 0.68);
-      border: 1px solid var(--border-subtle);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      position: relative;
+      border-radius: 17px;
+      padding: 18px 12px 16px;
+      background: linear-gradient(170deg, rgba(24, 27, 34, 0.76), rgba(10, 11, 15, 0.90));
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       text-align: center;
-      transition: transform 0.25s ease, border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease;
-      opacity: 0.56;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease, opacity 0.25s ease;
+      opacity: 0.42;
+      filter: grayscale(0.55);
+    }
+
+    .dev-node:hover {
+      border-color: rgba(207, 234, 255, 0.44);
+    }
+
+    .dev-node-led {
+      position: absolute;
+      top: 11px;
+      right: 11px;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      transition: background 0.25s ease, box-shadow 0.25s ease;
     }
 
     .dev-node.lit {
       opacity: 1;
-      background: linear-gradient(160deg, rgba(134, 200, 255, 0.14), rgba(22, 26, 38, 0.84));
-      border-color: rgba(184, 224, 255, 0.34);
+      filter: none;
+      background: linear-gradient(165deg, rgba(38, 42, 52, 0.86) 0%, rgba(14, 16, 22, 0.94) 100%);
+      border-color: rgba(176, 224, 255, 0.38);
       transform: translateY(-2px);
-      box-shadow: 0 16px 36px rgba(0, 0, 0, 0.48), 0 0 28px rgba(91, 168, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      box-shadow:
+        0 20px 38px -10px rgba(0, 0, 0, 0.78),
+        0 0 32px -6px rgba(78, 168, 255, 0.24),
+        inset 0 1px 0 rgba(255, 255, 255, 0.28),
+        inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+    }
+
+    .dev-node.lit .dev-node-led {
+      background: var(--blue-bright);
+      box-shadow: 0 0 10px rgba(78, 168, 255, 0.98);
+    }
+
+    .dev-node-ico {
+      width: 44px;
+      height: 44px;
+      margin: 0 auto 11px;
+      border-radius: 13px;
+      background: linear-gradient(180deg, rgba(6, 7, 10, 0.85), rgba(14, 16, 22, 0.75));
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7), 0 1px 0 rgba(255, 255, 255, 0.07);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-2);
+      transition: color 0.25s ease, border-color 0.25s ease, background 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .dev-node.lit .dev-node-ico {
+      color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.34);
+      background: linear-gradient(145deg, rgba(78, 168, 255, 0.20), rgba(10, 13, 20, 0.78));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 18px -4px rgba(78, 168, 255, 0.35);
     }
 
     .dev-node svg {
-      width: 28px;
-      height: 28px;
-      color: var(--blue-ice);
-      margin-bottom: 8px;
+      width: 22px;
+      height: 22px;
     }
 
     .dev-node-title {
       font-size: 13px;
-      font-weight: 600;
+      font-weight: 650;
       color: var(--ink-1);
+      letter-spacing: -0.01em;
+      white-space: nowrap;
     }
 
     .dev-node-sub {
-      font-size: 11.5px;
+      font-size: 11.4px;
       color: var(--ink-2);
-      margin-top: 3px;
+      margin-top: 5px;
+      line-height: 1.4;
+    }
+
+    .link-wire-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .link-wire {
-      width: 34px;
+      width: 38px;
       height: 2px;
-      background: linear-gradient(90deg, rgba(91, 168, 255, 0.18), rgba(184, 224, 255, 0.72), rgba(91, 168, 255, 0.18));
+      background: linear-gradient(90deg, rgba(78, 168, 255, 0.20), rgba(207, 234, 255, 0.78), rgba(78, 168, 255, 0.20));
       position: relative;
       border-radius: 99px;
+      transition: opacity 0.25s ease, background 0.25s ease;
     }
 
     .link-wire::after {
@@ -571,46 +992,67 @@
       position: absolute;
       top: -2px;
       left: 0;
-      width: 11px;
+      width: 14px;
       height: 6px;
       border-radius: 99px;
-      background: #B8E0FF;
-      box-shadow: 0 0 10px #5BA8FF;
-      opacity: 0.88;
-      animation: wirePulse 2.3s ease-in-out infinite;
+      background: var(--blue-ice);
+      box-shadow: 0 0 14px var(--blue-bright);
+      opacity: 0.95;
+      animation: wirePulse 2.1s ease-in-out infinite;
+    }
+
+    .link-wire.off {
+      background: repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.20) 0 4px, transparent 4px 8px);
+      opacity: 0.42;
+    }
+
+    .link-wire.off::after {
+      display: none;
     }
 
     @keyframes wirePulse {
-      0% { left: 0; opacity: 0.18; }
-      50% { opacity: 0.95; }
-      100% { left: calc(100% - 11px); opacity: 0.18; }
+      0% { left: 0; opacity: 0.15; }
+      50% { opacity: 1; }
+      100% { left: calc(100% - 14px); opacity: 0.15; }
     }
 
     .stage-detail {
-      border-radius: var(--radius-lg);
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border-subtle);
-      padding: 22px;
+      border-radius: var(--radius-xl);
+      background: linear-gradient(170deg, rgba(26, 29, 36, 0.62) 0%, rgba(11, 12, 16, 0.84) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 0 -1px 0 rgba(0, 0, 0, 0.45);
+      padding: 24px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 16px;
+      gap: 18px;
+    }
+
+    .stage-detail-kicker {
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 11px;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: var(--blue-bright);
+      margin-bottom: 7px;
     }
 
     .stage-detail h3 {
-      font-size: 19px;
-      font-weight: 650;
-      letter-spacing: -0.015em;
+      font-size: 20px;
+      font-weight: 660;
+      letter-spacing: -0.02em;
       display: flex;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      color: var(--ink-1);
     }
 
     .stage-detail p {
-      font-size: 14px;
+      font-size: 13.8px;
       color: var(--ink-2);
-      margin-top: 8px;
+      margin-top: 10px;
+      line-height: 1.72;
     }
 
     .stage-specs {
@@ -620,29 +1062,31 @@
     }
 
     .spec-box {
-      padding: 12px;
-      border-radius: 12px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid var(--border-subtle);
+      padding: 13px 14px;
+      border-radius: var(--radius-md);
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      box-shadow: var(--shadow-well);
     }
 
     .spec-label {
-      font-size: 11px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 10.6px;
       color: var(--ink-3);
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.07em;
     }
 
     .spec-val {
-      font-size: 13.5px;
+      font-size: 13.4px;
       font-weight: 600;
       color: var(--ink-1);
-      margin-top: 3px;
+      margin-top: 4px;
     }
 
-    /* Section chrome */
+    /* Section Chrome */
     section {
-      padding: 66px 0;
+      padding: 72px 0;
     }
 
     .sec-head {
@@ -650,48 +1094,84 @@
       flex-wrap: wrap;
       align-items: flex-end;
       justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 30px;
+      gap: 18px;
+      margin-bottom: 34px;
     }
 
     .sec-kicker {
-      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 11.4px;
       font-weight: 600;
-      letter-spacing: 0.12em;
+      letter-spacing: 0.14em;
       text-transform: uppercase;
       color: var(--blue-bright);
-      margin-bottom: 8px;
+      margin-bottom: 10px;
+    }
+
+    .sec-kicker::before {
+      content: "";
+      width: 16px;
+      height: 1px;
+      background: linear-gradient(90deg, var(--blue-bright), transparent);
+      display: inline-block;
     }
 
     .sec-title {
-      font-size: clamp(24px, 3.6vw, 34px);
+      font-size: clamp(25px, 3.6vw, 35px);
       font-weight: 700;
-      letter-spacing: -0.025em;
-      color: var(--ink-1);
+      letter-spacing: -0.028em;
+      background: linear-gradient(180deg, #FFFFFF 0%, #D4D9E3 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
       line-height: 1.18;
     }
 
     .sec-desc {
-      max-width: 450px;
+      max-width: 470px;
       font-size: 14px;
       color: var(--ink-2);
+      line-height: 1.72;
     }
 
-    /* Glass Panel */
+    /* Machined Glass Panel with Cursor-Reactive Optical Specular Reflection */
     .glass {
+      position: relative;
       background: var(--surface-glass);
       border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-lg);
-      backdrop-filter: blur(20px) saturate(145%);
-      -webkit-backdrop-filter: blur(20px) saturate(145%);
-      box-shadow: var(--shadow-soft);
-      transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+      border-radius: var(--radius-xl);
+      backdrop-filter: blur(24px) saturate(140%);
+      -webkit-backdrop-filter: blur(24px) saturate(140%);
+      box-shadow: var(--shadow-card);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, background 0.22s ease, box-shadow 0.22s ease;
+      overflow: hidden;
+    }
+
+    .glass::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 0%), rgba(207, 234, 255, 0.095), transparent 60%);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
     }
 
     .glass:hover {
-      border-color: rgba(184, 224, 255, 0.24);
+      border-color: rgba(255, 255, 255, 0.20);
       background: var(--surface-glass-hover);
-      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(184, 224, 255, 0.14);
+      box-shadow:
+        0 30px 68px -22px rgba(0, 0, 0, 0.92),
+        0 0 0 1px rgba(176, 224, 255, 0.11),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    .glass:hover::after {
+      opacity: 1;
     }
 
     /* Platforms Grid */
@@ -702,10 +1182,33 @@
     }
 
     .platform-card {
-      padding: 22px;
+      padding: 24px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 13px;
+    }
+
+    .platform-card:hover {
+      transform: translateY(-2px);
+    }
+
+    /* Anchor Host card subtle machined emphasis */
+    .platform-card.host-card {
+      background:
+        radial-gradient(300px 160px at 100% 0%, rgba(78, 168, 255, 0.13), transparent 72%),
+        var(--surface-glass-strong);
+      border-color: rgba(176, 224, 255, 0.24);
+    }
+
+    .platform-card.host-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 14%;
+      right: 14%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(207, 234, 255, 0.72), transparent);
+      pointer-events: none;
     }
 
     .platform-head {
@@ -716,15 +1219,32 @@
     }
 
     .platform-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: linear-gradient(145deg, rgba(134, 200, 255, 0.16), rgba(55, 80, 119, 0.16));
-      border: 1px solid rgba(184, 224, 255, 0.24);
+      width: 42px;
+      height: 42px;
+      border-radius: 13px;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.02));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow:
+        0 8px 16px rgba(0, 0, 0, 0.48),
+        inset 0 1px 0 rgba(255, 255, 255, 0.20);
       display: inline-flex;
       align-items: center;
       justify-content: center;
+      color: var(--ink-1);
+      transition: border-color 0.22s ease, color 0.22s ease, background 0.22s ease;
+    }
+
+    .platform-card.host-card .platform-icon {
       color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.34);
+      background: linear-gradient(145deg, rgba(78, 168, 255, 0.20), rgba(16, 26, 46, 0.42));
+    }
+
+    .platform-card:hover .platform-icon,
+    .dl-card:hover .platform-icon {
+      color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.38);
+      background: linear-gradient(145deg, rgba(78, 168, 255, 0.22), rgba(18, 30, 52, 0.36));
     }
 
     .platform-icon svg {
@@ -733,17 +1253,25 @@
     }
 
     .platform-role {
-      font-size: 11.5px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 11px;
       color: var(--ink-3);
-      padding: 3px 9px;
+      padding: 4px 10px;
       border-radius: 999px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.085);
+      background: var(--well-bg);
+      box-shadow: var(--shadow-well);
+    }
+
+    .platform-card.host-card .platform-role {
+      color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.24);
     }
 
     .platform-card h3 {
       font-size: 17px;
-      font-weight: 650;
+      font-weight: 660;
+      letter-spacing: -0.015em;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -754,21 +1282,22 @@
       font-size: 13.5px;
       color: var(--ink-2);
       flex: 1;
+      line-height: 1.68;
     }
 
     .cap-row {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      padding-top: 10px;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
     }
 
     .cap-tag {
-      font-size: 11.5px;
+      font-size: 11.4px;
       color: var(--ink-2);
       background: rgba(255, 255, 255, 0.045);
-      border: 1px solid var(--border-subtle);
+      border: 1px solid rgba(255, 255, 255, 0.09);
       padding: 3px 9px;
       border-radius: 8px;
     }
@@ -777,9 +1306,10 @@
       color: var(--ink-3);
       background: transparent;
       border-style: dashed;
+      border-color: rgba(255, 255, 255, 0.12);
     }
 
-    /* Bento Features */
+    /* Bento Features with Recessed Industrial Micro-Visuals */
     .bento {
       display: grid;
       grid-template-columns: repeat(12, minmax(0, 1fr));
@@ -787,65 +1317,543 @@
     }
 
     .bento-card {
-      padding: 24px;
+      padding: 24px 26px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 14px;
+      gap: 16px;
+    }
+
+    .bento-card:hover {
+      transform: translateY(-2px);
     }
 
     .span-7 { grid-column: span 7; }
     .span-5 { grid-column: span 5; }
 
     .bento-head {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 10px;
-      color: var(--blue-ice);
-      font-size: 12.5px;
+      gap: 9px;
+      width: fit-content;
+      padding: 5px 12px 5px 9px;
+      border-radius: 999px;
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.095);
+      box-shadow: var(--shadow-well);
+      color: var(--ink-1);
+      font-size: 12px;
       font-weight: 600;
-      letter-spacing: 0.03em;
+      letter-spacing: 0.02em;
     }
 
     .bento-head svg {
-      width: 18px;
-      height: 18px;
+      width: 15px;
+      height: 15px;
       color: var(--blue-bright);
     }
 
     .bento-card h3 {
-      font-size: 19px;
-      font-weight: 650;
-      letter-spacing: -0.015em;
+      font-size: 19.5px;
+      font-weight: 660;
+      letter-spacing: -0.02em;
       color: var(--ink-1);
       display: flex;
       align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      margin-top: 13px;
     }
 
     .bento-card p {
-      font-size: 13.8px;
+      font-size: 13.7px;
       color: var(--ink-2);
+      line-height: 1.72;
+      margin-top: 8px;
+    }
+
+    .bento-card strong {
+      color: var(--ink-1);
+      font-weight: 600;
+    }
+
+    /* Recessed Hardware Micro-Visual Inlays inside Bento Cards */
+    .bento-inlay {
+      border-radius: 14px;
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      box-shadow: var(--shadow-well);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .bento-inlay::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(circle at 1px 1px, rgba(255, 255, 255, 0.055) 1px, transparent 0);
+      background-size: 14px 14px;
+      opacity: 0.65;
+      pointer-events: none;
+    }
+
+    .inlay-digits {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      position: relative;
+      z-index: 1;
+    }
+
+    .inlay-digit {
+      width: 26px;
+      height: 30px;
+      border-radius: 7px;
+      background: linear-gradient(180deg, rgba(36, 40, 50, 0.86), rgba(14, 16, 22, 0.94));
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 4px 10px rgba(0, 0, 0, 0.55);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-1);
+    }
+
+    .inlay-digit.blue {
+      color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.36);
+      background: linear-gradient(180deg, rgba(78, 168, 255, 0.24), rgba(18, 42, 92, 0.44));
+    }
+
+    .inlay-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--ink-2);
+      position: relative;
+      z-index: 1;
+    }
+
+    .inlay-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: var(--ink-2);
+      white-space: nowrap;
+    }
+
+    .inlay-pill.accent {
+      color: var(--blue-ice);
+      background: rgba(78, 168, 255, 0.13);
+      border-color: rgba(176, 224, 255, 0.30);
+    }
+
+    /* Trackpad crosshair inlay */
+    .inlay-pad {
+      flex: 1;
+      height: 36px;
+      border-radius: 9px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.015));
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 1;
+    }
+
+    .inlay-pad::before {
+      content: "";
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+    }
+
+    .inlay-pad-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--blue-ice);
+      box-shadow: 0 0 0 4px rgba(78, 168, 255, 0.22), 0 0 14px rgba(78, 168, 255, 0.85);
+      position: relative;
+      z-index: 2;
+    }
+
+    /* Stream bar inlay */
+    .inlay-stream {
+      flex: 1;
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+      position: relative;
+      z-index: 1;
+    }
+
+    .inlay-stream::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 58%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.25), var(--blue-bright), var(--blue-ice));
+      box-shadow: 0 0 12px rgba(78, 168, 255, 0.7);
+    }
+
+    /* Gyroscope reticle inlay */
+    .inlay-gyro {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(176, 224, 255, 0.34);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      z-index: 1;
+      box-shadow: inset 0 0 12px rgba(78, 168, 255, 0.16);
+    }
+
+    .inlay-gyro::before {
+      content: "";
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 1px dashed rgba(255, 255, 255, 0.28);
+    }
+
+    .inlay-gyro::after {
+      content: "";
+      position: absolute;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--blue-bright);
+      box-shadow: 0 0 8px var(--blue-bright);
     }
 
     .bento-foot {
       display: flex;
       flex-wrap: wrap;
       gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.065);
       font-family: ui-monospace, "SF Mono", Consolas, monospace;
-      font-size: 11.5px;
-      color: var(--ink-3);
+      font-size: 11.4px;
+      color: var(--ink-2);
     }
 
     .bento-foot span {
       padding: 4px 10px;
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.035);
-      border: 1px solid var(--border-subtle);
+      background: rgba(0, 0, 0, 0.36);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
     }
 
-    /* 3-Step Pairing Flow */
+    /* Real Interface Studio Gallery — Authentic Machined Device Frames */
+    .shots-grid {
+      display: grid;
+      grid-template-columns: 1.28fr 1.14fr 0.78fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+
+    .shot-card {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      border-radius: var(--radius-xl);
+      overflow: hidden;
+      background: var(--surface-glass);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-card);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.24s ease, box-shadow 0.24s ease;
+      cursor: zoom-in;
+      position: relative;
+    }
+
+    .shot-card:hover {
+      transform: translateY(-3px);
+      border-color: rgba(176, 224, 255, 0.36);
+      box-shadow:
+        0 32px 74px -22px rgba(0, 0, 0, 0.94),
+        0 0 32px -8px rgba(78, 168, 255, 0.24),
+        inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    /* Recessed Dark Studio Showcase Well */
+    .shot-stage {
+      flex: 1;
+      padding: 14px 16px 16px;
+      display: flex;
+      flex-direction: column;
+      background:
+        radial-gradient(85% 58% at 50% 0%, rgba(78, 168, 255, 0.11), transparent 70%),
+        radial-gradient(60% 45% at 50% 100%, rgba(255, 255, 255, 0.035), transparent 75%),
+        linear-gradient(180deg, #06070A 0%, #0A0C12 100%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.075);
+      box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.72);
+    }
+
+    .shot-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px 12px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 10.8px;
+      letter-spacing: 0.04em;
+      color: var(--ink-3);
+    }
+
+    .chrome-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .chrome-dots i {
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.16);
+      display: inline-block;
+    }
+
+    .chrome-dots i:first-child {
+      background: var(--blue-bright);
+      box-shadow: 0 0 8px rgba(78, 168, 255, 0.75);
+    }
+
+    .shot-zoom-hint {
+      font-size: 10.5px;
+      color: var(--ink-3);
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(255, 255, 255, 0.035);
+      transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .shot-card:hover .shot-zoom-hint {
+      color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.34);
+      background: rgba(78, 168, 255, 0.12);
+    }
+
+    /* Device Hardware Chassis Wrappers */
+    .shot-frame-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 296px;
+    }
+
+    .shot-bezel {
+      position: relative;
+      width: 100%;
+      border-radius: 14px;
+      padding: 5px;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.24) 0%, rgba(160, 170, 185, 0.10) 45%, rgba(255, 255, 255, 0.05) 100%);
+      box-shadow:
+        0 20px 44px rgba(0, 0, 0, 0.78),
+        inset 0 1px 0 rgba(255, 255, 255, 0.32);
+      overflow: hidden;
+    }
+
+    /* Subtle anti-glare glass sheen across screen */
+    .shot-bezel::after {
+      content: "";
+      position: absolute;
+      inset: 5px;
+      border-radius: 10px;
+      background: linear-gradient(132deg, rgba(255, 255, 255, 0.14) 0%, transparent 34%);
+      pointer-events: none;
+    }
+
+    .shot-bezel img {
+      width: 100%;
+      height: 284px;
+      object-fit: contain;
+      object-position: center;
+      border-radius: 10px;
+      display: block;
+      background: #0C0E14;
+      box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35);
+      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Authentic Slim Titanium Smartphone Hardware Bezel (No awkward sidebars!) */
+    .shot-card.shot-phone .shot-bezel {
+      width: auto;
+      height: 294px;
+      aspect-ratio: 665 / 1440;
+      border-radius: 26px;
+      padding: 6px;
+      background: linear-gradient(155deg, rgba(255, 255, 255, 0.30) 0%, rgba(145, 155, 172, 0.14) 48%, rgba(78, 168, 255, 0.22) 100%);
+      box-shadow:
+        0 24px 48px rgba(0, 0, 0, 0.85),
+        0 0 28px -8px rgba(78, 168, 255, 0.22),
+        inset 0 1px 0 rgba(255, 255, 255, 0.42);
+    }
+
+    .shot-card.shot-phone .shot-bezel::after {
+      inset: 6px;
+      border-radius: 20px;
+    }
+
+    .shot-card.shot-phone .shot-bezel img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+      border-radius: 20px;
+    }
+
+    .shot-card:hover .shot-bezel img {
+      transform: scale(1.02);
+    }
+
+    .shot-caption {
+      padding: 16px 18px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .shot-title {
+      font-size: 15px;
+      font-weight: 660;
+      color: var(--ink-1);
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .shot-sub {
+      font-size: 12.8px;
+      color: var(--ink-2);
+      line-height: 1.58;
+    }
+
+    /* Full-Resolution Lightbox Modal with Prev/Next Navigation */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 120;
+      background: rgba(3, 4, 7, 0.90);
+      backdrop-filter: blur(26px);
+      -webkit-backdrop-filter: blur(26px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .lightbox.open {
+      display: flex;
+    }
+
+    .lightbox-panel {
+      max-width: min(1100px, 94vw);
+      max-height: 92vh;
+      border-radius: var(--radius-xl);
+      background: linear-gradient(170deg, rgba(25, 28, 35, 0.96), rgba(10, 11, 16, 0.98));
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: var(--shadow-chassis);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .lightbox-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 2px 6px;
+    }
+
+    .lightbox-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .lightbox-count {
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 11px;
+      color: var(--blue-ice);
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(78, 168, 255, 0.14);
+      border: 1px solid rgba(176, 224, 255, 0.30);
+    }
+
+    .lightbox-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-1);
+    }
+
+    .lightbox-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .lightbox-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--ink-1);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+
+    .lightbox-btn:hover {
+      background: rgba(78, 168, 255, 0.20);
+      border-color: rgba(176, 224, 255, 0.42);
+      color: #FFFFFF;
+    }
+
+    .lightbox-img {
+      max-width: 100%;
+      max-height: calc(92vh - 92px);
+      object-fit: contain;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: block;
+      margin: 0 auto;
+    }
+
+    /* 3-Step Pairing Optical Rail */
     .flow-wrap {
       padding: 28px;
       display: grid;
@@ -854,35 +1862,67 @@
       position: relative;
     }
 
+    .flow-wrap::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 16%;
+      right: 16%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.34), rgba(78, 168, 255, 0.65), rgba(255, 255, 255, 0.34), transparent);
+      pointer-events: none;
+    }
+
     .flow-step {
       position: relative;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 11px;
+      padding: 22px 20px 20px;
+      border-radius: var(--radius-lg);
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.075);
+      box-shadow: var(--shadow-well);
     }
 
     .flow-step:not(:last-child)::after {
       content: "";
       position: absolute;
-      top: 17px;
-      right: -18px;
-      width: 12px;
+      top: 40px;
+      right: -20px;
+      width: 16px;
       height: 1px;
-      background: rgba(184, 224, 255, 0.35);
+      background: linear-gradient(90deg, rgba(176, 224, 255, 0.72), rgba(255, 255, 255, 0.15));
+      box-shadow: 0 0 8px rgba(78, 168, 255, 0.55);
+    }
+
+    .flow-watermark {
+      position: absolute;
+      top: 12px;
+      right: 16px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 32px;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      color: rgba(255, 255, 255, 0.045);
+      pointer-events: none;
+      user-select: none;
     }
 
     .flow-marker {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
     }
 
     .flow-glyph {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: linear-gradient(145deg, rgba(134, 200, 255, 0.18), rgba(55, 80, 119, 0.2));
-      border: 1px solid rgba(184, 224, 255, 0.28);
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(145deg, rgba(78, 168, 255, 0.20), rgba(255, 255, 255, 0.04));
+      border: 1px solid rgba(176, 224, 255, 0.32);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 14px rgba(0, 0, 0, 0.45);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -895,20 +1935,23 @@
     }
 
     .flow-label {
-      font-size: 12px;
+      font-size: 11.4px;
       font-family: ui-monospace, "SF Mono", Consolas, monospace;
-      color: var(--blue-ice);
-      letter-spacing: 0.06em;
+      color: var(--blue-bright);
+      letter-spacing: 0.08em;
     }
 
     .flow-step h3 {
       font-size: 16.5px;
-      font-weight: 650;
+      font-weight: 660;
+      letter-spacing: -0.015em;
     }
 
     .flow-step p {
       font-size: 13.5px;
       color: var(--ink-2);
+      line-height: 1.68;
+      flex: 1;
     }
 
     /* Download Section */
@@ -926,12 +1969,30 @@
       gap: 18px;
     }
 
+    .dl-card:hover {
+      transform: translateY(-2px);
+    }
+
     .dl-card.featured {
       background:
-        radial-gradient(380px 190px at 100% 0%, rgba(91, 168, 255, 0.16), transparent 72%),
-        var(--surface-glass-strong);
-      border-color: rgba(184, 224, 255, 0.28);
-      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(184, 224, 255, 0.22);
+        radial-gradient(420px 210px at 100% 0%, rgba(78, 168, 255, 0.18), transparent 72%),
+        linear-gradient(166deg, rgba(36, 42, 54, 0.84) 0%, rgba(13, 15, 21, 0.96) 100%);
+      border-color: rgba(176, 224, 255, 0.36);
+      box-shadow:
+        var(--shadow-card),
+        0 0 48px -16px rgba(40, 126, 255, 0.34),
+        inset 0 1px 0 rgba(207, 234, 255, 0.34);
+    }
+
+    .dl-card.featured::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 10%;
+      right: 10%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(207, 234, 255, 0.92), transparent);
+      pointer-events: none;
     }
 
     .dl-top {
@@ -949,29 +2010,40 @@
 
     .dl-card h3 {
       font-size: 17.5px;
-      font-weight: 650;
+      font-weight: 660;
+      letter-spacing: -0.015em;
     }
 
     .dl-sub {
-      font-size: 12.5px;
+      font-size: 12.4px;
       color: var(--ink-3);
       margin-top: 2px;
     }
 
     .dl-size {
       font-family: ui-monospace, "SF Mono", Consolas, monospace;
-      font-size: 12px;
-      color: var(--blue-ice);
-      padding: 4px 10px;
+      font-size: 11.6px;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-1);
+      padding: 4px 11px;
       border-radius: 999px;
-      background: rgba(91, 168, 255, 0.1);
-      border: 1px solid rgba(184, 224, 255, 0.22);
+      background: var(--well-bg);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: var(--shadow-well);
       white-space: nowrap;
+    }
+
+    .dl-card.featured .dl-size {
+      color: var(--blue-ice);
+      border-color: rgba(176, 224, 255, 0.34);
+      background: rgba(78, 168, 255, 0.14);
     }
 
     .dl-desc {
       font-size: 13.5px;
       color: var(--ink-2);
+      margin-top: 13px;
+      line-height: 1.68;
     }
 
     .dl-bottom {
@@ -981,32 +2053,39 @@
       justify-content: space-between;
       gap: 12px;
       padding-top: 14px;
-      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      border-top: 1px solid rgba(255, 255, 255, 0.07);
     }
 
     .dl-file {
       font-family: ui-monospace, "SF Mono", Consolas, monospace;
-      font-size: 11.8px;
+      font-size: 11.5px;
       color: var(--ink-3);
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.42);
+      border: 1px solid rgba(255, 255, 255, 0.065);
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.55);
       word-break: break-all;
     }
 
     .dl-note {
       margin-top: 18px;
-      padding: 16px 20px;
+      padding: 16px 22px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      font-size: 13px;
+      font-size: 13.2px;
       color: var(--ink-2);
     }
 
     .dl-note a {
       color: var(--blue-ice);
-      border-bottom: 1px solid rgba(184, 224, 255, 0.35);
+      font-weight: 560;
+      border-bottom: 1px solid rgba(176, 224, 255, 0.38);
       padding-bottom: 1px;
+      transition: color 0.16s ease, border-color 0.16s ease;
     }
 
     .dl-note a:hover {
@@ -1014,11 +2093,12 @@
       border-bottom-color: #FFFFFF;
     }
 
-    /* First-use Troubleshooting (Interactive Glass Accordion) */
+    /* First-use Troubleshooting (Interactive Glass Accordion, Independent Heights) */
     .faq-list {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 14px;
+      align-items: start;
     }
 
     .faq-item {
@@ -1032,6 +2112,19 @@
 
     .faq-item details {
       width: 100%;
+      position: relative;
+    }
+
+    .faq-item details[open]::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 12px;
+      bottom: 12px;
+      width: 2.5px;
+      border-radius: 3px;
+      background: linear-gradient(180deg, var(--blue-ice), var(--blue-mid));
+      box-shadow: 0 0 12px rgba(78, 168, 255, 0.78);
     }
 
     .faq-item summary {
@@ -1042,10 +2135,15 @@
       align-items: center;
       justify-content: space-between;
       gap: 14px;
-      font-size: 15px;
+      font-size: 14.6px;
       font-weight: 620;
       color: var(--ink-1);
       user-select: none;
+      transition: background 0.18s ease;
+    }
+
+    .faq-item summary:hover {
+      background: rgba(255, 255, 255, 0.03);
     }
 
     .faq-item summary::-webkit-details-marker {
@@ -1059,14 +2157,22 @@
     }
 
     .faq-tag {
-      font-size: 11px;
+      font-family: ui-monospace, "SF Mono", Consolas, monospace;
+      font-size: 10.8px;
       font-weight: 600;
-      color: var(--blue-ice);
-      background: rgba(91, 168, 255, 0.12);
-      border: 1px solid rgba(184, 224, 255, 0.22);
-      padding: 2px 8px;
+      color: var(--ink-1);
+      background: rgba(255, 255, 255, 0.065);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      padding: 2px 9px;
       border-radius: 999px;
       white-space: nowrap;
+      transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+    }
+
+    .faq-item details[open] .faq-tag {
+      color: var(--blue-ice);
+      background: rgba(78, 168, 255, 0.14);
+      border-color: rgba(176, 224, 255, 0.34);
     }
 
     .faq-chevron {
@@ -1074,28 +2180,47 @@
       height: 18px;
       color: var(--ink-3);
       flex-shrink: 0;
-      transition: transform 0.2s ease, color 0.2s ease;
+      transition: transform 0.22s ease, color 0.22s ease;
     }
 
     .faq-item details[open] .faq-chevron {
       transform: rotate(180deg);
-      color: var(--blue-ice);
+      color: var(--blue-bright);
     }
 
     .faq-body {
-      padding: 0 20px 18px;
+      padding: 15px 20px 19px;
       font-size: 13.5px;
       color: var(--ink-2);
-      border-top: 1px solid rgba(255, 255, 255, 0.055);
-      padding-top: 14px;
-      line-height: 1.7;
+      background: rgba(4, 5, 8, 0.56);
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.55);
+      line-height: 1.72;
+    }
+
+    .faq-body strong {
+      color: var(--ink-1);
+      font-weight: 600;
     }
 
     /* Footer */
     footer {
-      padding: 40px 0 56px;
-      border-top: 1px solid var(--border-subtle);
+      padding: 36px 0 54px;
+      border-top: 1px solid rgba(255, 255, 255, 0.085);
       margin-top: 24px;
+      background: linear-gradient(180deg, rgba(9, 10, 14, 0.55) 0%, rgba(4, 5, 7, 0.98) 100%);
+      position: relative;
+    }
+
+    footer::before {
+      content: "";
+      position: absolute;
+      top: -1px;
+      left: 20%;
+      right: 20%;
+      height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(207, 234, 255, 0.24), transparent);
+      pointer-events: none;
     }
 
     .foot-inner {
@@ -1108,10 +2233,23 @@
       color: var(--ink-3);
     }
 
+    .foot-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .foot-brand img {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      opacity: 0.92;
+    }
+
     .foot-links {
       display: flex;
       flex-wrap: wrap;
-      gap: 18px;
+      gap: 20px;
     }
 
     .foot-links a {
@@ -1124,7 +2262,7 @@
     }
 
     /* Responsive */
-    @media (max-width: 960px) {
+    @media (max-width: 980px) {
       .stage-canvas {
         grid-template-columns: 1fr;
       }
@@ -1134,9 +2272,23 @@
       .span-7, .span-5 {
         grid-column: span 12;
       }
+      .shots-grid {
+        grid-template-columns: 1fr;
+      }
+      .shot-frame-wrap {
+        min-height: auto;
+      }
+      .shot-bezel img {
+        height: auto;
+        max-height: 440px;
+        object-fit: contain;
+      }
+      .shot-card.shot-phone .shot-bezel {
+        height: 360px;
+      }
       .flow-wrap {
         grid-template-columns: 1fr;
-        gap: 20px;
+        gap: 16px;
       }
       .flow-step:not(:last-child)::after {
         display: none;
@@ -1149,16 +2301,29 @@
       }
     }
 
-    @media (max-width: 680px) {
+    @media (max-width: 720px) {
       .container {
         padding: 0 16px;
       }
-      .nav-wrap {
+      .nav-wrap,
+      .nav-wrap.scrolled {
         padding: 10px 12px;
       }
       .nav {
         height: 54px;
         padding: 0 10px 0 12px;
+      }
+      .brand {
+        gap: 8px;
+        font-size: 14px;
+      }
+      .brand-ver {
+        display: none;
+      }
+      .nav-actions .btn-primary {
+        padding: 7px 12px;
+        font-size: 12.5px;
+        white-space: nowrap;
       }
       .nav-links, .nav-actions .btn-ghost {
         display: none;
@@ -1167,10 +2332,54 @@
         display: inline-flex;
       }
       .hero {
-        padding: 40px 0 28px;
+        padding: 28px 0 36px;
+      }
+      .hero-emblem-row {
+        max-width: 100%;
+        gap: 10px;
+        padding: 6px 12px 6px 6px;
+      }
+      .eyebrow-text {
+        font-size: 11.5px;
+        line-height: 1.45;
+        gap: 7px;
+      }
+      .eyebrow-text > span:last-child {
+        text-wrap: balance;
+        word-break: keep-all;
+      }
+      .hero-spec-bar {
+        width: 100%;
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .hero-spec-item {
+        justify-content: center;
+        padding: 9px 14px;
+      }
+      .hero-spec-item + .hero-spec-item::before {
+        left: 16px;
+        right: 16px;
+        top: 0;
+        bottom: auto;
+        width: auto;
+        height: 1px;
       }
       .stage-inner {
         padding: 16px;
+      }
+      /* Crisp 2x2 segmented grid on mobile — eliminates oval wrapping blob */
+      .stage-tabs {
+        width: 100%;
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        border-radius: 14px;
+        gap: 4px;
+      }
+      .stage-tab {
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 12.4px;
       }
       .mesh-layout {
         grid-template-columns: 1fr;
@@ -1180,7 +2389,10 @@
         width: 2px;
         height: 22px;
         margin: 0 auto;
-        background: linear-gradient(180deg, rgba(91, 168, 255, 0.2), rgba(184, 224, 255, 0.7), rgba(91, 168, 255, 0.2));
+        background: linear-gradient(180deg, rgba(78, 168, 255, 0.2), rgba(207, 234, 255, 0.78), rgba(78, 168, 255, 0.2));
+      }
+      .link-wire.off {
+        background: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0 4px, transparent 4px 8px);
       }
       .link-wire::after {
         display: none;
@@ -1191,86 +2403,49 @@
       .stage-specs {
         grid-template-columns: 1fr;
       }
+      .bento-inlay {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+      .inlay-pad, .inlay-stream {
+        width: 100%;
+      }
+      .flow-wrap {
+        padding: 18px;
+      }
       section {
-        padding: 48px 0;
+        padding: 52px 0;
       }
     }
-    /* Real Interface Gallery */
-    .shots-grid {
-      display: grid;
-      grid-template-columns: 1.35fr 1.15fr 0.68fr;
-      gap: 18px;
-      align-items: stretch;
-    }
-    .shot-card {
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      border-radius: 20px;
-      overflow: hidden;
-      background: linear-gradient(155deg, rgba(255, 255, 255, 0.065) 0%, rgba(16, 22, 34, 0.72) 100%);
-      border: 1px solid rgba(184, 224, 255, 0.16);
-      box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-      transition: transform 0.22s ease, border-color 0.22s ease;
-    }
-    .shot-card:hover {
-      transform: translateY(-3px);
-      border-color: rgba(134, 200, 255, 0.36);
-    }
-    .shot-frame {
-      flex: 1;
-      padding: 12px 12px 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: radial-gradient(80% 70% at 50% 0%, rgba(91, 168, 255, 0.12), transparent 72%);
-    }
-    .shot-frame img {
-      width: 100%;
-      height: auto;
-      max-height: 360px;
-      object-fit: contain;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
-      display: block;
-    }
-    .shot-caption {
-      padding: 14px 18px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .shot-title {
-      font-size: 14.5px;
-      font-weight: 600;
-      color: var(--ink);
-      letter-spacing: -0.01em;
-    }
-    .shot-sub {
-      font-size: 12.5px;
-      color: var(--muted);
-      line-height: 1.5;
-    }
-    @media (max-width: 960px) {
-      .shots-grid { grid-template-columns: 1fr; }
-      .shot-frame img { max-height: 440px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
     }
   </style>
 </head>
 <body>
+  <div class="scroll-bar" id="scrollBar" aria-hidden="true"></div>
   <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-grain" aria-hidden="true"></div>
 
-  <div class="nav-wrap">
+  <div class="nav-wrap" id="navWrap">
     <nav class="nav" aria-label="主导航">
       <a class="brand" href="#top">
-        <img src="icon.png" alt="My Computer 图标" width="30" height="30" />
+        <span class="brand-icon-wrap">
+          <img src="icon.png" alt="My Computer 图标" width="30" height="30" />
+        </span>
         <span>My Computer</span>
         <span class="brand-ver">v2.2.4</span>
       </a>
-      <div class="nav-links">
+      <div class="nav-links" id="navLinks">
         <a href="#platforms">多端生态</a>
         <a href="#features">核心能力</a>
+        <a href="#screenshots">实机界面</a>
         <a href="#pairing">快速配对</a>
         <a href="#download">下载安装</a>
         <a href="#troubleshoot">首次排查</a>
@@ -1289,6 +2464,7 @@
     <div class="mobile-drawer" id="mobileDrawer">
       <a href="#platforms">多端生态</a>
       <a href="#features">核心能力</a>
+      <a href="#screenshots">实机界面</a>
       <a href="#pairing">快速配对</a>
       <a href="#download">下载 v2.2.4</a>
       <a href="#troubleshoot">首次使用排查</a>
@@ -1301,11 +2477,16 @@
     <section class="hero">
       <div class="container">
         <div class="hero-top">
-          <div class="eyebrow">
-            <span class="eyebrow-dot" aria-hidden="true"></span>
-            <span>Release v2.2.4 · 零账号 · 纯局域网与 USB 跨生态互联</span>
+          <div class="hero-emblem-row">
+            <div class="hero-emblem" aria-hidden="true">
+              <img src="icon.png" alt="" width="36" height="36" />
+            </div>
+            <div class="eyebrow-text">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              <span><strong>Release v2.2.4</strong> · 零账号 · 纯局域网与 USB 跨生态互联</span>
+            </div>
           </div>
-          <h1>让桌面与手边设备<br />在局域网内无缝协同</h1>
+          <h1>让桌面与手边设备<br />在局域网内<span class="h1-accent">无缝协同</span></h1>
           <p class="hero-sub">
             My Computer 是一套独立、零云端、开源的跨生态互联套件，连接 Windows 11、HarmonyOS NEXT、Android 与网页端。无需注册账号，不经第三方服务器，打开即连。
           </p>
@@ -1318,16 +2499,14 @@
               浏览源代码 (MIT)
             </a>
           </div>
-          <div class="hero-meta">
-            <span>纯本地局域网 / USB</span>
-            <span>·</span>
-            <span>6 位一次性配对码</span>
-            <span>·</span>
-            <span>全端零音频静默红线</span>
+          <div class="hero-spec-bar" aria-label="核心特性摘要">
+            <span class="hero-spec-item"><i></i>纯本地局域网 / USB 直连</span>
+            <span class="hero-spec-item"><i></i>6 位一次性配对码 · TLS 1.2+</span>
+            <span class="hero-spec-item"><i></i>全端零音频静默红线</span>
           </div>
         </div>
 
-        <!-- Interactive Dual-Screen Frosted Glass Stage -->
+        <!-- Interactive Optical Dual-Screen Glass Stage -->
         <div class="stage-shell" aria-label="多端互联交互预览">
           <div class="stage-inner">
             <div class="stage-bar">
@@ -1344,33 +2523,56 @@
 
             <div class="stage-canvas">
               <div class="device-visual">
+                <span class="bench-mark tl" aria-hidden="true"></span>
+                <span class="bench-mark tr" aria-hidden="true"></span>
+                <span class="bench-mark bl" aria-hidden="true"></span>
+                <span class="bench-mark br" aria-hidden="true"></span>
                 <div class="glass-layers-bg" aria-hidden="true">
                   <div class="glass-plate-back"></div>
                   <div class="glass-plate-front"></div>
                 </div>
                 <div class="mesh-layout">
-                  <div class="dev-node lit" id="nodePhone">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>
+                  <div class="dev-node lit" id="nodePhone" role="button" tabindex="0" data-node-mode="flymouse" aria-label="查看手机端与飞鼠能力">
+                    <span class="dev-node-led" aria-hidden="true"></span>
+                    <div class="dev-node-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>
+                    </div>
                     <div class="dev-node-title">鸿蒙 / 安卓手机</div>
                     <div class="dev-node-sub" id="nodePhoneSub">竖屏 / 横屏触控</div>
                   </div>
-                  <div class="link-wire" aria-hidden="true"></div>
-                  <div class="dev-node lit" id="nodePc">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+                  <div class="link-wire-wrap" aria-hidden="true">
+                    <div class="link-wire" id="wireLeft"></div>
+                  </div>
+                  <div class="dev-node lit" id="nodePc" role="button" tabindex="0" data-node-mode="pair" aria-label="查看 Windows 11 主机自动发现与配对">
+                    <span class="dev-node-led" aria-hidden="true"></span>
+                    <div class="dev-node-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>
+                    </div>
                     <div class="dev-node-title">Windows 11 主机</div>
                     <div class="dev-node-sub" id="nodePcSub">DXGI 捕获 · 键鼠接收</div>
                   </div>
-                  <div class="link-wire" aria-hidden="true"></div>
-                  <div class="dev-node lit" id="nodeTablet">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M18 11v2"/></svg>
-                    <div class="dev-node-title">鸿蒙 / 安卓平板 · 网页</div>
+                  <div class="link-wire-wrap" aria-hidden="true">
+                    <div class="link-wire" id="wireRight"></div>
+                  </div>
+                  <div class="dev-node lit" id="nodeTablet" role="button" tabindex="0" data-node-mode="touchpad" aria-label="查看平板与网页触控副屏能力">
+                    <span class="dev-node-led" aria-hidden="true"></span>
+                    <div class="dev-node-ico" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M18 11v2"/></svg>
+                    </div>
+                    <div class="dev-node-title">平板 / 网页端</div>
                     <div class="dev-node-sub" id="nodeTabletSub">横屏触控 · 无线副屏</div>
                   </div>
+                </div>
+                <div class="bench-scale" aria-hidden="true">
+                  <span>LOCAL TOPOLOGY BENCH</span>
+                  <span>PORTS 19800 / 19801 / 19802</span>
+                  <span>0 dB SILENT</span>
                 </div>
               </div>
 
               <div class="stage-detail">
                 <div>
+                  <div class="stage-detail-kicker" id="stageKicker">LIVE TOPOLOGY · TOUCHPAD</div>
                   <h3 id="stageTitle">低延迟横屏触控板、全键盘与滚轮</h3>
                   <p id="stageDesc">手机、平板与网页端共享统一操控语义，支持多指手势、平滑滚轮与防粘键看门狗；桌面端可选 DXGI 硬件捕获将画面低延迟镜像至副屏。</p>
                 </div>
@@ -1391,6 +2593,8 @@
       </div>
     </section>
 
+    <div class="sec-divider" aria-hidden="true"></div>
+
     <!-- Multi-Platform Ecosystem -->
     <section id="platforms">
       <div class="container">
@@ -1403,12 +2607,12 @@
         </div>
 
         <div class="platform-grid">
-          <article class="glass platform-card">
+          <article class="glass platform-card host-card">
             <div class="platform-head">
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
               </span>
-              <span class="platform-role">主机端</span>
+              <span class="platform-role">01 · 主机端</span>
             </div>
             <h3>Windows 11 电脑</h3>
             <p>轻量托盘启动器与零依赖 Python 服务，内置控制台、DXGI 硬件投屏、剪贴板历史、一键防火墙放行与设备管理。</p>
@@ -1423,7 +2627,7 @@
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>
               </span>
-              <span class="platform-role">HarmonyOS NEXT</span>
+              <span class="platform-role">02 · HarmonyOS NEXT</span>
             </div>
             <h3>鸿蒙手机 <span class="test-badge">含飞鼠 · 测试</span></h3>
             <p>原生 ArkTS / ArkUI 打造，支持配对发现、触控板、键盘、双向文件剪贴板与位移/空中飞鼠，零系统不支持项残留。</p>
@@ -1438,7 +2642,7 @@
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M18 11v2"/></svg>
               </span>
-              <span class="platform-role">HarmonyOS NEXT</span>
+              <span class="platform-role">03 · HarmonyOS NEXT</span>
             </div>
             <h3>鸿蒙平板</h3>
             <p>面向大屏横屏优化的触控板、键盘、文件秒传与剪贴板协同。按宽屏形态自动隐藏飞鼠入口；鸿蒙电脑（2in1）当前无独立安装包。</p>
@@ -1453,7 +2657,7 @@
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><circle cx="12" cy="17.5" r="0.8" fill="currentColor"/></svg>
               </span>
-              <span class="platform-role">Android 7.0+</span>
+              <span class="platform-role">04 · Android 7.0+</span>
             </div>
             <h3>安卓手机 <span class="test-badge">含飞鼠 · 测试</span></h3>
             <p>原生 WebView 壳 + 低延迟指令通道，内置加速度计/陀螺仪 IMU 追踪算法，支持位移/空中飞鼠、音量键左右键与 DPI 校准。</p>
@@ -1468,7 +2672,7 @@
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="4.5" width="17" height="15" rx="2.2"/><path d="M7 16h10"/></svg>
               </span>
-              <span class="platform-role">Android 7.0+</span>
+              <span class="platform-role">05 · Android 7.0+</span>
             </div>
             <h3>安卓平板</h3>
             <p>横屏全键盘、大面积触控板、无线副屏镜像与流式文件互传。宽屏视口自动隐藏飞鼠入口，专注大屏生产力操控。</p>
@@ -1483,7 +2687,7 @@
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
               </span>
-              <span class="platform-role">免安装</span>
+              <span class="platform-role">06 · 免安装</span>
             </div>
             <h3>网页版伴侣</h3>
             <p>任意局域网设备打开浏览器即可直连电脑伴侣服务（19801 端口），支持 gzip 压缩秒开、文件互传、剪贴板与触控操控。</p>
@@ -1496,12 +2700,14 @@
       </div>
     </section>
 
+    <div class="sec-divider" aria-hidden="true"></div>
+
     <!-- Core Features Bento -->
     <section id="features">
       <div class="container">
         <div class="sec-head">
           <div>
-            <div class="sec-kicker">ARCHITECTURE & CAPABILITIES</div>
+            <div class="sec-kicker">ARCHITECTURE &amp; CAPABILITIES</div>
             <h2 class="sec-title">为真实局域网环境打磨</h2>
           </div>
           <p class="sec-desc">从自动绕过系统代理到防粘键看门狗，每一个细节都围绕低延迟、零打扰与本地隐私设计。</p>
@@ -1509,12 +2715,28 @@
 
         <div class="bento">
           <div class="glass bento-card span-7">
-            <div class="bento-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7v6c0 5 3.4 7.7 8 9 4.6-1.3 8-4 8-9V7l-8-4Z"/></svg>
-              <span>零账号 · 纯本地直连</span>
+            <div>
+              <div class="bento-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3 4 7v6c0 5 3.4 7.7 8 9 4.6-1.3 8-4 8-9V7l-8-4Z"/></svg>
+                <span>零账号 · 纯本地直连</span>
+              </div>
+              <h3>数据只留在你的局域网与 USB 通道</h3>
+              <p>无云端账号体系、无遥测上报、无第三方中转。内置 6 位一次性配对码、离线矢量二维码与 UDP 19812 自动发现，自动绕过系统代理直连电脑，未授权请求统一拦截返回 401 / 403。</p>
             </div>
-            <h3>数据只留在你的局域网与 USB 通道</h3>
-            <p>无云端账号体系、无遥测上报、无第三方中转。内置 6 位一次性配对码、离线矢量二维码与 UDP 19812 自动发现，自动绕过系统代理直连电脑，未授权请求统一拦截返回 401 / 403。</p>
+            <div class="bento-inlay" aria-hidden="true">
+              <div class="inlay-digits">
+                <span class="inlay-digit">8</span>
+                <span class="inlay-digit">4</span>
+                <span class="inlay-digit">2</span>
+                <span class="inlay-digit blue">9</span>
+                <span class="inlay-digit blue">1</span>
+                <span class="inlay-digit blue">6</span>
+              </div>
+              <div class="inlay-meta">
+                <span class="inlay-pill accent">TLS 1.2+ PINNED</span>
+                <span class="inlay-pill">RFC1918 ONLY</span>
+              </div>
+            </div>
             <div class="bento-foot">
               <span>UDP 19812 自动发现</span>
               <span>TLS 局域网加密</span>
@@ -1523,12 +2745,22 @@
           </div>
 
           <div class="glass bento-card span-5">
-            <div class="bento-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h10"/></svg>
-              <span>跨端操控</span>
+            <div>
+              <div class="bento-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h10"/></svg>
+                <span>跨端操控</span>
+              </div>
+              <h3>触控板、全键盘与防粘键看门狗</h3>
+              <p>支持手势滚轮、快捷组合键、方向自适应与 DXGI 硬件屏幕捕获；异常断线自动释放按键状态，避免卡键，Wi-Fi 抖动自动重连恢复。</p>
             </div>
-            <h3>触控板、全键盘与防粘键看门狗</h3>
-            <p>支持手势滚轮、快捷组合键、方向自适应与 DXGI 硬件屏幕捕获；异常断线自动释放按键状态，避免卡键，Wi-Fi 抖动自动重连恢复。</p>
+            <div class="bento-inlay" aria-hidden="true">
+              <div class="inlay-pad">
+                <span class="inlay-pad-dot"></span>
+              </div>
+              <div class="inlay-meta">
+                <span class="inlay-pill accent">WATCHDOG ON</span>
+              </div>
+            </div>
             <div class="bento-foot">
               <span>DXGI 硬件捕获</span>
               <span>断线自动恢复</span>
@@ -1536,12 +2768,21 @@
           </div>
 
           <div class="glass bento-card span-5">
-            <div class="bento-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7h12m0 0-4-4m4 4-4 4M16 17H4m0 0 4 4m-4-4 4-4"/></svg>
-              <span>文件与剪贴板</span>
+            <div>
+              <div class="bento-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 7h12m0 0-4-4m4 4-4 4M16 17H4m0 0 4 4m-4-4 4-4"/></svg>
+                <span>文件与剪贴板</span>
+              </div>
+              <h3>流式大文件直传与隐私暂停开关</h3>
+              <p>双向流式上传下载不占多余内存；UTF-16LE 双向剪贴板无乱码，支持剪贴板历史，内置「隐私暂停剪贴板 5 分钟」一键保护敏感内容。</p>
             </div>
-            <h3>流式大文件直传与隐私暂停开关</h3>
-            <p>双向流式上传下载不占多余内存；UTF-16LE 双向剪贴板无乱码，支持剪贴板历史，内置「隐私暂停剪贴板 5 分钟」一键保护敏感内容。</p>
+            <div class="bento-inlay" aria-hidden="true">
+              <div class="inlay-stream"></div>
+              <div class="inlay-meta">
+                <span class="inlay-pill accent">UTF-16LE</span>
+                <span class="inlay-pill">PAUSE 5m</span>
+              </div>
+            </div>
             <div class="bento-foot">
               <span>流式二进制传输</span>
               <span>5 分钟隐私暂停</span>
@@ -1549,12 +2790,22 @@
           </div>
 
           <div class="glass bento-card span-7">
-            <div class="bento-head">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-              <span>IMU 传感器追踪</span>
+            <div>
+              <div class="bento-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                <span>IMU 传感器追踪</span>
+              </div>
+              <h3>手机位移 / 空中飞鼠 <span class="test-badge">测试</span></h3>
+              <p>将手机化身桌面位移鼠标或空中飞鼠，内置 One-Euro 滤波、AHRS 姿态解算、DPI 灵敏度调节、一键校准与音量键映射（音量−左键、音量+右键）。<strong>仅安卓手机与鸿蒙手机提供</strong>，安卓平板、鸿蒙平板及鸿蒙电脑不提供飞鼠入口。</p>
             </div>
-            <h3>手机位移 / 空中飞鼠 <span class="test-badge">测试</span></h3>
-            <p>将手机化身桌面位移鼠标或空中飞鼠，内置 One-Euro 滤波、AHRS 姿态解算、DPI 灵敏度调节、一键校准与音量键映射（音量−左键、音量+右键）。<strong>仅安卓手机与鸿蒙手机提供</strong>，安卓平板、鸿蒙平板及鸿蒙电脑不提供飞鼠入口。</p>
+            <div class="bento-inlay" aria-hidden="true">
+              <div class="inlay-gyro"></div>
+              <div class="inlay-meta">
+                <span class="inlay-pill accent">ONE-EURO · AHRS</span>
+                <span class="inlay-pill">PHONE ONLY</span>
+                <span class="inlay-pill">0 dB 仅震动</span>
+              </div>
+            </div>
             <div class="bento-foot">
               <span>仅手机端提供</span>
               <span>平板无飞鼠入口</span>
@@ -1565,7 +2816,9 @@
       </div>
     </section>
 
-    <!-- Real Interface Preview -->
+    <div class="sec-divider" aria-hidden="true"></div>
+
+    <!-- Real Interface Studio Gallery -->
     <section id="screenshots">
       <div class="container">
         <div class="sec-head">
@@ -1573,30 +2826,60 @@
             <div class="sec-kicker">REAL INTERFACE</div>
             <h2 class="sec-title">多端真实运行界面</h2>
           </div>
-          <p class="sec-desc">同一套液态玻璃与紧凑三列模式切换栏设计，在 Windows 控制台、平板浏览器与手机窄屏下自适应排布。</p>
+          <p class="sec-desc">同一套液态玻璃与紧凑三列模式切换栏设计，在 Windows 控制台、平板浏览器与手机窄屏下自适应排布。点击任意截图可全屏查看大图。</p>
         </div>
+
         <div class="shots-grid">
-          <figure class="shot-card">
-            <div class="shot-frame">
-              <img src="screenshots/windows-console.png" alt="Windows 11 控制台实时界面：6 位配对码与双二维码" loading="lazy" />
+          <figure class="shot-card" tabindex="0" role="button" aria-label="放大查看 Windows 11 桌面控制台截图" data-lightbox-index="0" data-lightbox-src="screenshots/windows-console.png" data-lightbox-title="Windows 11 桌面控制台 · 19800 端口">
+            <div class="shot-stage">
+              <div class="shot-chrome">
+                <span class="chrome-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>WIN11 CONSOLE</span>
+                <span class="shot-zoom-hint">查看大图</span>
+              </div>
+              <div class="shot-frame-wrap">
+                <div class="shot-bezel">
+                  <img src="screenshots/windows-console.png" alt="Windows 11 控制台实时界面：6 位配对码与双二维码" loading="lazy" />
+                </div>
+              </div>
             </div>
             <figcaption class="shot-caption">
               <div class="shot-title">Windows 11 桌面控制台</div>
               <div class="shot-sub">一次性 6 位配对码、离线双二维码、剪贴板自动同步与一键防火墙放行。</div>
             </figcaption>
           </figure>
-          <figure class="shot-card">
-            <div class="shot-frame">
-              <img src="screenshots/web-tablet.png" alt="平板与网页端控制界面：三列紧凑模式切换栏与双向剪贴板文件互传" loading="lazy" />
+
+          <figure class="shot-card" tabindex="0" role="button" aria-label="放大查看平板与网页控制端截图" data-lightbox-index="1" data-lightbox-src="screenshots/web-tablet.png" data-lightbox-title="平板 / 网页控制端 · 三列紧凑模式栏">
+            <div class="shot-stage">
+              <div class="shot-chrome">
+                <span class="chrome-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>TABLET &amp; WEB</span>
+                <span class="shot-zoom-hint">查看大图</span>
+              </div>
+              <div class="shot-frame-wrap">
+                <div class="shot-bezel">
+                  <img src="screenshots/web-tablet.png" alt="平板与网页端控制界面：三列紧凑模式切换栏与双向剪贴板文件互传" loading="lazy" />
+                </div>
+              </div>
             </div>
             <figcaption class="shot-caption">
               <div class="shot-title">平板 / 网页控制端</div>
               <div class="shot-sub">单行三列紧凑模式切换（触控板 / 无线副屏 / 手柄模式），大屏自动隐藏飞鼠入口。</div>
             </figcaption>
           </figure>
-          <figure class="shot-card">
-            <div class="shot-frame">
-              <img src="screenshots/mobile-compact.png" alt="手机端紧凑控制界面：三列等宽模式切换栏与手机专属位移/空中飞鼠测试入口" loading="lazy" />
+
+          <figure class="shot-card shot-phone" tabindex="0" role="button" aria-label="放大查看手机紧凑端截图" data-lightbox-index="2" data-lightbox-src="screenshots/mobile-compact.png" data-lightbox-title="手机紧凑端 · 含位移/空中飞鼠（测试）入口">
+            <div class="shot-stage">
+              <div class="shot-chrome">
+                <span class="chrome-dots" aria-hidden="true"><i></i><i></i></span>
+                <span>PHONE</span>
+                <span class="shot-zoom-hint">大图</span>
+              </div>
+              <div class="shot-frame-wrap">
+                <div class="shot-bezel">
+                  <img src="screenshots/mobile-compact.png" alt="手机端紧凑控制界面：三列等宽模式切换栏与手机专属位移/空中飞鼠测试入口" loading="lazy" />
+                </div>
+              </div>
             </div>
             <figcaption class="shot-caption">
               <div class="shot-title">手机紧凑端</div>
@@ -1606,6 +2889,8 @@
         </div>
       </div>
     </section>
+
+    <div class="sec-divider" aria-hidden="true"></div>
 
     <!-- 3-Step Pairing -->
     <section id="pairing">
@@ -1620,6 +2905,7 @@
 
         <div class="glass flow-wrap">
           <div class="flow-step">
+            <span class="flow-watermark" aria-hidden="true">01</span>
             <div class="flow-marker">
               <span class="flow-glyph" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
@@ -1631,6 +2917,7 @@
           </div>
 
           <div class="flow-step">
+            <span class="flow-watermark" aria-hidden="true">02</span>
             <div class="flow-marker">
               <span class="flow-glyph" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12.55a11 11 0 0 1 14 0M8.5 16.05a6 6 0 0 1 7 0M12 20h.01"/></svg>
@@ -1642,6 +2929,7 @@
           </div>
 
           <div class="flow-step">
+            <span class="flow-watermark" aria-hidden="true">03</span>
             <div class="flow-marker">
               <span class="flow-glyph" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
@@ -1654,6 +2942,8 @@
         </div>
       </div>
     </section>
+
+    <div class="sec-divider" aria-hidden="true"></div>
 
     <!-- Downloads -->
     <section id="download">
@@ -1681,7 +2971,7 @@
                 </div>
                 <span class="dl-size">9.4 MB</span>
               </div>
-              <p class="dl-desc" style="margin-top:12px;">独立安装向导，内置独立 Python 运行时、快捷方式与开机自启选项，开箱即用。</p>
+              <p class="dl-desc">独立安装向导，内置独立 Python 运行时、快捷方式与开机自启选项，开箱即用。</p>
             </div>
             <div class="dl-bottom">
               <span class="dl-file">MyComputer-Setup-v2.2.4-win64.exe</span>
@@ -1703,7 +2993,7 @@
                 </div>
                 <span class="dl-size">9.3 MB</span>
               </div>
-              <p class="dl-desc" style="margin-top:12px;">免安装绿色压缩包，同样内置自包含运行时，适合 U 盘随身携带或只读目录部署。</p>
+              <p class="dl-desc">免安装绿色压缩包，同样内置自包含运行时，适合 U 盘随身携带或只读目录部署。</p>
             </div>
             <div class="dl-bottom">
               <span class="dl-file">MyComputer-v2.2.4-win64.zip</span>
@@ -1723,9 +3013,9 @@
                     <div class="dl-sub">Android 7.0+ · v2/v3 正式签名</div>
                   </div>
                 </div>
-                <span class="dl-size">221 KB</span>
+                <span class="dl-size">225 KB</span>
               </div>
-              <p class="dl-desc" style="margin-top:12px;">单 APK 适配手机与平板：安卓手机含位移/空中飞鼠 <span class="test-badge">测试</span>，安卓平板自动隐藏飞鼠入口。</p>
+              <p class="dl-desc">单 APK 适配手机与平板：安卓手机含位移/空中飞鼠 <span class="test-badge">测试</span>，安卓平板自动隐藏飞鼠入口。</p>
             </div>
             <div class="dl-bottom">
               <span class="dl-file">MyComputer-v2.2.4-android.apk</span>
@@ -1747,7 +3037,7 @@
                 </div>
                 <span class="dl-size">461 KB</span>
               </div>
-              <p class="dl-desc" style="margin-top:12px;">支持鸿蒙手机（含飞鼠 <span class="test-badge">测试</span>）与鸿蒙平板（无飞鼠入口）。鸿蒙电脑（2in1）当前无独立安装包。</p>
+              <p class="dl-desc">支持鸿蒙手机（含飞鼠 <span class="test-badge">测试</span>）与鸿蒙平板（无飞鼠入口）。鸿蒙电脑（2in1）当前无独立安装包。</p>
             </div>
             <div class="dl-bottom">
               <span class="dl-file">MyComputer-v2.2.4-harmony-release.zip</span>
@@ -1762,6 +3052,8 @@
         </div>
       </div>
     </section>
+
+    <div class="sec-divider" aria-hidden="true"></div>
 
     <!-- First-Use Troubleshooting -->
     <section id="troubleshoot">
@@ -1841,7 +3133,10 @@
 
   <footer>
     <div class="container foot-inner">
-      <div>My Computer · v2.2.4 · MIT License · 纯局域网零账号跨端互联</div>
+      <div class="foot-brand">
+        <img src="icon.png" alt="" width="22" height="22" />
+        <span>My Computer · v2.2.4 · MIT License · 纯局域网零账号跨端互联</span>
+      </div>
       <div class="foot-links">
         <a href="https://github.com/mijumiju10086/my-computer" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <a href="https://github.com/mijumiju10086/my-computer/releases/tag/v2.2.4" target="_blank" rel="noopener noreferrer">Release v2.2.4</a>
@@ -1850,10 +3145,29 @@
     </div>
   </footer>
 
+  <!-- Lightbox Modal -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle" aria-hidden="true">
+    <div class="lightbox-panel">
+      <div class="lightbox-top">
+        <div class="lightbox-title-wrap">
+          <span class="lightbox-count" id="lightboxCount">1 / 3</span>
+          <span class="lightbox-title" id="lightboxTitle">实机界面预览</span>
+        </div>
+        <div class="lightbox-controls">
+          <button class="lightbox-btn" id="lightboxPrev" type="button" aria-label="上一张截图">‹</button>
+          <button class="lightbox-btn" id="lightboxNext" type="button" aria-label="下一张截图">›</button>
+          <button class="lightbox-btn" id="lightboxClose" type="button" aria-label="关闭大图预览">×</button>
+        </div>
+      </div>
+      <img class="lightbox-img" id="lightboxImg" src="" alt="" />
+    </div>
+  </div>
+
   <script>
     (function () {
       var modes = {
         touchpad: {
+          kicker: 'LIVE TOPOLOGY · TOUCHPAD',
           proto: 'LAN · WS / HTTP 1.1 · 防粘键看门狗',
           title: '低延迟横屏触控板、全键盘与滚轮',
           desc: '手机、平板与网页端共享统一操控语义，支持多指手势、平滑滚轮与防粘键看门狗；桌面端可选 DXGI 硬件捕获将画面低延迟镜像至副屏。',
@@ -1864,11 +3178,14 @@
           phone: true,
           pc: true,
           tablet: true,
+          wireLeft: true,
+          wireRight: true,
           phoneSub: '竖屏 / 横屏触控',
           pcSub: 'DXGI 捕获 · 键鼠接收',
           tabletSub: '横屏触控 · 无线副屏'
         },
         transfer: {
+          kicker: 'LIVE TOPOLOGY · TRANSFER',
           proto: 'STREAMING · UTF-16LE · 5 分钟隐私暂停',
           title: '双向流式文件秒传与剪贴板互通',
           desc: '局域网流式传输大文件不爆内存，自动处理重名与路径安全；双向剪贴板原生支持中文无乱码，随时可一键暂停同步 5 分钟。',
@@ -1879,11 +3196,14 @@
           phone: true,
           pc: true,
           tablet: true,
+          wireLeft: true,
+          wireRight: true,
           phoneSub: '秒传文件 · 剪贴板',
           pcSub: '本地安全目录 · 历史记录',
           tabletSub: '双向互传 · 剪贴板'
         },
         flymouse: {
+          kicker: 'LIVE TOPOLOGY · PHONE ONLY',
           proto: 'IMU · ONE-EURO FILTER · 仅手机端',
           title: '位移 / 空中飞鼠 <span class="test-badge">测试</span>',
           desc: '基于加速度计与陀螺仪的本地姿态追踪，支持 DPI 灵敏度调节、一键重新校准、反向与音量键左右键映射。仅安卓手机与鸿蒙手机提供，平板与鸿蒙电脑不显示入口。',
@@ -1894,11 +3214,14 @@
           phone: true,
           pc: true,
           tablet: false,
+          wireLeft: true,
+          wireRight: false,
           phoneSub: '位移 / 空中飞鼠（测试）',
           pcSub: '低延迟鼠标指针接收',
           tabletSub: '大屏形态已隐藏飞鼠'
         },
         pair: {
+          kicker: 'LIVE TOPOLOGY · PAIRING',
           proto: 'UDP 19812 · 6 位一次性配对码 · TLS',
           title: '局域网自动发现与 6 位配对码直连',
           desc: '电脑端自动广播发现信号并生成离线矢量二维码与 6 位一次性配对码；全接口严格鉴权，未授权访问直接拒绝，支持随时撤销设备。',
@@ -1909,6 +3232,8 @@
           phone: true,
           pc: true,
           tablet: true,
+          wireLeft: true,
+          wireRight: true,
           phoneSub: '扫码或输码配对',
           pcSub: '生成 6 位码 · 一键撤销',
           tabletSub: '自动发现 · 记住设备'
@@ -1916,6 +3241,7 @@
       };
 
       var tabs = document.querySelectorAll('.stage-tab');
+      var elKicker = document.getElementById('stageKicker');
       var elProto = document.getElementById('stageProto');
       var elTitle = document.getElementById('stageTitle');
       var elDesc = document.getElementById('stageDesc');
@@ -1926,6 +3252,8 @@
       var nPhone = document.getElementById('nodePhone');
       var nPc = document.getElementById('nodePc');
       var nTablet = document.getElementById('nodeTablet');
+      var wLeft = document.getElementById('wireLeft');
+      var wRight = document.getElementById('wireRight');
       var nPhoneSub = document.getElementById('nodePhoneSub');
       var nPcSub = document.getElementById('nodePcSub');
       var nTabletSub = document.getElementById('nodeTabletSub');
@@ -1938,6 +3266,7 @@
           tabs[i].classList.toggle('active', active);
           tabs[i].setAttribute('aria-selected', active ? 'true' : 'false');
         }
+        elKicker.textContent = m.kicker;
         elProto.textContent = m.proto;
         elTitle.innerHTML = m.title;
         elDesc.textContent = m.desc;
@@ -1948,6 +3277,8 @@
         nPhone.classList.toggle('lit', !!m.phone);
         nPc.classList.toggle('lit', !!m.pc);
         nTablet.classList.toggle('lit', !!m.tablet);
+        if (wLeft) wLeft.classList.toggle('off', !m.wireLeft);
+        if (wRight) wRight.classList.toggle('off', !m.wireRight);
         nPhoneSub.textContent = m.phoneSub;
         nPcSub.textContent = m.pcSub;
         nTabletSub.textContent = m.tabletSub;
@@ -1959,6 +3290,23 @@
         });
       }
 
+      /* Interactive hardware nodes inside optical bench */
+      var devNodes = document.querySelectorAll('.dev-node');
+      for (var d = 0; d < devNodes.length; d++) {
+        devNodes[d].addEventListener('click', function () {
+          var targetMode = this.getAttribute('data-node-mode');
+          if (targetMode) setMode(targetMode);
+        });
+        devNodes[d].addEventListener('keydown', function (e) {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            var targetMode = this.getAttribute('data-node-mode');
+            if (targetMode) setMode(targetMode);
+          }
+        });
+      }
+
+      /* Mobile nav drawer */
       var toggle = document.getElementById('menuToggle');
       var drawer = document.getElementById('mobileDrawer');
       if (toggle && drawer) {
@@ -1974,6 +3322,125 @@
           });
         }
       }
+
+      /* Tactile cursor-reactive glass specular highlight */
+      var cards = document.querySelectorAll('.glass');
+      for (var c = 0; c < cards.length; c++) {
+        cards[c].addEventListener('pointermove', function (e) {
+          var rect = this.getBoundingClientRect();
+          var x = e.clientX - rect.left;
+          var y = e.clientY - rect.top;
+          this.style.setProperty('--mx', x.toFixed(1) + 'px');
+          this.style.setProperty('--my', y.toFixed(1) + 'px');
+        });
+      }
+
+      /* Scroll progress hairline, nav condensation & scroll-spy */
+      var navWrap = document.getElementById('navWrap');
+      var scrollBar = document.getElementById('scrollBar');
+      var navAnchors = document.querySelectorAll('#navLinks a');
+      var sectionIds = ['platforms', 'features', 'screenshots', 'pairing', 'download', 'troubleshoot'];
+      var sectionEls = [];
+      for (var s = 0; s < sectionIds.length; s++) {
+        var el = document.getElementById(sectionIds[s]);
+        if (el) sectionEls.push({ id: sectionIds[s], el: el });
+      }
+
+      function onScroll() {
+        var top = window.scrollY || document.documentElement.scrollTop || 0;
+        var docH = document.documentElement.scrollHeight - window.innerHeight;
+        if (scrollBar) {
+          var pct = docH > 0 ? Math.min(100, Math.max(0, (top / docH) * 100)) : 0;
+          scrollBar.style.width = pct.toFixed(2) + '%';
+        }
+        if (navWrap) {
+          navWrap.classList.toggle('scrolled', top > 24);
+        }
+        var activeId = '';
+        for (var k = 0; k < sectionEls.length; k++) {
+          var r = sectionEls[k].el.getBoundingClientRect();
+          if (r.top <= 160) activeId = sectionEls[k].id;
+        }
+        for (var a = 0; a < navAnchors.length; a++) {
+          var href = navAnchors[a].getAttribute('href') || '';
+          navAnchors[a].classList.toggle('active', href === '#' + activeId);
+        }
+      }
+      window.addEventListener('scroll', onScroll, { passive: true });
+      onScroll();
+
+      /* Full-resolution screenshot lightbox with keyboard & prev/next navigation */
+      var lightbox = document.getElementById('lightbox');
+      var lbImg = document.getElementById('lightboxImg');
+      var lbTitle = document.getElementById('lightboxTitle');
+      var lbCount = document.getElementById('lightboxCount');
+      var lbClose = document.getElementById('lightboxClose');
+      var lbPrev = document.getElementById('lightboxPrev');
+      var lbNext = document.getElementById('lightboxNext');
+      var shotCards = document.querySelectorAll('.shot-card');
+      var lbItems = [];
+      var lbCurrent = 0;
+
+      for (var p = 0; p < shotCards.length; p++) {
+        lbItems.push({
+          src: shotCards[p].getAttribute('data-lightbox-src') || '',
+          title: shotCards[p].getAttribute('data-lightbox-title') || '实机界面预览'
+        });
+      }
+
+      function renderLightbox(idx) {
+        if (!lightbox || !lbImg || !lbItems.length) return;
+        lbCurrent = ((idx % lbItems.length) + lbItems.length) % lbItems.length;
+        var item = lbItems[lbCurrent];
+        lbImg.src = item.src;
+        lbImg.alt = item.title;
+        if (lbTitle) lbTitle.textContent = item.title;
+        if (lbCount) lbCount.textContent = (lbCurrent + 1) + ' / ' + lbItems.length;
+      }
+
+      function openLightbox(idx) {
+        if (!lightbox) return;
+        renderLightbox(idx);
+        lightbox.classList.add('open');
+        lightbox.setAttribute('aria-hidden', 'false');
+        document.body.style.overflow = 'hidden';
+      }
+
+      function closeLightbox() {
+        if (!lightbox) return;
+        lightbox.classList.remove('open');
+        lightbox.setAttribute('aria-hidden', 'true');
+        document.body.style.overflow = '';
+      }
+
+      for (var q = 0; q < shotCards.length; q++) {
+        (function (index) {
+          shotCards[index].addEventListener('click', function () {
+            openLightbox(index);
+          });
+          shotCards[index].addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openLightbox(index);
+            }
+          });
+        })(q);
+      }
+
+      if (lbClose) lbClose.addEventListener('click', closeLightbox);
+      if (lbPrev) lbPrev.addEventListener('click', function () { renderLightbox(lbCurrent - 1); });
+      if (lbNext) lbNext.addEventListener('click', function () { renderLightbox(lbCurrent + 1); });
+      if (lightbox) {
+        lightbox.addEventListener('click', function (e) {
+          if (e.target === lightbox) closeLightbox();
+        });
+      }
+      document.addEventListener('keydown', function (e) {
+        if (!lightbox || !lightbox.classList.contains('open')) return;
+        if (e.key === 'Escape') closeLightbox();
+        else if (e.key === 'ArrowLeft') renderLightbox(lbCurrent - 1);
+        else if (e.key === 'ArrowRight') renderLightbox(lbCurrent + 1);
+      });
     })();
   </script>
 </body>
