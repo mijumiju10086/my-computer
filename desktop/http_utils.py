@@ -142,12 +142,13 @@ def parse_strict_content_length(
     if cl_vals is None:
         raw_cl = headers.get("Content-Length")
         cl_vals = [] if raw_cl is None else [raw_cl]
-    non_empty = [str(v).strip() for v in cl_vals if v is not None and str(v).strip() != ""]
-    if len(non_empty) > 1:
+    if len(cl_vals) > 1:
         return None, "duplicate"
-    if not non_empty:
+    if not cl_vals:
         return (0, None) if allow_empty else (None, "missing")
-    cl_s = non_empty[0]
+    cl_s = "" if cl_vals[0] is None else str(cl_vals[0]).strip()
+    if cl_s == "":
+        return None, "invalid"
     if not (cl_s.isascii() and cl_s.isdigit()):
         return None, "invalid"
     if len(cl_s) > 16:

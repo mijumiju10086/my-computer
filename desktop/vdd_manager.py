@@ -23,6 +23,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 _BUNDLED_VDD_ZIP_SHA256 = "9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066"
+_BUNDLED_VDD_INF_SHA256 = "2CB2BBF71A3174BC37E5E12BE245EB8B767B6B3AAC0AB2B36DA55CCC61F943B9"
 _BUNDLED_VDD_CERT_THUMBPRINTS = frozenset({"3CF8CF26D8BA266C3A483AB7D26D4A818E317D76"})
 _PNP_INSTANCE_ID_RE = re.compile(r"^[A-Za-z0-9\\&_.-]{1,256}$")
 
@@ -250,6 +251,7 @@ def _write_vdd_install_script() -> pathlib.Path:
     bundled_str = str(bundled).replace("'", "''")
     log_str = str(vdd_dir / "install.log").replace("'", "''")
     pinned_zip_sha = _BUNDLED_VDD_ZIP_SHA256
+    pinned_inf_sha = _BUNDLED_VDD_INF_SHA256
     pinned_cert_tp = next(iter(_BUNDLED_VDD_CERT_THUMBPRINTS))
     ps_code = f'''
 $ErrorActionPreference = "Stop"
@@ -261,7 +263,7 @@ function Log([string]$m) {{
 Log "Start bundled MIT VDD silent setup"
 
 $existing = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object {{
-    $_.FriendlyName -match 'Virtual Display Driver|IddSampleDriver|Mtt|Sudo' -and
+    $_.FriendlyName -match 'Virtual Display Driver|IddSampleDriver|\\bMttVDD\\b|\\bSudoVDA\\b|SudoMaker' -and
     $_.FriendlyName -notmatch 'Todesk|GameViewer|Xiaomi'
 }}
 if ($existing) {{
@@ -298,8 +300,8 @@ if (-not (Test-Path $catFile)) {{
 }}
 try {{
     $sig = Get-AuthenticodeSignature -FilePath $catFile
-    if (-not $sig -or $sig.Status -ne 'Valid' -or -not $sig.SignerCertificate) {{
-        Log "Driver catalog signature invalid or missing SignerCertificate (status=$($sig.Status))"
+    if (-not $sig -or -not $sig.SignerCertificate) {{
+        Log "Driver catalog missing SignerCertificate (status=$($sig.Status))"
         exit 4
     }}
     $cert = $sig.SignerCertificate
@@ -317,12 +319,26 @@ try {{
         }}
         $store.Close()
     }}
+    $sig = Get-AuthenticodeSignature -FilePath $catFile
+    if (-not $sig -or $sig.Status -ne 'Valid') {{
+        Log "Driver catalog signature invalid after pinned cert import (status=$($sig.Status))"
+        exit 4
+    }}
 }} catch {{
     Log "Mandatory driver catalog validation failed: $($_.Exception.Message)"
     exit 4
 }}
 
 $infPath = Join-Path $targetDir 'MttVDD.inf'
+if (-not (Test-Path $infPath)) {{
+    Log "Missing mandatory driver INF: $infPath"
+    exit 5
+}}
+$actualInfHash = (Get-FileHash -Algorithm SHA256 -Path $infPath).Hash.ToUpperInvariant()
+if ($actualInfHash -ne '{pinned_inf_sha}') {{
+    Log "Driver INF SHA-256 mismatch: $actualInfHash"
+    exit 5
+}}
 $pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
 Log "pnputil: $pnpOut"
 

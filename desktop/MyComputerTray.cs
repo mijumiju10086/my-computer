@@ -25,8 +25,8 @@ namespace MyComputerApp
 {
     internal static class Program
     {
-        private const string MutexName = "MyComputer_Standalone_Tray_v1";
-        private const string ServerStartMutexName = "MyComputer_ServerStart_v1";
+        private const string MutexName = @"Global\MyComputer_Standalone_Tray_v1";
+        private const string ServerStartMutexName = @"Global\MyComputer_ServerStart_v1";
         private const string RunRegKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunRegName = "MyComputer";
         private const int ServerPort = 19800;
@@ -294,6 +294,10 @@ namespace MyComputerApp
                     catch (AbandonedMutexException)
                     {
                         acquired = true;
+                    }
+                    if (!acquired)
+                    {
+                        return;
                     }
                     try
                     {
@@ -711,6 +715,10 @@ namespace MyComputerApp
                         catch (AbandonedMutexException)
                         {
                             acquired = true;
+                        }
+                        if (!acquired)
+                        {
+                            return;
                         }
                         try
                         {

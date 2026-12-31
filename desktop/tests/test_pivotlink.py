@@ -1574,7 +1574,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
         # 5) MyComputerTray.cs guards BOTH EnsureServerReadyAndLaunch & EnsureServerRunning with ServerStartMutexName
         tray_src = (Path(server.__file__).resolve().parent / "MyComputerTray.cs").read_text(encoding="utf-8")
-        self.assertIn('ServerStartMutexName = "MyComputer_ServerStart_v1"', tray_src)
+        self.assertIn(r'ServerStartMutexName = @"Global\MyComputer_ServerStart_v1"', tray_src)
         self.assertEqual(tray_src.count("new Mutex(false, ServerStartMutexName)"), 2)
 
         # 6) No bare int(self.headers.get("Content-Length") or 0) left in server.py or tablet_server.py
@@ -1586,6 +1586,50 @@ class PivotLinkIntegrationTest(unittest.TestCase):
             html = (Path(server.__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
             self.assertIn("estBytes > 4 * 1024 * 1024", html)
             self.assertIn("res.error", html)
+
+    def test_round18_audit_fixes(self) -> None:
+        """Verify Global mutex prefix & timeout early-return, empty-CL rejection, vdd cert import order & INF SHA256, and build_release SHA256SUMS/rollback/manifest."""
+        from pathlib import Path
+        from desktop import http_utils, server, vdd_manager
+
+        class _FakeHeaders:
+            def __init__(self, pairs):
+                self._pairs = pairs
+            def get_all(self, key):
+                vals = [v for k, v in self._pairs if k.lower() == key.lower()]
+                return vals if vals else None
+            def get(self, key, default=None):
+                vals = self.get_all(key)
+                return vals[0] if vals else default
+
+        # 1) Empty & duplicate Content-Length header combinations
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "")]), 100, allow_empty=True), (None, "invalid"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "   ")]), 100, allow_empty=True), (None, "invalid"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", "5"), ("Content-Length", "")]), 100, allow_empty=True), (None, "duplicate"))
+        self.assertEqual(http_utils.parse_strict_content_length(_FakeHeaders([("Content-Length", ""), ("Content-Length", "")]), 100, allow_empty=True), (None, "duplicate"))
+
+        # 2) MyComputerTray.cs Global\ prefix and early return when mutex WaitOne times out
+        tray_src = (Path(server.__file__).resolve().parent / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn(r'MutexName = @"Global\MyComputer_Standalone_Tray_v1"', tray_src)
+        self.assertIn(r'ServerStartMutexName = @"Global\MyComputer_ServerStart_v1"', tray_src)
+        self.assertGreaterEqual(tray_src.count("if (!acquired)"), 2)
+
+        # 3) vdd_manager.py cert import order, INF SHA-256 pinning, and tightened FriendlyName regex
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("_BUNDLED_VDD_INF_SHA256", vdd_src)
+        self.assertIn("Driver INF SHA-256 mismatch", vdd_src)
+        self.assertLess(vdd_src.index("$store.Add($cert)"), vdd_src.index("Driver catalog signature invalid after pinned cert import"))
+        self.assertLess(vdd_src.index("Driver INF SHA-256 mismatch"), vdd_src.index("pnputil.exe /add-driver $infPath"))
+        self.assertIn("\\\\bMttVDD\\\\b", vdd_src)
+
+        # 4) build_release.ps1 SHA256SUMS, extra asset sync, exe backup/rollback, and install-manifest.json
+        rel_ps = (Path(server.__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("SHA256SUMS.txt", rel_ps)
+        self.assertIn("vdd_bundle", rel_ps)
+        self.assertIn("icon.png", rel_ps)
+        self.assertIn("mc_adb_grab.dex", rel_ps)
+        self.assertIn("$BackupExe", rel_ps)
+        self.assertIn("install-manifest.json", rel_ps)
 
 
 if __name__ == "__main__":

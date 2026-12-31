@@ -136,6 +136,18 @@ if ($LASTEXITCODE -ne 0) {
 }
 Write-Host "  Setup installer ready: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
 
+$ChecksumsPath = Join-Path $DistDir "SHA256SUMS.txt"
+$sumTargets = @($ZipPath, $SetupExe)
+if (Test-Path $ApkPath) {
+    $sumTargets += $ApkPath
+}
+$sumLines = foreach ($f in $sumTargets) {
+    $fh = (Get-FileHash -Path $f -Algorithm SHA256).Hash
+    "$fh  $(Split-Path -Leaf $f)"
+}
+$sumLines | Set-Content -Path $ChecksumsPath -Encoding UTF8
+Write-Host "  SHA256SUMS written: $ChecksumsPath ($($sumLines.Count) entries)"
+
 $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     Write-Host "[Sync] Updating installed app directory: $InstalledDir"
@@ -143,17 +155,78 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | Copy-Item -Destination (Join-Path $InstalledDir "desktop") -Force
     Copy-Item (Join-Path $Root "desktop\ui\index.html") (Join-Path $InstalledDir "desktop\ui") -Force
     Copy-Item (Join-Path $Root "desktop\ui\tablet.html") (Join-Path $InstalledDir "desktop\ui") -Force
+    if (Test-Path (Join-Path $Root "desktop\ui\icon.png")) {
+        Copy-Item (Join-Path $Root "desktop\ui\icon.png") (Join-Path $InstalledDir "desktop\ui\icon.png") -Force
+    }
+    if (Test-Path (Join-Path $Root "desktop\mc_adb_grab.dex")) {
+        Copy-Item (Join-Path $Root "desktop\mc_adb_grab.dex") (Join-Path $InstalledDir "desktop\mc_adb_grab.dex") -Force
+    }
+    if (Test-Path (Join-Path $Root "desktop\vdd_bundle")) {
+        $InstVdd = Join-Path $InstalledDir "desktop\vdd_bundle"
+        if (Test-Path $InstVdd) { Remove-Item -Recurse -Force $InstVdd }
+        Copy-Item -Path (Join-Path $Root "desktop\vdd_bundle") -Destination $InstVdd -Recurse -Force
+    }
     if (Test-Path $ApkPath) {
         New-Item -ItemType Directory -Path (Join-Path $InstalledDir "android_tablet\build") -Force | Out-Null
         Copy-Item $ApkPath (Join-Path $InstalledDir "android_tablet\build\MyComputerTablet.apk") -Force
         Copy-Item $ApkPath (Join-Path $InstalledDir "desktop\ui\MyComputerTablet.apk") -Force
     }
     $InstExe = Join-Path $InstalledDir "My Computer.exe"
+    $BackupExe = "$InstExe.bak"
     $runningTray = Get-Process -Name "My Computer" -ErrorAction SilentlyContinue
     if ($runningTray) {
         $runningTray | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
     }
-    Copy-Item -Path $OutExe -Destination $InstExe -Force
-    Write-Host "  Installed directory synced successfully (including My Computer.exe)."
+    if (Test-Path $InstExe) {
+        Copy-Item -Path $InstExe -Destination $BackupExe -Force
+    }
+    try {
+        Copy-Item -Path $OutExe -Destination $InstExe -Force
+        $srcExeHash = (Get-FileHash -Path $OutExe -Algorithm SHA256).Hash
+        $dstExeHash = (Get-FileHash -Path $InstExe -Algorithm SHA256).Hash
+        if ($srcExeHash -ne $dstExeHash) {
+            throw "My Computer.exe hash mismatch after sync!"
+        }
+        if (Test-Path $BackupExe) { Remove-Item -Path $BackupExe -Force -ErrorAction SilentlyContinue }
+    } catch {
+        if (Test-Path $BackupExe) {
+            Copy-Item -Path $BackupExe -Destination $InstExe -Force
+            Remove-Item -Path $BackupExe -Force -ErrorAction SilentlyContinue
+        }
+        throw
+    }
+
+    $manifestEntries = [ordered]@{}
+    $relCandidates = @(
+        "My Computer.exe",
+        "desktop\ui\index.html",
+        "desktop\ui\tablet.html",
+        "desktop\ui\icon.png",
+        "desktop\mc_adb_grab.dex",
+        "desktop\ui\MyComputerTablet.apk",
+        "android_tablet\build\MyComputerTablet.apk"
+    )
+    Get-ChildItem (Join-Path $InstalledDir "desktop") -Filter "*.py" | ForEach-Object {
+        $relCandidates += "desktop\$($_.Name)"
+    }
+    if (Test-Path (Join-Path $InstalledDir "desktop\vdd_bundle")) {
+        Get-ChildItem (Join-Path $InstalledDir "desktop\vdd_bundle") -File | ForEach-Object {
+            $relCandidates += "desktop\vdd_bundle\$($_.Name)"
+        }
+    }
+    foreach ($rel in ($relCandidates | Select-Object -Unique)) {
+        $full = Join-Path $InstalledDir $rel
+        if (Test-Path $full) {
+            $manifestEntries[$rel] = (Get-FileHash -Path $full -Algorithm SHA256).Hash
+        }
+    }
+    $manifest = [ordered]@{
+        version = $Version
+        syncedAt = (Get-Date).ToString("o")
+        files = $manifestEntries
+    }
+    $manifestPath = Join-Path $InstalledDir "install-manifest.json"
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath -Encoding UTF8
+    Write-Host "  Installed directory synced successfully (including My Computer.exe & install-manifest.json)."
 }
