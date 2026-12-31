@@ -298,52 +298,66 @@ public class MainActivity extends Activity {
     }
 
     private void resumeFlyMouseIfNeeded() {
-        if (!flyMouseRunIntent || webView == null) return;
-        if (isTabletDeviceInternal() || !hasFlyMouseSensorsInternal()) {
-            flyMouseRunIntent = false;
-            clearPendingFlyMouseDeltas();
-            if (imuMouseTracker != null) {
-                imuMouseTracker.stop();
+        final WebView wv = webView;
+        if (wv == null) return;
+        final int gen;
+        boolean needSyncVisibility = false;
+        synchronized (flyMouseLifecycleLock) {
+            if (!flyMouseRunIntent || !activityResumed || activityDestroyed || isFinishing() || isDestroyed()) {
+                return;
             }
-            webView.evaluateJavascript("window.__syncFlyEntryVisibility && window.__syncFlyEntryVisibility()", null);
+            if (isTabletDeviceInternal() || !hasFlyMouseSensorsInternal()) {
+                flyMouseRunIntent = false;
+                clearPendingFlyMouseDeltas();
+                if (imuMouseTracker != null) {
+                    imuMouseTracker.stop();
+                }
+                needSyncVisibility = true;
+                gen = -1;
+            } else {
+                gen = flyMouseGen.get();
+            }
+        }
+        if (needSyncVisibility) {
+            wv.evaluateJavascript("window.__syncFlyEntryVisibility && window.__syncFlyEntryVisibility()", null);
             return;
         }
-        final int gen = flyMouseGen.get();
-        webView.evaluateJavascript(
+        wv.evaluateJavascript(
                 "!!(window.__isFlyMouseResumeWanted && window.__isFlyMouseResumeWanted())",
                 value -> {
                     final String error;
+                    boolean notifyStopped = false;
                     synchronized (flyMouseLifecycleLock) {
                         if (gen != flyMouseGen.get() || !flyMouseRunIntent || !activityResumed || activityDestroyed || isFinishing() || isDestroyed()) {
                             return;
                         }
                         if (!"true".equals(value)) {
                             flyMouseRunIntent = false;
-                            if (webView != null) {
-                                webView.evaluateJavascript(
-                                        "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false,'')", null);
+                            notifyStopped = true;
+                            error = null;
+                        } else if (isTabletDeviceInternal() || !hasFlyMouseSensorsInternal()) {
+                            flyMouseRunIntent = false;
+                            return;
+                        } else {
+                            ImuMouseTracker tracker = getOrCreateImuMouseTracker();
+                            if (tracker == null) {
+                                flyMouseRunIntent = false;
+                                return;
                             }
-                            return;
-                        }
-                        if (isTabletDeviceInternal() || !hasFlyMouseSensorsInternal()) {
-                            flyMouseRunIntent = false;
-                            return;
-                        }
-                        ImuMouseTracker tracker = getOrCreateImuMouseTracker();
-                        if (tracker == null) {
-                            flyMouseRunIntent = false;
-                            return;
-                        }
-                        tracker.setDisplayRotation(getCurrentDisplayRotation());
-                        tracker.setDpiScale(flyMouseDpi);
-                        tracker.setInvertAxes(flyMouseInvert);
-                        error = tracker.start(flyMouseMode);
-                        if (error != null && !error.isEmpty()) {
-                            flyMouseRunIntent = false;
+                            tracker.setDisplayRotation(getCurrentDisplayRotation());
+                            tracker.setDpiScale(flyMouseDpi);
+                            tracker.setInvertAxes(flyMouseInvert);
+                            error = tracker.start(flyMouseMode);
+                            if (error != null && !error.isEmpty()) {
+                                flyMouseRunIntent = false;
+                            }
                         }
                     }
                     if (webView != null) {
-                        if (error == null || error.isEmpty()) {
+                        if (notifyStopped) {
+                            webView.evaluateJavascript(
+                                    "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false,'')", null);
+                        } else if (error == null || error.isEmpty()) {
                             webView.evaluateJavascript(
                                     "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(true,'')", null);
                         } else {
@@ -2162,13 +2176,24 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setFlyMousePaused(final boolean paused) {
             if (!paused) {
+                final String restartError;
                 synchronized (flyMouseLifecycleLock) {
                     ImuMouseTracker t = imuMouseTracker;
                     if (t == null || !t.isRunning()) {
-                        startFlyMouse(flyMouseMode);
-                        return;
+                        restartError = startFlyMouse(flyMouseMode);
+                    } else {
+                        t.setPaused(false);
+                        restartError = null;
                     }
-                    t.setPaused(false);
+                }
+                if (restartError != null && !restartError.isEmpty()) {
+                    runOnUiThread(() -> {
+                        if (!activityDestroyed && !isFinishing() && !isDestroyed() && webView != null) {
+                            webView.evaluateJavascript(
+                                    "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
+                                            JSONObject.quote(restartError) + ")", null);
+                        }
+                    });
                 }
                 return;
             }

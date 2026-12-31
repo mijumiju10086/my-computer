@@ -8,6 +8,7 @@ import android.hardware.SensorManager;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Surface;
 
 import org.json.JSONObject;
@@ -359,7 +360,7 @@ public class ImuMouseTracker implements SensorEventListener {
                 : (sensor.getType() == Sensor.TYPE_GYROSCOPE ? 2 : 0);
         if (bit == 0) return;
         boolean wasUnreliable = sensorUnreliable;
-        if (accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
+        if (accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE) {
             unreliableSensorMask |= bit;
         } else if (accuracy >= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
             unreliableSensorMask &= ~bit;
@@ -517,7 +518,7 @@ public class ImuMouseTracker implements SensorEventListener {
         this.engine = "accel".equals(mode) ? "accel" : "gyro";
         this.paused = false;
         this.sampleCount = 0;
-        this.hzWindowStartMs = System.currentTimeMillis();
+        this.hzWindowStartMs = SystemClock.elapsedRealtime();
         this.currentHz = 0;
         this.lastTelemetryMs = 0L;
 
@@ -580,6 +581,7 @@ public class ImuMouseTracker implements SensorEventListener {
     public synchronized void shutdown() {
         shutDown = true;
         stop();
+        mainHandler.removeCallbacksAndMessages(null);
         sensorThread.quitSafely();
     }
 
@@ -599,6 +601,7 @@ public class ImuMouseTracker implements SensorEventListener {
         aPrevAx = 0; aPrevAy = 0;
         aMoving = false; aClickGuardS = 0.0;
         aLifted = false; aLiftTimerS = 0.0; aLandTimerS = 0.0;
+        mainHandler.removeCallbacksAndMessages(null);
         if (wasRunning) {
             emitTelemetry("已停止", "0Hz", false, 0, 0, true);
         }
@@ -680,7 +683,7 @@ public class ImuMouseTracker implements SensorEventListener {
         double mag = Math.sqrt(ax * ax + ay * ay + az * az);
         if (mag <= 2.0) return;
         gLastAccelStill = Math.abs(mag - gRefMag) < 0.35;
-        long nowMs = System.currentTimeMillis();
+        long nowMs = SystemClock.elapsedRealtime();
         boolean gyroFresh = (gLastGyroTsNs > 0 && Math.abs(tsNs - gLastGyroTsNs) < 250_000_000L)
                 || (gLastGyroMs > 0 && nowMs >= gLastGyroMs && (nowMs - gLastGyroMs) < 250L);
         double effGyroMag = gyroFresh ? gLastGyroMag : 9.9;
@@ -731,13 +734,13 @@ public class ImuMouseTracker implements SensorEventListener {
                         gAccDx = 0; gAccDy = 0;
                     }
                     gLastGyroTsNs = tsNs;
-                    gLastGyroMs = System.currentTimeMillis();
+                    gLastGyroMs = SystemClock.elapsedRealtime();
                     return;
                 }
                 dt = dSec;
             }
             gLastGyroTsNs = tsNs;
-            gLastGyroMs = System.currentTimeMillis();
+            gLastGyroMs = SystemClock.elapsedRealtime();
         } else if (gLastGyroTsNs > 0) {
             return;
         }
@@ -971,10 +974,12 @@ public class ImuMouseTracker implements SensorEventListener {
             gAccDx = 0; gAccDy = 0;
         }
 
-        emitTelemetry(
-                "空中飞鼠 · 世界轴追踪中",
-                String.format(java.util.Locale.US, "Yaw %.2f · Pitch %.2f · %dHz", -omegaYaw, -omegaPitch, currentHz),
-                true, sendX, sendY, false);
+        if (shouldEmitTelemetry(false)) {
+            emitTelemetry(
+                    "空中飞鼠 · 世界轴追踪中",
+                    String.format(java.util.Locale.US, "Yaw %.2f · Pitch %.2f · %dHz", -omegaYaw, -omegaPitch, currentHz),
+                    true, sendX, sendY, false);
+        }
     }
 
     // =========================================================================
@@ -1003,13 +1008,13 @@ public class ImuMouseTracker implements SensorEventListener {
                         aAhrs.clearPrevGyro();
                     }
                     aLastGyroTsNs = tsNs;
-                    aLastGyroMs = System.currentTimeMillis();
+                    aLastGyroMs = SystemClock.elapsedRealtime();
                     return;
                 }
                 dt = dSec;
             }
             aLastGyroTsNs = tsNs;
-            aLastGyroMs = System.currentTimeMillis();
+            aLastGyroMs = SystemClock.elapsedRealtime();
         } else if (aLastGyroTsNs > 0) {
             return;
         }
@@ -1148,15 +1153,17 @@ public class ImuMouseTracker implements SensorEventListener {
         } else {
             aLiftTimerS = 0.0;
             if (aLifted) {
-                long nowMs = System.currentTimeMillis();
+                long nowMs = SystemClock.elapsedRealtime();
                 boolean gyroFresh = (aLastGyroTsNs > 0 && Math.abs(tsNs - aLastGyroTsNs) < 250_000_000L)
                         || (aLastGyroMs > 0 && nowMs >= aLastGyroMs && (nowMs - aLastGyroMs) < 250L);
-                if (magDev < 0.45 && (!gyroFresh || aLastGyroMag < 0.15)) {
+                if (magDev < 0.45 && gyroFresh && aLastGyroMag < 0.15) {
                     aLandTimerS += dt;
                     if (aLandTimerS >= 0.11) {
                         aLifted = false;
                         aLandTimerS = 0.0;
+                        aWinIdx = 0; aWinCount = 0;
                         aAhrs.setGravity(axRaw / Math.max(2.0, aMag), ayRaw / Math.max(2.0, aMag), azRaw / Math.max(2.0, aMag));
+                        aAhrs.clearPrevGyro();
                         buildTangentBasis(aAhrs.gx, aAhrs.gy, aAhrs.gz);
                         aEuroX.reset(); aEuroY.reset();
                         aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
@@ -1176,10 +1183,10 @@ public class ImuMouseTracker implements SensorEventListener {
         aWinIdx = (aWinIdx + 1) % ACCEL_WIN_LEN;
         if (aWinCount < ACCEL_WIN_LEN) aWinCount++;
 
-        long nowMsAnchor = System.currentTimeMillis();
+        long nowMsAnchor = SystemClock.elapsedRealtime();
         boolean aGyroFresh = (aLastGyroTsNs > 0 && Math.abs(tsNs - aLastGyroTsNs) < 250_000_000L)
                 || (aLastGyroMs > 0 && nowMsAnchor >= aLastGyroMs && (nowMsAnchor - aLastGyroMs) < 250L);
-        if (aWinCount >= ACCEL_WIN_LEN && (!aGyroFresh || aLastGyroMag < 0.15)) {
+        if (aWinCount >= ACCEL_WIN_LEN && aGyroFresh && aLastGyroMag < 0.15) {
             double sX = 0, sY = 0, sZ = 0;
             for (int i = 0; i < ACCEL_WIN_LEN; i++) {
                 sX += aWinX[i]; sY += aWinY[i]; sZ += aWinZ[i];
@@ -1197,7 +1204,7 @@ public class ImuMouseTracker implements SensorEventListener {
             double stdZ = Math.sqrt(sqZ * invB);
             double maxStd = Math.max(stdX, Math.max(stdY, stdZ));
             if (maxStd < 0.14 && magDev < 0.55) {
-                aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, aGyroFresh ? aLastGyroMag : 0.0, dt, true, 0.55, 0.25, 0.35, 0.45);
+                aAhrs.fuseAccel(axRaw, ayRaw, azRaw, gMag0, aGyroFresh ? aLastGyroMag : 9.9, dt, true, 0.55, 0.25, 0.35, 0.45);
                 if (aGyroFresh) {
                     double alphaB = 1.0 - Math.exp(-dt / 1.5);
                     aGyroBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroBiasX + alphaB * (aLastGyroRawX - aGyroBiasX)));
@@ -1331,10 +1338,12 @@ public class ImuMouseTracker implements SensorEventListener {
             }
         }
 
-        emitTelemetry(
-                "位移飞鼠 · 桌面追踪中",
-                String.format(java.util.Locale.US, "Vx %.2f · Vy %.2f · %dHz", aVelX, aVelY, currentHz),
-                true, sendX, sendY, false);
+        if (shouldEmitTelemetry(false)) {
+            emitTelemetry(
+                    "位移飞鼠 · 桌面追踪中",
+                    String.format(java.util.Locale.US, "Vx %.2f · Vy %.2f · %dHz", aVelX, aVelY, currentHz),
+                    true, sendX, sendY, false);
+        }
     }
 
     private void buildTangentBasis(double ux, double uy, double uz) {
@@ -1373,7 +1382,7 @@ public class ImuMouseTracker implements SensorEventListener {
     }
 
     private void updateHz() {
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         sampleCount++;
         if (now < hzWindowStartMs) {
             hzWindowStartMs = now;
@@ -1385,11 +1394,16 @@ public class ImuMouseTracker implements SensorEventListener {
         }
     }
 
+    private boolean shouldEmitTelemetry(boolean force) {
+        if (listener == null) return false;
+        if (force) return true;
+        long now = SystemClock.elapsedRealtime();
+        return lastTelemetryMs == 0L || now < lastTelemetryMs || (now - lastTelemetryMs) >= 120L;
+    }
+
     private void emitTelemetry(String statusText, String metricText, boolean trackingOk, int dx, int dy, boolean force) {
-        if (listener == null) return;
-        long now = System.currentTimeMillis();
-        if (!force && now >= lastTelemetryMs && now - lastTelemetryMs < 120L) return;
-        lastTelemetryMs = now;
+        if (!shouldEmitTelemetry(force)) return;
+        lastTelemetryMs = SystemClock.elapsedRealtime();
         try {
             JSONObject obj = new JSONObject();
             obj.put("running", running);

@@ -1285,6 +1285,32 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertNotIn("getOrCreateImuMouseTracker()", dpi_block)
         self.assertNotIn("getOrCreateImuMouseTracker()", inv_block)
 
+        # 6) 8-item Android static audit remediation (P1-P8)
+        # P1: setFlyMousePaused propagates restartError via __onFlyMouseNativeState(false, ...)
+        pause_block = activity[activity.index("public void setFlyMousePaused"):activity.index("public void setFlyMouseInvertAxes")]
+        self.assertIn("restartError = startFlyMouse(flyMouseMode);", pause_block)
+        self.assertIn("window.__onFlyMouseNativeState(false,", pause_block)
+        # P2: Accel-mode fail-closed on stale gyro (landing, rest-anchor, fuseAccel)
+        self.assertIn("if (magDev < 0.45 && gyroFresh && aLastGyroMag < 0.15)", imu)
+        self.assertIn("if (aWinCount >= ACCEL_WIN_LEN && aGyroFresh && aLastGyroMag < 0.15)", imu)
+        self.assertIn("aGyroFresh ? aLastGyroMag : 9.9", imu)
+        # P3: Lift-landing reset clears sliding window & prev gyro
+        self.assertIn("aWinIdx = 0; aWinCount = 0;", imu)
+        self.assertIn("aAhrs.clearPrevGyro();", imu)
+        # P4: onAccuracyChanged covers SENSOR_STATUS_NO_CONTACT (-1) and UNRELIABLE (0)
+        self.assertIn("if (accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE)", imu)
+        # P5: resumeFlyMouseIfNeeded locks before reading flyMouseGen and evaluates JS outside lock
+        resume_block = activity[activity.index("private void resumeFlyMouseIfNeeded()"):activity.index("private void dispatchPhoneTouchpadStatusToWeb")]
+        self.assertLess(resume_block.index("synchronized (flyMouseLifecycleLock)"), resume_block.index("gen = flyMouseGen.get();"))
+        self.assertIn("boolean notifyStopped = false;", resume_block)
+        # P6: stop() and shutdown() flush pending mainHandler telemetry callbacks
+        self.assertGreaterEqual(imu.count("mainHandler.removeCallbacksAndMessages(null);"), 2)
+        # P7: Hot-path String.format guarded by shouldEmitTelemetry(false)
+        self.assertGreaterEqual(imu.count("if (shouldEmitTelemetry(false))"), 2)
+        # P8: Monotonic SystemClock.elapsedRealtime() replaces System.currentTimeMillis()
+        self.assertIn("SystemClock.elapsedRealtime()", imu)
+        self.assertNotIn("System.currentTimeMillis()", imu)
+
     def test_pc_control_uipi_tls_and_heartbeat_watchdog(self) -> None:
         """Behavioral check: UIPI flag is thread-local and heartbeat refreshes held-input watchdog."""
         import threading
