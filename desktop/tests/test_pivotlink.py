@@ -1143,6 +1143,22 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("this.euroX.filter(0, 0.01);\n          this.euroY.filter(0, 0.01);", harmony_imu)
         self.assertIn("Math.max(-160, Math.min(160, Math.round(this.accDx)))", harmony_imu)
 
+        # Core IMU algorithmic hardening (two-pass variance, adaptive gRefMag, pole continuity, hysteresis, anti-windup)
+        self.assertNotIn("sqX - sX * sX * invN", imu)
+        self.assertNotIn("sqX - sX * sX * invN", harmony_imu)
+        self.assertNotIn("sxx - sx * sx * invN", harmony_imu)
+        self.assertIn("gRefMag", imu)
+        self.assertIn("this.gRefMag", harmony_imu)
+        self.assertIn("gPrevRx", imu)
+        self.assertIn("this.prevRx", harmony_imu)
+        self.assertIn("GYRO_WAKE_DEADZONE = 0.032", imu)
+        self.assertIn("GYRO_SUSTAIN_DEADZONE = 0.018", imu)
+        self.assertIn("wakeDeadzone: number = 0.032", harmony_imu)
+        self.assertIn("sustainDeadzone: number = 0.018", harmony_imu)
+        self.assertIn("if (rawRoundX > MAX_STEP_PX)", imu)
+        self.assertIn("if (Math.abs(rawRoundX) > 160)", harmony_imu)
+        self.assertIn("aLastGyroMag < 0.15", imu)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
