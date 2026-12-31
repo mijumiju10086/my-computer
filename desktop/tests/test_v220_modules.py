@@ -1007,9 +1007,23 @@ class TestV220Modules(unittest.TestCase):
                 cfg = vdd_manager._config_path()
                 self.assertEqual(str(cfg), os.path.join(td, "vdd_config.json"))
 
-        # #5: _resolve_apk_path returns existing APK when built
-        apk_p = tablet_server._resolve_apk_path()
-        self.assertTrue(bool(apk_p) and os.path.isfile(apk_p))
+        # #5: _resolve_apk_path falls back across desktop/ui, android_tablet/build, and project root
+        with tempfile.TemporaryDirectory() as td:
+            fake_desktop = os.path.join(td, "desktop")
+            os.makedirs(fake_desktop, exist_ok=True)
+            with mock.patch.object(tablet_server, "BASE_DIR", fake_desktop):
+                self.assertEqual(tablet_server._resolve_apk_path(), "")
+                root_apk = os.path.join(td, "MyComputerTablet.apk")
+                open(root_apk, "wb").close()
+                self.assertEqual(tablet_server._resolve_apk_path(), root_apk)
+                build_apk = os.path.join(td, "android_tablet", "build", "MyComputerTablet.apk")
+                os.makedirs(os.path.dirname(build_apk), exist_ok=True)
+                open(build_apk, "wb").close()
+                self.assertEqual(tablet_server._resolve_apk_path(), build_apk)
+                ui_apk = os.path.join(fake_desktop, "ui", "MyComputerTablet.apk")
+                os.makedirs(os.path.dirname(ui_apk), exist_ok=True)
+                open(ui_apk, "wb").close()
+                self.assertEqual(tablet_server._resolve_apk_path(), ui_apk)
 
 
 if __name__ == "__main__":
