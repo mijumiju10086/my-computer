@@ -150,7 +150,11 @@ function Write-Utf8NoBomAtomic([string]$targetPath, [string]$content) {
     if (-not (Test-Path $tmpPath) -or (Get-Item $tmpPath).Length -le 0) {
         throw "Atomic write failed for $targetPath"
     }
-    Move-Item -Path $tmpPath -Destination $targetPath -Force
+    if (Test-Path $targetPath) {
+        [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+    } else {
+        Move-Item -Path $tmpPath -Destination $targetPath -Force
+    }
 }
 $ChecksumsPath = Join-Path $DistDir "SHA256SUMS.txt"
 $sumEntries = @()
@@ -176,9 +180,8 @@ $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     Write-Host "[Sync] Updating installed app directory with full staging & rollback: $InstalledDir"
     $StageSyncDir = Join-Path $InstalledDir ".sync_staging"
-    $BackupSyncDir = Join-Path $InstalledDir ".sync_backup"
+    $BackupSyncDir = Join-Path $InstalledDir (".sync_backup_" + (Get-Date -Format "yyyyMMdd_HHmmss"))
     if (Test-Path $StageSyncDir) { Remove-Item -Recurse -Force $StageSyncDir }
-    if (Test-Path $BackupSyncDir) { Remove-Item -Recurse -Force $BackupSyncDir }
     New-Item -ItemType Directory -Path $StageSyncDir -Force | Out-Null
     New-Item -ItemType Directory -Path $BackupSyncDir -Force | Out-Null
 
@@ -247,6 +250,9 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         foreach ($item in $syncMap) {
             $stagePath = Join-Path $StageSyncDir $item.Rel
             $dstPath = Join-Path $InstalledDir $item.Rel
+            if ((Test-Path $dstPath) -and ((Get-Item $dstPath -Force).Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+                throw "Refusing to overwrite symlink/reparse point: $dstPath"
+            }
             New-Item -ItemType Directory -Path (Split-Path -Parent $dstPath) -Force | Out-Null
             Copy-Item -Path $stagePath -Destination $dstPath -Force
         }
@@ -276,7 +282,11 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         if (-not $parsedManifest.files -or @($parsedManifest.files.PSObject.Properties).Count -ne $expectedHashes.Count) {
             throw "install-manifest.json.tmp validation failed!"
         }
-        Move-Item -Path $manifestTmp -Destination $manifestPath -Force
+        if (Test-Path $manifestPath) {
+            [System.IO.File]::Replace($manifestTmp, $manifestPath, [NullString]::Value, $true)
+        } else {
+            Move-Item -Path $manifestTmp -Destination $manifestPath -Force
+        }
         Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue
         Write-Host "  Installed directory synced successfully ($($expectedHashes.Count) files verified, install-manifest.json written atomically + fsync)."

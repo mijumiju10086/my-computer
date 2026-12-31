@@ -74,7 +74,26 @@ namespace MyComputerApp
                 Mutex m = new Mutex(initiallyOwned, globalName, out createdNew, security);
                 if (!createdNew)
                 {
-                    LogTrayEvent("Reused existing mutex (existing DACL retained): " + globalName);
+                    if (initiallyOwned)
+                    {
+                        try
+                        {
+                            if (m.WaitOne(0))
+                            {
+                                createdNew = true;
+                                LogTrayEvent("Acquired existing unowned mutex (primary path): " + globalName);
+                            }
+                        }
+                        catch (AbandonedMutexException)
+                        {
+                            createdNew = true;
+                            LogTrayEvent("Recovered abandoned mutex (primary path): " + globalName);
+                        }
+                    }
+                    if (!createdNew)
+                    {
+                        LogTrayEvent("Reused existing mutex (existing DACL retained): " + globalName);
+                    }
                 }
                 return m;
             }
@@ -139,7 +158,7 @@ namespace MyComputerApp
                     {
                         if (!silentStart)
                         {
-                            EnsureServerReadyAndLaunch();
+                            return EnsureServerReadyAndLaunch() ? 0 : 2;
                         }
                         return 0;
                     }
@@ -375,7 +394,7 @@ namespace MyComputerApp
             }
         }
 
-        internal static void EnsureServerReadyAndLaunch()
+        internal static bool EnsureServerReadyAndLaunch()
         {
             if (!IsServerHttpReady() && !IsPortListening(ServerPort))
             {
@@ -401,8 +420,9 @@ namespace MyComputerApp
                                 MessageBoxButtons.OK,
                                 MessageBoxIcon.Information
                             );
+                            return false;
                         }
-                        return;
+                        return true;
                     }
                     try
                     {
@@ -434,9 +454,10 @@ namespace MyComputerApp
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning
                 );
-                return;
+                return false;
             }
             LaunchAppWindow();
+            return true;
         }
 
         internal static void LaunchAppWindow()

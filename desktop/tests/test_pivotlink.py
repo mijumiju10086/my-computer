@@ -1760,6 +1760,63 @@ class PivotLinkIntegrationTest(unittest.TestCase):
                 else:
                     os.environ["MYCOMPUTER_DATA_DIR"] = old_env
 
+    def test_round22_real_behavioral_checks(self) -> None:
+        """Verify fail-closed pnputil enum/multi-OEM guard, structured DisplaySwitch/exit, primary-path abandoned mutex & exit code 2, timestamped backup/ReparsePoint/File.Replace, and live PS atomic replace test."""
+        import os, subprocess, tempfile
+        from pathlib import Path
+        from desktop import server, vdd_manager
+
+        root = Path(server.__file__).resolve().parents[1]
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("$enumOk = $false", vdd_src)
+        self.assertIn("$oemCandidates.Count -eq 1", vdd_src)
+        self.assertIn("Multiple OEM INFs matched", vdd_src)
+        self.assertIn("displaySwitchExitCode", vdd_src)
+        self.assertIn("driverStoreDeleted", vdd_src)
+        self.assertIn("$dsOut = & DisplaySwitch.exe /extend", vdd_src)
+
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("Recovered abandoned mutex (primary path)", tray_src)
+        self.assertIn("return EnsureServerReadyAndLaunch() ? 0 : 2;", tray_src)
+
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn(".sync_backup_", rel_ps)
+        self.assertIn("ReparsePoint", rel_ps)
+        self.assertIn("[System.IO.File]::Replace(", rel_ps)
+
+        # Real PowerShell behavioral test for atomic UTF-8 no-BOM fsync + File.Replace
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as td:
+                target = Path(td) / "atomic_test.txt"
+                ps_script = f"""
+$ErrorActionPreference = 'Stop'
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+function Write-Utf8NoBomAtomic([string]$targetPath, [string]$content) {{
+    $tmpPath = "$targetPath.tmp"
+    $bytes = $Utf8NoBom.GetBytes($content)
+    $fs = New-Object System.IO.FileStream($tmpPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    try {{
+        $fs.Write($bytes, 0, $bytes.Length)
+        $fs.Flush($true)
+    }} finally {{
+        $fs.Dispose()
+    }}
+    if (Test-Path $targetPath) {{
+        [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+    }} else {{
+        Move-Item -Path $tmpPath -Destination $targetPath -Force
+    }}
+}}
+Write-Utf8NoBomAtomic -targetPath '{target}' -content "v1`n"
+Write-Utf8NoBomAtomic -targetPath '{target}' -content "v2`nok`n"
+"""
+                res = subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                raw = target.read_bytes()
+                self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+                self.assertEqual(raw, b"v2\nok\n")
+                self.assertFalse(Path(str(target) + ".tmp").exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

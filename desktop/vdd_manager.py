@@ -286,11 +286,19 @@ function Log([string]$m) {{
     $ts = Get-Date -Format "HH:mm:ss"
     Add-Content -Path $logFile -Value "[$ts] $m" -Encoding UTF8 -ErrorAction SilentlyContinue
 }}
-function Write-ExitStatus([int]$code, [string]$msg) {{
+function Write-ExitStatus([int]$code, [string]$msg, $certRollbackOk = $null, [bool]$driverStoreDeleted = $false, [string]$oemInfName = $null, $displaySwitchExitCode = $null) {{
     $script:scriptExitCode = $code
     $script:scriptExitMsg = $msg
     try {{
-        $obj = @{{ exitCode = $code; message = $msg; updatedAt = (Get-Date).ToString("o") }}
+        $obj = [ordered]@{{
+            exitCode = $code
+            message = $msg
+            certRollbackOk = $certRollbackOk
+            driverStoreDeleted = $driverStoreDeleted
+            oemInf = $oemInfName
+            displaySwitchExitCode = $displaySwitchExitCode
+            updatedAt = (Get-Date).ToString("o")
+        }}
         [System.IO.File]::WriteAllText($exitFile, ($obj | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
     }} catch {{ }}
 }}
@@ -453,28 +461,41 @@ foreach ($pf in $pinnedFiles) {{
 }}
 $infPath = Join-Path $targetDir 'MttVDD.inf'
 $preExistingOemInfs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+$enumOk = $false
 try {{
     $enumOut = & pnputil.exe /enum-drivers 2>&1 | Out-String
-    foreach ($m in [regex]::Matches($enumOut, '(oem\\d+\\.inf)', 'IgnoreCase')) {{
-        [void]$preExistingOemInfs.Add($m.Groups[1].Value)
+    if ($LASTEXITCODE -eq 0) {{
+        $enumOk = $true
+        foreach ($m in [regex]::Matches($enumOut, '(oem\\d+\\.inf)', 'IgnoreCase')) {{
+            [void]$preExistingOemInfs.Add($m.Groups[1].Value)
+        }}
+    }} else {{
+        Log "pnputil /enum-drivers failed (exit=$LASTEXITCODE); auto-delete guard will fail closed."
     }}
-}} catch {{ }}
+}} catch {{
+    Log "pnputil /enum-drivers threw: $($_.Exception.Message); auto-delete guard will fail closed."
+}}
 $pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
 $pnpCode = $LASTEXITCODE
 Log "pnputil (exit=$pnpCode): $pnpOut"
 $oemInf = $null
-if ($pnpOut -match '(oem\\d+\\.inf)') {{
-    $cand = $Matches[1]
+$oemCandidates = @([regex]::Matches($pnpOut, '(oem\\d+\\.inf)', 'IgnoreCase') | ForEach-Object {{ $_.Groups[1].Value }} | Select-Object -Unique)
+if (-not $enumOk) {{
+    Log "Skipping DriverStore delete-on-failure tracking because pre-existing driver enumeration failed (fail-closed)."
+}} elseif ($oemCandidates.Count -eq 1) {{
+    $cand = $oemCandidates[0]
     if (-not $preExistingOemInfs.Contains($cand)) {{
         $oemInf = $cand
     }} else {{
         Log "Published driver $cand already existed prior to this run; skipping delete-on-failure guard."
     }}
+}} elseif ($oemCandidates.Count -gt 1) {{
+    Log "Multiple OEM INFs matched in pnputil output ($($oemCandidates -join ', ')); skipping auto-delete guard (fail-closed)."
 }}
 if ($pnpCode -ne 0 -and $pnpCode -ne 3010) {{
     Log "pnputil failed with exit code $pnpCode"
     $rbOk = Rollback-ImportedCerts
-    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode, certRollbackOk=$rbOk)"
+    Write-ExitStatus 6 "pnputil failed (exit=$pnpCode)" $rbOk $false $oemInf $null
     exit 6
 }}
 
@@ -552,27 +573,34 @@ $instRes = [VddDevInstaller]::Install('Root\\MttVDD', $infPath)
 Log "VddDevInstaller: $instRes"
 if ($instRes -ne 'OK' -and $instRes -ne 'OK_REBOOT') {{
     Log "VddDevInstaller failed: $instRes"
+    $dsDeleted = $false
     if ($oemInf) {{
         $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
-        Log "DriverStore cleanup ($oemInf, exit=$LASTEXITCODE): $delOut"
+        $delCode = $LASTEXITCODE
+        $dsDeleted = ($delCode -eq 0)
+        Log "DriverStore cleanup ($oemInf, exit=$delCode): $delOut"
     }}
     $rbOk = Rollback-ImportedCerts
-    Write-ExitStatus 8 "VddDevInstaller failed ($instRes, certRollbackOk=$rbOk)"
+    Write-ExitStatus 8 "VddDevInstaller failed ($instRes)" $rbOk $dsDeleted $oemInf $null
     exit 8
 }}
 Start-Sleep -Seconds 1
-& DisplaySwitch.exe /extend
-Log "Requested DisplaySwitch /extend"
-Write-ExitStatus 0 $instRes
+$dsOut = & DisplaySwitch.exe /extend 2>&1 | Out-String
+$dsCode = $LASTEXITCODE
+Log "Requested DisplaySwitch /extend (exit=$dsCode): $dsOut"
+Write-ExitStatus 0 $instRes $null $false $oemInf $dsCode
 }} catch {{
     $unhandled = $_.Exception.Message
     Log "Unhandled VDD setup exception: $unhandled"
+    $dsDeleted = $false
     if ($oemInf) {{
         $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
-        Log "Unhandled cleanup ($oemInf, exit=$LASTEXITCODE): $delOut"
+        $delCode = $LASTEXITCODE
+        $dsDeleted = ($delCode -eq 0)
+        Log "Unhandled cleanup ($oemInf, exit=$delCode): $delOut"
     }}
     $rbOk = if (Get-Command Rollback-ImportedCerts -ErrorAction SilentlyContinue) {{ Rollback-ImportedCerts }} else {{ $true }}
-    Write-ExitStatus 9 "Unhandled error: $unhandled (certRollbackOk=$rbOk)"
+    Write-ExitStatus 9 "Unhandled error: $unhandled" $rbOk $dsDeleted $oemInf $null
     exit 9
 }} finally {{
     if ($vddLockAcquired) {{
