@@ -319,6 +319,32 @@ function Write-ExitStatus([int]$code, [string]$msg, $certRollbackOk = $null, [bo
         [System.IO.File]::WriteAllText($exitFile, ($obj | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
     }} catch {{ }}
 }}
+function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeoutSec = 60) {{
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exePath
+    $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    [void]$p.Start()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {{
+        try {{ $p.Kill() }} catch {{ }}
+        return @{{ ExitCode = -1; Output = "TIMEOUT after ${{timeoutSec}}s"; StdErr = "" }}
+    }}
+    $p.WaitForExit()
+    $stdout = try {{ $outTask.Result }} catch {{ "" }}
+    $stderr = try {{ $errTask.Result }} catch {{ "" }}
+    return @{{ ExitCode = $p.ExitCode; Output = ($stdout + "`n" + $stderr).Trim(); StdErr = $stderr }}
+}}
+$pnputilExe = Join-Path $env:SystemRoot 'System32\\pnputil.exe'
+$displaySwitchExe = Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe'
 Log "Start bundled MIT VDD silent setup"
 
 $vddLockCreated = $false
@@ -354,9 +380,9 @@ if ($existing) {{
     Log "Existing open VDD detected; enabling..."
     $existing | ForEach-Object {{ Enable-PnpDevice -InstanceId $_.InstanceId -Confirm:$false -ErrorAction SilentlyContinue }}
     Start-Sleep -Milliseconds 800
-    $dsOut = & DisplaySwitch.exe /extend 2>&1 | Out-String
-    $dsCode = $LASTEXITCODE
-    Log "Done enabling existing VDD (DisplaySwitch exit=$dsCode): $dsOut"
+    $dsRes = Invoke-ExeWithTimeout -exePath $displaySwitchExe -arguments '/extend' -timeoutSec 10
+    $dsCode = $dsRes.ExitCode
+    Log "Done enabling existing VDD (DisplaySwitch exit=$dsCode): $($dsRes.Output)"
     if ($dsCode -ne 0) {{
         Write-ExitStatus 10 "Existing open VDD enabled but DisplaySwitch /extend exited $dsCode" $null $false $null $dsCode
         exit 10
@@ -485,20 +511,21 @@ $infPath = Join-Path $targetDir 'MttVDD.inf'
 $preExistingOemInfs = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 $enumOk = $false
 try {{
-    $enumOut = & pnputil.exe /enum-drivers 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) {{
+    $enumRes = Invoke-ExeWithTimeout -exePath $pnputilExe -arguments '/enum-drivers' -timeoutSec 20
+    if ($enumRes.ExitCode -eq 0) {{
         $enumOk = $true
-        foreach ($m in [regex]::Matches($enumOut, '(oem\\d+\\.inf)', 'IgnoreCase')) {{
+        foreach ($m in [regex]::Matches($enumRes.Output, '(oem\\d+\\.inf)', 'IgnoreCase')) {{
             [void]$preExistingOemInfs.Add($m.Groups[1].Value)
         }}
     }} else {{
-        Log "pnputil /enum-drivers failed (exit=$LASTEXITCODE); auto-delete guard will fail closed."
+        Log "pnputil /enum-drivers failed (exit=$($enumRes.ExitCode)); auto-delete guard will fail closed."
     }}
 }} catch {{
     Log "pnputil /enum-drivers threw: $($_.Exception.Message); auto-delete guard will fail closed."
 }}
-$pnpOut = & pnputil.exe /add-driver $infPath /install 2>&1 | Out-String
-$pnpCode = $LASTEXITCODE
+$pnpRes = Invoke-ExeWithTimeout -exePath $pnputilExe -arguments "/add-driver `"$infPath`" /install" -timeoutSec 60
+$pnpCode = $pnpRes.ExitCode
+$pnpOut = $pnpRes.Output
 Log "pnputil (exit=$pnpCode): $pnpOut"
 $oemInf = $null
 $oemCandidates = @([regex]::Matches($pnpOut, '(oem\\d+\\.inf)', 'IgnoreCase') | ForEach-Object {{ $_.Groups[1].Value }} | Select-Object -Unique)
@@ -519,10 +546,10 @@ if ($pnpCode -ne 0 -and -not $pnpRebootRequired) {{
     Log "pnputil failed with exit code $pnpCode"
     $dsDeleted = $false
     if ($oemInf) {{
-        $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
-        $delCode = $LASTEXITCODE
+        $delRes = Invoke-ExeWithTimeout -exePath $pnputilExe -arguments "/delete-driver $oemInf /uninstall /force" -timeoutSec 30
+        $delCode = $delRes.ExitCode
         $dsDeleted = ($delCode -eq 0)
-        Log "pnputil failure cleanup ($oemInf, exit=$delCode): $delOut"
+        Log "pnputil failure cleanup ($oemInf, exit=$delCode): $($delRes.Output)"
     }}
     $rbOk = Rollback-ImportedCerts
     Write-ExitStatus 6 "pnputil failed (exit=$pnpCode)" $rbOk $dsDeleted $oemInf $null
@@ -608,19 +635,19 @@ if ($instRes -ne 'OK' -and $instRes -ne 'OK_REBOOT') {{
     Log "VddDevInstaller failed: $instRes"
     $dsDeleted = $false
     if ($oemInf) {{
-        $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
-        $delCode = $LASTEXITCODE
+        $delRes = Invoke-ExeWithTimeout -exePath $pnputilExe -arguments "/delete-driver $oemInf /uninstall /force" -timeoutSec 30
+        $delCode = $delRes.ExitCode
         $dsDeleted = ($delCode -eq 0)
-        Log "DriverStore cleanup ($oemInf, exit=$delCode): $delOut"
+        Log "DriverStore cleanup ($oemInf, exit=$delCode): $($delRes.Output)"
     }}
     $rbOk = Rollback-ImportedCerts
     Write-ExitStatus 8 "VddDevInstaller failed ($instRes)" $rbOk $dsDeleted $oemInf $null
     exit 8
 }}
 Start-Sleep -Seconds 1
-$dsOut = & DisplaySwitch.exe /extend 2>&1 | Out-String
-$dsCode = $LASTEXITCODE
-Log "Requested DisplaySwitch /extend (exit=$dsCode): $dsOut"
+$dsRes = Invoke-ExeWithTimeout -exePath $displaySwitchExe -arguments '/extend' -timeoutSec 10
+$dsCode = $dsRes.ExitCode
+Log "Requested DisplaySwitch /extend (exit=$dsCode): $($dsRes.Output)"
 $finalMsg = if ($pnpRebootRequired) {{ "$instRes (REBOOT_REQUIRED)" }} else {{ $instRes }}
 if ($dsCode -ne 0) {{
     Write-ExitStatus 10 "$finalMsg; DisplaySwitch /extend exited $dsCode" $null $false $oemInf $dsCode
@@ -632,10 +659,10 @@ Write-ExitStatus 0 $finalMsg $null $false $oemInf $dsCode
     Log "Unhandled VDD setup exception: $unhandled"
     $dsDeleted = $false
     if ($oemInf) {{
-        $delOut = & pnputil.exe /delete-driver $oemInf /uninstall /force 2>&1 | Out-String
-        $delCode = $LASTEXITCODE
+        $delRes = Invoke-ExeWithTimeout -exePath $pnputilExe -arguments "/delete-driver $oemInf /uninstall /force" -timeoutSec 30
+        $delCode = $delRes.ExitCode
         $dsDeleted = ($delCode -eq 0)
-        Log "Unhandled cleanup ($oemInf, exit=$delCode): $delOut"
+        Log "Unhandled cleanup ($oemInf, exit=$delCode): $($delRes.Output)"
     }}
     $rbOk = if (Get-Command Rollback-ImportedCerts -ErrorAction SilentlyContinue) {{ Rollback-ImportedCerts }} else {{ $true }}
     Write-ExitStatus 9 "Unhandled error: $unhandled" $rbOk $dsDeleted $oemInf $null
@@ -757,6 +784,23 @@ def has_physical_external_monitor() -> bool:
     return any((not a["primary"]) and (not a["isVdd"]) for a in adapters)
 
 
+def _run_display_switch_extend(timeout: float = 8.0) -> Optional[int]:
+    """Run System32 DisplaySwitch.exe /extend with absolute path and timeout; return exit code or None on failure."""
+    if not IS_WINDOWS:
+        return None
+    ds_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "DisplaySwitch.exe")
+    try:
+        res = subprocess.run(
+            [ds_exe, "/extend"],
+            capture_output=True,
+            timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        return int(res.returncode)
+    except Exception:
+        return None
+
+
 def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
     """Enable extended display; when allow_uac=True (local desktop), may prompt UAC to enable/install VDD."""
     global _EXTENDED_BY_APP, _LAST_EXT_ACTIVITY_TS
@@ -766,7 +810,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
         from screen_stream import list_monitors
         mons = list_monitors(force_refresh=True)
         if len(mons) >= 2:
-            subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=CREATE_NO_WINDOW)
+            _run_display_switch_extend(timeout=8.0)
             vdd_only = has_active_virtual_display() and not has_physical_external_monitor()
             with _STATE_LOCK:
                 if vdd_only:
@@ -780,7 +824,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                 "monitors": mons,
                 "message": f"已开启拓展屏（当前共 {len(mons)} 块活跃屏幕）",
             }
-        subprocess.Popen(["DisplaySwitch.exe", "/extend"], creationflags=CREATE_NO_WINDOW)
+        _run_display_switch_extend(timeout=8.0)
         time.sleep(0.5)
         mons = list_monitors(force_refresh=True)
         if len(mons) >= 2:

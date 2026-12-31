@@ -2201,12 +2201,38 @@ async function loadVddStatus() {
     const r = await fetch('/api/vdd/status');
     const d = await r.json();
     if (d && d.ok) {
+      const exitCode = d.lastInstallExitCode;
+      const dsCode = d.lastInstallDisplaySwitchExitCode;
+      const exitMsg = d.lastInstallError || '';
+      const hasReboot = exitMsg.includes('REBOOT_REQUIRED');
       if (badge) {
-        badge.textContent = d.extendedActive
-          ? `已开启拓展屏（${d.activeMonitorCount} 屏）`
-          : (d.openVddInstalled ? '驱动已就绪 · 单屏' : `单屏（${d.activeMonitorCount} 屏）`);
+        if (d.extendedActive) {
+          badge.textContent = `已开启拓展屏（${d.activeMonitorCount} 屏）`;
+        } else if (exitCode === 10) {
+          badge.textContent = '驱动已安装 · 切屏异常';
+        } else if (d.openVddInstalled) {
+          badge.textContent = hasReboot ? '驱动已就绪 · 待重启' : '驱动已就绪 · 单屏';
+        } else {
+          badge.textContent = `单屏（${d.activeMonitorCount} 屏）`;
+        }
       }
-      if (hint) hint.textContent = d.hint || '';
+      if (hint) {
+        let hintText = d.hint || '';
+        if (exitCode === 10) {
+          const codeHint = (dsCode !== null && dsCode !== undefined) ? `（DisplaySwitch 退出码 ${dsCode}）` : '';
+          hintText += ` 驱动已就绪，无需重装，但自动切换拓展屏未完成${codeHint}，请按 Win+P 选择「扩展」。`;
+        } else if (exitCode !== null && exitCode !== undefined && exitCode !== 0) {
+          const rbParts = [];
+          if (d.lastInstallOemInf) rbParts.push(`INF=${d.lastInstallOemInf}`);
+          if (typeof d.lastInstallDriverStoreDeleted === 'boolean') rbParts.push(`驱动清理=${d.lastInstallDriverStoreDeleted ? '成功' : '未执行/失败'}`);
+          if (typeof d.lastInstallCertRollbackOk === 'boolean') rbParts.push(`证书回滚=${d.lastInstallCertRollbackOk ? '成功' : '失败'}`);
+          const detail = rbParts.length ? ` [${rbParts.join(', ')}]` : '';
+          hintText += ` 上次驱动操作退出码 ${exitCode}${exitMsg ? '：' + exitMsg : ''}${detail}`;
+        } else if (hasReboot) {
+          hintText += ' 驱动已安装完成，建议重启电脑后再次开启拓展屏。';
+        }
+        hint.textContent = hintText;
+      }
       if (chk && typeof d.autoRestoreOnDisconnect === 'boolean') {
         chk.checked = d.autoRestoreOnDisconnect;
       }

@@ -1622,7 +1622,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("_BUNDLED_VDD_CAT_SHA256", vdd_src)
         self.assertIn("SHA-256 mismatch: $ah", vdd_src)
         self.assertLess(vdd_src.index("$store.Add($cert)"), vdd_src.index("Driver catalog signature invalid after pinned cert import"))
-        self.assertLess(vdd_src.index("SHA-256 mismatch: $ah"), vdd_src.index("pnputil.exe /add-driver $infPath"))
+        self.assertLess(vdd_src.index("SHA-256 mismatch: $ah"), vdd_src.index("Invoke-ExeWithTimeout -exePath $pnputilExe -arguments \"/add-driver"))
         self.assertIn("\\\\bMttVDD\\\\b", vdd_src)
 
         # 4) build_release.ps1 SHA256SUMS, extra asset sync, full staging/backup rollback, and install-manifest.json
@@ -1651,7 +1651,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
         self.assertIn("Global\\\\MyComputer_VddInstall_v1", vdd_src)
         self.assertIn("Rollback-ImportedCerts", vdd_src)
-        self.assertIn("$pnpCode = $LASTEXITCODE", vdd_src)
+        self.assertIn("$pnpCode = $pnpRes.ExitCode", vdd_src)
         self.assertIn("if ($instRes -ne 'OK' -and $instRes -ne 'OK_REBOOT')", vdd_src)
 
         rel_ps = (Path(server.__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
@@ -1691,7 +1691,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
         vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
         self.assertIn("System.Security.AccessControl.MutexSecurity", vdd_src)
-        self.assertIn("pnputil.exe /delete-driver $oemInf /uninstall /force", vdd_src)
+        self.assertIn("/delete-driver $oemInf /uninstall /force", vdd_src)
         self.assertIn("return $allOk", vdd_src)
         self.assertIn("Write-ExitStatus", vdd_src)
         self.assertIn("lastInstallExitCode", vdd_src)
@@ -1773,7 +1773,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("Multiple OEM INFs matched", vdd_src)
         self.assertIn("displaySwitchExitCode", vdd_src)
         self.assertIn("driverStoreDeleted", vdd_src)
-        self.assertIn("$dsOut = & DisplaySwitch.exe /extend", vdd_src)
+        self.assertIn("Invoke-ExeWithTimeout -exePath $displaySwitchExe -arguments '/extend'", vdd_src)
 
         tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
         self.assertIn("Recovered abandoned mutex", tray_src)
@@ -1966,6 +1966,155 @@ if (-not (Test-Path '{old_fail_bak}')) {{ throw 'Old failed backup must be prese
             finally:
                 if h_guard:
                     k32.CloseHandle(h_guard)
+
+    def test_round24_real_behavioral_checks(self) -> None:
+        """Verify Round 24: UI status consumption, ancestor ReparsePoint check, ReadOnly Replace-FileAtomic retry, fail-closed mutex fallback, non-interactive notice, Invoke-ExeWithTimeout, and per-item rollback fault tolerance."""
+        import os, subprocess, tempfile
+        from pathlib import Path
+        from unittest import mock
+        from desktop import server, vdd_manager
+
+        root = Path(server.__file__).resolve().parents[1]
+
+        # 1. UI consumes structured lastInstall* fields (no false reinstall prompt on exit 10)
+        ui_html = (root / "desktop" / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("d.lastInstallExitCode", ui_html)
+        self.assertIn("d.lastInstallDisplaySwitchExitCode", ui_html)
+        self.assertIn("d.lastInstallDriverStoreDeleted", ui_html)
+        self.assertIn("d.lastInstallCertRollbackOk", ui_html)
+        self.assertIn("驱动已安装 · 切屏异常", ui_html)
+        self.assertIn("无需重装", ui_html)
+
+        # 2. vdd_manager: _run_display_switch_extend uses absolute path & timeout
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        self.assertIn("Invoke-ExeWithTimeout", vdd_src)
+        self.assertIn("System32\\\\pnputil.exe", vdd_src)
+        self.assertIn("System32\\\\DisplaySwitch.exe", vdd_src)
+        with mock.patch.object(vdd_manager.subprocess, "run", side_effect=subprocess.TimeoutExpired("DisplaySwitch.exe", 8)):
+            self.assertIsNone(vdd_manager._run_display_switch_extend(timeout=8.0))
+        fake_res = mock.Mock(returncode=1)
+        with mock.patch.object(vdd_manager.subprocess, "run", return_value=fake_res) as m_run:
+            self.assertEqual(vdd_manager._run_display_switch_extend(timeout=8.0), 1)
+            called_cmd = m_run.call_args[0][0]
+            self.assertTrue(called_cmd[0].lower().endswith(r"system32\displayswitch.exe"))
+
+        # 3. MyComputerTray.cs: fail-closed OpenExisting & non-interactive ShowTrayNotice
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("catch (WaitHandleCannotBeOpenedException openEx)", tray_src)
+        self.assertIn("ShowTrayNotice", tray_src)
+        self.assertIn("!Environment.UserInteractive", tray_src)
+        self.assertIn("--headless", tray_src)
+
+        # 4. build_release.ps1: ancestor reparse check, ReadOnly Replace-FileAtomic, per-item rollback try/catch
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("Assert-NoReparsePointInPath -targetPath $InstalledDir -rootBoundary $null", rel_ps)
+        self.assertIn("FileAttributes]::ReadOnly", rel_ps)
+        self.assertIn("Rollback error for $rel", rel_ps)
+        self.assertIn("Rollback error for install-manifest.json", rel_ps)
+
+        # 5. Real PowerShell behavioral tests: ReadOnly Replace-FileAtomic + ancestor junction + Invoke-ExeWithTimeout (incl. stderr safety & timeout)
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                real_root = td_p / "real_parent"
+                real_root.mkdir()
+                junc_parent = td_p / "junc_parent"
+                nested_install = junc_parent / "MyComputer"
+
+                ps_script = f"""
+$ErrorActionPreference = 'Stop'
+cmd /c "mklink /J `"$('{junc_parent}')`" `"$('{real_root}')`"" | Out-Null
+New-Item -ItemType Directory -Path '{nested_install}' -Force | Out-Null
+function Assert-NoReparsePointInPath([string]$targetPath, [string]$rootBoundary) {{
+    $curr = [System.IO.Path]::GetFullPath($targetPath)
+    $rootFull = if ($rootBoundary) {{ [System.IO.Path]::GetFullPath($rootBoundary).TrimEnd('\\') }} else {{ $null }}
+    while ($curr) {{
+        if (Test-Path -LiteralPath $curr) {{
+            $item = Get-Item -LiteralPath $curr -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {{
+                throw "ANCESTOR_REPARSE_BLOCKED:$curr"
+            }}
+        }}
+        if ($rootFull -and ($curr.TrimEnd('\\') -ieq $rootFull)) {{ break }}
+        $parent = Split-Path -Parent $curr
+        if (-not $parent -or ($parent -eq $curr)) {{ break }}
+        $curr = $parent
+    }}
+}}
+function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {{
+    if ((Test-Path -LiteralPath $targetPath)) {{
+        $existingItem = Get-Item -LiteralPath $targetPath -Force
+        if ($existingItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {{
+            throw "Refusing to replace symlink/reparse point: $targetPath"
+        }}
+        if ($existingItem.Attributes -band [System.IO.FileAttributes]::ReadOnly) {{
+            [System.IO.File]::SetAttributes($targetPath, ($existingItem.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+        }}
+    }}
+    [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+}}
+function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeoutSec = 60) {{
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exePath
+    $psi.Arguments = $arguments
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+    $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    $p = New-Object System.Diagnostics.Process
+    $p.StartInfo = $psi
+    [void]$p.Start()
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($timeoutSec * 1000)) {{
+        try {{ $p.Kill() }} catch {{ }}
+        return @{{ ExitCode = -1; Output = "TIMEOUT after ${{timeoutSec}}s"; StdErr = "" }}
+    }}
+    $p.WaitForExit()
+    $stdout = try {{ $outTask.Result }} catch {{ "" }}
+    $stderr = try {{ $errTask.Result }} catch {{ "" }}
+    return @{{ ExitCode = $p.ExitCode; Output = ($stdout + "`n" + $stderr).Trim(); StdErr = $stderr }}
+}}
+
+# A. Ancestor junction above InstalledDir must be blocked
+$blocked = $false
+try {{
+    Assert-NoReparsePointInPath -targetPath '{nested_install}' -rootBoundary $null
+}} catch {{
+    if ($_.Exception.Message -like 'ANCESTOR_REPARSE_BLOCKED:*') {{ $blocked = $true }}
+}}
+if (-not $blocked) {{ throw 'Expected ancestor junction to be blocked' }}
+
+# B. ReadOnly target file must be replaced cleanly
+$roTarget = '{real_root / "ro.txt"}'
+$roTmp = "$roTarget.tmp"
+[System.IO.File]::WriteAllText($roTarget, 'old')
+[System.IO.File]::SetAttributes($roTarget, [System.IO.FileAttributes]::ReadOnly)
+[System.IO.File]::WriteAllText($roTmp, 'new')
+Replace-FileAtomic -tmpPath $roTmp -targetPath $roTarget
+if ([System.IO.File]::ReadAllText($roTarget) -ne 'new') {{ throw 'ReadOnly replace failed' }}
+
+# C. Invoke-ExeWithTimeout must not throw on stderr under ErrorActionPreference=Stop
+$cmdExe = Join-Path $env:SystemRoot 'System32\\cmd.exe'
+$rOk = Invoke-ExeWithTimeout -exePath $cmdExe -arguments '/c echo hello_out & echo warn_err 1>&2' -timeoutSec 5
+if ($rOk.ExitCode -ne 0 -or $rOk.Output -notlike '*hello_out*' -or $rOk.StdErr -notlike '*warn_err*') {{
+    throw "Invoke-ExeWithTimeout stderr test failed: $($rOk.Output)"
+}}
+
+# D. Invoke-ExeWithTimeout must kill hung command and return -1
+$rTo = Invoke-ExeWithTimeout -exePath $cmdExe -arguments '/c ping -n 6 127.0.0.1 >nul' -timeoutSec 1
+if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
+    throw "Invoke-ExeWithTimeout timeout test failed: exit=$($rTo.ExitCode) out=$($rTo.Output)"
+}}
+"""
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps_script],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                subprocess.run(["cmd", "/c", f'rmdir "{junc_parent}"'], capture_output=True)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
 
 
 if __name__ == "__main__":

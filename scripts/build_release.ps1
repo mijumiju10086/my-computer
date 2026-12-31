@@ -158,10 +158,29 @@ function Assert-NoReparsePointInPath([string]$targetPath, [string]$rootBoundary)
     }
 }
 function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
-    try {
-        [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
-    } catch [System.IO.FileNotFoundException] {
-        [System.IO.File]::Move($tmpPath, $targetPath)
+    if ((Test-Path -LiteralPath $targetPath)) {
+        $existingItem = Get-Item -LiteralPath $targetPath -Force
+        if ($existingItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to replace symlink/reparse point: $targetPath"
+        }
+        if ($existingItem.Attributes -band [System.IO.FileAttributes]::ReadOnly) {
+            [System.IO.File]::SetAttributes($targetPath, ($existingItem.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+        }
+    }
+    $delaysMs = @(150, 300, 500)
+    for ($attempt = 0; $attempt -le $delaysMs.Count; $attempt++) {
+        try {
+            [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+            return
+        } catch [System.IO.FileNotFoundException] {
+            [System.IO.File]::Move($tmpPath, $targetPath)
+            return
+        } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+            if ($attempt -ge $delaysMs.Count) {
+                throw
+            }
+            Start-Sleep -Milliseconds $delaysMs[$attempt]
+        }
     }
 }
 function Write-Utf8NoBomAtomic([string]$targetPath, [string]$content) {
@@ -208,8 +227,11 @@ Write-Host "  SHA256SUMS written atomically (UTF-8 no BOM + fsync): $ChecksumsPa
 $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     Write-Host "[Sync] Updating installed app directory with full staging & rollback: $InstalledDir"
+    Assert-NoReparsePointInPath -targetPath $InstalledDir -rootBoundary $null
     $StageSyncDir = Join-Path $InstalledDir ".sync_staging"
     $BackupSyncDir = Join-Path $InstalledDir (".sync_backup_" + (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + ([System.Guid]::NewGuid().ToString("N").Substring(0, 8)))
+    Assert-NoReparsePointInPath -targetPath $StageSyncDir -rootBoundary $InstalledDir
+    Assert-NoReparsePointInPath -targetPath $BackupSyncDir -rootBoundary $InstalledDir
     if (Test-Path $StageSyncDir) { Remove-Item -Recurse -Force $StageSyncDir }
     New-Item -ItemType Directory -Path $StageSyncDir -Force | Out-Null
     New-Item -ItemType Directory -Path $BackupSyncDir -Force | Out-Null
@@ -276,7 +298,7 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     }
 
     try {
-        Assert-NoReparsePointInPath -targetPath $InstalledDir -rootBoundary $InstalledDir
+        Assert-NoReparsePointInPath -targetPath $InstalledDir -rootBoundary $null
         foreach ($item in $syncMap) {
             $stagePath = Join-Path $StageSyncDir $item.Rel
             $dstPath = Join-Path $InstalledDir $item.Rel
@@ -343,37 +365,65 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         foreach ($rel in $backedUpRels) {
             $bakPath = Join-Path $BackupSyncDir $rel
             $dstPath = Join-Path $InstalledDir $rel
-            if (Test-Path $bakPath) {
-                Assert-NoReparsePointInPath -targetPath $dstPath -rootBoundary $InstalledDir
-                Copy-Item -Path $bakPath -Destination $dstPath -Force -ErrorAction SilentlyContinue
-                $restoredHash = (Get-FileHash -Path $dstPath -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-                if ($restoredHash -ne $backedUpHashes[$rel]) {
+            try {
+                if (Test-Path -LiteralPath $bakPath) {
+                    Assert-NoReparsePointInPath -targetPath $dstPath -rootBoundary $InstalledDir
+                    $rbTmp = "$dstPath.$([System.Guid]::NewGuid().ToString('N')).tmp"
+                    try {
+                        Copy-Item -LiteralPath $bakPath -Destination $rbTmp -Force
+                        Replace-FileAtomic -tmpPath $rbTmp -targetPath $dstPath
+                    } finally {
+                        if (Test-Path -LiteralPath $rbTmp) { Remove-Item -LiteralPath $rbTmp -Force -ErrorAction SilentlyContinue }
+                    }
+                    $restoredHash = (Get-FileHash -LiteralPath $dstPath -Algorithm SHA256).Hash
+                    if ($restoredHash -ne $backedUpHashes[$rel]) {
+                        $rollbackAllOk = $false
+                        Write-Warning "Rollback hash verification failed for $rel"
+                    }
+                } else {
                     $rollbackAllOk = $false
-                    Write-Warning "Rollback hash verification failed for $rel"
+                    Write-Warning "Backup missing for $rel"
                 }
-            } else {
+            } catch {
                 $rollbackAllOk = $false
-                Write-Warning "Backup missing for $rel"
+                Write-Warning "Rollback error for $rel : $($_.Exception.Message)"
             }
         }
-        if ($manifestExisted) {
-            if (Test-Path $manifestBak) {
-                Copy-Item -Path $manifestBak -Destination $manifestPath -Force -ErrorAction SilentlyContinue
-                $restoredMfHash = (Get-FileHash -Path $manifestPath -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
-                if ($restoredMfHash -ne $manifestBakHash) {
+        try {
+            if ($manifestExisted) {
+                if (Test-Path -LiteralPath $manifestBak) {
+                    Assert-NoReparsePointInPath -targetPath $manifestPath -rootBoundary $InstalledDir
+                    $rbMfTmp = "$manifestPath.$([System.Guid]::NewGuid().ToString('N')).tmp"
+                    try {
+                        Copy-Item -LiteralPath $manifestBak -Destination $rbMfTmp -Force
+                        Replace-FileAtomic -tmpPath $rbMfTmp -targetPath $manifestPath
+                    } finally {
+                        if (Test-Path -LiteralPath $rbMfTmp) { Remove-Item -LiteralPath $rbMfTmp -Force -ErrorAction SilentlyContinue }
+                    }
+                    $restoredMfHash = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash
+                    if ($restoredMfHash -ne $manifestBakHash) {
+                        $rollbackAllOk = $false
+                        Write-Warning "Rollback hash verification failed for install-manifest.json"
+                    }
+                } else {
                     $rollbackAllOk = $false
-                    Write-Warning "Rollback hash verification failed for install-manifest.json"
+                    Write-Warning "Backup missing for install-manifest.json"
                 }
-            } else {
-                $rollbackAllOk = $false
-                Write-Warning "Backup missing for install-manifest.json"
+            } elseif (Test-Path -LiteralPath $manifestPath) {
+                Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue
             }
-        } elseif (Test-Path $manifestPath) {
-            Remove-Item -Path $manifestPath -Force -ErrorAction SilentlyContinue
+        } catch {
+            $rollbackAllOk = $false
+            Write-Warning "Rollback error for install-manifest.json : $($_.Exception.Message)"
         }
         foreach ($rel in $createdNewRels) {
-            $dstPath = Join-Path $InstalledDir $rel
-            if (Test-Path $dstPath) { Remove-Item -Path $dstPath -Force -ErrorAction SilentlyContinue }
+            try {
+                $dstPath = Join-Path $InstalledDir $rel
+                if (Test-Path -LiteralPath $dstPath) { Remove-Item -LiteralPath $dstPath -Force -ErrorAction SilentlyContinue }
+            } catch {
+                $rollbackAllOk = $false
+                Write-Warning "Rollback cleanup error for $rel : $($_.Exception.Message)"
+            }
         }
         if (Test-Path "$manifestPath.tmp") { Remove-Item -Path "$manifestPath.tmp" -Force -ErrorAction SilentlyContinue }
         Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue

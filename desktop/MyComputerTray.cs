@@ -34,6 +34,18 @@ namespace MyComputerApp
         private const int ServerPort = 19800;
         private const string AppUrl = "http://127.0.0.1:19800";
 
+        private static bool _nonInteractiveMode = false;
+
+        private static void ShowTrayNotice(string message, MessageBoxIcon icon)
+        {
+            if (_nonInteractiveMode || !Environment.UserInteractive)
+            {
+                LogTrayEvent("Non-interactive notice (" + icon + "): " + message);
+                return;
+            }
+            MessageBox.Show(message, "My Computer", MessageBoxButtons.OK, icon);
+        }
+
         private static void LogTrayEvent(string message)
         {
             try
@@ -130,12 +142,12 @@ namespace MyComputerApp
                         throw;
                     }
                 }
-                catch (Exception openEx)
+                catch (WaitHandleCannotBeOpenedException openEx)
                 {
                     string localName = globalName.StartsWith(@"Global\", StringComparison.OrdinalIgnoreCase)
                         ? @"Local\" + globalName.Substring(7)
                         : globalName;
-                    LogTrayEvent("Falling back to Local mutex (" + localName + ") after OpenExisting failed: " + openEx.Message);
+                    LogTrayEvent("Falling back to Local mutex (" + localName + ") because global mutex does not exist: " + openEx.Message);
                     Mutex localM = new Mutex(initiallyOwned, localName, out createdNew);
                     try
                     {
@@ -163,18 +175,22 @@ namespace MyComputerApp
         {
             try
             {
+                bool silentStart = false;
+                foreach (string a in args)
+                {
+                    if (string.Equals(a, "--silent-start", StringComparison.OrdinalIgnoreCase))
+                    {
+                        silentStart = true;
+                    }
+                    else if (string.Equals(a, "--headless", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(a, "--no-ui", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _nonInteractiveMode = true;
+                    }
+                }
                 bool createdNew;
                 using (Mutex mutex = OpenOrCreateSharedMutex(MutexName, true, out createdNew))
                 {
-                    bool silentStart = false;
-                    foreach (string a in args)
-                    {
-                        if (string.Equals(a, "--silent-start", StringComparison.OrdinalIgnoreCase))
-                        {
-                            silentStart = true;
-                        }
-                    }
-
                     if (!createdNew)
                     {
                         if (!silentStart)
@@ -441,12 +457,7 @@ namespace MyComputerApp
                     {
                         if (!WaitForServerPort(2500, null) && !IsServerHttpReady())
                         {
-                            MessageBox.Show(
-                                "My Computer 后台服务正在启动或等待锁超时，请稍候重试。",
-                                "My Computer",
-                                MessageBoxButtons.OK,
-                                MessageBoxIcon.Information
-                            );
+                            ShowTrayNotice("My Computer 后台服务正在启动或等待锁超时，请稍候重试。", MessageBoxIcon.Information);
                             return 3;
                         }
                         LaunchAppWindow();
@@ -476,12 +487,7 @@ namespace MyComputerApp
             }
             if (!IsPortListening(ServerPort))
             {
-                MessageBox.Show(
-                    "My Computer 后台服务尚未就绪（127.0.0.1:19800 未监听），请右键托盘图标点击「重启后台服务」后重试。",
-                    "My Computer",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning
-                );
+                ShowTrayNotice("My Computer 后台服务尚未就绪（127.0.0.1:19800 未监听），请右键托盘图标点击「重启后台服务」后重试。", MessageBoxIcon.Warning);
                 return 2;
             }
             LaunchAppWindow();
