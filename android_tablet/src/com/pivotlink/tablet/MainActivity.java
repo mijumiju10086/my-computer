@@ -1975,6 +1975,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean isTabletDevice() {
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager wm = getWindowManager();
+                    if (wm != null) {
+                        android.graphics.Rect bounds = wm.getMaximumWindowMetrics().getBounds();
+                        float density = getResources().getDisplayMetrics().density;
+                        if (density > 0f && bounds.width() > 0 && bounds.height() > 0) {
+                            float minDp = Math.min(bounds.width(), bounds.height()) / density;
+                            return minDp >= 600f;
+                        }
+                    }
+                }
                 Configuration cfg = getResources().getConfiguration();
                 if (cfg.smallestScreenWidthDp != Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED) {
                     return cfg.smallestScreenWidthDp >= 600;
@@ -1982,7 +1993,7 @@ public class MainActivity extends Activity {
                 int layout = cfg.screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
                 return layout >= Configuration.SCREENLAYOUT_SIZE_LARGE;
             } catch (Throwable ignored) {
-                return false;
+                return true;
             }
         }
 
