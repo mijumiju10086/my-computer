@@ -177,7 +177,7 @@ export class LanDiscovery {
       }
       const reply: string = JSON.stringify({
         service: 'pivotlink',
-        version: '1.9.1',
+        version: '2.2.4',
         device: this.deviceName,
         port: this.httpPort,
         geekMode: this.geekMode

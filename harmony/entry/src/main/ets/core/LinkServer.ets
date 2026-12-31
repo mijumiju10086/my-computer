@@ -1455,7 +1455,7 @@ export class LinkServer {
       this.sendJson(client, 200, JSON.stringify({
         ok: true,
         service: 'pivotlink',
-        version: '1.9.1',
+        version: '2.2.4',
         device: this.deviceName,
         battery: this.getBatteryLevel(),
         charging: this.isCharging(),
@@ -1621,14 +1621,49 @@ export class LinkServer {
         return;
       }
       const bodyStr: string = this.decodeBody(st.bodyChunks);
+      const batchCmds: RemoteCmdPayload[] = [];
       let payload: RemoteCmdPayload | null = null;
       try {
         const parsed: Object = JSON.parse(bodyStr) as Object;
         if (parsed !== null && typeof parsed === 'object') {
-          payload = parsed as RemoteCmdPayload;
+          const obj = parsed as Record<string, Object>;
+          if (Array.isArray(obj['cmds'])) {
+            const rawList = obj['cmds'] as Object[];
+            const limit: number = Math.min(rawList.length, 16);
+            for (let i = 0; i < limit; i++) {
+              const item = rawList[i];
+              if (item !== null && typeof item === 'object') {
+                const candidate = item as RemoteCmdPayload;
+                if (typeof candidate.type === 'string' && candidate.type.length > 0) {
+                  batchCmds.push(candidate);
+                }
+              }
+            }
+          } else {
+            payload = parsed as RemoteCmdPayload;
+          }
         }
       } catch (_e) {
         payload = null;
+      }
+      if (batchCmds.length > 0) {
+        const runBatch = async (): Promise<boolean> => {
+          let allOk: boolean = true;
+          for (let i = 0; i < batchCmds.length; i++) {
+            const ok = await this.uinput.dispatchCommand(batchCmds[i]);
+            if (!ok) {
+              allOk = false;
+            }
+          }
+          return allOk;
+        };
+        runBatch().then((ok: boolean) => {
+          this.sendJson(client, ok ? 200 : 500, JSON.stringify({ ok: ok, count: batchCmds.length }));
+        }).catch(() => {
+          this.sendJson(client, 500, '{"ok":false,"error":"uinput batch exec failed"}');
+        });
+        st.closed = true;
+        return;
       }
       if (payload === null || typeof payload.type !== 'string' || payload.type.length === 0) {
         this.sendJson(client, 400, '{"ok":false,"error":"invalid cmd"}');

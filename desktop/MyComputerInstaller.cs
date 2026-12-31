@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Security.Cryptography.X509Certificates;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -576,6 +577,26 @@ namespace MyComputerInstallerApp
                             CreateNoWindow = true,
                             UseShellExecute = false
                         });
+                    }
+                }
+                catch { }
+            }
+
+            // Clean up pinned Virtual Display Driver self-signed certificate if installed
+            const string vddCertThumbprint = "3CF8CF26D8BA266C3A483AB7D26D4A818E317D76";
+            foreach (StoreName storeName in new[] { StoreName.TrustedPublisher, StoreName.Root })
+            {
+                try
+                {
+                    using (X509Store store = new X509Store(storeName, StoreLocation.LocalMachine))
+                    {
+                        store.Open(OpenFlags.ReadWrite);
+                        X509Certificate2Collection matches = store.Certificates.Find(
+                            X509FindType.FindByThumbprint, vddCertThumbprint, false);
+                        if (matches.Count > 0)
+                        {
+                            store.RemoveRange(matches);
+                        }
                     }
                 }
                 catch { }

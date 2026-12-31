@@ -45,6 +45,7 @@ class DeviceManager:
         device_type: str = "tablet",
         remote_ip: str = "",
         transport: str = "",
+        allow_unrevoke: bool = False,
     ) -> Dict[str, Any]:
         did = (device_id or "").strip()[:64]
         if not did:
@@ -52,7 +53,10 @@ class DeviceManager:
         now_ms = int(time.time() * 1000)
         resolved_transport = infer_transport_from_ip(remote_ip, transport)
         with self._lock:
-            self._revoked_ids.discard(did)
+            if did in self._revoked_ids:
+                if not allow_unrevoke:
+                    return {"deviceId": did, "revoked": True}
+                self._revoked_ids.discard(did)
             existing = self._devices.get(did)
             if existing:
                 if name and not existing.get("alias"):

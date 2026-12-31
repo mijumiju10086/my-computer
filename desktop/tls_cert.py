@@ -156,6 +156,11 @@ def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> N
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(content)
     else:
+        if restrict_acl and os.name == "nt":
+            # Pre-create empty temp file and tighten ACL before writing secret material
+            with open(tmp, "wb"):
+                pass
+            _restrict_private_key_permissions(tmp)
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(content)
         if restrict_acl:
@@ -170,6 +175,15 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
     if not openssl_bin:
         raise RuntimeError("openssl binary not found")
     san = ",".join([f"IP:{ip}" for ip in ips] + ["DNS:localhost"])
+    run_kwargs: dict = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": 20,
+    }
+    if os.name != "nt":
+        run_kwargs["preexec_fn"] = lambda: os.umask(0o077)
     res = subprocess.run(
         [
             openssl_bin,
@@ -189,11 +203,7 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
             "-addext",
             f"subjectAltName={san}",
         ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=20,
+        **run_kwargs,
     )
     if res.returncode != 0:
         raise RuntimeError(f"openssl cert gen failed: {res.stderr.strip()[:200]}")

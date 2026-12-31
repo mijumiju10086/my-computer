@@ -183,7 +183,7 @@ class TestP1Hardening(unittest.TestCase):
             "_bg_warmup_dxgi",
             "socket.SO_KEEPALIVE",
             "if write_ms > 45.0:",
-            "self.connection.settimeout(5.0)",
+            "self.connection.settimeout(2.0)",
         ):
             self.assertIn(token, ts_src)
 

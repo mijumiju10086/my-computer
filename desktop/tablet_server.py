@@ -162,6 +162,7 @@ def _resolve_peer_name(peer_id: str) -> str:
         pass
     return "平板"
 ON_AUDIT_EVENT = None
+ON_HARMONY_REVOKED = None
 CLIPBOARD_HISTORY = ClipboardHistoryStore(max_items=20)
 USB_TUNNEL = UsbTunnelManager()
 DEVICE_MANAGER = DeviceManager()
@@ -706,7 +707,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         else:
             self.close_connection = True
 
-    def _authed_peer_id(self, allow_screen_ticket: bool = False) -> str:
+    def _authed_peer_id(
+        self,
+        screen_ticket_scope: Optional[str] = None,
+        allow_screen_ticket: bool = False,
+    ) -> str:
         tok = (
             self.headers.get("X-MyComputer-Token")
             or self.headers.get("X-Tablet-Token")
@@ -720,11 +725,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     pid = f"harmony:{cip}" if cip else "harmony_paired"
             except Exception:
                 pass
-        if not pid and allow_screen_ticket:
+        req_scope = screen_ticket_scope or ("cmd" if allow_screen_ticket else None)
+        if not pid and req_scope:
             stik = (self.headers.get("X-Screen-Ticket") or "").strip()
-            if stik and verify_screen_ticket(stik, required_scope="cmd"):
-                pid = resolve_screen_ticket_peer(stik, required_scope="cmd") or "screen_ticket"
+            if stik and verify_screen_ticket(stik, required_scope=req_scope):
+                pid = resolve_screen_ticket_peer(stik, required_scope=req_scope) or "screen_ticket"
         if pid:
+            if pid != "screen_ticket" and DEVICE_MANAGER.is_revoked(pid):
+                return ""
             cip = str(self.client_address[0] if self.client_address else "").strip()
             if cip and not pid.startswith("harmony:") and pid not in ("harmony_paired", "screen_ticket"):
                 TABLET_PEERS.update_telemetry(pid, ip=cip)
@@ -759,8 +767,17 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 return True
         return False
 
-    def _authed(self, allow_screen_ticket: bool = False) -> bool:
-        return bool(self._authed_peer_id(allow_screen_ticket=allow_screen_ticket))
+    def _authed(
+        self,
+        screen_ticket_scope: Optional[str] = None,
+        allow_screen_ticket: bool = False,
+    ) -> bool:
+        return bool(
+            self._authed_peer_id(
+                screen_ticket_scope=screen_ticket_scope,
+                allow_screen_ticket=allow_screen_ticket,
+            )
+        )
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -1044,15 +1061,15 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/screen/stream":
             qs = urllib.parse.parse_qs(parsed.query)
             ticket = (qs.get("ticket") or [""])[0].strip() or (self.headers.get("X-Screen-Ticket") or "").strip()
-            authed_peer = self._authed_peer_id(allow_screen_ticket=True)
+            authed_peer = self._authed_peer_id(screen_ticket_scope="stream")
             authed_by_header = bool(authed_peer)
-            authed_by_ticket = bool(ticket and verify_screen_ticket(ticket))
+            authed_by_ticket = bool(ticket and verify_screen_ticket(ticket, required_scope="stream"))
             if not (authed_by_header or authed_by_ticket):
                 self._send_json(401, {"ok": False, "error": "unauthorized"})
                 return
             owner_key = (
                 authed_peer
-                or (resolve_screen_ticket_peer(ticket) if authed_by_ticket else "")
+                or (resolve_screen_ticket_peer(ticket, required_scope="stream") if authed_by_ticket else "")
                 or str(self.client_address[0] if self.client_address else "unknown")
             )
             try:
@@ -1066,24 +1083,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             stop_ev = threading.Event()
             dirty_ev = threading.Event()
             too_many = False
-            preempted_conns: List[Any] = []
             with _ACTIVE_STREAMS_LOCK:
-                for sid, (okey, old_ev, old_dirty, old_conn) in list(_ACTIVE_STREAMS.items()):
+                for sid, (okey, old_ev, old_dirty, _old_conn) in list(_ACTIVE_STREAMS.items()):
                     if okey == owner_key:
                         old_ev.set()
                         old_dirty.set()
-                        if old_conn is not None and old_conn is not self.connection:
-                            preempted_conns.append(old_conn)
                         _ACTIVE_STREAMS.pop(sid, None)
                 if len(_ACTIVE_STREAMS) >= MAX_STREAM_CLIENTS:
                     too_many = True
                 else:
                     _ACTIVE_STREAMS[stream_id] = (owner_key, stop_ev, dirty_ev, self.connection)
-            for old_conn in preempted_conns:
-                try:
-                    old_conn.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
             if too_many:
                 self._send_json(
                     429,
@@ -1120,7 +1129,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Connection", "close")
                 self.end_headers()
                 try:
-                    self.connection.settimeout(5.0)
+                    self.connection.settimeout(2.0)
                     try:
                         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
@@ -1138,10 +1147,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     slow_streak = 0
                     while not stop_ev.is_set():
                         if authed_by_ticket:
-                            if not verify_screen_ticket(ticket):
+                            if not verify_screen_ticket(ticket, required_scope="stream"):
                                 break
                         else:
-                            if not self._authed(allow_screen_ticket=True):
+                            if not self._authed(screen_ticket_scope="stream"):
                                 break
                         was_dirty = dirty_ev.is_set()
                         if was_dirty:
@@ -1214,7 +1223,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "theme": load_bg_theme(), "presets": BG_PRESETS})
             return
 
-        if not self._authed(allow_screen_ticket=(path == "/api/screen/frame")):
+        if not self._authed(screen_ticket_scope=("stream" if path == "/api/screen/frame" else None)):
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
 
@@ -1413,7 +1422,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 mon_idx = int((qs.get("monitor") or ["0"])[0])
             except (ValueError, TypeError):
                 mon_idx = 0
-            frame_peer = self._authed_peer_id(allow_screen_ticket=True)
+            frame_peer = self._authed_peer_id(screen_ticket_scope="stream")
             if mon_idx != 0 and self._is_extended_display_forbidden(frame_peer):
                 self._send_json(403, {"ok": False, "error": "extended display is disabled for this device type"})
                 return
@@ -1482,6 +1491,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     name=str(body.get("deviceName", "")) or "平板设备",
                     device_type=str(body.get("deviceType", "tablet")),
                     remote_ip=client_ip,
+                    allow_unrevoke=True,
                 )
             except Exception:
                 pass
@@ -1549,6 +1559,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     name=device_name,
                     device_type=raw_dtype,
                     remote_ip=phone_ip,
+                    allow_unrevoke=True,
                 )
             except Exception:
                 pass
@@ -1570,7 +1581,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             )
             return
 
-        if not self._authed(allow_screen_ticket=(path == "/api/cmd")):
+        if not self._authed(screen_ticket_scope=("cmd" if path == "/api/cmd" else None)):
             self._drain_small_body()
             self._send_json(401, {"ok": False, "error": "unauthorized"})
             return
@@ -1857,6 +1868,11 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             ok_peer = TABLET_PEERS.revoke(did)
             res = DEVICE_MANAGER.revoke_device(did)
             revoked_tickets = revoke_screen_tickets_for_peer(did)
+            if (did.startswith("harmony:") or did == "harmony_paired") and callable(ON_HARMONY_REVOKED):
+                try:
+                    ON_HARMONY_REVOKED(did)
+                except Exception:
+                    pass
             self._send_json(
                 200,
                 {"ok": bool(ok_peer or res.get("ok")), "deviceId": did, "revokedTickets": revoked_tickets},
@@ -1871,9 +1887,14 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(403, {"ok": False, "error": "forbidden: can only revoke self"})
                 return
             ok = TABLET_PEERS.revoke(did)
-            DEVICE_MANAGER.revoke_device(did)
+            dm_res = DEVICE_MANAGER.revoke_device(did)
             revoked_tickets = revoke_screen_tickets_for_peer(did)
-            self._send_json(200, {"ok": ok, "revokedTickets": revoked_tickets})
+            if (did.startswith("harmony:") or did == "harmony_paired") and callable(ON_HARMONY_REVOKED):
+                try:
+                    ON_HARMONY_REVOKED(did)
+                except Exception:
+                    pass
+            self._send_json(200, {"ok": bool(ok or dm_res.get("ok")), "revokedTickets": revoked_tickets})
             return
 
         self._drain_small_body()

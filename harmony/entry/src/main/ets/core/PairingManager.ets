@@ -1,5 +1,6 @@
 import { fileIo } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
+import { util } from '@kit.ArkTS';
 
 /**
  * Zero-account LAN pairing & token manager for My Computer.
@@ -31,10 +32,11 @@ function rotr(x: number, n: number): number {
   return (x >>> n) | (x << (32 - n));
 }
 
-export function sha256Hex(ascii: string): string {
+export function sha256Hex(input: string): string {
+  const encoded: Uint8Array = new util.TextEncoder().encodeInto(input);
   const bytes: number[] = [];
-  for (let i = 0; i < ascii.length; i++) {
-    bytes.push(ascii.charCodeAt(i) & 0xff);
+  for (let i = 0; i < encoded.length; i++) {
+    bytes.push(encoded[i]);
   }
   const bitLen: number = bytes.length * 8;
   bytes.push(0x80);

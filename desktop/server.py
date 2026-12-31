@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import ctypes
 import ctypes.wintypes as wt
+import gzip
 import hashlib
 import hmac
 import http.server
@@ -33,6 +34,7 @@ from bg_theme import BG_PRESETS, load_bg_theme, save_bg_theme
 from bt_bridge import BluetoothSppServer
 from clipboard_bridge import ClipboardWatcher, set_clipboard_files, set_clipboard_text
 from geek_bridge import GeekBridge
+from http_utils import GzipFileCache
 from lan_client import DEFAULT_HTTP_PORT, PivotLinkClient, discover_devices
 from pc_control import execute_pc_command, release_all_inputs
 from pc_to_phone_input import PcToPhoneInputShare
@@ -49,6 +51,7 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 SYNCED_FILES_STATE = os.path.join(CONFIG_DIR, "synced_files.json")
 LOCAL_TOKEN_FILE = os.path.join(CONFIG_DIR, "local_token")
 APP_VERSION = "2.2.4"
+LOCAL_PORT = int(os.environ.get("PIVOTLINK_UI_PORT", "19800"))
 PC_DISCOVERY_PORT = 19812
 MAX_CLIP_HISTORY_CHARS = 200_000
 APK_PATH = os.path.join(PROJECT_ROOT, "android_tablet", "build", "MyComputerTablet.apk")
@@ -1318,6 +1321,62 @@ KVM = PcToPhoneInputShare(
 KVM.start()
 BT_SERVER: Optional[BluetoothSppServer] = None
 
+_INDEX_HTML_LOCK = threading.Lock()
+_INDEX_HTML_CACHE: Dict[str, Any] = {"key": None, "raw": b"", "gz": b""}
+
+
+def _get_cached_index_html(accept_encoding: str) -> Tuple[bytes, bool]:
+    try:
+        st = os.stat(UI_FILE)
+        cache_key = (st.st_mtime_ns, st.st_size, LOCAL_TOKEN)
+    except OSError:
+        cache_key = None
+    if cache_key is not None:
+        with _INDEX_HTML_LOCK:
+            if _INDEX_HTML_CACHE["key"] == cache_key:
+                if GzipFileCache.accepts_gzip(accept_encoding):
+                    return _INDEX_HTML_CACHE["gz"], True
+                return _INDEX_HTML_CACHE["raw"], False
+    with open(UI_FILE, "r", encoding="utf-8") as f:
+        html = f.read()
+    meta_tag = f'<meta name="local-token" content="{LOCAL_TOKEN}">'
+    if '<meta charset="UTF-8">' in html:
+        html = html.replace('<meta charset="UTF-8">', f'<meta charset="UTF-8">\n{meta_tag}', 1)
+    else:
+        html = meta_tag + html
+    raw = html.encode("utf-8")
+    gz = gzip.compress(raw, compresslevel=6)
+    if cache_key is not None:
+        with _INDEX_HTML_LOCK:
+            _INDEX_HTML_CACHE["key"] = cache_key
+            _INDEX_HTML_CACHE["raw"] = raw
+            _INDEX_HTML_CACHE["gz"] = gz
+    if GzipFileCache.accepts_gzip(accept_encoding):
+        return gz, True
+    return raw, False
+
+
+def _revoke_harmony_session(did: str = "") -> bool:
+    """Clear active HarmonyOS pairing token & control channel when revoked from PC/peer list."""
+    with STATE.lock:
+        had_session = bool(STATE.token)
+        if not had_session and did not in ("", "harmony_paired") and not did.startswith("harmony:"):
+            return False
+        STATE._pair_gen += 1
+        STATE.token = ""
+        STATE.online = False
+        STATE.auth_expired = True if had_session else False
+        STATE.latency_ms = None
+        STATE.last_phone_clip_seq = 0
+        STATE.last_files_seq = 0
+        STATE._clear_known_phone_files_locked()
+        STATE.battery = None
+        STATE.charging = False
+        STATE.close_ctrl_connection()
+        if had_session:
+            STATE.save_config()
+    return had_session
+
 
 class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
@@ -1334,6 +1393,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         if origin:
             p = urllib.parse.urlparse(origin)
             if p.scheme != "http" or (p.hostname or "").lower() not in ("127.0.0.1", "localhost"):
+                return False
+            expected_port = getattr(getattr(self, "server", None), "server_port", None) or LOCAL_PORT
+            if p.port is not None and p.port != expected_port:
                 return False
         return True
 
@@ -1406,16 +1468,12 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 return
 
         if path in ("/", "/index.html"):
-            with open(UI_FILE, "r", encoding="utf-8") as f:
-                html = f.read()
-            meta_tag = f'<meta name="local-token" content="{LOCAL_TOKEN}">'
-            if '<meta charset="UTF-8">' in html:
-                html = html.replace('<meta charset="UTF-8">', f'<meta charset="UTF-8">\n{meta_tag}', 1)
-            else:
-                html = meta_tag + html
-            data = html.encode("utf-8")
+            data, is_gz = _get_cached_index_html(self.headers.get("Accept-Encoding", ""))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Vary", "Accept-Encoding")
+            if is_gz:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -1853,9 +1911,12 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 ok_peer = TABLET_PEERS.revoke(did)
                 dm_res = DEVICE_MANAGER.revoke_device(did)
                 revoked_tickets = revoke_screen_tickets_for_peer(did)
-                ok = bool(ok_peer or dm_res.get("ok"))
+                revoked_harmony = False
+                if did.startswith("harmony:") or did == "harmony_paired":
+                    revoked_harmony = _revoke_harmony_session(did)
+                ok = bool(ok_peer or dm_res.get("ok") or revoked_harmony)
                 if ok:
-                    STATE.log(f"已从电脑端移除平板信任: {did}")
+                    STATE.log(f"已从电脑端移除设备信任: {did}")
                 self._send_json(
                     200 if ok else 404,
                     {"ok": ok, "deviceId": did, "revokedTickets": revoked_tickets},
@@ -2298,6 +2359,7 @@ def main() -> None:
                 STATE.save_config()
             STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
+        tablet_server.ON_HARMONY_REVOKED = _revoke_harmony_session
         tablet_server.HARMONY_TOKEN_VERIFIER = lambda tok: bool(
             STATE.token and hmac.compare_digest(tok, STATE.token)
         )

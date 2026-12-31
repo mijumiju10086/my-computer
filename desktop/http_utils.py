@@ -20,10 +20,11 @@ from typing import Deque, Dict, Tuple
 class GzipFileCache:
     """Caches raw and gzipped bytes of static files keyed by (mtime_ns, size)."""
 
-    def __init__(self, compresslevel: int = 6, min_bytes: int = 1024) -> None:
+    def __init__(self, compresslevel: int = 6, min_bytes: int = 1024, max_entries: int = 64) -> None:
         self._lock = threading.Lock()
         self._compresslevel = compresslevel
         self._min_bytes = min_bytes
+        self._max_entries = max(1, int(max_entries))
         self._cache: Dict[str, Tuple[int, int, bytes, bytes]] = {}
 
     @staticmethod
@@ -48,12 +49,18 @@ class GzipFileCache:
             if cached and cached[0] == key_mtime and cached[1] == key_size:
                 raw_bytes, gz_bytes = cached[2], cached[3]
             else:
-                with open(file_path, "rb") as f:
-                    raw_bytes = f.read()
-                if len(raw_bytes) >= self._min_bytes:
-                    gz_bytes = gzip.compress(raw_bytes, compresslevel=self._compresslevel)
-                else:
-                    gz_bytes = b""
+                raw_bytes, gz_bytes = None, None
+        if raw_bytes is None:
+            with open(file_path, "rb") as f:
+                raw_bytes = f.read()
+            if len(raw_bytes) >= self._min_bytes:
+                gz_bytes = gzip.compress(raw_bytes, compresslevel=self._compresslevel)
+            else:
+                gz_bytes = b""
+            with self._lock:
+                if len(self._cache) >= self._max_entries and file_path not in self._cache:
+                    oldest_key = next(iter(self._cache))
+                    self._cache.pop(oldest_key, None)
                 self._cache[file_path] = (key_mtime, key_size, raw_bytes, gz_bytes)
 
         if gz_bytes and self.accepts_gzip(accept_encoding):

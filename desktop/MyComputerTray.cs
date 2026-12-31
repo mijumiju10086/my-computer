@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -9,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -486,6 +488,7 @@ namespace MyComputerApp
             private readonly object _serverLock = new object();
             private Process _serverProc;
             private int _downTicks = 0;
+            private int _pollingStatus = 0;
             private int _openingWindow = 0;
 
             public TrayContext(bool silentStart)
@@ -701,64 +704,100 @@ namespace MyComputerApp
 
             private void RefreshTrayStatus()
             {
+                if (Interlocked.CompareExchange(ref _pollingStatus, 1, 0) != 0)
+                {
+                    return;
+                }
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    string json = HttpRequest("GET", "/api/state", null);
-                    if (string.IsNullOrEmpty(json))
+                    try
                     {
-                        if (!IsPortListening(ServerPort))
+                        string json = HttpRequest("GET", "/api/state", null);
+                        if (string.IsNullOrEmpty(json))
                         {
-                            _downTicks++;
-                            if (_downTicks >= 2 && Monitor.TryEnter(_serverLock))
+                            if (!IsPortListening(ServerPort))
                             {
-                                try
+                                int ticks = Interlocked.Increment(ref _downTicks);
+                                if (ticks >= 2 && Monitor.TryEnter(_serverLock))
                                 {
-                                    _downTicks = 0;
-                                    EnsureServerRunning(false);
+                                    try
+                                    {
+                                        Interlocked.Exchange(ref _downTicks, 0);
+                                        EnsureServerRunning(false);
+                                    }
+                                    finally
+                                    {
+                                        Monitor.Exit(_serverLock);
+                                    }
                                 }
-                                finally
+                            }
+                            return;
+                        }
+                        Interlocked.Exchange(ref _downTicks, 0);
+                        bool online = false;
+                        bool authExpired = false;
+                        string dev = "未配对设备";
+                        string batStr = "";
+                        try
+                        {
+                            JavaScriptSerializer serializer = new JavaScriptSerializer();
+                            Dictionary<string, object> state = serializer.Deserialize<Dictionary<string, object>>(json);
+                            if (state != null)
+                            {
+                                object v;
+                                if (state.TryGetValue("online", out v) && v is bool) online = (bool)v;
+                                if (state.TryGetValue("authExpired", out v) && v is bool) authExpired = (bool)v;
+                                if (state.TryGetValue("deviceName", out v) && v != null)
                                 {
-                                    Monitor.Exit(_serverLock);
+                                    string s = Convert.ToString(v).Trim();
+                                    if (!string.IsNullOrEmpty(s)) dev = s;
+                                }
+                                if (state.TryGetValue("battery", out v) && v != null)
+                                {
+                                    int b;
+                                    if (int.TryParse(Convert.ToString(v), out b) && b >= 0 && b <= 100)
+                                    {
+                                        batStr = " · " + b + "%";
+                                    }
                                 }
                             }
                         }
-                        return;
-                    }
-                    _downTicks = 0;
-                    bool online = json.Contains("\"online\": true") || json.Contains("\"online\":true");
-                    bool authExpired = json.Contains("\"authExpired\": true") || json.Contains("\"authExpired\":true");
-                    Match mDev = Regex.Match(json, "\"deviceName\"\\s*:\\s*\"([^\"]+)\"");
-                    Match mBat = Regex.Match(json, "\"battery\"\\s*:\\s*(\\d+)");
-                    string dev = mDev.Success ? mDev.Groups[1].Value : "未配对设备";
-                    string label;
-                    if (online)
-                    {
-                        string batStr = mBat.Success ? (" · " + mBat.Groups[1].Value + "%") : "";
-                        label = dev + " · 在线" + batStr;
-                    }
-                    else if (authExpired)
-                    {
-                        label = dev + " · 配对失效";
-                    }
-                    else
-                    {
-                        label = dev + " · 离线";
-                    }
-                    string tip = "My Computer - " + label;
-                    if (tip.Length > 63) tip = tip.Substring(0, 63);
-                    try
-                    {
-                        if (_statusItem != null && _statusItem.Owner != null && !_statusItem.Owner.IsDisposed)
+                        catch
                         {
-                            _statusItem.Owner.BeginInvoke((Action)(() =>
-                            {
-                                if (_tray != null) _tray.Text = tip;
-                                if (_statusItem != null) _statusItem.Text = label;
-                            }));
+                            online = json.Contains("\"online\": true") || json.Contains("\"online\":true");
+                            authExpired = json.Contains("\"authExpired\": true") || json.Contains("\"authExpired\":true");
                         }
+                        string label;
+                        if (online)
+                        {
+                            label = dev + " · 在线" + batStr;
+                        }
+                        else if (authExpired)
+                        {
+                            label = dev + " · 配对失效";
+                        }
+                        else
+                        {
+                            label = dev + " · 离线";
+                        }
+                        string tip = "My Computer - " + label;
+                        if (tip.Length > 63) tip = tip.Substring(0, 63);
+                        try
+                        {
+                            if (_statusItem != null && _statusItem.Owner != null && !_statusItem.Owner.IsDisposed)
+                            {
+                                _statusItem.Owner.BeginInvoke((Action)(() =>
+                                {
+                                    if (_tray != null) _tray.Text = tip;
+                                    if (_statusItem != null) _statusItem.Text = label;
+                                }));
+                            }
+                        }
+                        catch { }
                     }
-                    catch
+                    finally
                     {
+                        Interlocked.Exchange(ref _pollingStatus, 0);
                     }
                 });
             }

@@ -894,6 +894,81 @@ class TestV220Modules(unittest.TestCase):
         self.assertTrue(http_utils.GzipFileCache.accepts_gzip("gzip;q=0.5"))
         self.assertTrue(http_utils.GzipFileCache.accepts_gzip("br, gzip"))
 
+    def test_audit_r11_scope_revoke_and_cache_hardening(self):
+        import json
+        import os
+        import tempfile
+        from unittest import mock
+        import device_manager
+        import http_utils
+        import server as desktop_server
+        import tablet_server
+        import vdd_manager
+
+        # C-01: Screen ticket scope enforcement ("stream" vs "cmd")
+        tk_stream = tablet_server.issue_screen_ticket("peer_r11", scope="stream")
+        tk_cmd = tablet_server.issue_screen_ticket("peer_r11", scope="cmd")
+        self.assertTrue(tablet_server.verify_screen_ticket(tk_stream, required_scope="stream"))
+        self.assertFalse(tablet_server.verify_screen_ticket(tk_stream, required_scope="cmd"))
+        self.assertTrue(tablet_server.verify_screen_ticket(tk_cmd, required_scope="cmd"))
+        self.assertFalse(tablet_server.verify_screen_ticket(tk_cmd, required_scope="stream"))
+        th = tablet_server.TabletHandler.__new__(tablet_server.TabletHandler)
+        th.client_address = ("127.0.0.1", 12345)
+        th.headers = {"X-Screen-Ticket": tk_stream}
+        self.assertEqual(th._authed_peer_id(screen_ticket_scope="stream"), "peer_r11")
+        self.assertEqual(th._authed_peer_id(screen_ticket_scope="cmd"), "")
+        th.headers = {"X-Screen-Ticket": tk_cmd}
+        self.assertEqual(th._authed_peer_id(screen_ticket_scope="cmd"), "peer_r11")
+        self.assertEqual(th._authed_peer_id(screen_ticket_scope="stream"), "")
+        tablet_server.revoke_screen_tickets_for_peer("peer_r11")
+
+        # C-02: Revoked device cannot auto-unrevoke via register_or_touch(allow_unrevoke=False)
+        dm = device_manager.DeviceManager()
+        dm.register_or_touch("harmony:192.168.1.99", name="Mate80", remote_ip="192.168.1.99")
+        self.assertFalse(dm.is_revoked("harmony:192.168.1.99"))
+        dm.revoke_device("harmony:192.168.1.99")
+        self.assertTrue(dm.is_revoked("harmony:192.168.1.99"))
+        dm.register_or_touch("harmony:192.168.1.99", name="Mate80", remote_ip="192.168.1.99")
+        self.assertTrue(dm.is_revoked("harmony:192.168.1.99"))
+        dm.register_or_touch("harmony:192.168.1.99", name="Mate80", remote_ip="192.168.1.99", allow_unrevoke=True)
+        self.assertFalse(dm.is_revoked("harmony:192.168.1.99"))
+
+        # O-05: GzipFileCache max_entries cap & server index.html gzip cache
+        cache = http_utils.GzipFileCache(max_entries=2)
+        with tempfile.TemporaryDirectory() as td:
+            for i in range(3):
+                p = os.path.join(td, f"f{i}.txt")
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(f"hello world {i} " * 120)
+                payload, is_gz_item = cache.get(p, accept_encoding="gzip")
+                self.assertGreater(len(payload), 0)
+                self.assertTrue(is_gz_item)
+            self.assertLessEqual(len(cache._cache), 2)
+        gz_bytes, is_gz = desktop_server._get_cached_index_html("gzip, deflate")
+        raw_bytes, is_raw_gz = desktop_server._get_cached_index_html("identity")
+        self.assertTrue(is_gz)
+        self.assertFalse(is_raw_gz)
+        self.assertIn(desktop_server.LOCAL_TOKEN.encode("utf-8"), raw_bytes)
+        self.assertLess(len(gz_bytes), len(raw_bytes))
+
+        # O-06: vdd_manager.set_auto_restore writes atomically
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            state_path = Path(td) / "vdd_config.json"
+            with mock.patch.object(vdd_manager, "_config_path", return_value=state_path):
+                res = vdd_manager.set_auto_restore(True)
+                self.assertTrue(res)
+                saved = json.loads(state_path.read_text(encoding="utf-8"))
+                self.assertTrue(saved["autoRestoreOnDisconnect"])
+
+        # O-09: _is_valid_host_and_origin rejects wrong Origin port
+        handler = desktop_server.PivotLinkHandler.__new__(desktop_server.PivotLinkHandler)
+        handler.server = mock.MagicMock(server_port=19800)
+        handler.headers = {"Host": "127.0.0.1:19800", "Origin": "http://127.0.0.1:19800"}
+        self.assertTrue(handler._is_valid_host_and_origin())
+        handler.headers = {"Host": "127.0.0.1:19800", "Origin": "http://127.0.0.1:9999"}
+        self.assertFalse(handler._is_valid_host_and_origin())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

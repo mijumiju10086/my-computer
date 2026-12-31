@@ -118,14 +118,15 @@ def set_auto_restore(enabled: bool) -> bool:
     global _AUTO_RESTORE_ENABLED
     with _STATE_LOCK:
         _AUTO_RESTORE_ENABLED = bool(enabled)
-    try:
-        _config_path().write_text(
-            json.dumps({"autoRestoreOnDisconnect": _AUTO_RESTORE_ENABLED}, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-    except Exception:
-        pass
-    return _AUTO_RESTORE_ENABLED
+        payload = json.dumps({"autoRestoreOnDisconnect": _AUTO_RESTORE_ENABLED}, ensure_ascii=False, indent=2)
+        try:
+            cfg = _config_path()
+            tmp = cfg.with_suffix(cfg.suffix + f".{os.getpid()}.tmp")
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(str(tmp), str(cfg))
+        except Exception:
+            pass
+        return _AUTO_RESTORE_ENABLED
 
 
 _load_config()
