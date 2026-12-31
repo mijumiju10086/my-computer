@@ -6677,7 +6677,7 @@
       } else {
         flyRunningIntent = false;
         flyPaused = true;
-        setFlyErr(error || '飞鼠恢复失败，请重新启动');
+        setFlyErr(error === '' ? '' : (error || '飞鼠恢复失败，请重新启动'));
         if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
       }
       if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();

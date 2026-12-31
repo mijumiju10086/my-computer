@@ -281,6 +281,7 @@ public class ImuMouseTracker implements SensorEventListener {
 
     // ==== AccelMouseTracker state (位移飞鼠) ====
     private static final int ACCEL_CALIB_SAMPLES = 45;
+    private static final int ACCEL_GYRO_MIN_CALIB_SAMPLES = 18;
     private static final int ACCEL_WIN_LEN = 14;
     private boolean aCalibrating = true;
     private int aCalibCount = 0;
@@ -290,6 +291,7 @@ public class ImuMouseTracker implements SensorEventListener {
     private double u0x = 0, u0y = 0, u0z = 1;
     private double exX = 1, exY = 0, exZ = 0;
     private double eyX = 0, eyY = 1, eyZ = 0;
+    private double aPrevExX = 1, aPrevExY = 0, aPrevExZ = 0;
     private final FusionAhrsLite aAhrs = new FusionAhrsLite(0.6, 14.0);
     private double aGyroBiasX = 0, aGyroBiasY = 0, aGyroBiasZ = 0;
     private double aGyroSumX = 0, aGyroSumY = 0, aGyroSumZ = 0;
@@ -571,6 +573,10 @@ public class ImuMouseTracker implements SensorEventListener {
         }
     }
 
+    public boolean isRunning() {
+        return running;
+    }
+
     public synchronized void shutdown() {
         shutDown = true;
         stop();
@@ -625,6 +631,7 @@ public class ImuMouseTracker implements SensorEventListener {
         aGyroSumX = 0; aGyroSumY = 0; aGyroSumZ = 0;
         aGyroMinX = 999; aGyroMaxX = -999; aGyroMinY = 999; aGyroMaxY = -999; aGyroMinZ = 999; aGyroMaxZ = -999;
         aGyroCalibCount = 0;
+        aPrevExX = 1; aPrevExY = 0; aPrevExZ = 0;
         aLastGyroMag = 0.0;
         aAhrs.clearPrevGyro();
         aEuroX.reset(); aEuroY.reset();
@@ -1074,7 +1081,7 @@ public class ImuMouseTracker implements SensorEventListener {
                     Math.pow(aGyroSumX / aGyroCalibCount, 2) +
                     Math.pow(aGyroSumY / aGyroCalibCount, 2) +
                     Math.pow(aGyroSumZ / aGyroCalibCount, 2)) : 0.0;
-            if (spread > 0.65 || (aGyroCalibCount >= 10 && (wSpread > 0.18 || wMeanMag > 0.25))) {
+            if (aCalibCount > 200 || spread > 0.65 || (aGyroCalibCount >= 10 && (wSpread > 0.18 || wMeanMag > 0.25))) {
                 aCalibCount = 0;
                 aSumX = 0; aSumY = 0; aSumZ = 0;
                 aMinX = 999; aMaxX = -999; aMinY = 999; aMaxY = -999; aMinZ = 999; aMaxZ = -999;
@@ -1083,18 +1090,25 @@ public class ImuMouseTracker implements SensorEventListener {
                 emitTelemetry("检测到晃动，请平放静止 0.5 秒...", "等待静止", false, 0, 0, false);
                 return;
             }
-            if (aCalibCount >= ACCEL_CALIB_SAMPLES) {
+            if (aCalibCount >= ACCEL_CALIB_SAMPLES && aGyroCalibCount >= ACCEL_GYRO_MIN_CALIB_SAMPLES) {
                 double mx = aSumX / aCalibCount;
                 double my = aSumY / aCalibCount;
                 double mz = aSumZ / aCalibCount;
-                gMag0 = Math.sqrt(mx * mx + my * my + mz * mz);
-                if (gMag0 < 2.0) gMag0 = 9.80665;
-                u0x = mx / gMag0; u0y = my / gMag0; u0z = mz / gMag0;
-                if (aGyroCalibCount > 0) {
-                    aGyroBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumX / aGyroCalibCount));
-                    aGyroBiasY = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumY / aGyroCalibCount));
-                    aGyroBiasZ = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumZ / aGyroCalibCount));
+                double candMag = Math.sqrt(mx * mx + my * my + mz * mz);
+                if (!Double.isFinite(candMag) || candMag < 6.5 || candMag > 13.5) {
+                    aCalibCount = 0;
+                    aSumX = 0; aSumY = 0; aSumZ = 0;
+                    aMinX = 999; aMaxX = -999; aMinY = 999; aMaxY = -999; aMinZ = 999; aMaxZ = -999;
+                    aGyroSumX = 0; aGyroSumY = 0; aGyroSumZ = 0; aGyroCalibCount = 0;
+                    aGyroMinX = 999; aGyroMaxX = -999; aGyroMinY = 999; aGyroMaxY = -999; aGyroMinZ = 999; aGyroMaxZ = -999;
+                    emitTelemetry("重力读数异常，请平放静止 0.5 秒...", "等待稳定重力", false, 0, 0, false);
+                    return;
                 }
+                gMag0 = candMag;
+                u0x = mx / gMag0; u0y = my / gMag0; u0z = mz / gMag0;
+                aGyroBiasX = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumX / aGyroCalibCount));
+                aGyroBiasY = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumY / aGyroCalibCount));
+                aGyroBiasZ = Math.max(-MAX_GYRO_BIAS_RAD, Math.min(MAX_GYRO_BIAS_RAD, aGyroSumZ / aGyroCalibCount));
                 buildTangentBasis(u0x, u0y, u0z);
                 aAhrs.setGravity(u0x, u0y, u0z);
                 aCalibrating = false;
@@ -1324,17 +1338,30 @@ public class ImuMouseTracker implements SensorEventListener {
     }
 
     private void buildTangentBasis(double ux, double uy, double uz) {
-        // Project device +X onto plane orthogonal to gravity u
-        double dotX = ux;
-        exX = 1.0 - dotX * ux;
-        exY = -dotX * uy;
-        exZ = -dotX * uz;
+        // Continuous Gram-Schmidt projection of previous tangent X axis onto plane orthogonal to gravity u
+        double dotPrev = aPrevExX * ux + aPrevExY * uy + aPrevExZ * uz;
+        exX = aPrevExX - dotPrev * ux;
+        exY = aPrevExY - dotPrev * uy;
+        exZ = aPrevExZ - dotPrev * uz;
         double lx = Math.sqrt(exX * exX + exY * exY + exZ * exZ);
         if (lx < 1e-4) {
-            exX = 0; exY = 1; exZ = 0;
-        } else {
-            exX /= lx; exY /= lx; exZ /= lx;
+            if (Math.abs(ux) < 0.9) {
+                exX = 1.0 - ux * ux;
+                exY = -ux * uy;
+                exZ = -ux * uz;
+            } else {
+                exX = -uy * ux;
+                exY = 1.0 - uy * uy;
+                exZ = -uy * uz;
+            }
+            lx = Math.sqrt(exX * exX + exY * exY + exZ * exZ);
         }
+        if (lx > 1e-6) {
+            exX /= lx; exY /= lx; exZ /= lx;
+        } else {
+            exX = 1; exY = 0; exZ = 0;
+        }
+        aPrevExX = exX; aPrevExY = exY; aPrevExZ = exZ;
         // ey = u x ex
         eyX = uy * exZ - uz * exY;
         eyY = uz * exX - ux * exZ;

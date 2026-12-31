@@ -157,6 +157,8 @@ public class MainActivity extends Activity {
     private boolean volRightHeld = false;
     private volatile ImuMouseTracker imuMouseTracker = null;
     private volatile boolean activityDestroyed = false;
+    private volatile boolean activityResumed = false;
+    private final Object flyMouseLifecycleLock = new Object();
     private volatile boolean flyMouseRunIntent = false;
     private volatile String flyMouseMode = "gyro";
     private volatile double flyMouseDpi = 1.2;
@@ -310,28 +312,41 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript(
                 "!!(window.__isFlyMouseResumeWanted && window.__isFlyMouseResumeWanted())",
                 value -> {
-                    if (gen != flyMouseGen.get() || !flyMouseRunIntent || activityDestroyed || isFinishing() || isDestroyed()) return;
-                    if (!"true".equals(value)) {
-                        flyMouseRunIntent = false;
-                        return;
+                    final String error;
+                    synchronized (flyMouseLifecycleLock) {
+                        if (gen != flyMouseGen.get() || !flyMouseRunIntent || !activityResumed || activityDestroyed || isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (!"true".equals(value)) {
+                            flyMouseRunIntent = false;
+                            if (webView != null) {
+                                webView.evaluateJavascript(
+                                        "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false,'')", null);
+                            }
+                            return;
+                        }
+                        if (isTabletDeviceInternal() || !hasFlyMouseSensorsInternal()) {
+                            flyMouseRunIntent = false;
+                            return;
+                        }
+                        ImuMouseTracker tracker = getOrCreateImuMouseTracker();
+                        if (tracker == null) {
+                            flyMouseRunIntent = false;
+                            return;
+                        }
+                        tracker.setDisplayRotation(getCurrentDisplayRotation());
+                        tracker.setDpiScale(flyMouseDpi);
+                        tracker.setInvertAxes(flyMouseInvert);
+                        error = tracker.start(flyMouseMode);
+                        if (error != null && !error.isEmpty()) {
+                            flyMouseRunIntent = false;
+                        }
                     }
-                    ImuMouseTracker tracker = getOrCreateImuMouseTracker();
-                    if (tracker == null) {
-                        flyMouseRunIntent = false;
-                        return;
-                    }
-                    tracker.setDisplayRotation(getCurrentDisplayRotation());
-                    tracker.setDpiScale(flyMouseDpi);
-                    tracker.setInvertAxes(flyMouseInvert);
-                    String error = tracker.start(flyMouseMode);
-                    if (error == null || error.isEmpty()) {
-                        if (webView != null) {
+                    if (webView != null) {
+                        if (error == null || error.isEmpty()) {
                             webView.evaluateJavascript(
                                     "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(true,'')", null);
-                        }
-                    } else {
-                        flyMouseRunIntent = false;
-                        if (webView != null) {
+                        } else {
                             webView.evaluateJavascript(
                                     "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
                                             JSONObject.quote(error) + ")", null);
@@ -667,14 +682,17 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (isTabletDeviceInternal()) {
-            flyMouseRunIntent = false;
-            clearPendingFlyMouseDeltas();
-            if (imuMouseTracker != null) {
-                imuMouseTracker.stop();
+        synchronized (flyMouseLifecycleLock) {
+            if (isTabletDeviceInternal()) {
+                flyMouseGen.incrementAndGet();
+                flyMouseRunIntent = false;
+                clearPendingFlyMouseDeltas();
+                if (imuMouseTracker != null) {
+                    imuMouseTracker.stop();
+                }
+            } else if (imuMouseTracker != null) {
+                imuMouseTracker.setDisplayRotation(getCurrentDisplayRotation());
             }
-        } else if (imuMouseTracker != null) {
-            imuMouseTracker.setDisplayRotation(getCurrentDisplayRotation());
         }
         applyImmersiveMode();
         if (webView != null) {
@@ -1106,6 +1124,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        synchronized (flyMouseLifecycleLock) {
+            activityResumed = true;
+        }
         startPcDiscovery();
         resumeFlyMouseIfNeeded();
     }
@@ -1115,9 +1136,12 @@ public class MainActivity extends Activity {
         super.onPause();
         releaseHeldVolumeMouseButtons();
         stopPcDiscovery();
-        flyMouseGen.incrementAndGet();
-        if (imuMouseTracker != null) {
-            imuMouseTracker.stop();
+        synchronized (flyMouseLifecycleLock) {
+            activityResumed = false;
+            flyMouseGen.incrementAndGet();
+            if (imuMouseTracker != null) {
+                imuMouseTracker.stop();
+            }
         }
         clearPendingFlyMouseDeltas();
         if (webView != null) {
@@ -2078,33 +2102,41 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String startFlyMouse(final String mode) {
-            if (isTabletDeviceInternal()) {
-                return "平板设备不提供飞鼠模式";
+            synchronized (flyMouseLifecycleLock) {
+                if (isTabletDeviceInternal()) {
+                    return "平板设备不提供飞鼠模式";
+                }
+                if (!hasFlyMouseSensorsInternal()) {
+                    return "当前设备缺少加速度计或陀螺仪传感器";
+                }
+                if (!activityResumed || activityDestroyed) {
+                    flyMouseRunIntent = false;
+                    return "页面不在前台";
+                }
+                flyMouseGen.incrementAndGet();
+                ImuMouseTracker tracker = getOrCreateImuMouseTracker();
+                if (tracker == null) {
+                    return "页面已关闭";
+                }
+                tracker.setDisplayRotation(getCurrentDisplayRotation());
+                tracker.setDpiScale(flyMouseDpi);
+                tracker.setInvertAxes(flyMouseInvert);
+                String error = tracker.start(mode);
+                flyMouseMode = "accel".equals(mode) ? "accel" : "gyro";
+                flyMouseRunIntent = error == null || error.isEmpty();
+                return error == null ? "" : error;
             }
-            if (!hasFlyMouseSensorsInternal()) {
-                return "当前设备缺少加速度计或陀螺仪传感器";
-            }
-            flyMouseGen.incrementAndGet();
-            ImuMouseTracker tracker = getOrCreateImuMouseTracker();
-            if (tracker == null) {
-                return "页面已关闭";
-            }
-            tracker.setDisplayRotation(getCurrentDisplayRotation());
-            tracker.setDpiScale(flyMouseDpi);
-            tracker.setInvertAxes(flyMouseInvert);
-            String error = tracker.start(mode);
-            flyMouseMode = "accel".equals(mode) ? "accel" : "gyro";
-            flyMouseRunIntent = error == null || error.isEmpty();
-            return error == null ? "" : error;
         }
 
         @JavascriptInterface
         public void stopFlyMouse() {
-            flyMouseGen.incrementAndGet();
-            flyMouseRunIntent = false;
-            ImuMouseTracker t = imuMouseTracker;
-            if (t != null) {
-                t.stop();
+            synchronized (flyMouseLifecycleLock) {
+                flyMouseGen.incrementAndGet();
+                flyMouseRunIntent = false;
+                ImuMouseTracker t = imuMouseTracker;
+                if (t != null) {
+                    t.stop();
+                }
             }
             clearPendingFlyMouseDeltas();
         }
@@ -2121,7 +2153,7 @@ public class MainActivity extends Activity {
         public void setFlyMouseDpi(final double scale) {
             double safe = Double.isFinite(scale) ? Math.max(0.4, Math.min(6.0, scale)) : 1.2;
             flyMouseDpi = safe;
-            ImuMouseTracker t = getOrCreateImuMouseTracker();
+            ImuMouseTracker t = imuMouseTracker;
             if (t != null) {
                 t.setDpiScale(safe);
             }
@@ -2129,17 +2161,28 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void setFlyMousePaused(final boolean paused) {
+            if (!paused) {
+                synchronized (flyMouseLifecycleLock) {
+                    ImuMouseTracker t = imuMouseTracker;
+                    if (t == null || !t.isRunning()) {
+                        startFlyMouse(flyMouseMode);
+                        return;
+                    }
+                    t.setPaused(false);
+                }
+                return;
+            }
             ImuMouseTracker t = imuMouseTracker;
             if (t != null) {
-                t.setPaused(paused);
+                t.setPaused(true);
             }
-            if (paused) clearPendingFlyMouseDeltas();
+            clearPendingFlyMouseDeltas();
         }
 
         @JavascriptInterface
         public void setFlyMouseInvertAxes(final boolean invert) {
             flyMouseInvert = invert;
-            ImuMouseTracker t = getOrCreateImuMouseTracker();
+            ImuMouseTracker t = imuMouseTracker;
             if (t != null) {
                 t.setInvertAxes(invert);
             }

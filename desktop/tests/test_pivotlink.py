@@ -1259,6 +1259,32 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("private opticalFps: number = 0;", harmony_index)
         self.assertIn("const prevOff: number = this.ayOffset;", harmony_imu)
 
+        # 5) 6-defect follow-up audit remediation
+        # Defect #1: Android paused -> background -> foreground resume sync & setFlyMousePaused restart
+        self.assertIn("window.__onFlyMouseNativeState(false,'')", activity)
+        self.assertIn("error === '' ? '' : (error || '飞鼠恢复失败，请重新启动')", html)
+        self.assertIn("public boolean isRunning()", imu)
+        self.assertIn("if (t == null || !t.isRunning())", activity)
+        # Defect #2: Lifecycle lock & activityResumed gate against background sensor leak
+        self.assertIn("flyMouseLifecycleLock", activity)
+        self.assertIn("activityResumed", activity)
+        self.assertIn("if (!activityResumed || activityDestroyed)", activity)
+        # Defect #3: Android accel calib requires gyro min samples & rejects abnormal gravity magnitude
+        self.assertIn("ACCEL_GYRO_MIN_CALIB_SAMPLES = 18", imu)
+        self.assertIn("aCalibCount >= ACCEL_CALIB_SAMPLES && aGyroCalibCount >= ACCEL_GYRO_MIN_CALIB_SAMPLES", imu)
+        self.assertIn("candMag < 6.5 || candMag > 13.5", imu)
+        # Defect #4: HarmonyOS AccelMouseTracker.stop calibrating=false before telemetry + onDelta reentry guards
+        self.assertGreaterEqual(harmony_imu.count("this.calibrating = false;"), 4)
+        self.assertGreaterEqual(harmony_imu.count("if (!this.running || this.calibrating || this.paused) return;"), 2)
+        # Defect #5: Android accel continuous Gram-Schmidt tangent basis tracking
+        self.assertIn("aPrevExX", imu)
+        self.assertIn("double dotPrev = aPrevExX * ux + aPrevExY * uy + aPrevExZ * uz;", imu)
+        # Defect #6: setFlyMouseDpi / setFlyMouseInvertAxes do not eagerly spawn HandlerThread
+        dpi_block = activity[activity.index("public void setFlyMouseDpi"):activity.index("public void setFlyMousePaused")]
+        inv_block = activity[activity.index("public void setFlyMouseInvertAxes"):activity.index("public void notifyFlyMouseClickImpulse")]
+        self.assertNotIn("getOrCreateImuMouseTracker()", dpi_block)
+        self.assertNotIn("getOrCreateImuMouseTracker()", inv_block)
+
     def test_pc_control_uipi_tls_and_heartbeat_watchdog(self) -> None:
         """Behavioral check: UIPI flag is thread-local and heartbeat refreshes held-input watchdog."""
         import threading

@@ -683,7 +683,7 @@ export class AccelMouseTracker {
     this.running = false;
     this.stopGyroHelper();
     this.stopAccelHelper();
-    this.calibrating = true;
+    this.calibrating = false;
     this.euroX.reset();
     this.euroX.filter(0, 0.01);
     this.xActive = false; this.xWakeS = 0; this.xQuietS = 0;
@@ -1081,6 +1081,7 @@ export class AccelMouseTracker {
       if (sendX > maxXStep) { this.accDx = 0; sendX = maxXStep; }
       if (sendX < -maxXStep) { this.accDx = 0; sendX = -maxXStep; }
       if (sendX !== 0 && this.onDelta) this.onDelta(sendX, 0);
+      if (!this.running || this.calibrating || this.paused) return;
     } else {
       this.accDx = 0;
     }
@@ -1599,6 +1600,7 @@ export class AccelMouseTracker {
     if (sy !== 0 && this.onDelta) {
       this.onDelta(0, sy);
     }
+    if (!this.running || this.calibrating || this.paused) return;
     this.emitMotionTelemetry(sy);
   }
 
