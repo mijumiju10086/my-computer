@@ -6432,6 +6432,14 @@
     var flyDpi = 1.25;
     var flyPaused = false;
     var flyInvertAxes = false;
+    try {
+      var savedDpi = parseFloat(localStorage.getItem('mc_fly_dpi') || '');
+      if (isFinite(savedDpi) && savedDpi >= 0.4 && savedDpi <= 6.0) {
+        flyDpi = Math.round(savedDpi * 10) / 10;
+      }
+      var savedInv = localStorage.getItem('mc_fly_invert');
+      if (savedInv === '1' || savedInv === 'true') flyInvertAxes = true;
+    } catch (_) {}
     var flyBtnsCollapsed = false;
     var flyLeftDown = false;
     var flyRightDown = false;
@@ -6479,14 +6487,30 @@
     }
 
     function syncFlyEntryVisibility() {
-      if (!elEntryRow) return;
       var show = !isTabletOrNonPhoneDevice() && hasNativeFlyMouseSupport();
-      elEntryRow.classList.toggle('fly-visible', show);
-      elEntryRow.setAttribute('aria-hidden', show ? 'false' : 'true');
+      if (elEntryRow) {
+        elEntryRow.classList.toggle('fly-visible', show);
+        elEntryRow.setAttribute('aria-hidden', show ? 'false' : 'true');
+      }
+      if (!show && currentScreen === 'flymouse') {
+        if (typeof window.__stopFlyMouse === 'function') window.__stopFlyMouse();
+        showScreen('home');
+      }
     }
+    window.__syncFlyEntryVisibility = syncFlyEntryVisibility;
     syncFlyEntryVisibility();
     window.addEventListener('resize', syncFlyEntryVisibility);
     window.addEventListener('orientationchange', syncFlyEntryVisibility);
+    document.addEventListener('visibilitychange', function() {
+      if (document.hidden && currentScreen === 'flymouse') {
+        releaseFlyButtons();
+      }
+    });
+    window.addEventListener('pagehide', function() {
+      if (currentScreen === 'flymouse') {
+        releaseFlyButtons();
+      }
+    });
     var elTitle = $('flyMouseTitle');
     var elStatus = $('flyMouseStatus');
     var elMetric = $('flyMouseMetric');
@@ -6790,6 +6814,7 @@
       elDpiSlider.addEventListener('input', function() {
         flyDpi = Math.round(parseFloat(elDpiSlider.value) * 10) / 10;
         if (elDpiVal) elDpiVal.textContent = flyDpi.toFixed(1) + 'x';
+        try { localStorage.setItem('mc_fly_dpi', String(flyDpi)); } catch (_) {}
         try {
           if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMouseDpi === 'function') {
             window.AndroidBridge.setFlyMouseDpi(flyDpi);
@@ -6831,6 +6856,7 @@
         flyInvertAxes = !flyInvertAxes;
         elBtnInvert.textContent = flyInvertAxes ? '反向 ✓' : '反向';
         elBtnInvert.classList.toggle('active-purple', flyInvertAxes);
+        try { localStorage.setItem('mc_fly_invert', flyInvertAxes ? '1' : '0'); } catch (_) {}
         try {
           if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMouseInvertAxes === 'function') {
             window.AndroidBridge.setFlyMouseInvertAxes(flyInvertAxes);

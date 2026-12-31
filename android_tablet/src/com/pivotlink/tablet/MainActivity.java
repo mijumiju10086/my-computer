@@ -242,8 +242,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isTabletDeviceInternal() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowManager wm = getWindowManager();
+                if (wm != null) {
+                    android.graphics.Rect bounds = wm.getMaximumWindowMetrics().getBounds();
+                    float density = getResources().getDisplayMetrics().density;
+                    if (density > 0f && bounds.width() > 0 && bounds.height() > 0) {
+                        float minDp = Math.min(bounds.width(), bounds.height()) / density;
+                        return minDp >= 600f;
+                    }
+                }
+            }
+            Configuration cfg = getResources().getConfiguration();
+            if (cfg.smallestScreenWidthDp != Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED) {
+                return cfg.smallestScreenWidthDp >= 600;
+            }
+            int layout = cfg.screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
+            return layout >= Configuration.SCREENLAYOUT_SIZE_LARGE;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private boolean hasFlyMouseSensorsInternal() {
+        try {
+            SensorManager sm = (SensorManager) getApplicationContext().getSystemService(Context.SENSOR_SERVICE);
+            if (sm == null) return false;
+            return sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
+                    && sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void resumeFlyMouseIfNeeded() {
         if (!flyMouseRunIntent || webView == null) return;
+        if (isTabletDeviceInternal() || !hasFlyMouseSensorsInternal()) {
+            flyMouseRunIntent = false;
+            clearPendingFlyMouseDeltas();
+            if (imuMouseTracker != null) {
+                imuMouseTracker.stop();
+            }
+            webView.evaluateJavascript("window.__syncFlyEntryVisibility && window.__syncFlyEntryVisibility()", null);
+            return;
+        }
         webView.evaluateJavascript(
                 "!!(window.__isFlyMouseResumeWanted && window.__isFlyMouseResumeWanted())",
                 value -> {
@@ -594,14 +638,22 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (imuMouseTracker != null) {
+        if (isTabletDeviceInternal()) {
+            flyMouseRunIntent = false;
+            clearPendingFlyMouseDeltas();
+            if (imuMouseTracker != null) {
+                imuMouseTracker.stop();
+            }
+        } else if (imuMouseTracker != null) {
             imuMouseTracker.setDisplayRotation(getCurrentDisplayRotation());
         }
         applyImmersiveMode();
         if (webView != null) {
             webView.postDelayed(() -> {
                 if (webView != null) {
-                    webView.evaluateJavascript("window.__onViewportChange && window.__onViewportChange()", null);
+                    webView.evaluateJavascript(
+                            "window.__onViewportChange && window.__onViewportChange();window.__syncFlyEntryVisibility && window.__syncFlyEntryVisibility();",
+                            null);
                 }
             }, 80);
         }
@@ -1974,45 +2026,21 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean isTabletDevice() {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    WindowManager wm = getWindowManager();
-                    if (wm != null) {
-                        android.graphics.Rect bounds = wm.getMaximumWindowMetrics().getBounds();
-                        float density = getResources().getDisplayMetrics().density;
-                        if (density > 0f && bounds.width() > 0 && bounds.height() > 0) {
-                            float minDp = Math.min(bounds.width(), bounds.height()) / density;
-                            return minDp >= 600f;
-                        }
-                    }
-                }
-                Configuration cfg = getResources().getConfiguration();
-                if (cfg.smallestScreenWidthDp != Configuration.SMALLEST_SCREEN_WIDTH_DP_UNDEFINED) {
-                    return cfg.smallestScreenWidthDp >= 600;
-                }
-                int layout = cfg.screenLayout & Configuration.SCREENLAYOUT_SIZE_MASK;
-                return layout >= Configuration.SCREENLAYOUT_SIZE_LARGE;
-            } catch (Throwable ignored) {
-                return true;
-            }
+            return isTabletDeviceInternal();
         }
 
         @JavascriptInterface
         public boolean hasFlyMouseSensors() {
-            try {
-                SensorManager sm = (SensorManager) getApplicationContext().getSystemService(Context.SENSOR_SERVICE);
-                if (sm == null) return false;
-                return sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null
-                        && sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null;
-            } catch (Throwable ignored) {
-                return false;
-            }
+            return hasFlyMouseSensorsInternal();
         }
 
         @JavascriptInterface
         public String startFlyMouse(final String mode) {
-            if (isTabletDevice()) {
+            if (isTabletDeviceInternal()) {
                 return "平板设备不提供飞鼠模式";
+            }
+            if (!hasFlyMouseSensorsInternal()) {
+                return "当前设备缺少加速度计或陀螺仪传感器";
             }
             ImuMouseTracker tracker = getOrCreateImuMouseTracker();
             tracker.setDisplayRotation(getCurrentDisplayRotation());

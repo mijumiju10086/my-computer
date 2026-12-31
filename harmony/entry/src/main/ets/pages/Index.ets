@@ -2146,6 +2146,9 @@ struct Index {
 
   private async setOpticalMouseMode(enable: boolean, engine?: 'accel' | 'gyro'): Promise<void> {
     if (enable) {
+      if (this.isWideFormFactor()) {
+        return;
+      }
       if (engine) {
         this.opticalEngine = engine;
       }
@@ -7232,7 +7235,7 @@ struct Index {
       this.buildPcMirrorView()
     } else if (this.gamepadOpen) {
       this.buildGamepadView()
-    } else if (this.opticalMouseOpen) {
+    } else if (this.opticalMouseOpen && !this.isWideFormFactor()) {
       this.buildOpticalMouseView()
     } else if (this.landscapePadOpen) {
       this.buildLandscapeTouchpad()

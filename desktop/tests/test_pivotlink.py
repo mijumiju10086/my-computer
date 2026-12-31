@@ -1118,6 +1118,20 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn('data-test-marker="intentional"', html)
         self.assertEqual(desktop_html.read_bytes(), android_html.read_bytes())
 
+        # Phone-only / tablet-hidden + persistence + visibility release guards
+        self.assertIn("isTabletDeviceInternal()", activity)
+        self.assertIn("hasFlyMouseSensorsInternal()", activity)
+        self.assertIn("当前设备缺少加速度计或陀螺仪传感器", activity)
+        self.assertIn("window.__syncFlyEntryVisibility = syncFlyEntryVisibility", html)
+        self.assertIn("if (!show && currentScreen === 'flymouse')", html)
+        self.assertIn("mc_fly_dpi", html)
+        self.assertIn("mc_fly_invert", html)
+        self.assertIn("if (document.hidden && currentScreen === 'flymouse')", html)
+
+        harmony_index = (repo_root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("if (this.isWideFormFactor()) {\n        return;", harmony_index)
+        self.assertIn("} else if (this.opticalMouseOpen && !this.isWideFormFactor()) {", harmony_index)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
