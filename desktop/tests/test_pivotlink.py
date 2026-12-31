@@ -1471,8 +1471,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertEqual(_call_read(b"null", 4), (None, False))
         self.assertEqual(_call_read(b'"str"', 5), (None, False))
         self.assertEqual(_call_read(b"{bad", 4), (None, False))
-        self.assertEqual(_call_read(b"", "abc"), (None, False))
-        self.assertEqual(_call_read(b"", -5), (None, False))
+        self.assertEqual(_call_read(b"", "abc"), (None, True))
+        self.assertEqual(_call_read(b"", -5), (None, True))
         self.assertEqual(_call_read(b'{"a":1}', 7, max_bytes=4), (None, True))
 
         # 6) Every JSON POST call site checks None/non-dict and returns 400
@@ -1485,6 +1485,46 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         imu_path = Path(tablet_server.__file__).resolve().parents[1] / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "ImuMouseTracker.java"
         imu_src = imu_path.read_text(encoding="utf-8")
         self.assertIn("if (!absRecover && !tightSnap && (slowEmaLock || (gentleHold && maxRes >= 0.02)))", imu_src)
+
+    def test_round15_audit_fixes(self) -> None:
+        """Verify _read_json chunked/non-ASCII/truncated/UTF-8 guards, _parse_vk Unicode digits, HarmonyOS slowEmaLock alignment, and clipboard image order/limits."""
+        import io
+        from pathlib import Path
+        from desktop import pc_control, tablet_server
+
+        def _call_read(raw_bytes: bytes, headers: dict, max_bytes: int = 1024):
+            h = tablet_server.TabletHandler.__new__(tablet_server.TabletHandler)
+            h.headers = dict(headers)
+            h.rfile = io.BytesIO(raw_bytes)
+            h.close_connection = False
+            return h._read_json(max_bytes=max_bytes), h.close_connection
+
+        # 1) _read_json rejects chunked, non-ASCII Content-Length, truncated body, invalid UTF-8
+        self.assertEqual(_call_read(b'{"a":1}', {"Transfer-Encoding": "chunked"}), (None, True))
+        self.assertEqual(_call_read(b'{"a":1}', {"Content-Length": "７"}), (None, True))
+        self.assertEqual(_call_read(b'{"a":1}', {"Content-Length": "²"}), (None, True))
+        self.assertEqual(_call_read(b'{"a":1}', {"Content-Length": "+7"}), (None, True))
+        self.assertEqual(_call_read(b'{"a":', {"Content-Length": "10"}), (None, True))
+        self.assertEqual(_call_read(b"\xff\xfe", {"Content-Length": "2"}), (None, False))
+
+        # 2) _parse_vk rejects Unicode digits without raising ValueError
+        for bad_vk in ("６５", "²", "٠", "①", "+65"):
+            self.assertIsNone(pc_control._parse_vk(bad_vk))
+
+        # 3) HarmonyOS ImuMouseTracker.ets aligns tightSnap & slowEmaLock EMA with Android
+        ets_path = Path(tablet_server.__file__).resolve().parents[1] / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets"
+        ets_src = ets_path.read_text(encoding="utf-8")
+        self.assertIn("const tightSnap: boolean = maxStd < 0.030 && maxResidual < 0.030 && accelStillOk;", ets_src)
+        self.assertIn("const slowEmaLock: boolean = this.stillTimeS >= 0.30 && maxStd < 0.035 && maxResidual < 0.08 && accelStillOk;", ets_src)
+        self.assertIn("if (!absRecovery && !tightSnap && (slowEmaLock || (gentleHold && maxResidual >= 0.02)))", ets_src)
+
+        # 4) /api/clipboard/image validates MAX_IMAGE_BYTES + format and writes clipboard before history push
+        ts_src = Path(tablet_server.__file__).read_text(encoding="utf-8")
+        block = ts_src[ts_src.index('if path == "/api/clipboard/image":'):ts_src.index('if path == "/api/upload":')]
+        self.assertIn("MAX_IMAGE_BYTES", block)
+        self.assertIn("detect_image_mime_and_dims(raw)", block)
+        self.assertLess(block.index("set_windows_clipboard_image_bytes(raw)"), block.index("CLIPBOARD_HISTORY.push_image("))
+        self.assertNotIn("10 * 1024 * 1024", block)
 
 
 if __name__ == "__main__":

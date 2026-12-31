@@ -567,7 +567,7 @@ def _parse_vk(val: Any) -> Optional[int]:
         return val if 1 <= val <= 0xFE else None
     if isinstance(val, str):
         s = val.strip()
-        if not s or not s.isdigit():
+        if not s or not (s.isascii() and s.isdigit()):
             return None
         v = int(s, 10)
         return v if 1 <= v <= 0xFE else None

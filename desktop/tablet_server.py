@@ -37,7 +37,12 @@ from clipboard_bridge import (
     set_clipboard_text,
 )
 from bg_theme import BG_PRESETS, load_bg_theme, save_bg_theme
-from clipboard_history import ClipboardHistoryStore, set_windows_clipboard_image_bytes
+from clipboard_history import (
+    ClipboardHistoryStore,
+    MAX_IMAGE_BYTES,
+    detect_image_mime_and_dims,
+    set_windows_clipboard_image_bytes,
+)
 from device_manager import DeviceManager
 from diagnostics import run_diagnostics
 from pc_control import execute_pc_command, get_last_uipi_blocked
@@ -701,22 +706,32 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _read_json(self, max_bytes: int = 2 * 1024 * 1024) -> Optional[Dict[str, Any]]:
-        """Return {} for empty body, dict for valid JSON object, or None for invalid/non-dict/oversized."""
+        """Return {} for empty body, dict for valid JSON object, or None for invalid/chunked/truncated/non-dict/oversized."""
+        te = str(self.headers.get("Transfer-Encoding") or "").strip()
+        if te:
+            self.close_connection = True
+            return None
         raw_cl = self.headers.get("Content-Length")
         if raw_cl is None or str(raw_cl).strip() == "":
             return {}
-        try:
-            length = int(str(raw_cl).strip())
-        except (ValueError, TypeError):
+        cl_s = str(raw_cl).strip()
+        if not (cl_s.isascii() and cl_s.isdigit()):
+            self.close_connection = True
             return None
-        if length < 0:
-            return None
+        length = int(cl_s, 10)
         if length == 0:
             return {}
         if length > max_bytes:
             self.close_connection = True
             return None
-        raw = self.rfile.read(length).decode("utf-8", errors="replace")
+        buf = self.rfile.read(length)
+        if len(buf) != length:
+            self.close_connection = True
+            return None
+        try:
+            raw = buf.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
         if not raw.strip():
             return {}
         try:
@@ -1709,42 +1724,50 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 except Exception:
                     self._send_json(400, {"ok": False, "error": "invalid base64 image"})
                     return
-                entry, msg = CLIPBOARD_HISTORY.push_image(
-                    raw, source="tablet", filename=str(body.get("filename", ""))
-                )
-                if not entry:
-                    self._send_json(400, {"ok": False, "error": msg})
+                filename = str(body.get("filename", ""))
+            else:
+                te = str(self.headers.get("Transfer-Encoding") or "").strip()
+                if te:
+                    self.close_connection = True
+                    self._send_json(400, {"ok": False, "error": "chunked encoding not supported"})
                     return
+                cl_hdr = str(self.headers.get("Content-Length") or "").strip()
+                if not (cl_hdr.isascii() and cl_hdr.isdigit()):
+                    self.close_connection = True
+                    self._send_json(400, {"ok": False, "error": "invalid image size"})
+                    return
+                length = int(cl_hdr, 10)
+                if length <= 8 or length > MAX_IMAGE_BYTES:
+                    self.close_connection = True
+                    self._send_json(400, {"ok": False, "error": "invalid image size"})
+                    return
+                raw = self.rfile.read(length)
+                if len(raw) != length:
+                    self.close_connection = True
+                    self._send_json(400, {"ok": False, "error": "incomplete image upload"})
+                    return
+                filename = ""
+            if len(raw) <= 8 or len(raw) > MAX_IMAGE_BYTES:
+                self._send_json(400, {"ok": False, "error": "invalid image size"})
+                return
+            mime, _, _ = detect_image_mime_and_dims(raw)
+            if not mime:
+                self._send_json(400, {"ok": False, "error": "unsupported image format (PNG/JPEG required)"})
+                return
+            try:
                 ok, cmsg = set_windows_clipboard_image_bytes(raw)
                 if not ok:
                     ok = set_clipboard_image_png(raw)
-                self._send_json(200 if ok else 400, {"ok": ok, "item": entry, "message": cmsg, "bytes": len(raw)})
-                return
-            cl_hdr = self.headers.get("Content-Length")
-            try:
-                length = int(str(cl_hdr or "").strip())
-            except (ValueError, TypeError):
-                length = -1
-            if length <= 8 or length > 10 * 1024 * 1024:
-                self.close_connection = True
-                self._send_json(400, {"ok": False, "error": "invalid image size"})
-                return
-            raw = self.rfile.read(length)
-            if len(raw) != length:
-                self.close_connection = True
-                self._send_json(400, {"ok": False, "error": "incomplete image upload"})
-                return
-            CLIPBOARD_HISTORY.push_image(raw, source="tablet")
-            try:
-                ok = set_clipboard_image_png(raw)
-                if not ok:
-                    ok, _ = set_windows_clipboard_image_bytes(raw)
-            except Exception:
-                ok = False
+            except Exception as exc:
+                ok, cmsg = False, str(exc)
             if not ok:
-                self._send_json(400, {"ok": False, "error": "unsupported image format (PNG/JPEG/BMP required)"})
+                self._send_json(400, {"ok": False, "error": cmsg or "failed to set clipboard image"})
                 return
-            self._send_json(200, {"ok": True, "bytes": len(raw)})
+            entry, msg = CLIPBOARD_HISTORY.push_image(raw, source="tablet", filename=filename)
+            if not entry:
+                self._send_json(400, {"ok": False, "error": msg})
+                return
+            self._send_json(200, {"ok": True, "item": entry, "message": cmsg, "bytes": len(raw)})
             return
 
         if path == "/api/upload":

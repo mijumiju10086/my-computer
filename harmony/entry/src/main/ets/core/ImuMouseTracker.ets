@@ -2253,9 +2253,11 @@ export class GyroMouseTracker {
       }
       // Anti-ratcheting: tight immediate snap (<0.030) + time-based sustained lock + absolute zero-velocity recovery
       const absRecovery: boolean = this.stillTimeS >= 1.5 && maxStd < 0.025 && maxMeanAbs < 0.05 && accelStillOk;
+      const tightSnap: boolean = maxStd < 0.030 && maxResidual < 0.030 && accelStillOk;
+      const slowEmaLock: boolean = this.stillTimeS >= 0.30 && maxStd < 0.035 && maxResidual < 0.08 && accelStillOk;
       const gentleHold: boolean = maxStd < 0.045 && maxResidual < 0.035 && this.stillTimeS >= 0.25 && accelStillOk;
-      if ((maxStd < 0.030 && maxResidual < 0.030 && accelStillOk) || (this.stillTimeS >= 0.30 && maxResidual < 0.08 && maxStd < 0.035 && accelStillOk) || gentleHold || absRecovery) {
-        if (!absRecovery && gentleHold && maxResidual >= 0.02) {
+      if (absRecovery || tightSnap || slowEmaLock || gentleHold) {
+        if (!absRecovery && !tightSnap && (slowEmaLock || (gentleHold && maxResidual >= 0.02))) {
           this.biasX = this.biasX * 0.80 + meanX * 0.20;
           this.biasY = this.biasY * 0.80 + meanY * 0.20;
           this.biasZ = this.biasZ * 0.80 + meanZ * 0.20;
