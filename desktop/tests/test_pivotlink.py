@@ -3741,12 +3741,22 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("nan")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("inf")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("-inf")).allow("10.0.0.1", now=1.0))
-        # Non-finite now timestamps fail closed without polluting _hits
-        nf_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=2, max_tracked_ips=2)
+        # Non-finite and huge-int inputs fail closed without polluting or evicting _hits
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=10**400).allow("10.0.0.1", now=1.0))
+        nf_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=2, max_tracked_ips=1)
         self.assertFalse(nf_lim.allow("10.0.0.1", now=float("nan")))
         self.assertFalse(nf_lim.allow("10.0.0.1", now=float("inf")))
         self.assertFalse(nf_lim.allow("10.0.0.1", now=float("-inf")))
+        self.assertFalse(nf_lim.allow("10.0.0.1", now=10**400))
         self.assertEqual(len(nf_lim._hits), 0)
+        # Full-table state preservation on non-finite / huge-int now
+        self.assertTrue(nf_lim.allow("10.0.0.1", now=10.0))
+        snapshot = dict(nf_lim._hits)
+        self.assertFalse(nf_lim.allow("10.0.0.2", now=float("nan")))
+        self.assertFalse(nf_lim.allow("10.0.0.2", now=float("inf")))
+        self.assertFalse(nf_lim.allow("10.0.0.2", now=float("-inf")))
+        self.assertFalse(nf_lim.allow("10.0.0.2", now=10**400))
+        self.assertEqual(nf_lim._hits, snapshot)
         # ULP boundary check: 1 ULP before expiration keeps entry; exact boundary prunes it
         ulp_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
         self.assertTrue(ulp_lim.allow("10.0.0.1", now=100.0))

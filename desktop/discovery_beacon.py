@@ -24,6 +24,15 @@ _RATE_MAX_PER_IP: int = 5
 _RATE_MAX_TRACKED_IPS: int = 256
 
 
+def _is_finite_number(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except (TypeError, OverflowError):
+        return False
+
+
 class _ProbeRateLimiter:
     def __init__(
         self,
@@ -40,12 +49,12 @@ class _ProbeRateLimiter:
         if (
             self.max_tracked_ips <= 0
             or self.max_per_ip <= 0
-            or not math.isfinite(self.window_s)
+            or not _is_finite_number(self.window_s)
             or self.window_s <= 0
         ):
             return False
         ts = time.monotonic() if now is None else now
-        if not math.isfinite(ts):
+        if not _is_finite_number(ts):
             return False
         if ip not in self._hits and len(self._hits) >= self.max_tracked_ips:
             self._hits = {k: v for k, v in self._hits.items() if (ts - v[0]) < self.window_s}
