@@ -35,7 +35,18 @@ jobs:
           txt = a.decode("utf-8")
           assert "@media (min-width: 900px) { .fly-entry-row { display: none !important; } }" in txt, "Missing tablet fly-mouse hide rule"
           assert "body.form-compact .cta-row { grid-template-columns: repeat(3, minmax(0, 1fr));" in txt, "Missing 3-column compact mode switcher rule"
-          print(f"tablet.html parity & redlines OK ({ha[:16]})")
+          ca = pathlib.Path("desktop/ui/tablet.css").read_bytes()
+          cb = pathlib.Path("android_tablet/assets/tablet.css").read_bytes()
+          hca = hashlib.sha256(ca).hexdigest()
+          hcb = hashlib.sha256(cb).hexdigest()
+          assert hca == hcb, f"tablet.css mismatch: desktop={hca} vs android={hcb}"
+          import re
+          v_srv = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', pathlib.Path("desktop/server.py").read_text(encoding="utf-8")).group(1)
+          v_app = re.search(r'"versionName"\s*:\s*"([^"]+)"', pathlib.Path("harmony/AppScope/app.json5").read_text(encoding="utf-8")).group(1)
+          v_oh = re.search(r'"version"\s*:\s*"([^"]+)"', pathlib.Path("harmony/entry/oh-package.json5").read_text(encoding="utf-8")).group(1)
+          v_and = re.search(r'android:versionName="([^"]+)"', pathlib.Path("android_tablet/AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
+          assert v_srv == v_app == v_oh == v_and, f"Version mismatch: srv={v_srv}, app={v_app}, oh={v_oh}, and={v_and}"
+          print(f"tablet.html/css parity, version ({v_srv}) & redlines OK ({ha[:16]})")
 
       - name: Verify inline JS syntax across HTML pages
         shell: python

@@ -9,6 +9,7 @@ SAFETY FIRST:
 """
 from __future__ import annotations
 
+import atexit
 import ctypes
 import ctypes.wintypes as wt
 import os
@@ -200,6 +201,7 @@ class PcToPhoneInputShare:
         self._shell_proc: Optional[subprocess.Popen] = None
         self._shell_target: Optional[str] = None
         self._shell_backend: str = ""
+        atexit.register(self._close_shell)
         self._hdc_ready: bool = False
         self._cached_hdc: str = ""
         self._cached_target: Optional[str] = None

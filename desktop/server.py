@@ -375,6 +375,7 @@ class AppState:
         self.ctrl_mode: str = "usb"  # "usb" | "wifi"
         self.ctrl_transport: str = "offline"  # "usb_tcp" | "wifi_udp" | "offline"
         self._ctrl_state_lock = threading.Lock()
+        self._udp_stop_event = threading.Event()
         self._ctrl_sock: Optional[socket.socket] = None
         self._pair_gen: int = 0
         self._udp_nonce: str = ""
@@ -939,20 +940,24 @@ class AppState:
 
     def _pc_udp_control_loop(self) -> None:
         """Ultra-low-latency fire-and-forget UDP receiver (port 19814) for wireless touchpad moves & scrolls."""
-        while True:
+        while not self._udp_stop_event.is_set():
             usock: Optional[socket.socket] = None
             try:
                 usock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
                 usock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                usock.settimeout(1.0)
                 try:
                     usock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
                 except Exception:
                     pass
                 usock.bind(("0.0.0.0", CTRL_UDP_PORT))
-                while True:
-                    data, addr = usock.recvfrom(512)
-                    tok = self.token
+                while not self._udp_stop_event.is_set():
+                    try:
+                        data, addr = usock.recvfrom(512)
+                    except socket.timeout:
+                        continue
                     with self._ctrl_state_lock:
+                        tok = self.token
                         nonce = self._udp_nonce
                         allowed_ip = self._udp_allowed_ip
                         transport = self.ctrl_transport
@@ -1353,6 +1358,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
@@ -1392,7 +1398,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(svg)
             except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
+                STATE.log(f"qr_failed: {e}")
+                self._send_json(500, {"ok": False, "error": "qr_failed"})
             return
 
         if path == "/api/state":
@@ -1590,7 +1597,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         os.unlink(tmp_dest)
                 except OSError:
                     pass
-                self._send_json(502, {"ok": False, "error": str(e)})
+                STATE.log(f"upload_failed: {e}")
+                self._send_json(502, {"ok": False, "error": "upload_failed"})
             finally:
                 _release_unique_dest(dest)
             return
@@ -1601,7 +1609,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     os.startfile(RECEIVED_DIR)
                 self._send_json(200, {"ok": True, "path": RECEIVED_DIR})
             except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
+                STATE.log(f"open_dir_failed: {e}")
+                self._send_json(500, {"ok": False, "error": "open_dir_failed"})
             return
 
         if path == "/api/open_photos_dir":
@@ -1610,7 +1619,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     os.startfile(SYNCED_PHOTOS_DIR)
                 self._send_json(200, {"ok": True, "path": SYNCED_PHOTOS_DIR})
             except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
+                STATE.log(f"open_dir_failed: {e}")
+                self._send_json(500, {"ok": False, "error": "open_dir_failed"})
             return
 
         if path == "/api/geek/status":
@@ -1755,7 +1765,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     self._send_json(403, res)
             except Exception as e:
-                self._send_json(502, {"ok": False, "error": str(e)})
+                STATE.log(f"pair_failed: {e}")
+                self._send_json(502, {"ok": False, "error": "pair_failed"})
             return
 
         if path == "/api/unpair":
@@ -1801,7 +1812,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     {"ok": ok, "deviceId": did, "revokedTickets": revoked_tickets},
                 )
             except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
+                STATE.log(f"revoke_failed: {e}")
+                self._send_json(500, {"ok": False, "error": "revoke_failed"})
             return
 
         if path == "/api/pin/rotate":
@@ -1810,7 +1822,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 new_pin = TABLET_PEERS.rotate_pin()
                 self._send_json(200, {"ok": True, "pin": new_pin})
             except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
+                STATE.log(f"rotate_pin_failed: {e}")
+                self._send_json(500, {"ok": False, "error": "rotate_pin_failed"})
             return
 
         if path == "/api/bg-theme":
@@ -1902,7 +1915,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     STATE.log(f"已推送到手机剪贴板 ({len(text)} 字)")
                 self._send_json(200 if res.get("ok") else 502, res)
             except Exception as e:
-                self._send_json(502, {"ok": False, "error": str(e)})
+                STATE.log(f"clipboard_push_failed: {e}")
+                self._send_json(502, {"ok": False, "error": "clipboard_push_failed"})
             return
 
         if path == "/api/clipboard/copy_local":
@@ -1949,7 +1963,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     STATE.log("已触发手机声音 + 震动响铃查找")
                 self._send_json(200 if res.get("ok") else 502, res)
             except Exception as e:
-                self._send_json(502, {"ok": False, "error": str(e)})
+                STATE.log(f"ring_failed: {e}")
+                self._send_json(502, {"ok": False, "error": "ring_failed"})
             return
 
         if path == "/api/files/delete":
@@ -1975,7 +1990,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     STATE.log(f"已删除电脑接收目录文件: {safe}")
                     self._send_json(200, {"ok": True})
                 except Exception as e:
-                    self._send_json(500, {"ok": False, "error": str(e)})
+                    STATE.log(f"delete_failed: {e}")
+                    self._send_json(500, {"ok": False, "error": "delete_failed"})
                 return
             cli = STATE.client()
             if not cli or not cli.token:
@@ -1987,7 +2003,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     STATE.log(f"已删除手机端文件: {name}")
                 self._send_json(200 if res.get("ok") else 502, res)
             except Exception as e:
-                self._send_json(502, {"ok": False, "error": str(e)})
+                STATE.log(f"delete_failed: {e}")
+                self._send_json(502, {"ok": False, "error": "delete_failed"})
             return
 
         if path == "/api/upload":
@@ -2168,7 +2185,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     os.startfile(full)
                 self._send_json(200, {"ok": True})
             except Exception as e:
-                self._send_json(500, {"ok": False, "error": str(e)})
+                STATE.log(f"open_file_failed: {e}")
+                self._send_json(500, {"ok": False, "error": "open_file_failed"})
             return
 
         if path == "/api/geek/kvm":

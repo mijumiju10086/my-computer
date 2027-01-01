@@ -693,6 +693,13 @@ struct Index {
     return '';
   }
 
+  private buildPcApiBaseUrl(host: string): string {
+    if (this.pcTlsActive && this.pcHttpsPort > 0) {
+      return `https://${host}:${this.pcHttpsPort}`;
+    }
+    return `http://${host}:19801`;
+  }
+
   private async pullBgThemeFromPc(): Promise<void> {
     const host: string = this.resolvePcThemeHost();
     if (host.length === 0) {
@@ -705,7 +712,7 @@ struct Index {
     }
     const req: http.HttpRequest = http.createHttp();
     try {
-      const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/bg-theme`, {
+      const resp: http.HttpResponse = await req.request(`${this.buildPcApiBaseUrl(host)}/api/bg-theme`, {
         method: http.RequestMethod.GET,
         header: hdrs,
         usingProxy: false,
@@ -783,7 +790,7 @@ struct Index {
         angle: normAng,
         customOverride: this.bgPreset === 'custom'
       });
-      const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/bg-theme`, {
+      const resp: http.HttpResponse = await req.request(`${this.buildPcApiBaseUrl(host)}/api/bg-theme`, {
         method: http.RequestMethod.POST,
         header: hdrs,
         extraData: payload,
@@ -2898,7 +2905,7 @@ struct Index {
       for (let attempt: number = 1; attempt <= 2; attempt++) {
         const req: http.HttpRequest = http.createHttp();
         try {
-          const resp: http.HttpResponse = await req.request(`http://${host}:19801/api/screen/ticket`, {
+          const resp: http.HttpResponse = await req.request(`${this.buildPcApiBaseUrl(host)}/api/screen/ticket`, {
             method: http.RequestMethod.POST,
             header: hdrs,
             extraData: '{"includeCmd":true}',

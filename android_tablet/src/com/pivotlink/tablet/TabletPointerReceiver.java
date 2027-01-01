@@ -618,7 +618,7 @@ public class TabletPointerReceiver {
                 final String localIp = tcp.getLocalAddress().getHostAddress();
                 final String nonce = randomHex(8);
                 final OutputStream tcpOut = tcp.getOutputStream();
-                String authLine = "AUTH " + token + " UDP=" + localIp + ":" + localUdpPort + " NONCE=" + nonce + "\n";
+                String authLine = "AUTH " + token + " UDP=" + localIp + ":" + localUdpPort + " NONCE=" + nonce + " MAC=hmac256\n";
                 tcpOut.write(authLine.getBytes(StandardCharsets.UTF_8));
                 tcpOut.flush();
 
@@ -716,6 +716,7 @@ public class TabletPointerReceiver {
             String nonce) {
         byte[] buf = new byte[512];
         long lastSeq = 0L;
+        boolean lockedHmac256 = false;
         while (wantRunning && myGen == connGen && !udp.isClosed()) {
             try {
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
@@ -736,8 +737,21 @@ public class TabletPointerReceiver {
                     if (i > 2) cmdSb.append(' ');
                     cmdSb.append(parts[i]);
                 }
-                String expectedMac = sha256Hex(token + ":" + nonce + ":" + seq + ":" + cmdSb.toString()).substring(0, 16);
-                if (!constantTimeEquals(mac, expectedMac)) {
+                String msg = token + ":" + nonce + ":" + seq + ":" + cmdSb.toString();
+                boolean macOk = false;
+                if (mac.length() == 32) {
+                    String expectedHmac = hmacSha256Hex(token, nonce + ":" + seq + ":" + cmdSb.toString());
+                    if (expectedHmac.length() >= 32 && constantTimeEquals(mac, expectedHmac.substring(0, 32))) {
+                        macOk = true;
+                        lockedHmac256 = true;
+                    }
+                } else if (!lockedHmac256 && mac.length() == 16) {
+                    String expectedLegacy = sha256Hex(msg);
+                    if (expectedLegacy.length() >= 16 && constantTimeEquals(mac, expectedLegacy.substring(0, 16))) {
+                        macOk = true;
+                    }
+                }
+                if (!macOk) {
                     continue;
                 }
                 String op = parts[2];
@@ -926,6 +940,23 @@ public class TabletPointerReceiver {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] dig = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(dig.length * 2);
+            for (byte x : dig) {
+                sb.append(String.format(Locale.US, "%02x", x & 0xff));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static String hmacSha256Hex(String key, String message) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            javax.crypto.spec.SecretKeySpec keySpec = new javax.crypto.spec.SecretKeySpec(
+                    key.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+            mac.init(keySpec);
+            byte[] dig = mac.doFinal(message.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(dig.length * 2);
             for (byte x : dig) {
                 sb.append(String.format(Locale.US, "%02x", x & 0xff));

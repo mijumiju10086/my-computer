@@ -1548,22 +1548,37 @@ export class LinkServer {
       }
       const pinVal: string = (typeof req.pin === 'string') ? req.pin : '';
       const nameVal: string = (typeof req.name === 'string') ? req.name : 'Desktop';
-      const peer: PairedPeer | null = this.pairing.pairWithPin(pinVal, nameVal);
-      if (peer === null) {
-        this.sendJson(client, 403, '{"ok":false,"error":"invalid pin"}');
-      } else {
-        this.emitLog(`新设备已配对: ${peer.name}`);
-        this.setActiveCtrlPeer(peer.id);
-        if (this.events) {
-          this.events.onPeerCountChange(this.pairing.getPeers().length);
-        }
-        this.sendJson(client, 200, JSON.stringify({
-          ok: true,
-          token: peer.token,
-          device: this.deviceName
-        }));
-      }
       st.closed = true;
+      const runPair = (remoteIp: string): void => {
+        const pairRes = this.pairing.pairWithPinEx(pinVal, nameVal, remoteIp);
+        const peer: PairedPeer | null = pairRes.peer;
+        if (pairRes.locked) {
+          this.sendJson(client, 429, JSON.stringify({
+            ok: false,
+            error: 'too many failed attempts',
+            retryAfter: pairRes.retryAfter
+          }));
+        } else if (peer === null) {
+          this.sendJson(client, 403, '{"ok":false,"error":"invalid pin"}');
+        } else {
+          this.emitLog(`新设备已配对: ${peer.name}`);
+          this.setActiveCtrlPeer(peer.id);
+          if (this.events) {
+            this.events.onPeerCountChange(this.pairing.getPeers().length);
+          }
+          this.sendJson(client, 200, JSON.stringify({
+            ok: true,
+            token: peer.token,
+            device: this.deviceName
+          }));
+        }
+      };
+      client.getRemoteAddress().then((addr) => {
+        const ip: string = (addr && addr.address) ? (String(addr.address).trim() || 'global') : 'global';
+        runPair(ip);
+      }).catch(() => {
+        runPair('global');
+      });
       return;
     }
 

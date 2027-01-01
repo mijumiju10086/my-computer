@@ -27,6 +27,14 @@ namespace MyComputerInstallerApp
         private const string UninstallRegKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MyComputer";
         private const string RunRegName = "MyComputer";
 
+        private static string ResolveSystemDirectory()
+        {
+            if (!string.IsNullOrWhiteSpace(Environment.SystemDirectory))
+                return Environment.SystemDirectory.Trim();
+            string sysRoot = Environment.GetEnvironmentVariable("SystemRoot");
+            return Path.Combine(!string.IsNullOrWhiteSpace(sysRoot) ? sysRoot.Trim() : @"C:\Windows", "System32");
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -577,9 +585,10 @@ namespace MyComputerInstallerApp
                             || File.Exists(Path.Combine(fullDir, "desktop", "server.py")));
                     if (isSafeTarget)
                     {
+                        string sysDirUninst = ResolveSystemDirectory();
                         Process.Start(new ProcessStartInfo
                         {
-                            FileName = "cmd.exe",
+                            FileName = Path.Combine(sysDirUninst, "cmd.exe"),
                             Arguments = string.Format("/c ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\"", fullDir),
                             CreateNoWindow = true,
                             UseShellExecute = false
@@ -615,11 +624,7 @@ namespace MyComputerInstallerApp
             {
                 try
                 {
-                    string sysDir = !string.IsNullOrWhiteSpace(Environment.SystemDirectory)
-                        ? Environment.SystemDirectory.Trim()
-                        : Path.Combine(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SystemRoot"))
-                            ? Environment.GetEnvironmentVariable("SystemRoot").Trim()
-                            : @"C:\Windows", "System32");
+                    string sysDir = ResolveSystemDirectory();
                     string certutilExe = Path.Combine(sysDir, "certutil.exe");
                     string cmdExe = Path.Combine(sysDir, "cmd.exe");
                     System.Text.StringBuilder certCmd = new System.Text.StringBuilder();

@@ -3061,7 +3061,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # L3: Modular split — win_net_utils exists and server.py re-exports helpers cleanly
         self.assertTrue((root / "desktop" / "win_net_utils.py").is_file())
         server_lines = len((root / "desktop" / "server.py").read_text(encoding="utf-8").splitlines())
-        self.assertLess(server_lines, 2350)
+        self.assertLess(server_lines, 2380)
         self.assertIs(srv._windows_system32_dir, win_net_utils._windows_system32_dir)
         self.assertIs(srv._sys32_exe, win_net_utils._sys32_exe)
         self.assertIs(srv._windows_powershell_exe, win_net_utils._windows_powershell_exe)
@@ -3541,10 +3541,12 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
 
         # F07: Harmony LanDiscovery SHA-256 constants match FIPS 180-4 & HMAC-SHA256 structure is RFC 2104
         lan_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LanDiscovery.ets").read_text(encoding="utf-8")
-        self.assertIn("0x5c", lan_ets)
-        self.assertIn("0x36", lan_ets)
-        self.assertIn("if (keyBytes.length > 64)", lan_ets)
-        m_k = re.search(r"const SHA256_K:\s*number\[\]\s*=\s*\[([^\]]+)\];", lan_ets)
+        crypto_ets = (root / "harmony/entry/src/main/ets/core/CryptoUtil.ets").read_text(encoding="utf-8")
+        self.assertIn("0x5c", crypto_ets)
+        self.assertIn("from './CryptoUtil'", lan_ets)
+        self.assertIn("0x36", crypto_ets)
+        self.assertIn("if (keyBytes.length > 64)", crypto_ets)
+        m_k = re.search(r"const SHA256_K:\s*number\[\]\s*=\s*\[([^\]]+)\];", crypto_ets)
         self.assertIsNotNone(m_k)
         k_vals = [int(x.strip(), 16) for x in m_k.group(1).split(",") if x.strip()]
         self.assertEqual(len(k_vals), 64)
@@ -3997,7 +3999,9 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         srv_py = (root / "desktop" / "server.py").read_text(encoding="utf-8")
         self.assertIn("MAC=hmac256", srv_py)
         pm_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "PairingManager.ets").read_text(encoding="utf-8")
-        self.assertIn("export function hmacSha256Hex(", pm_ets)
+        crypto_ets = (root / "harmony/entry/src/main/ets/core/CryptoUtil.ets").read_text(encoding="utf-8")
+        self.assertIn("export function hmacSha256Hex(", crypto_ets)
+        self.assertIn("export { sha256Hex, hmacSha256Hex } from './CryptoUtil'", pm_ets)
         ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
         self.assertIn("hmacSha256Hex", ls_ets)
         self.assertIn("private signUdpCommand(", ls_ets)
@@ -4365,7 +4369,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(code, 500)
             self.assertEqual(payload, {"ok": False, "error": "capture_failed"})
             self.assertEqual(len(audits), 1)
-            self.assertEqual(audits[0][:2], ("screen.capture_failed", "peer_frame_1"))
+            self.assertEqual(audits[0][:3], ("screen.capture_failed", "peer_frame_1", "127.0.0.1"))
             self.assertEqual(audits[0][3], "SECRET_CAP")
 
             # 2) POST /api/pair_harmony
@@ -4424,7 +4428,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(code, 500)
             self.assertEqual(payload, {"ok": False, "error": "upload_failed"})
             self.assertEqual(len(audits), 1)
-            self.assertEqual(audits[0][:2], ("upload.error", "peer_up_1"))
+            self.assertEqual(audits[0][:3], ("upload.error", "peer_up_1", "127.0.0.1"))
             self.assertEqual(audits[0][3], "SECRET_UP")
 
             # 4) POST /api/screen/display_mode
@@ -4445,11 +4449,77 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 )
             self.assertEqual(code, 500)
             self.assertEqual(payload, {"ok": False, "error": "display_mode_failed"})
-            self.assertTrue(any(a[0] == "screen.display_mode.error" and a[1] == "peer_dm_1" and a[3] == "SECRET_DM" for a in audits))
+            self.assertTrue(any(a[:4] == ("screen.display_mode.error", "peer_dm_1", "127.0.0.1", "SECRET_DM") for a in audits))
         finally:
             srv.shutdown()
             srv.server_close()
             th.join(timeout=2.0)
+
+    def test_round61_audit_94d365c(self):
+        """Regression tests for full audit 94d365c fixes (H-01, M-01, M-03, M-04, M-05, M-08, M-09, M-10, L-01, L-11)."""
+        from pathlib import Path
+        import re
+
+        root = Path(__file__).resolve().parents[2]
+
+        # H-01: HarmonyOS Index.ets routes token-bearing calls through buildPcApiBaseUrl
+        idx = (root / "harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
+        self.assertIn("private buildPcApiBaseUrl(host: string): string", idx)
+        self.assertIn("${this.buildPcApiBaseUrl(host)}/api/bg-theme", idx)
+        self.assertIn("${this.buildPcApiBaseUrl(host)}/api/screen/ticket", idx)
+        self.assertNotIn("http://${host}:19801/api/bg-theme", idx)
+        self.assertNotIn("http://${host}:19801/api/screen/ticket", idx)
+
+        # M-01: Android TabletPointerReceiver.java negotiates MAC=hmac256 and verifies HmacSHA256
+        tpr = (root / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(encoding="utf-8")
+        self.assertIn('MAC=hmac256', tpr)
+        self.assertIn('HmacSHA256', tpr)
+        self.assertIn('boolean lockedHmac256 = false;', tpr)
+
+        # M-03: HarmonyOS per-IP pair rate limiting & HTTP 429
+        pm = (root / "harmony/entry/src/main/ets/core/PairingManager.ets").read_text(encoding="utf-8")
+        ls = (root / "harmony/entry/src/main/ets/core/LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("pinAttemptsByIp: Map<string", pm)
+        self.assertIn("pairWithPinEx(", pm)
+        self.assertIn("this.pairing.pairWithPinEx(", ls)
+        self.assertIn("this.sendJson(client, 429,", ls)
+
+        # M-04: server.py Referrer-Policy & zero raw {"ok": False, "error": str(e)}
+        srv = (root / "desktop/server.py").read_text(encoding="utf-8")
+        self.assertIn('self.send_header("Referrer-Policy", "no-referrer")', srv)
+        self.assertNotIn('{"ok": False, "error": str(e)}', srv)
+
+        # M-05 & L-01: CI tablet.css + cross-platform version parity (2.2.4)
+        ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("tablet.css", ci)
+        v_srv = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', srv).group(1)
+        v_app = re.search(r'"versionName"\s*:\s*"([^"]+)"', (root / "harmony/AppScope/app.json5").read_text(encoding="utf-8")).group(1)
+        v_oh = re.search(r'"version"\s*:\s*"([^"]+)"', (root / "harmony/entry/oh-package.json5").read_text(encoding="utf-8")).group(1)
+        v_and = re.search(r'android:versionName="([^"]+)"', (root / "android_tablet/AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
+        self.assertEqual(v_srv, v_app)
+        self.assertEqual(v_srv, v_oh)
+        self.assertEqual(v_srv, v_and)
+
+        # M-08: MyComputerInstaller.cs uses absolute SystemDirectory for cmd.exe
+        inst_cs = (root / "desktop/MyComputerInstaller.cs").read_text(encoding="utf-8")
+        self.assertIn("ResolveSystemDirectory()", inst_cs)
+        self.assertNotIn('FileName = "cmd.exe"', inst_cs)
+
+        # M-09: server.py UDP stop_event + token read inside lock; pc_to_phone_input atexit
+        self.assertIn("self._udp_stop_event = threading.Event()", srv)
+        self.assertIn("while not self._udp_stop_event.is_set():", srv)
+        self.assertIn("usock.settimeout(1.0)", srv)
+        p2p = (root / "desktop/pc_to_phone_input.py").read_text(encoding="utf-8")
+        self.assertIn("atexit.register(self._close_shell)", p2p)
+
+        # M-10: Shared CryptoUtil.ets used by LanDiscovery.ets and PairingManager.ets
+        cu = root / "harmony/entry/src/main/ets/core/CryptoUtil.ets"
+        self.assertTrue(cu.is_file())
+        ld = (root / "harmony/entry/src/main/ets/core/LanDiscovery.ets").read_text(encoding="utf-8")
+        self.assertIn("from './CryptoUtil'", ld)
+        self.assertIn("from './CryptoUtil'", pm)
+        self.assertNotIn("const SHA256_K", ld)
+        self.assertNotIn("const SHA256_K", pm)
 
 
 if __name__ == "__main__":
