@@ -575,7 +575,7 @@ class AppState:
         except Exception as _exc:
             _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
-    def save_config(self) -> None:
+    def build_config_dict(self) -> dict[str, Any]:
         tok_enc = _dpapi_protect(self.token) if self.token else ""
         cfg = {
             "host": self.host,
@@ -596,6 +596,9 @@ class AppState:
                 self._phone_tls_host,
             )
         )
+        return cfg
+
+    def write_config_dict(self, cfg: dict[str, Any]) -> None:
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp_path = f"{CONFIG_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
@@ -603,6 +606,9 @@ class AppState:
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp_path, CONFIG_FILE)
+
+    def save_config(self) -> None:
+        self.write_config_dict(self.build_config_dict())
 
     def _load_known_phone_files(self) -> None:
         try:
@@ -2408,17 +2414,33 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 def _on_harmony_paired(host: Any, port: int, token: str, device_name: str) -> None:
-    norm_host = str(host or "").strip()
+    if not isinstance(host, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in host):
+        _mc_logger.warning("ignored _on_harmony_paired with invalid host: %r", host)
+        return
+    norm_host = host.strip()
+    if not norm_host:
+        _mc_logger.warning("ignored _on_harmony_paired with invalid host: %r", host)
+        return
+    STATE.close_ctrl_connection()
     with STATE.lock:
         STATE._pair_gen += 1
-        STATE.close_ctrl_connection()
-        STATE.host, STATE.port, STATE.token, STATE.device_name = norm_host, port, token, device_name
-        STATE.online, STATE.auth_expired = True, False
-        STATE.last_phone_clip_seq = STATE.last_files_seq = 0
+        STATE._reset_phone_tls_locked()
+        STATE.host = norm_host
+        STATE.port = port
+        STATE.token = token
+        STATE.device_name = device_name
+        STATE.online = True
+        STATE.auth_expired = False
+        STATE.last_phone_clip_seq = 0
+        STATE.last_files_seq = 0
         STATE._clear_known_phone_files_locked()
-        STATE.battery, STATE.charging = None, False
-        STATE.save_config()
+        STATE.battery = None
+        STATE.charging = False
+        cfg_snapshot = STATE.build_config_dict()
+    STATE.write_config_dict(cfg_snapshot)
     STATE.log(f"手机已通过电脑配对码连接: {device_name} ({norm_host}:{port})")
+
+
 def main() -> None:
     _write_local_token_file()
     _start_net_profile_monitor()

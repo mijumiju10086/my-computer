@@ -725,6 +725,7 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("d.tlsLocked === false", ui_html)
 
     def test_3ea7c9a_l01_l02_l03_host_norm_and_port_bounds(self) -> None:
+        import json
         import phone_tls_state
         import server
         from unittest import mock
@@ -752,7 +753,17 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 finally:
                     st.shutdown()
 
-        # L1/L2 (3ea7c9a): behavioral _on_harmony_paired handles whitespace and None host
+                # LOW-3 (fcb3912): LEGACY_CONFIG_FILE fallback branch
+                cfg_path.unlink()
+                legacy_path.write_text('{"host": "  192.168.1.2  ", "port": 19810}', encoding="utf-8")
+                st = server.AppState()
+                try:
+                    self.assertEqual(st.host, "192.168.1.2")
+                finally:
+                    st.shutdown()
+
+        # L1/L2/待确认-1/待确认-2 (fcb3912): _on_harmony_paired validates host, resets TLS lock,
+        # persists config outside STATE.lock, and closes ctrl connection outside STATE.lock
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = pathlib.Path(tmp) / "config.json"
             legacy_path = pathlib.Path(tmp) / "legacy.json"
@@ -763,13 +774,62 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
             ):
                 st = server.AppState()
                 try:
-                    with mock.patch.object(server, "STATE", st):
+                    # Seed a locked TLS state from a previous pairing
+                    st._apply_phone_tls_locked("192.168.1.10", 19815, "a" * 64)
+                    self.assertTrue(st.phone_tls_locked)
+
+                    lock_held_during_io: list[bool] = []
+                    orig_write = st.write_config_dict
+                    orig_close = st.close_ctrl_connection
+
+                    def _is_lock_held_by_current_thread() -> bool:
+                        import threading as _th
+                        result = [False]
+                        def _probe() -> None:
+                            acq = st.lock.acquire(blocking=False)
+                            if acq:
+                                st.lock.release()
+                            result[0] = not acq
+                        t = _th.Thread(target=_probe)
+                        t.start()
+                        t.join(timeout=2)
+                        return result[0]
+
+                    def spy_write(cfg):
+                        lock_held_during_io.append(_is_lock_held_by_current_thread())
+                        return orig_write(cfg)
+
+                    def spy_close():
+                        lock_held_during_io.append(_is_lock_held_by_current_thread())
+                        return orig_close()
+
+                    with (
+                        mock.patch.object(server, "STATE", st),
+                        mock.patch.object(st, "write_config_dict", spy_write),
+                        mock.patch.object(st, "close_ctrl_connection", spy_close),
+                        mock.patch.object(server._mc_logger, "warning") as mock_warn,
+                    ):
                         server._on_harmony_paired("  192.168.1.88  ", 19810, "tok-1", "Mate")
                         self.assertEqual(st.host, "192.168.1.88")
+                        self.assertTrue(st.online)
+                        self.assertFalse(st.phone_tls_locked)
+                        self.assertEqual(st.phone_tls_port, 0)
+                        self.assertEqual(st.phone_tls_cert_sha256, "")
+                        self.assertEqual(lock_held_during_io, [False, False])
                         self.assertTrue(any("192.168.1.88:19810" in m and "  192.168.1.88  " not in m for m in st.logs))
+                        saved = json.loads(cfg_path.read_text(encoding="utf-8"))
+                        self.assertEqual(saved["host"], "192.168.1.88")
+                        self.assertFalse(saved.get("phone_tls_locked", False))
 
-                        server._on_harmony_paired(None, 19810, "tok-2", "Mate")
-                        self.assertEqual(st.host, "")
+                        # Reject invalid hosts: None, "", whitespace, control chars, int
+                        for bad in (None, "", "   ", "192.168.1.9\n", "192.168.1.9\r", 123):
+                            st.online = False
+                            mock_warn.reset_mock()
+                            server._on_harmony_paired(bad, 19810, "tok-bad", "Bad")
+                            self.assertEqual(st.host, "192.168.1.88")
+                            self.assertEqual(st.token, "tok-1")
+                            self.assertFalse(st.online)
+                            mock_warn.assert_called_once()
                 finally:
                     st.shutdown()
 
