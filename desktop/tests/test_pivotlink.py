@@ -4398,7 +4398,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(code, 500)
             self.assertEqual(payload, {"ok": False, "error": "harmony_pair_failed"})
             self.assertEqual(len(audits), 1)
-            self.assertEqual(audits[0][0], "pair_harmony.error")
+            self.assertEqual(audits[0][:3], ("pair_harmony.error", "", "127.0.0.1"))
             self.assertEqual(audits[0][3], "SECRET_PAIR")
 
             # 3) POST /api/upload
