@@ -80,6 +80,11 @@ jobs:
           assert "Date.now() - flyRecalibPendingTs >= 2000" in html
           ets = pathlib.Path("harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
           assert "if (!this.pcConnected) {" in ets
+          assert pathlib.Path("desktop/ui/tablet.css").is_file()
+          assert pathlib.Path("harmony/entry/src/main/ets/pages/IndexModels.ets").is_file()
+          assert pathlib.Path("android_tablet/src/com/pivotlink/tablet/CmdTask.java").is_file()
+          assert pathlib.Path("android_tablet/src/com/pivotlink/tablet/LanUrlPolicy.java").is_file()
+          assert pathlib.Path("docs/UDP_CONTROL_PROTOCOL.md").is_file()
           print("Fly-mouse state machine & A11y invariants OK")
 
       - name: Compile-check C# Tray & Installer executables

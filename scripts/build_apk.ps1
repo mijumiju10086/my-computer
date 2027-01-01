@@ -14,6 +14,7 @@ $verMatch = [regex]::Match($serverPy, 'APP_VERSION\s*=\s*"([^"]+)"')
 $AppVersion = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { '2.2.4' }
 
 Copy-Item desktop\ui\tablet.html android_tablet\assets\tablet.html -Force
+Copy-Item desktop\ui\tablet.css android_tablet\assets\tablet.css -Force
 $B = 'android_tablet\build\work'; if (Test-Path $B) { Remove-Item -Recurse -Force $B }; New-Item -ItemType Directory -Force $B, "$B\gen", "$B\classes", "$B\dex" | Out-Null
 & "$BT\aapt2.exe" compile --dir android_tablet\res -o "$B\res.zip"; if ($LASTEXITCODE) { throw 'aapt2 compile' }
 & "$BT\aapt2.exe" link -o "$B\unsigned.apk" -I $AJ --manifest android_tablet\AndroidManifest.xml -A android_tablet\assets --java "$B\gen" "$B\res.zip"; if ($LASTEXITCODE) { throw 'aapt2 link' }

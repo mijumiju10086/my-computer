@@ -32,12 +32,8 @@ function rotr(x: number, n: number): number {
   return (x >>> n) | (x << (32 - n));
 }
 
-export function sha256Hex(input: string): string {
-  const encoded: Uint8Array = new util.TextEncoder().encodeInto(input);
-  const bytes: number[] = [];
-  for (let i = 0; i < encoded.length; i++) {
-    bytes.push(encoded[i]);
-  }
+function sha256Bytes(inputBytes: number[]): number[] {
+  const bytes: number[] = inputBytes.slice();
   const bitLen: number = bytes.length * 8;
   bytes.push(0x80);
   while ((bytes.length % 64) !== 56) {
@@ -102,11 +98,51 @@ export function sha256Hex(input: string): string {
     h7 = (h7 + h) >>> 0;
   }
   const hs: number[] = [h0, h1, h2, h3, h4, h5, h6, h7];
-  let out: string = '';
+  const digest: number[] = [];
   for (let i = 0; i < hs.length; i++) {
-    out += hs[i].toString(16).padStart(8, '0');
+    digest.push((hs[i] >>> 24) & 0xff, (hs[i] >>> 16) & 0xff, (hs[i] >>> 8) & 0xff, hs[i] & 0xff);
+  }
+  return digest;
+}
+
+function bytesToHex(bytes: number[]): string {
+  let out: string = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i].toString(16).padStart(2, '0');
   }
   return out;
+}
+
+function utf8Bytes(input: string): number[] {
+  const encoded: Uint8Array = new util.TextEncoder().encodeInto(input);
+  const bytes: number[] = [];
+  for (let i = 0; i < encoded.length; i++) {
+    bytes.push(encoded[i]);
+  }
+  return bytes;
+}
+
+export function sha256Hex(input: string): string {
+  return bytesToHex(sha256Bytes(utf8Bytes(input)));
+}
+
+export function hmacSha256Hex(key: string, message: string): string {
+  const blockSize: number = 64;
+  let keyBytes: number[] = utf8Bytes(key);
+  if (keyBytes.length > blockSize) {
+    keyBytes = sha256Bytes(keyBytes);
+  }
+  while (keyBytes.length < blockSize) {
+    keyBytes.push(0);
+  }
+  const ipad: number[] = new Array<number>(blockSize);
+  const opad: number[] = new Array<number>(blockSize);
+  for (let i = 0; i < blockSize; i++) {
+    ipad[i] = keyBytes[i] ^ 0x36;
+    opad[i] = keyBytes[i] ^ 0x5c;
+  }
+  const inner: number[] = sha256Bytes(ipad.concat(utf8Bytes(message)));
+  return bytesToHex(sha256Bytes(opad.concat(inner)));
 }
 
 export class PairingManager {

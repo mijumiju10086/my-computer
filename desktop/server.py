@@ -380,6 +380,7 @@ class AppState:
         self._udp_nonce: str = ""
         self._udp_allowed_ip: str = ""
         self._udp_last_seq: int = 0
+        self._udp_mac_mode: str = "auto"  # "auto" | "hmac256" | "sha256_legacy"
         self._sync_files_lock = threading.Lock()
         self._failed_file_retry: Dict[str, float] = {}
         self._clip_push_lock = threading.Lock()
@@ -882,6 +883,7 @@ class AppState:
             self._udp_nonce = ""
             self._udp_allowed_ip = ""
             self._udp_last_seq = 0
+            self._udp_mac_mode = "auto"
             self.ctrl_transport = "offline"
             sock = self._ctrl_sock
             self._ctrl_sock = None
@@ -903,6 +905,38 @@ class AppState:
         self.close_ctrl_connection()
         self.log(f"触控传输模式已切换为：{'无线 Wi-Fi (UDP 极速)' if m == 'wifi' else '有线 USB (优先)'}")
 
+    @staticmethod
+    def _compute_udp_hmac(tok: str, nonce: str, seq: int, cmd_str: str) -> str:
+        msg = f"{nonce}:{seq}:{cmd_str}".encode("utf-8")
+        return hmac.new(tok.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+
+    @staticmethod
+    def _compute_udp_legacy_mac(tok: str, nonce: str, seq: int, cmd_str: str) -> str:
+        return hashlib.sha256(f"{tok}:{nonce}:{seq}:{cmd_str}".encode("utf-8")).hexdigest()[:16]
+
+    @classmethod
+    def _verify_udp_mac(
+        cls,
+        tok: str,
+        nonce: str,
+        seq: int,
+        cmd_str: str,
+        mac: str,
+        mac_mode: str = "auto",
+    ) -> Tuple[bool, str]:
+        if not tok or not nonce or not mac:
+            return (False, "")
+        mac_l = mac.strip().lower()
+        if mac_mode in ("auto", "hmac256") and len(mac_l) == 32:
+            expected_hmac = cls._compute_udp_hmac(tok, nonce, seq, cmd_str)
+            if hmac.compare_digest(mac_l, expected_hmac):
+                return (True, "hmac256")
+        if mac_mode in ("auto", "sha256_legacy") and len(mac_l) == 16:
+            expected_legacy = cls._compute_udp_legacy_mac(tok, nonce, seq, cmd_str)
+            if hmac.compare_digest(mac_l, expected_legacy):
+                return (True, "sha256_legacy")
+        return (False, "")
+
     def _pc_udp_control_loop(self) -> None:
         """Ultra-low-latency fire-and-forget UDP receiver (port 19814) for wireless touchpad moves & scrolls."""
         while True:
@@ -922,6 +956,7 @@ class AppState:
                         nonce = self._udp_nonce
                         allowed_ip = self._udp_allowed_ip
                         transport = self.ctrl_transport
+                        mac_mode = self._udp_mac_mode
                     if not tok or not nonce or not allowed_ip or transport not in ("wifi_tcp", "wifi_udp"):
                         continue
                     if addr[0] != allowed_ip or len(data) < 12:
@@ -934,10 +969,8 @@ class AppState:
                         seq = int(parts[0])
                         mac = parts[1]
                         cmd_str = " ".join(parts[2:])
-                        expected_mac = hashlib.sha256(
-                            f"{tok}:{nonce}:{seq}:{cmd_str}".encode("utf-8")
-                        ).hexdigest()[:16]
-                        if not hmac.compare_digest(mac, expected_mac):
+                        mac_ok, matched_mode = self._verify_udp_mac(tok, nonce, seq, cmd_str, mac, mac_mode)
+                        if not mac_ok:
                             continue
                         op = parts[2]
                         if op == "P" and seq == 0:
@@ -945,6 +978,8 @@ class AppState:
                                 with self._ctrl_state_lock:
                                     if self._udp_nonce != nonce:
                                         continue
+                                    # Lock negotiated MAC mode on probe to prevent mid-session downgrade
+                                    self._udp_mac_mode = matched_mode
                                     cs = self._ctrl_sock
                                 if cs is not None:
                                     try:
@@ -958,6 +993,10 @@ class AppState:
                             with self._ctrl_state_lock:
                                 if self._udp_nonce != nonce or seq <= self._udp_last_seq:
                                     continue
+                                if self._udp_mac_mode == "hmac256" and matched_mode != "hmac256":
+                                    continue
+                                if self._udp_mac_mode == "auto":
+                                    self._udp_mac_mode = matched_mode
                                 self._udp_last_seq = seq
                             if op == "M" and len(parts) >= 5:
                                 execute_pc_command({"type": "move", "dx": int(parts[3]), "dy": int(parts[4])})
@@ -1030,7 +1069,7 @@ class AppState:
                         else:
                             local_ip = s.getsockname()[0]
                             conn_nonce = secrets.token_hex(8)
-                            auth_line = f"AUTH {cli.token} UDP={local_ip}:{CTRL_UDP_PORT} NONCE={conn_nonce}\n"
+                            auth_line = f"AUTH {cli.token} UDP={local_ip}:{CTRL_UDP_PORT} NONCE={conn_nonce} MAC=hmac256\n"
                         s.sendall(auth_line.encode("utf-8"))
                         rf = s.makefile("r", encoding="utf-8", errors="replace")
                         first = rf.readline().strip()
@@ -1071,11 +1110,13 @@ class AppState:
                         self._udp_nonce = ""
                         self._udp_allowed_ip = ""
                         self._udp_last_seq = 0
+                        self._udp_mac_mode = "auto"
                         self.ctrl_transport = "usb_tcp"
                     else:
                         self._udp_nonce = conn_nonce
                         self._udp_allowed_ip = cli.host
                         self._udp_last_seq = 0
+                        self._udp_mac_mode = "auto"
                         self.ctrl_transport = "wifi_tcp"
                 while True:
                     if self._pair_gen != conn_gen or not self.token:
@@ -1113,6 +1154,7 @@ class AppState:
                         self._udp_nonce = ""
                         self._udp_allowed_ip = ""
                         self._udp_last_seq = 0
+                        self._udp_mac_mode = "auto"
                         self.ctrl_transport = "offline"
                 if rfile is not None:
                     try:

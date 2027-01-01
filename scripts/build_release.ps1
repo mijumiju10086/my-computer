@@ -19,6 +19,16 @@ if ($h1 -ne $h2) {
 }
 Write-Host "  tablet.html SHA256: $h1"
 
+$SrcTabletCss = Join-Path $Root "desktop\ui\tablet.css"
+$DstTabletCss = Join-Path $Root "android_tablet\assets\tablet.css"
+Copy-Item -Path $SrcTabletCss -Destination $DstTabletCss -Force
+$hc1 = (Get-FileHash $SrcTabletCss -Algorithm SHA256).Hash
+$hc2 = (Get-FileHash $DstTabletCss -Algorithm SHA256).Hash
+if ($hc1 -ne $hc2) {
+    throw "tablet.css hash mismatch after sync!"
+}
+Write-Host "  tablet.css SHA256: $hc1"
+
 $ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
 if (Test-Path $ApkPath) {
     Copy-Item -Path $ApkPath -Destination (Join-Path $Root "desktop\ui\MyComputerTablet.apk") -Force
@@ -113,6 +123,7 @@ if (Test-Path (Join-Path $Root "desktop\vdd_bundle")) {
 Copy-Item $IconPath (Join-Path $StageDir "desktop")
 Copy-Item (Join-Path $Root "desktop\ui\index.html") (Join-Path $StageDir "desktop\ui")
 Copy-Item (Join-Path $Root "desktop\ui\tablet.html") (Join-Path $StageDir "desktop\ui")
+Copy-Item (Join-Path $Root "desktop\ui\tablet.css") (Join-Path $StageDir "desktop\ui")
 if (Test-Path (Join-Path $Root "desktop\ui\icon.png")) {
     Copy-Item (Join-Path $Root "desktop\ui\icon.png") (Join-Path $StageDir "desktop\ui")
 }
@@ -276,6 +287,7 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     }
     $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\index.html"); Rel = "desktop\ui\index.html" })
     $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\tablet.html"); Rel = "desktop\ui\tablet.html" })
+    $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\tablet.css"); Rel = "desktop\ui\tablet.css" })
     if (Test-Path (Join-Path $Root "desktop\ui\icon.png")) {
         $syncMap.Add(@{ Src = (Join-Path $Root "desktop\ui\icon.png"); Rel = "desktop\ui\icon.png" })
     }

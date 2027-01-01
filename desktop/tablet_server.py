@@ -92,6 +92,7 @@ def _resolve_apk_path() -> str:
             return cand
     return ""
 TABLET_UI_FILE = os.path.join(BASE_DIR, "ui", "tablet.html")
+TABLET_CSS_FILE = os.path.join(BASE_DIR, "ui", "tablet.css")
 _UI_ICON_FILE = os.path.join(BASE_DIR, "ui", "icon.png")
 _LEGACY_ICON_FILE = os.path.abspath(
     os.path.join(BASE_DIR, "..", "harmony", "AppScope", "resources", "base", "media", "app_icon.png")
@@ -899,6 +900,26 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
                 "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
             )
+            self.send_header("Vary", "Accept-Encoding")
+            if is_gz:
+                self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/tablet.css":
+            if not os.path.exists(TABLET_CSS_FILE):
+                self._send_json(404, {"ok": False, "error": "tablet css missing"})
+                return
+            data, is_gz = _HTML_GZIP_CACHE.get(
+                TABLET_CSS_FILE, self.headers.get("Accept-Encoding", "")
+            )
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "text/css; charset=utf-8")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Vary", "Accept-Encoding")
             if is_gz:
                 self.send_header("Content-Encoding", "gzip")

@@ -3,7 +3,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { pasteboard, batteryInfo } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { PairingManager, PairedPeer, sha256Hex } from './PairingManager';
+import { PairingManager, PairedPeer, sha256Hex, hmacSha256Hex } from './PairingManager';
 import { RingManager } from './RingManager';
 import { UinputInjector, RemoteCmdPayload } from './UinputInjector';
 
@@ -74,6 +74,7 @@ interface CtrlSession {
   udpNonce: string;
   udpSeq: number;
   udpVerified: boolean;
+  udpMacMode: string;  // 'hmac256' | 'sha256_legacy'
   pingMissCount: number;
 }
 
@@ -471,6 +472,13 @@ export class LinkServer {
     return this.phoneClipboard;
   }
 
+  private signUdpCommand(sess: CtrlSession, seq: number, cmd: string): string {
+    if (sess.udpMacMode === 'hmac256') {
+      return hmacSha256Hex(sess.token, `${sess.udpNonce}:${seq}:${cmd}`).substring(0, 32);
+    }
+    return sha256Hex(`${sess.token}:${sess.udpNonce}:${seq}:${cmd}`).substring(0, 16);
+  }
+
   private sendSignedUdp(sess: CtrlSession, cmd: string): boolean {
     if (!sess.udpVerified || sess.udpTargetPort <= 0 || sess.udpTargetHost.length === 0 ||
       this.udpCtrl === null || sess.token.length === 0 || sess.udpNonce.length === 0) {
@@ -478,7 +486,7 @@ export class LinkServer {
     }
     sess.udpSeq += 1;
     const seq: number = sess.udpSeq;
-    const mac: string = sha256Hex(`${sess.token}:${sess.udpNonce}:${seq}:${cmd}`).substring(0, 16);
+    const mac: string = this.signUdpCommand(sess, seq, cmd);
     try {
       this.udpCtrl.send({
         address: { address: sess.udpTargetHost, port: sess.udpTargetPort, family: 1 },
@@ -961,6 +969,7 @@ export class LinkServer {
           let token: string = '';
           let udpSpec: string = '';
           let udpNonce: string = '';
+          let udpMacSpec: string = '';
           if (line.startsWith('AUTH ')) {
             const parts: string[] = line.substring(5).trim().split(' ');
             token = parts.length > 0 ? parts[0].trim() : '';
@@ -969,6 +978,8 @@ export class LinkServer {
                 udpSpec = parts[i].substring(4).trim();
               } else if (parts[i].startsWith('NONCE=')) {
                 udpNonce = parts[i].substring(6).trim();
+              } else if (parts[i].startsWith('MAC=')) {
+                udpMacSpec = parts[i].substring(4).trim().toLowerCase();
               }
             }
           }
@@ -996,6 +1007,7 @@ export class LinkServer {
               udpNonce: '',
               udpSeq: 0,
               udpVerified: false,
+              udpMacMode: udpMacSpec === 'hmac256' ? 'hmac256' : 'sha256_legacy',
               pingMissCount: 0
             };
             boundSess = sess;
@@ -1063,7 +1075,7 @@ export class LinkServer {
       return;
     }
     const probeCmd: string = `P ${sess.udpNonce}`;
-    const mac: string = sha256Hex(`${sess.token}:${sess.udpNonce}:0:${probeCmd}`).substring(0, 16);
+    const mac: string = this.signUdpCommand(sess, 0, probeCmd);
     try {
       this.udpCtrl.send({
         address: { address: sess.udpTargetHost, port: sess.udpTargetPort, family: 1 },

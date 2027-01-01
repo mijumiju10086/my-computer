@@ -577,8 +577,14 @@ class TestV220Modules(unittest.TestCase):
         ui_text = ui_bytes.decode("utf-8")
         for forbidden_es in ("??", "?.", ".replaceAll(", "Object.hasOwn", ".at("):
             self.assertNotIn(forbidden_es, ui_text)
-        self.assertIn("width: 100vh; height: 100vw;", ui_text)
-        self.assertIn("max-height: 90vh; max-height: 90dvh;", ui_text)
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.css"), "rb") as f:
+            ui_css_bytes = f.read()
+        with open(os.path.join(repo_root, "android_tablet", "assets", "tablet.css"), "rb") as f:
+            apk_css_bytes = f.read()
+        self.assertEqual(ui_css_bytes, apk_css_bytes)
+        ui_css = ui_css_bytes.decode("utf-8")
+        self.assertIn("width: 100vh; height: 100vw;", ui_css)
+        self.assertIn("max-height: 90vh; max-height: 90dvh;", ui_css)
         self.assertIn("window.stopScreen = stopDisplayStream;", ui_text)
         self.assertIn("harmony_tablet", ui_text)
 

@@ -650,7 +650,9 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         # P0-1 & P0-2 & P2-2: Android allows https LAN URLs, tablet.html pins TLS fp & avoids ES2018 spread
         with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
             ma = f.read()
-        self.assertIn('"https".equalsIgnoreCase(proto)', ma)
+        with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "LanUrlPolicy.java"), "r", encoding="utf-8") as f:
+            lan_policy = f.read()
+        self.assertIn('"https".equalsIgnoreCase(proto)', lan_policy)
         self.assertIn("chain[0].checkValidity()", ma)
         with open(os.path.join(repo_root, "desktop", "ui", "tablet.html"), "r", encoding="utf-8") as f:
             th = f.read()
@@ -837,14 +839,16 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("if (!isAllowedLanUrl(urlStr))", html)
 
         # Phone orientation & overflow fixes (Deck supports native portrait mode + mobile keyboard)
-        self.assertIn("body.deck-portrait #screen-deck.active", html)
-        self.assertIn("body.force-landscape #screen-gamepad.active", html)
-        self.assertIn("@media (orientation: landscape) and (max-height: 520px)", html)
-        self.assertIn("min-width: 0; overflow: hidden;", html)
+        with open(os.path.join(repo_root, "desktop", "ui", "tablet.css"), "r", encoding="utf-8") as f:
+            tablet_css = f.read()
+        self.assertIn("body.deck-portrait #screen-deck.active", tablet_css)
+        self.assertIn("body.force-landscape #screen-gamepad.active", tablet_css)
+        self.assertIn("@media (orientation: landscape) and (max-height: 520px)", tablet_css)
+        self.assertIn("min-width: 0; overflow: hidden;", tablet_css)
         self.assertIn("AndroidBridge.setOrientation", html)
         self.assertIn("const dx = rot ? rawDy : rawDx;", html)
         self.assertIn("const dy = rot ? -rawDx : rawDy;", html)
-        self.assertNotIn("body.form-compact .palm-rest.left { display: none; }", html)
+        self.assertNotIn("body.form-compact .palm-rest.left { display: none; }", tablet_css)
 
         # P1-03 & native orientation
         with open(os.path.join(repo_root, "android_tablet", "src", "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
@@ -3952,6 +3956,70 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
         eng_idx = idx_ets.index("private async startActiveMouseEngine(")
         self.assertIn("if (!this.pcConnected)", idx_ets[eng_idx:eng_idx + 200])
+
+    def test_round54_low1_udp_hmac_and_low2_split(self):
+        import hashlib
+        import hmac as _hmac
+        from pathlib import Path
+
+        import server
+
+        root = Path(__file__).resolve().parents[2]
+        tok = "secret_token_32chars_0123456789ab"
+        nonce = "deadbeef01234567"
+        seq = 7
+        cmd = "M 12 -5"
+
+        # LOW-1: RFC 2104 HMAC-SHA256 exact match & rejection matrix
+        expected_hmac = _hmac.new(
+            tok.encode("utf-8"), f"{nonce}:{seq}:{cmd}".encode("utf-8"), hashlib.sha256
+        ).hexdigest()[:32]
+        got_hmac = server.AppState._compute_udp_hmac(tok, nonce, seq, cmd)
+        self.assertEqual(got_hmac, expected_hmac)
+        self.assertEqual(len(got_hmac), 32)
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, cmd, got_hmac, "auto"), (True, "hmac256"))
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, cmd, got_hmac, "hmac256"), (True, "hmac256"))
+        # Tampered payload / wrong key / wrong nonce / wrong seq rejected
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, "M 12 -6", got_hmac, "auto"), (False, ""))
+        self.assertEqual(server.AppState._verify_udp_mac("wrong_token", nonce, seq, cmd, got_hmac, "auto"), (False, ""))
+        self.assertEqual(server.AppState._verify_udp_mac(tok, "0000000000000000", seq, cmd, got_hmac, "auto"), (False, ""))
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq + 1, cmd, got_hmac, "auto"), (False, ""))
+
+        # Legacy truncated SHA-256 fallback works in auto/legacy mode, rejected once locked to hmac256
+        legacy_mac = server.AppState._compute_udp_legacy_mac(tok, nonce, seq, cmd)
+        self.assertEqual(len(legacy_mac), 16)
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, cmd, legacy_mac, "auto"), (True, "sha256_legacy"))
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, cmd, legacy_mac, "sha256_legacy"), (True, "sha256_legacy"))
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, cmd, legacy_mac, "hmac256"), (False, ""))
+        self.assertEqual(server.AppState._verify_udp_mac(tok, nonce, seq, "M 1 1", legacy_mac, "auto"), (False, ""))
+
+        # Dual-end wiring & protocol documentation
+        srv_py = (root / "desktop" / "server.py").read_text(encoding="utf-8")
+        self.assertIn("MAC=hmac256", srv_py)
+        pm_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "PairingManager.ets").read_text(encoding="utf-8")
+        self.assertIn("export function hmacSha256Hex(", pm_ets)
+        ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("hmacSha256Hex", ls_ets)
+        self.assertIn("private signUdpCommand(", ls_ets)
+        self.assertIn("udpMacSpec === 'hmac256' ? 'hmac256' : 'sha256_legacy'", ls_ets)
+        proto_doc = (root / "docs" / "UDP_CONTROL_PROTOCOL.md").read_text(encoding="utf-8")
+        self.assertIn("MAC=hmac256", proto_doc)
+        self.assertIn("sha256_legacy", proto_doc)
+
+        # LOW-2: Split modules exist and monoliths delegate cleanly
+        html_src = (root / "desktop" / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertIn('<link rel="stylesheet" href="tablet.css">', html_src)
+        self.assertLess(len(html_src.splitlines()), 6000)
+        self.assertTrue((root / "desktop" / "ui" / "tablet.css").is_file())
+        ts_py = (root / "desktop" / "tablet_server.py").read_text(encoding="utf-8")
+        self.assertIn('if path == "/tablet.css":', ts_py)
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("from './IndexModels'", idx_ets)
+        self.assertTrue((root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "IndexModels.ets").is_file())
+        java_main = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("LanUrlPolicy.isAllowedLanHttpUrl(rawUrl)", java_main)
+        self.assertTrue((root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "CmdTask.java").is_file())
+        self.assertTrue((root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "LanUrlPolicy.java").is_file())
 
 
 if __name__ == "__main__":
