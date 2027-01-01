@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import socket
 import threading
@@ -36,7 +37,12 @@ class _ProbeRateLimiter:
         self._hits: Dict[str, Tuple[float, int]] = {}
 
     def allow(self, ip: str, now: Optional[float] = None) -> bool:
-        if self.max_tracked_ips <= 0 or self.max_per_ip <= 0 or self.window_s <= 0:
+        if (
+            self.max_tracked_ips <= 0
+            or self.max_per_ip <= 0
+            or not math.isfinite(self.window_s)
+            or self.window_s <= 0
+        ):
             return False
         ts = time.monotonic() if now is None else now
         if ip not in self._hits and len(self._hits) >= self.max_tracked_ips:

@@ -3737,6 +3737,16 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=-2).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=0.0).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=-1.0).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("nan")).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("inf")).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("-inf")).allow("10.0.0.1", now=1.0))
+        # ULP boundary check: 1 ULP before expiration keeps entry; exact boundary prunes it
+        import math
+        ulp_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
+        self.assertTrue(ulp_lim.allow("10.0.0.1", now=100.0))
+        self.assertFalse(ulp_lim.allow("10.0.0.2", now=math.nextafter(101.0, 0.0)))
+        self.assertTrue(ulp_lim.allow("10.0.0.2", now=101.0))
+        self.assertNotIn("10.0.0.1", ulp_lim._hits)
 
         # 3. LinkServer releases ctrl counter in exact overflow, auth-failure, timeout, and drop branches
         ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
