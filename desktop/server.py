@@ -540,7 +540,7 @@ class AppState:
         try:
             with open(src, "r", encoding="utf-8") as f:
                 cfg = json.load(f)
-            self.host = str(cfg.get("host", ""))
+            self.host = str(cfg.get("host", "")).strip()
             self.port = int(cfg.get("port", DEFAULT_HTTP_PORT))
             tok_enc = str(cfg.get("token_dpapi", ""))
             self.token = _dpapi_unprotect(tok_enc) if tok_enc else str(cfg.get("token", ""))
@@ -877,7 +877,7 @@ class AppState:
                             if not new_ip or not _is_private_or_loopback_host(new_ip):
                                 continue
                             with self.lock:
-                                cur_host = self.host
+                                cur_host = self.host.strip()
                                 cur_port = self.port
                                 cur_dev = self.device_name
                                 cur_tok = self.token

@@ -98,9 +98,10 @@ def inject_script_nonces(html: str, nonce: str) -> str:
     """Inject CSP nonce only into real HTML inline <script> opening tags.
 
     Uses Python's stdlib ``HTMLParser`` with raw-text/RCDATA handling for
-    ``script``, ``style``, ``textarea``, ``title``, ``xmp``, ``noembed``, and
-    ``noframes`` (plus stops scanning after ``<plaintext>``), preserving all
-    original markup byte-for-byte outside the inserted ``nonce="..."`` attribute.
+    ``script``, ``style``, ``textarea``, ``title``, ``xmp``, ``noembed``,
+    ``noframes``, and ``iframe`` (plus stops scanning after ``<plaintext>``),
+    preserving all original markup byte-for-byte outside the inserted
+    ``nonce="..."`` attribute.
     """
     return _apply_script_nonces(html, _compute_script_insert_positions(html), nonce)
 

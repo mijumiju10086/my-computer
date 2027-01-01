@@ -28,6 +28,99 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
             self.assertIn("this.dataset.evArg", body, f"{key} must read this.dataset.evArg")
             self.assertNotIn("el.dataset.evArg", body, f"{key} must not treat event arg as DOM element")
 
+    @staticmethod
+    def _scan_json_stringify_keys(src: str) -> set[str]:
+        regex_kw = {"return", "case", "typeof", "void", "delete", "in", "of", "new", "throw", "yield", "await"}
+        keys: set[str] = set()
+        for m in re.finditer(r"JSON\.stringify\(\s*\{", src):
+            start = m.end() - 1
+            depth = 0
+            end = start
+            state: list[tuple[str, int]] = []  # ("'", 0) / ('"', 0) / ("`", depth) / ("/", 0)
+            in_char_class = False
+            clean_chars: list[str] = []
+            while end < len(src):
+                ch = src[end]
+                nxt = src[end + 1] if end + 1 < len(src) else ""
+                if state and state[-1][0] in ("'", '"', "`"):
+                    q = state[-1][0]
+                    if ch == "\\":
+                        end += 2
+                        continue
+                    if q == "`" and ch == "$" and nxt == "{":
+                        state.append(("${", depth))
+                        depth += 1
+                        end += 2
+                        continue
+                    if ch == q:
+                        state.pop()
+                    end += 1
+                    continue
+                if state and state[-1][0] == "/":
+                    if ch == "\\":
+                        end += 2
+                        continue
+                    if ch == "[":
+                        in_char_class = True
+                    elif ch == "]":
+                        in_char_class = False
+                    elif ch == "/" and not in_char_class:
+                        state.pop()
+                    end += 1
+                    continue
+                if ch == "/" and nxt == "/":
+                    nl = src.find("\n", end + 2)
+                    end = len(src) if nl == -1 else nl + 1
+                    clean_chars.append("\n")
+                    continue
+                if ch == "/" and nxt == "*":
+                    close = src.find("*/", end + 2)
+                    end = len(src) if close == -1 else close + 2
+                    clean_chars.append(" ")
+                    continue
+                if ch in ("'", '"', "`"):
+                    state.append((ch, depth))
+                    clean_chars.append('""')
+                    end += 1
+                    continue
+                if ch == "/":
+                    prev_idx = end - 1
+                    while prev_idx >= 0 and src[prev_idx] in " \t\r\n":
+                        prev_idx -= 1
+                    is_regex = prev_idx >= 0 and src[prev_idx] in "=(,:[!&|?{};~"
+                    if not is_regex and prev_idx >= 0 and src[prev_idx].isalnum():
+                        ws = prev_idx
+                        while ws >= 0 and (src[ws].isalnum() or src[ws] == "_"):
+                            ws -= 1
+                        if src[ws + 1 : prev_idx + 1] in regex_kw:
+                            dot_idx = ws
+                            while dot_idx >= 0 and src[dot_idx] in " \t\r\n":
+                                dot_idx -= 1
+                            if dot_idx < 0 or src[dot_idx] != ".":
+                                is_regex = True
+                    if is_regex:
+                        state.append(("/", depth))
+                        in_char_class = False
+                        end += 1
+                        continue
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if state and state[-1][0] == "${" and depth == state[-1][1]:
+                        state.pop()
+                        end += 1
+                        continue
+                    if depth == 0:
+                        clean_chars.append("}")
+                        break
+                clean_chars.append(ch)
+                end += 1
+            body = "".join(clean_chars[1:-1])
+            for km in re.finditer(r"(?:^|,|\n)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", body):
+                keys.add(km.group(1))
+        return keys
+
     def test_h02_obfuscation_rules_complete_whitelist(self) -> None:
         rules = (REPO_ROOT / "harmony/entry/obfuscation-rules.txt").read_text(encoding="utf-8")
         self.assertIn("enable=true", rules.splitlines()[0])
@@ -45,98 +138,10 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertEqual(missing, [], f"missing obfuscation keep names: {missing}")
 
         # Dynamic string/comment/regex/template-aware brace-balanced scan of JSON.stringify({...}) literal keys
-        regex_kw = {"return", "case", "typeof", "void", "delete", "in", "of", "new", "throw", "yield", "await"}
         ets_root = REPO_ROOT / "harmony/entry/src/main/ets"
         scanned_keys: set[str] = set()
         for ets_file in sorted(ets_root.rglob("*.ets")):
-            src = ets_file.read_text(encoding="utf-8")
-            for m in re.finditer(r"JSON\.stringify\(\s*\{", src):
-                start = m.end() - 1
-                depth = 0
-                end = start
-                state: list[tuple[str, int]] = []  # ("'", 0) / ('"', 0) / ("`", depth) / ("/", 0)
-                in_char_class = False
-                clean_chars: list[str] = []
-                while end < len(src):
-                    ch = src[end]
-                    nxt = src[end + 1] if end + 1 < len(src) else ""
-                    if state and state[-1][0] in ("'", '"', "`"):
-                        q = state[-1][0]
-                        if ch == "\\":
-                            end += 2
-                            continue
-                        if q == "`" and ch == "$" and nxt == "{":
-                            state.append(("${", depth))
-                            depth += 1
-                            end += 2
-                            continue
-                        if ch == q:
-                            state.pop()
-                        end += 1
-                        continue
-                    if state and state[-1][0] == "/":
-                        if ch == "\\":
-                            end += 2
-                            continue
-                        if ch == "[":
-                            in_char_class = True
-                        elif ch == "]":
-                            in_char_class = False
-                        elif ch == "/" and not in_char_class:
-                            state.pop()
-                        end += 1
-                        continue
-                    if ch == "/" and nxt == "/":
-                        nl = src.find("\n", end + 2)
-                        end = len(src) if nl == -1 else nl + 1
-                        clean_chars.append("\n")
-                        continue
-                    if ch == "/" and nxt == "*":
-                        close = src.find("*/", end + 2)
-                        end = len(src) if close == -1 else close + 2
-                        clean_chars.append(" ")
-                        continue
-                    if ch in ("'", '"', "`"):
-                        state.append((ch, depth))
-                        clean_chars.append('""')
-                        end += 1
-                        continue
-                    if ch == "/":
-                        prev_idx = end - 1
-                        while prev_idx >= 0 and src[prev_idx] in " \t\r\n":
-                            prev_idx -= 1
-                        is_regex = prev_idx >= 0 and src[prev_idx] in "=(,:[!&|?{};~"
-                        if not is_regex and prev_idx >= 0 and src[prev_idx].isalnum():
-                            ws = prev_idx
-                            while ws >= 0 and (src[ws].isalnum() or src[ws] == "_"):
-                                ws -= 1
-                            if src[ws + 1 : prev_idx + 1] in regex_kw:
-                                dot_idx = ws
-                                while dot_idx >= 0 and src[dot_idx] in " \t\r\n":
-                                    dot_idx -= 1
-                                if dot_idx < 0 or src[dot_idx] != ".":
-                                    is_regex = True
-                        if is_regex:
-                            state.append(("/", depth))
-                            in_char_class = False
-                            end += 1
-                            continue
-                    if ch == "{":
-                        depth += 1
-                    elif ch == "}":
-                        depth -= 1
-                        if state and state[-1][0] == "${" and depth == state[-1][1]:
-                            state.pop()
-                            end += 1
-                            continue
-                        if depth == 0:
-                            clean_chars.append("}")
-                            break
-                    clean_chars.append(ch)
-                    end += 1
-                body = "".join(clean_chars[1:-1])
-                for km in re.finditer(r"(?:^|,|\n)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", body):
-                    scanned_keys.add(km.group(1))
+            scanned_keys |= self._scan_json_stringify_keys(ets_file.read_text(encoding="utf-8"))
         dyn_missing = sorted(scanned_keys - tokens)
         self.assertEqual(dyn_missing, [], f"JSON.stringify keys missing from obfuscation-rules.txt: {dyn_missing}")
 
@@ -631,10 +636,17 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertEqual(phone_tls_state.normalize_tls_port(19815.9), 0)
         self.assertEqual(phone_tls_state.normalize_tls_port("١٢٣"), 0)
         self.assertEqual(phone_tls_state.normalize_tls_port("9" * 5000), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port("0" * 10000 + "80"), 0)
         self.assertEqual(phone_tls_state.normalize_tls_port("00080"), 80)
         self.assertEqual(phone_tls_state.normalize_tls_port("19815"), 19815)
 
-        # L4: AppState.client() strips hosts before comparing TLS lock host
+        # L4 (4453d9a): synthetic dot-prefixed member access division vs keyword-preceded regex literal
+        div_sample = "JSON.stringify({ ratio: obj.delete / 2, tailKey: 1 })"
+        self.assertEqual(self._scan_json_stringify_keys(div_sample), {"ratio", "tailKey"})
+        kw_sample = "JSON.stringify({ fn: () => { return /}/; }, afterKey: 2 })"
+        self.assertEqual(self._scan_json_stringify_keys(kw_sample), {"fn", "afterKey"})
+
+        # L4: AppState.client() and _update_phone_tls strip hosts consistently
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = pathlib.Path(tmp) / "config.json"
             legacy_path = pathlib.Path(tmp) / "legacy.json"
@@ -646,10 +658,9 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 st = server.AppState()
                 try:
                     st.host = " 192.168.1.50 "
-                    st._phone_tls_host = "192.168.1.50"
-                    st.phone_tls_port = 19815
-                    st.phone_tls_cert_sha256 = "a" * 64
-                    st.phone_tls_locked = True
+                    st._update_phone_tls("  192.168.1.50  ", 19815, "a" * 64)
+                    self.assertEqual(st._phone_tls_host, "192.168.1.50")
+                    self.assertTrue(st.phone_tls_locked)
                     cli = st.client()
                     self.assertEqual(cli.host, "192.168.1.50")
                     self.assertTrue(cli.tls_locked)

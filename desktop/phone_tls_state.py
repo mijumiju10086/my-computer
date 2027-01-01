@@ -23,6 +23,8 @@ def normalize_tls_port(raw: Any) -> int:
     if isinstance(raw, int):
         port = raw
     elif isinstance(raw, str):
+        if len(raw) > 16:
+            return 0
         s = raw.strip()
         if not s:
             return 0
