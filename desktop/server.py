@@ -2407,28 +2407,23 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             self._conn_sem.release()
 
 
+def _on_harmony_paired(host: Any, port: int, token: str, device_name: str) -> None:
+    norm_host = str(host or "").strip()
+    with STATE.lock:
+        STATE._pair_gen += 1
+        STATE.close_ctrl_connection()
+        STATE.host, STATE.port, STATE.token, STATE.device_name = norm_host, port, token, device_name
+        STATE.online, STATE.auth_expired = True, False
+        STATE.last_phone_clip_seq = STATE.last_files_seq = 0
+        STATE._clear_known_phone_files_locked()
+        STATE.battery, STATE.charging = None, False
+        STATE.save_config()
+    STATE.log(f"手机已通过电脑配对码连接: {device_name} ({norm_host}:{port})")
 def main() -> None:
     _write_local_token_file()
     _start_net_profile_monitor()
     try:
         import tablet_server
-        def _on_harmony_paired(host: str, port: int, token: str, device_name: str) -> None:
-            with STATE.lock:
-                STATE._pair_gen += 1
-                STATE.close_ctrl_connection()
-                STATE.host = host.strip()
-                STATE.port = port
-                STATE.token = token
-                STATE.device_name = device_name
-                STATE.online = True
-                STATE.auth_expired = False
-                STATE.last_phone_clip_seq = 0
-                STATE.last_files_seq = 0
-                STATE._clear_known_phone_files_locked()
-                STATE.battery = None
-                STATE.charging = False
-                STATE.save_config()
-            STATE.log(f"手机已通过电脑配对码连接: {device_name} ({host}:{port})")
         tablet_server.ON_HARMONY_PAIRED = _on_harmony_paired
         tablet_server.ON_HARMONY_REVOKED = _revoke_harmony_session
         tablet_server.HARMONY_TOKEN_VERIFIER = lambda tok: bool(

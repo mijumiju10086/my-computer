@@ -724,11 +724,38 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         ui_html = (DESKTOP_DIR / "ui/index.html").read_text(encoding="utf-8")
         self.assertIn("d.tlsLocked === false", ui_html)
 
-        # L1 (9232247): load_config handles JSON null host as "" and write sites strip host
+    def test_3ea7c9a_l01_l02_l03_host_norm_and_port_bounds(self) -> None:
+        import phone_tls_state
+        import server
+        from unittest import mock
+
+        # L1 (3ea7c9a): behavioral host normalization for load_config (null and padded)
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = pathlib.Path(tmp) / "config.json"
             legacy_path = pathlib.Path(tmp) / "legacy.json"
-            cfg_path.write_text('{"host": null, "port": 19810}', encoding="utf-8")
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                cfg_path.write_text('{"host": null, "port": 19810}', encoding="utf-8")
+                st = server.AppState()
+                try:
+                    self.assertEqual(st.host, "")
+                finally:
+                    st.shutdown()
+
+                cfg_path.write_text('{"host": "  192.168.1.1  ", "port": 19810}', encoding="utf-8")
+                st = server.AppState()
+                try:
+                    self.assertEqual(st.host, "192.168.1.1")
+                finally:
+                    st.shutdown()
+
+        # L1/L2 (3ea7c9a): behavioral _on_harmony_paired handles whitespace and None host
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
             with (
                 mock.patch.object(server, "CONFIG_DIR", tmp),
                 mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
@@ -736,16 +763,69 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
             ):
                 st = server.AppState()
                 try:
-                    self.assertEqual(st.host, "")
+                    with mock.patch.object(server, "STATE", st):
+                        server._on_harmony_paired("  192.168.1.88  ", 19810, "tok-1", "Mate")
+                        self.assertEqual(st.host, "192.168.1.88")
+                        self.assertTrue(any("192.168.1.88:19810" in m and "  192.168.1.88  " not in m for m in st.logs))
+
+                        server._on_harmony_paired(None, 19810, "tok-2", "Mate")
+                        self.assertEqual(st.host, "")
                 finally:
                     st.shutdown()
-        srv_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
-        self.assertIn('self.host = str(cfg.get("host") or "").strip()', srv_src)
-        self.assertIn("STATE.host = host.strip()", srv_src)
-        self.assertNotIn("STATE.host = host\n", srv_src)
 
-        # L2 (9232247): normalize_tls_port docstring documents 16-char raw length cap
+        # L1 (3ea7c9a): behavioral /api/pair strips incoming host
+        captured: list[tuple[int, dict]] = []
+
+        class FakePairCli:
+            def __init__(self, host, port, token="x"):
+                self.host = host
+                self.port = port
+                self.token = token
+                self.tls_port = 0
+                self.tls_cert_sha256 = ""
+                self.tls_locked = False
+
+            def pair(self, pin):
+                self.token = "new-tok"
+                return {"ok": True, "device": "Phone"}
+
+            def get_info(self):
+                raise OSError("skip probe")
+
+        h = object.__new__(server.PivotLinkHandler)
+        h.path = "/api/pair"
+        h.headers = {"Host": "127.0.0.1:19800"}
+        h.client_address = ("127.0.0.1", 50000)
+        h._is_valid_host_and_origin = lambda: True
+        h._is_authorized = lambda qs: True
+        h._is_local_authorized = lambda: True
+        h._read_json = lambda: {"host": "  192.168.1.77  ", "port": 19810, "pin": "123456"}
+        h._send_json = lambda code, obj: captured.append((code, obj))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    with (
+                        mock.patch.object(server, "STATE", st),
+                        mock.patch.object(server, "PivotLinkClient", FakePairCli),
+                    ):
+                        h.do_POST()
+                    self.assertEqual(st.host, "192.168.1.77")
+                    self.assertEqual(captured[0][0], 200)
+                finally:
+                    st.shutdown()
+
+        # L3 (3ea7c9a): normalize_tls_port exact 16 / 17 raw-length boundary + docstring
         self.assertIn("16 characters", phone_tls_state.normalize_tls_port.__doc__ or "")
+        self.assertEqual(phone_tls_state.normalize_tls_port(" " * 11 + "19815"), 19815)
+        self.assertEqual(phone_tls_state.normalize_tls_port(" " * 12 + "19815"), 0)
         self.assertEqual(phone_tls_state.normalize_tls_port(" " * 20 + "19815"), 0)
 
 
