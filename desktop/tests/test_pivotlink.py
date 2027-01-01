@@ -4299,6 +4299,161 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                     for ep in evict_paths:
                         tablet_server._HTML_SPLIT_CACHE.pop(ep, None)
 
+    def test_round60_audit_5e6c2db_3low(self):
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        from unittest import mock
+
+        import tablet_server
+
+        def _req_json(port, method, path, body=None, headers=None):
+            data = json.dumps(body).encode("utf-8") if isinstance(body, dict) else body
+            hdrs = dict(headers or {})
+            if isinstance(body, dict):
+                hdrs.setdefault("Content-Type", "application/json")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}", data=data, headers=hdrs, method=method
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=3)
+            code = ctx.exception.code
+            payload = json.loads(ctx.exception.read().decode("utf-8"))
+            ctx.exception.close()
+            return code, payload
+
+        srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            # LOW-1: audit + guarded print happen BEFORE _send_json on / ValueError 500
+            order = []
+            orig_send_json = tablet_server.TabletHandler._send_json
+
+            def _tracked_send(self_h, code, payload):
+                order.append(("send", code))
+                return orig_send_json(self_h, code, payload)
+
+            def _tracked_audit(action, peer_id, cip, detail=""):
+                order.append(("audit", action, peer_id, cip, detail))
+
+            with mock.patch.object(
+                tablet_server, "_render_html_with_script_nonce", side_effect=ValueError("SECRET_TPL")
+            ), mock.patch.object(tablet_server, "_audit_action", side_effect=_tracked_audit), mock.patch.object(
+                tablet_server.TabletHandler, "_send_json", _tracked_send
+            ), mock.patch("builtins.print", side_effect=lambda *a, **k: order.append(("print",))):
+                code, payload = _req_json(port, "GET", "/")
+            self.assertEqual(code, 500)
+            self.assertEqual(payload, {"ok": False, "error": "tablet ui template invalid"})
+            self.assertEqual([e[0] for e in order], ["audit", "print", "send"])
+            self.assertEqual(order[0][1], "tablet_ui_template_invalid")
+            self.assertEqual(order[0][4], "SECRET_TPL")
+
+            # LOW-2 & LOW-3: 4 handlers sanitize 500 JSON and preserve authenticated peer_id
+            # 1) GET /api/screen/frame
+            audits = []
+            with mock.patch.object(
+                tablet_server.TabletHandler, "_authed_peer_id", return_value="peer_frame_1"
+            ), mock.patch.object(
+                tablet_server, "capture_jpeg", return_value=(None, {"error": "SECRET_CAP"})
+            ), mock.patch.object(
+                tablet_server, "_audit_action", side_effect=lambda *a: audits.append(a)
+            ):
+                code, payload = _req_json(port, "GET", "/api/screen/frame?monitor=0")
+            self.assertEqual(code, 500)
+            self.assertEqual(payload, {"ok": False, "error": "capture_failed"})
+            self.assertEqual(len(audits), 1)
+            self.assertEqual(audits[0][:2], ("screen.capture_failed", "peer_frame_1"))
+            self.assertEqual(audits[0][3], "SECRET_CAP")
+
+            # 2) POST /api/pair_harmony
+            audits.clear()
+            with mock.patch.object(
+                tablet_server.TABLET_PEERS, "verify_and_consume_pin_ex", return_value=(True, "")
+            ), mock.patch.object(
+                tablet_server.PAIR_RATE_LIMITER, "reset"
+            ), mock.patch.object(
+                tablet_server, "ON_HARMONY_PAIRED", side_effect=RuntimeError("SECRET_PAIR")
+            ), mock.patch.object(
+                tablet_server, "_audit_action", side_effect=lambda *a: audits.append(a)
+            ):
+                code, payload = _req_json(
+                    port,
+                    "POST",
+                    "/api/pair_harmony",
+                    body={
+                        "pin": "123456",
+                        "token": "a" * 32,
+                        "phoneIp": "192.168.1.50",
+                        "phonePort": 19810,
+                        "deviceName": "TestPhone",
+                    },
+                )
+            self.assertEqual(code, 500)
+            self.assertEqual(payload, {"ok": False, "error": "harmony_pair_failed"})
+            self.assertEqual(len(audits), 1)
+            self.assertEqual(audits[0][0], "pair_harmony.error")
+            self.assertEqual(audits[0][3], "SECRET_PAIR")
+
+            # 3) POST /api/upload
+            audits.clear()
+            with mock.patch.object(
+                tablet_server.TabletHandler, "_authed", return_value=True
+            ), mock.patch.object(
+                tablet_server.TabletHandler, "_authed_peer_id", return_value="peer_up_1"
+            ), mock.patch.object(
+                tablet_server, "record_file_source", side_effect=OSError("SECRET_UP")
+            ), mock.patch.object(
+                tablet_server, "_audit_action", side_effect=lambda *a: audits.append(a)
+            ):
+                code, payload = _req_json(
+                    port,
+                    "POST",
+                    "/api/upload?name=test_r60.bin",
+                    body=b"abc",
+                    headers={"Content-Length": "3", "Content-Type": "application/octet-stream"},
+                )
+            self.assertEqual(code, 500)
+            self.assertEqual(payload, {"ok": False, "error": "upload_failed"})
+            self.assertEqual(len(audits), 1)
+            self.assertEqual(audits[0][:2], ("upload.error", "peer_up_1"))
+            self.assertEqual(audits[0][3], "SECRET_UP")
+
+            # 4) POST /api/screen/display_mode
+            audits.clear()
+            with mock.patch.object(
+                tablet_server.TabletHandler, "_authed", return_value=True
+            ), mock.patch.object(
+                tablet_server.TabletHandler, "_authed_peer_id", return_value="peer_dm_1"
+            ), mock.patch.object(
+                tablet_server.TabletHandler, "_is_extended_display_forbidden", return_value=False
+            ), mock.patch.object(
+                tablet_server, "restore_single_display", side_effect=RuntimeError("SECRET_DM")
+            ), mock.patch.object(
+                tablet_server, "_audit_action", side_effect=lambda *a: audits.append(a)
+            ):
+                code, payload = _req_json(
+                    port, "POST", "/api/screen/display_mode", body={"mode": "internal"}
+                )
+            self.assertEqual(code, 500)
+            self.assertEqual(payload, {"ok": False, "error": "display_mode_failed"})
+            self.assertTrue(any(a[0] == "screen.display_mode.error" and a[1] == "peer_dm_1" and a[3] == "SECRET_DM" for a in audits))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join(timeout=2.0)
+
+        # Clean up any leftover test_r60.bin created by upload mock test
+        try:
+            import os
+            from pathlib import Path as _Path
+            for f in _Path(tablet_server.RECEIVED_DIR).glob("test_r60*.bin"):
+                f.unlink(missing_ok=True)
+        except OSError:
+            pass
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

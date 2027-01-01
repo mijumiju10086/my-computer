@@ -931,12 +931,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(404, {"ok": False, "error": "tablet ui missing"})
                 return
             except ValueError as exc:
-                self._send_json(500, {"ok": False, "error": "tablet ui template invalid"})
-                _audit_action("tablet_ui_template_invalid", "", self.client_address[0], str(exc))
+                cip = str(self.client_address[0] if self.client_address else "")
+                _audit_action("tablet_ui_template_invalid", "", cip, str(exc))
                 try:
                     print(f"[tablet] error: {exc}", flush=True)
                 except Exception:
                     pass
+                self._send_json(500, {"ok": False, "error": "tablet ui template invalid"})
                 return
             is_gz = False
             if GzipFileCache.accepts_gzip(self.headers.get("Accept-Encoding", "")):
@@ -1641,7 +1642,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 show_cursor=show_cursor,
             )
             if not jpeg_bytes:
-                _audit_action("screen.capture_failed", "", self.client_address[0], str(meta.get("error") or ""))
+                cip = str(self.client_address[0] if self.client_address else "")
+                _audit_action("screen.capture_failed", frame_peer, cip, str(meta.get("error") or ""))
                 self._send_json(500, {"ok": False, "error": "capture_failed"})
                 return
             self.send_response(200)
@@ -1771,7 +1773,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     ON_HARMONY_PAIRED(phone_ip, phone_port, token, device_name)
                 except Exception as e:
-                    _audit_action("pair_harmony.error", "", self.client_address[0], str(e))
+                    cip = str(self.client_address[0] if self.client_address else "")
+                    _audit_action("pair_harmony.error", "", cip, str(e))
                     self._send_json(500, {"ok": False, "error": "harmony_pair_failed"})
                     return
             self._send_json(
@@ -1954,7 +1957,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 self.close_connection = True
-                _audit_action("upload.error", "", self.client_address[0], str(e))
+                cip = str(self.client_address[0] if self.client_address else "")
+                try:
+                    upload_peer = self._authed_peer_id()
+                except Exception:
+                    upload_peer = ""
+                _audit_action("upload.error", upload_peer, cip, str(e))
                 self._send_json(500, {"ok": False, "error": "upload_failed"})
                 return
             finally:
