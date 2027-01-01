@@ -41,7 +41,11 @@ def _is_within_window(
     start_ts: Union[int, float],
     window_s: Union[int, float],
 ) -> bool:
-    """Return True if now_ts - start_ts < window_s without raising OverflowError on huge values."""
+    """Return True if now_ts - start_ts < window_s without raising OverflowError.
+
+    On OverflowError (e.g., direct calls with ints beyond float range), falls back
+    to ``now_ts < start_ts`` (forward jump -> expired/False, rollback -> kept/True).
+    """
     try:
         delta = now_ts - start_ts
     except OverflowError:
