@@ -3703,6 +3703,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             th_udp.join(timeout=2.0)
 
     def test_round49_audit_fixes(self):
+        import decimal
         import json
         import math
         import socket
@@ -3741,21 +3742,42 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("nan")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("inf")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("-inf")).allow("10.0.0.1", now=1.0))
-        # Non-finite and huge-int inputs fail closed without polluting or evicting _hits
+        # Non-finite, huge-int, bool, Decimal, and non-numeric inputs fail closed
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_per_ip=True).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=True).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=True).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s="1.0").allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=decimal.Decimal("sNaN")).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=decimal.Decimal("1.0")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=10**400).allow("10.0.0.1", now=1.0))
         nf_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=2, max_tracked_ips=1)
-        self.assertFalse(nf_lim.allow("10.0.0.1", now=float("nan")))
-        self.assertFalse(nf_lim.allow("10.0.0.1", now=float("inf")))
-        self.assertFalse(nf_lim.allow("10.0.0.1", now=float("-inf")))
-        self.assertFalse(nf_lim.allow("10.0.0.1", now=10**400))
+        for bad_now in (
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            10**400,
+            True,
+            False,
+            "1.0",
+            object(),
+            decimal.Decimal("sNaN"),
+            decimal.Decimal("1.0"),
+        ):
+            self.assertFalse(nf_lim.allow("10.0.0.1", now=bad_now))
         self.assertEqual(len(nf_lim._hits), 0)
-        # Full-table state preservation on non-finite / huge-int now
+        # Full-table state preservation on invalid now
         self.assertTrue(nf_lim.allow("10.0.0.1", now=10.0))
         snapshot = dict(nf_lim._hits)
-        self.assertFalse(nf_lim.allow("10.0.0.2", now=float("nan")))
-        self.assertFalse(nf_lim.allow("10.0.0.2", now=float("inf")))
-        self.assertFalse(nf_lim.allow("10.0.0.2", now=float("-inf")))
-        self.assertFalse(nf_lim.allow("10.0.0.2", now=10**400))
+        for bad_now in (
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            10**400,
+            True,
+            "12.0",
+            decimal.Decimal("sNaN"),
+        ):
+            self.assertFalse(nf_lim.allow("10.0.0.2", now=bad_now))
         self.assertEqual(nf_lim._hits, snapshot)
         # ULP boundary check: 1 ULP before expiration keeps entry; exact boundary prunes it
         ulp_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
