@@ -145,12 +145,11 @@ class PivotLinkClient:
         return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
 
     def _record_tls_info(self, info: Dict[str, Any]) -> None:
-        try:
-            adv_port = int(info.get("tlsPort") or 0)
-        except (ValueError, TypeError):
-            adv_port = 0
-        adv_fp = str(info.get("tlsCertSha256") or "").strip().upper().replace(":", "")
-        if adv_port > 0 and len(adv_fp) == 64:
+        from phone_tls_state import normalize_tls_fingerprint, normalize_tls_port
+
+        adv_port = normalize_tls_port(info.get("tlsPort"))
+        adv_fp = normalize_tls_fingerprint(info.get("tlsCertSha256"))
+        if adv_port > 0 and adv_fp:
             if self.tls_locked and self.tls_cert_sha256 and not hmac.compare_digest(self.tls_cert_sha256, adv_fp):
                 raise ssl.SSLError("peer advertised unexpected TLS fingerprint change")
             self.tls_port = adv_port

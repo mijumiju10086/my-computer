@@ -36,10 +36,12 @@ def load_phone_tls_fields(cfg: Dict[str, Any]) -> Tuple[int, str, bool, str]:
 
 def dump_phone_tls_fields(port: int, cert_sha256: str, locked: bool, host: str) -> Dict[str, Any]:
     """Serialize phone TLS lock fields for config.json persistence."""
+    norm_port = normalize_tls_port(port)
+    norm_fp = normalize_tls_fingerprint(cert_sha256)
     return {
-        "phone_tls_port": normalize_tls_port(port),
-        "phone_tls_cert_sha256": normalize_tls_fingerprint(cert_sha256),
-        "phone_tls_locked": bool(locked),
+        "phone_tls_port": norm_port,
+        "phone_tls_cert_sha256": norm_fp,
+        "phone_tls_locked": bool(locked) and norm_port > 0 and bool(norm_fp),
         "phone_tls_host": str(host or "").strip(),
     }
 
@@ -60,8 +62,9 @@ def check_or_lock_phone_tls(
     if norm_port <= 0 or not norm_fp:
         raise ValueError("invalid phone TLS port or fingerprint")
 
+    existing_host = str(cur_host or "").strip()
     existing_fp = normalize_tls_fingerprint(cur_fp)
-    if cur_locked and cur_host == norm_host and existing_fp:
+    if cur_locked and existing_fp and (not existing_host or existing_host == norm_host):
         if not hmac.compare_digest(existing_fp, norm_fp):
             raise ValueError("phone TLS certificate fingerprint changed after lock")
     return (norm_port, norm_fp, True, norm_host)

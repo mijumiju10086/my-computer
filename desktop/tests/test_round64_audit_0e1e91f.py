@@ -44,7 +44,7 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         missing = sorted(required - tokens)
         self.assertEqual(missing, [], f"missing obfuscation keep names: {missing}")
 
-        # Dynamic brace-balanced scan of JSON.stringify({...}) literal keys across HarmonyOS .ets sources
+        # Dynamic string/comment-aware brace-balanced scan of JSON.stringify({...}) literal keys across HarmonyOS .ets sources
         ets_root = REPO_ROOT / "harmony/entry/src/main/ets"
         scanned_keys: set[str] = set()
         for ets_file in sorted(ets_root.rglob("*.ets")):
@@ -53,10 +53,33 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 start = m.end() - 1
                 depth = 0
                 end = start
+                in_quote = ""
                 while end < len(src):
-                    if src[end] == "{":
+                    ch = src[end]
+                    nxt = src[end + 1] if end + 1 < len(src) else ""
+                    if in_quote:
+                        if ch == "\\":
+                            end += 2
+                            continue
+                        if ch == in_quote:
+                            in_quote = ""
+                        end += 1
+                        continue
+                    if ch == "/" and nxt == "/":
+                        nl = src.find("\n", end + 2)
+                        end = len(src) if nl == -1 else nl + 1
+                        continue
+                    if ch == "/" and nxt == "*":
+                        close = src.find("*/", end + 2)
+                        end = len(src) if close == -1 else close + 2
+                        continue
+                    if ch in ("'", '"', "`"):
+                        in_quote = ch
+                        end += 1
+                        continue
+                    if ch == "{":
                         depth += 1
-                    elif src[end] == "}":
+                    elif ch == "}":
                         depth -= 1
                         if depth == 0:
                             break
@@ -331,11 +354,9 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("caPath: this.pcTlsCaPath.length > 0 ? this.pcTlsCaPath : undefined", m_fn.group(0))
 
     def test_f9c0aa9_l02_revoke_saves_when_only_tls_present(self) -> None:
-        import server
-
         src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
         self.assertIn("if had_session or had_tls:", src)
-        self.assertIn("self._phone_tls_host = new_ip", src)
+        self.assertIn("self._apply_phone_tls_locked(", src)
         self.assertIn("if self._pair_gen != cur_gen:", src)
 
     def test_20af61e_h02_android_tls_pin_lifecycle(self) -> None:
@@ -355,6 +376,92 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
     def test_20af61e_m03_harmony_pair_requires_ca_path(self) -> None:
         ets = (REPO_ROOT / "harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
         self.assertIn("if (this.pcHttpsPort > 0 && this.pcTlsCaPath.length > 0)", ets)
+
+    def test_3f25898_m01_tls_normalization_and_lock_invariants(self) -> None:
+        import lan_client
+        import phone_tls_state
+
+        dumped = phone_tls_state.dump_phone_tls_fields(70000, "bad", True, "192.168.1.50")
+        self.assertEqual(dumped["phone_tls_port"], 0)
+        self.assertEqual(dumped["phone_tls_cert_sha256"], "")
+        self.assertFalse(dumped["phone_tls_locked"])
+
+        cli = lan_client.PivotLinkClient("192.168.1.50", 19810, "tok")
+        cli._record_tls_info({"tlsPort": 70000, "tlsCertSha256": "a" * 64})
+        self.assertFalse(cli.tls_locked)
+        self.assertEqual(cli.tls_port, 0)
+        cli._record_tls_info({"tlsPort": 19815, "tlsCertSha256": "g" * 64})
+        self.assertFalse(cli.tls_locked)
+        self.assertEqual(cli.tls_cert_sha256, "")
+
+    def test_3f25898_m02_check_or_lock_empty_and_padded_host(self) -> None:
+        import phone_tls_state
+
+        with self.assertRaises(ValueError):
+            phone_tls_state.check_or_lock_phone_tls(
+                "", 19815, "a" * 64, True, "192.168.1.50", 19815, "b" * 64
+            )
+        with self.assertRaises(ValueError):
+            phone_tls_state.check_or_lock_phone_tls(
+                " 192.168.1.50 ", 19815, "a" * 64, True, "192.168.1.50", 19815, "b" * 64
+            )
+
+    def test_3f25898_m03_server_csp_quote_aware_tags(self) -> None:
+        import server_csp
+
+        out_src = server_csp.inject_script_nonces(
+            '<html><script data-x=">" src="/app.js"></script></html>', "NONCE_T"
+        )
+        self.assertEqual(out_src.count('nonce="NONCE_T"'), 0)
+
+        out_existing = server_csp.inject_script_nonces(
+            '<html><script data-x=">" nonce="OLD">ok()</script></html>', "NONCE_T"
+        )
+        self.assertEqual(out_existing.count('nonce="NONCE_T"'), 0)
+        self.assertIn('nonce="OLD"', out_existing)
+
+        div_sample = '<html><div title="<script>evil()</script>"></div></html>'
+        out_div = server_csp.inject_script_nonces(div_sample, "NONCE_T")
+        self.assertEqual(out_div, div_sample)
+
+    def test_3f25898_l01_l02_l03_revoke_tls_only_and_pair_fallback(self) -> None:
+        import server
+
+        src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn('probe_cli = PivotLinkClient(host, port, "")', src)
+        self.assertNotIn("elif snap_tls_locked:", src)
+
+        java = (REPO_ROOT / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("recordPhoneTlsInfo(", java)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    st.host = "192.168.1.90"
+                    st.port = 19810
+                    st.token = ""
+                    st._update_phone_tls("192.168.1.90", 19815, "f" * 64)
+                    self.assertTrue(st.phone_tls_locked)
+                    with (
+                        mock.patch.object(server, "STATE", st),
+                        mock.patch.object(st, "save_config") as mock_save,
+                    ):
+                        res = server._revoke_harmony_session()
+                    self.assertFalse(res)
+                    self.assertFalse(st.phone_tls_locked)
+                    self.assertEqual(st.phone_tls_port, 0)
+                    mock_save.assert_called_once()
+                finally:
+                    st.shutdown()
 
 
 if __name__ == "__main__":

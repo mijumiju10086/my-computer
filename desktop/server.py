@@ -642,25 +642,27 @@ class AppState:
         except Exception as _exc:
             _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
-    def _update_phone_tls(self, host: str, tls_port: int, cert_sha256: str) -> None:
+    def _apply_phone_tls_locked(
+        self, host: str, tls_port: int, cert_sha256: str, *, allow_host_change: bool = False
+    ) -> None:
         from phone_tls_state import check_or_lock_phone_tls
+
+        cur_host = self._phone_tls_host if (not allow_host_change or self._phone_tls_host == host) else ""
+        (
+            self.phone_tls_port,
+            self.phone_tls_cert_sha256,
+            self.phone_tls_locked,
+            self._phone_tls_host,
+        ) = check_or_lock_phone_tls(
+            cur_host, self.phone_tls_port, self.phone_tls_cert_sha256, self.phone_tls_locked,
+            host, tls_port, cert_sha256,
+        )
+
+    def _update_phone_tls(self, host: str, tls_port: int, cert_sha256: str) -> None:
         with self.lock:
             if self.host != host:
                 return
-            (
-                self.phone_tls_port,
-                self.phone_tls_cert_sha256,
-                self.phone_tls_locked,
-                self._phone_tls_host,
-            ) = check_or_lock_phone_tls(
-                self._phone_tls_host,
-                self.phone_tls_port,
-                self.phone_tls_cert_sha256,
-                self.phone_tls_locked,
-                host,
-                tls_port,
-                cert_sha256,
-            )
+            self._apply_phone_tls_locked(host, tls_port, cert_sha256)
             try:
                 self.save_config()
             except Exception as _exc:
@@ -905,15 +907,19 @@ class AppState:
                                 with self.lock:
                                     if self._pair_gen != cur_gen:
                                         continue
+                                    if roam_cli.tls_locked:
+                                        try:
+                                            self._apply_phone_tls_locked(
+                                                new_ip,
+                                                roam_cli.tls_port,
+                                                roam_cli.tls_cert_sha256,
+                                                allow_host_change=True,
+                                            )
+                                        except ValueError as _exc:
+                                            _mc_logger.warning("roaming TLS pin mismatch blocked: %s", _exc)
+                                            continue
                                     self.host = new_ip
                                     self.port = new_port
-                                    if roam_cli.tls_locked:
-                                        self.phone_tls_port = roam_cli.tls_port
-                                        self.phone_tls_cert_sha256 = roam_cli.tls_cert_sha256
-                                        self.phone_tls_locked = True
-                                        self._phone_tls_host = new_ip
-                                    elif snap_tls_locked:
-                                        self._phone_tls_host = new_ip
                                     self.online = True
                                     self.auth_expired = False
                                     self.save_config()
@@ -1832,7 +1838,13 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 if res.get("ok"):
                     if not cli.tls_locked:
                         try:
-                            cli.get_info()
+                            # Probe unauth /api/info without sending the newly issued session token over plaintext HTTP
+                            probe_cli = PivotLinkClient(host, port, "")
+                            probe_cli.get_info()
+                            if probe_cli.tls_locked:
+                                cli.tls_port = probe_cli.tls_port
+                                cli.tls_cert_sha256 = probe_cli.tls_cert_sha256
+                                cli.tls_locked = True
                         except Exception as _exc:
                             _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     with STATE.lock:
@@ -1843,10 +1855,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE.port = port
                         STATE.token = cli.token
                         if cli.tls_locked:
-                            STATE.phone_tls_port = cli.tls_port
-                            STATE.phone_tls_cert_sha256 = cli.tls_cert_sha256
-                            STATE.phone_tls_locked = True
-                            STATE._phone_tls_host = host
+                            STATE._apply_phone_tls_locked(host, cli.tls_port, cli.tls_cert_sha256)
                         STATE.device_name = str(res.get("device", host))
                         STATE.online = True
                         STATE.auth_expired = False

@@ -702,7 +702,7 @@ struct Index {
     return `http://${host}:19801`;
   }
 
-  private pcTlsCaPath: string = '';
+  private pcTlsCaPath: string = ''; // Reserved for future PC CA certificate distribution/import
 
   private async pullBgThemeFromPc(): Promise<void> {
     const host: string = this.resolvePcThemeHost();

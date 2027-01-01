@@ -165,28 +165,6 @@ public class TabletPointerReceiver {
         return (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
     }
 
-    private void recordPhoneTlsInfo(JSONObject info) {
-        if (info == null) return;
-        int advPort = info.optInt("tlsPort", 0);
-        String advFp = info.optString("tlsCertSha256", "").replaceAll("[^a-fA-F0-9]", "").toLowerCase(Locale.US);
-        boolean tlsLocked = prefs.getBoolean(KEY_TLS_LOCKED, false);
-        String existingFp = prefs.getString(KEY_TLS_SHA256, "").trim().toLowerCase(Locale.US);
-        if (advPort > 0 && advPort <= 65535 && advFp.length() == 64) {
-            if (!existingFp.isEmpty() && !MessageDigest.isEqual(
-                    existingFp.getBytes(StandardCharsets.US_ASCII),
-                    advFp.getBytes(StandardCharsets.US_ASCII))) {
-                throw new SecurityException("Phone TLS certificate fingerprint changed");
-            }
-            prefs.edit()
-                    .putInt(KEY_TLS_PORT, advPort)
-                    .putString(KEY_TLS_SHA256, advFp)
-                    .putBoolean(KEY_TLS_LOCKED, true)
-                    .apply();
-        } else if (tlsLocked) {
-            throw new SecurityException("Phone stopped advertising TLS (anti-downgrade)");
-        }
-    }
-
     private javax.net.ssl.SSLSocketFactory buildPinnedSocketFactory(final String expectedSha256Hex) throws Exception {
         final javax.net.ssl.TrustManager[] trustManagers = new javax.net.ssl.TrustManager[]{
                 new javax.net.ssl.X509TrustManager() {

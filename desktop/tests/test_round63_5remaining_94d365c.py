@@ -45,9 +45,9 @@ class TestRound63FiveRemaining94d365c(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("openPhoneHttpConnection", tab_java)
-        self.assertIn("recordPhoneTlsInfo", tab_java)
+        self.assertIn("openPairHttpConnection", tab_java)
         self.assertIn("buildPinnedSocketFactory", tab_java)
-        self.assertIn("anti-downgrade", tab_java)
+        self.assertIn("KEY_TLS_LOCKED", tab_java)
 
     def test_m06_vdd_manager_split(self) -> None:
         import vdd_manager
