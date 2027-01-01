@@ -59,6 +59,8 @@ def main() -> None:
     assets = [
         (f"MyComputer-v{ver}-win64.zip", dist_dir / f"MyComputer-v{ver}-win64.zip"),
         (f"MyComputer-Setup-v{ver}-win64.exe", dist_dir / f"MyComputer-Setup-v{ver}-win64.exe"),
+        ("MyComputerTablet.apk", dist_dir / "MyComputerTablet.apk"),
+        ("SHA256SUMS.txt", dist_dir / "SHA256SUMS.txt"),
     ]
     for name, path in assets:
         if any(a["name"] == name for a in rel["assets"]):

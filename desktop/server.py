@@ -28,6 +28,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from bg_theme import BG_PRESETS, load_bg_theme, save_bg_theme
@@ -72,15 +73,40 @@ _net_profile_wake = threading.Event()
 _net_profile_started = False
 
 
+def _windows_system32_dir() -> str:
+    """Return authoritative Windows System32 directory via GetSystemDirectoryW with safe fallback."""
+    if os.name == "nt":
+        try:
+            buf = ctypes.create_unicode_buffer(32768)
+            n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+            if 0 < n < len(buf):
+                val = buf.value.strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
+
+
+def _sys32_exe(name: str) -> str:
+    return os.path.join(_windows_system32_dir(), name)
+
+
+def _windows_powershell_exe() -> str:
+    return os.path.join(_windows_system32_dir(), "WindowsPowerShell", "v1.0", "powershell.exe")
+
+
 def _probe_network_profile_sync() -> str:
     if os.name != "nt":
         return "Private"
     prof = "Unknown"
     has_public_adapter: Optional[bool] = None
+    ps_exe = _windows_powershell_exe()
+    netsh_exe = _sys32_exe("netsh.exe")
     try:
         r = subprocess.run(
             [
-                "powershell", "-NoProfile", "-Command",
+                ps_exe, "-NoProfile", "-Command",
                 "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public' "
                 "-and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Hyper-V|TAP|TUN|WireGuard|Tailscale|ZeroTier|Clash|Mihomo|Loopback'} "
                 "| Measure-Object).Count",
@@ -99,12 +125,12 @@ def _probe_network_profile_sync() -> str:
     try:
         # Check BOTH HTTP 19801 and HTTPS 19802 firewall allow rules and whether they cover Public profile
         r_fw = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
+            [netsh_exe, "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         r_fw2 = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19802"],
+            [netsh_exe, "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19802"],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
@@ -189,20 +215,22 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
         return False, "仅 Windows 支持自动配置防火墙"
     try:
         py_exe = (sys.executable or "").replace("'", "''")
+        netsh_exe = _sys32_exe("netsh.exe").replace("'", "''")
+        ps_exe = _windows_powershell_exe()
         prog_rule = (
-            f"netsh advfirewall firewall delete rule name='My Computer Python Runtime' >$null 2>&1; "
-            f"netsh advfirewall firewall add rule name='My Computer Python Runtime' dir=in action=allow program='{py_exe}' profile=private,domain,public; "
+            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Python Runtime' >$null 2>&1; "
+            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Python Runtime' dir=in action=allow program='{py_exe}' profile=private,domain,public; "
             if py_exe else ""
         )
         ps_cmd = (
-            "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19801' >$null 2>&1; "
-            "netsh advfirewall firewall delete rule name='My Computer Companion TCP 19802' >$null 2>&1; "
-            "netsh advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
-            "netsh advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
-            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain,public; "
-            "netsh advfirewall firewall add rule name='My Computer Companion TCP 19802' dir=in action=allow protocol=TCP localport=19802 profile=private,domain,public; "
-            "netsh advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain,public; "
-            "netsh advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain,public; "
+            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Companion TCP 19801' >$null 2>&1; "
+            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Companion TCP 19802' >$null 2>&1; "
+            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
+            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
+            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain,public; "
+            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Companion TCP 19802' dir=in action=allow protocol=TCP localport=19802 profile=private,domain,public; "
+            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain,public; "
+            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain,public; "
             + prog_rule
         )
         encoded_ps = base64.b64encode(ps_cmd.encode("utf-16le")).decode("ascii")
@@ -211,7 +239,7 @@ def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
         sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
         sei.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
         sei.lpVerb = "runas"
-        sei.lpFile = "powershell.exe"
+        sei.lpFile = ps_exe
         sei.lpParameters = args
         sei.nShow = 0
         _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
@@ -361,9 +389,10 @@ def _parse_int(val: Any, default: int = 0, min_val: Optional[int] = None, max_va
 
 
 def _write_local_token_file() -> None:
+    tmp = ""
     try:
         os.makedirs(CONFIG_DIR, exist_ok=True)
-        tmp = f"{LOCAL_TOKEN_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
+        tmp = f"{LOCAL_TOKEN_FILE}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
         if os.name != "nt":
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -371,22 +400,33 @@ def _write_local_token_file() -> None:
                 f.flush()
                 os.fsync(f.fileno())
         else:
-            # Pre-create empty temp file and tighten ACL before writing token material (avoid TOCTOU)
+            # Pre-create empty temp file and tighten ACL (fail-closed) before writing token material
             with open(tmp, "wb"):
                 pass
             user = os.environ.get("USERNAME", "").strip()
             domain = os.environ.get("USERDOMAIN", "").strip()
             principal = f"{domain}\\{user}" if (domain and user) else user
-            if principal:
-                try:
-                    subprocess.run(
-                        ["icacls", tmp, "/inheritance:r", "/grant:r", f"{principal}:(F)"],
-                        capture_output=True,
-                        timeout=5,
-                        creationflags=0x08000000,
-                    )
-                except Exception:
-                    pass
+            if not principal:
+                raise PermissionError("empty Windows principal for local token ACL")
+            icacls_exe = _sys32_exe("icacls.exe")
+            if not os.path.isfile(icacls_exe):
+                raise FileNotFoundError(f"System32 icacls.exe missing: {icacls_exe}")
+            res = subprocess.run(
+                [
+                    icacls_exe,
+                    tmp,
+                    "/inheritance:r",
+                    "/grant:r",
+                    f"{principal}:(F)",
+                    "*S-1-5-32-544:(F)",
+                    "*S-1-5-18:(F)",
+                ],
+                capture_output=True,
+                timeout=5,
+                creationflags=0x08000000,
+            )
+            if res.returncode != 0:
+                raise PermissionError(f"icacls failed for local token tmp (exit={res.returncode})")
             with open(tmp, "w", encoding="utf-8") as f:
                 f.write(LOCAL_TOKEN)
                 f.flush()
@@ -397,8 +437,14 @@ def _write_local_token_file() -> None:
                 os.chmod(LOCAL_TOKEN_FILE, 0o600)
             except OSError:
                 pass
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"[server] error: _write_local_token_file failed (fail-closed): {exc}", flush=True)
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def _is_private_or_loopback_host(host: str) -> bool:

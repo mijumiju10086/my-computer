@@ -7219,16 +7219,18 @@ struct Index {
                 .trackColor('#1E293B')
                 .selectedColor('#38BDF8')
                 .blockColor('#F8FAFC')
-                .onChange((val: number) => {
+                .onChange((val: number, mode: SliderChangeMode) => {
                   this.opticalDpi = Math.round(val * 10) / 10;
                   this.accelTracker.setDpiScale(this.opticalDpi);
                   this.gyroTracker.setDpiScale(this.opticalDpi);
-                  try {
-                    if (this.themePrefs) {
-                      this.themePrefs.putSync('flyMouseDpi', this.opticalDpi);
-                      this.themePrefs.flush();
-                    }
-                  } catch (_e) {}
+                  if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                    try {
+                      if (this.themePrefs) {
+                        this.themePrefs.putSync('flyMouseDpi', this.opticalDpi);
+                        this.themePrefs.flush();
+                      }
+                    } catch (_e) {}
+                  }
                 })
             }
             .width('100%')

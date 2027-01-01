@@ -232,9 +232,19 @@ def detect_virtual_displays(adapter_names: Optional[Sequence[str]] = None) -> Di
     names: List[str] = list(adapter_names) if adapter_names is not None else []
     if adapter_names is None and IS_WINDOWS:
         try:
+            sys32 = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
+            try:
+                import ctypes
+                buf = ctypes.create_unicode_buffer(32768)
+                n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+                if 0 < n < len(buf) and buf.value.strip():
+                    sys32 = buf.value.strip()
+            except Exception:
+                pass
+            ps_exe = os.path.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")
             res = subprocess.run(
                 [
-                    "powershell", "-NoProfile", "-Command",
+                    ps_exe, "-NoProfile", "-Command",
                     "(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name) -join \"`n\"",
                 ],
                 capture_output=True,

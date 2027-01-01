@@ -55,3 +55,20 @@ jobs:
       - name: Run Python unit tests & AST static gates
         shell: pwsh
         run: python -m unittest discover -s desktop/tests -p "test_*.py" -v
+
+      - name: Compile-check C# Tray & Installer executables
+        shell: pwsh
+        run: |
+          $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
+          $outDir = Join-Path $env:RUNNER_TEMP "pivotlink_cs_check"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          & $csc /nologo /target:winexe /out:"$outDir\MyComputerTray.exe" `
+            /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Core.dll `
+            desktop/MyComputerTray.cs
+          if ($LASTEXITCODE -ne 0) { throw "MyComputerTray.cs compile failed ($LASTEXITCODE)" }
+          & $csc /nologo /target:winexe /out:"$outDir\MyComputerInstaller.exe" `
+            /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Core.dll `
+            desktop/MyComputerInstaller.cs
+          if ($LASTEXITCODE -ne 0) { throw "MyComputerInstaller.cs compile failed ($LASTEXITCODE)" }
+          Write-Host "C# compile check OK"

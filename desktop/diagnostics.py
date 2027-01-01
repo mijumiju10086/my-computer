@@ -8,6 +8,7 @@ Chinese remediation hints for desktop UI & tablet troubleshooting.
 from __future__ import annotations
 
 import ipaddress
+import os
 import platform
 import socket
 import subprocess
@@ -68,8 +69,18 @@ def check_windows_firewall_rules(ports: Sequence[int] = DEFAULT_PORTS) -> Tuple[
     if not IS_WINDOWS:
         return "yellow", "非 Windows 环境，跳过系统防火墙规则检测"
     try:
+        sys32 = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(32768)
+            n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+            if 0 < n < len(buf) and buf.value.strip():
+                sys32 = buf.value.strip()
+        except Exception:
+            pass
+        netsh_exe = os.path.join(sys32, "netsh.exe")
         res = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", "name=all", "dir=in"],
+            [netsh_exe, "advfirewall", "firewall", "show", "rule", "name=all", "dir=in"],
             capture_output=True,
             text=True,
             encoding="utf-8",

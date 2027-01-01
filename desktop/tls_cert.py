@@ -18,9 +18,30 @@ import shutil
 import ssl
 import subprocess
 import threading
+import uuid
 from typing import Iterable, List, Optional, Tuple
 
 _CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+
+
+def _windows_system32_dir() -> str:
+    """Return authoritative Windows System32 directory via GetSystemDirectoryW with safe fallback."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(32768)
+            n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+            if 0 < n < len(buf):
+                val = buf.value.strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
+
+
+def _windows_powershell_exe() -> str:
+    return os.path.join(_windows_system32_dir(), "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
 def _der_len(n: int) -> bytes:
@@ -97,8 +118,9 @@ $obj = @{{
 }}
 $obj | ConvertTo-Json -Compress
 """
+    ps_exe = _windows_powershell_exe()
     res = subprocess.run(
-        ["powershell", "-NoProfile", "-Command", ps],
+        [ps_exe, "-NoProfile", "-Command", ps],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -129,46 +151,76 @@ $obj | ConvertTo-Json -Compress
     return hashlib.sha256(cert_der).hexdigest().upper()
 
 
-def _restrict_private_key_permissions(path: str) -> None:
+def _restrict_private_key_permissions(path: str) -> bool:
     try:
         if os.name == "nt":
             user = os.environ.get("USERNAME", "").strip()
             domain = os.environ.get("USERDOMAIN", "").strip()
             principal = f"{domain}\\{user}" if (domain and user) else user
-            if principal:
-                res = subprocess.run(
-                    ["icacls", path, "/inheritance:r", "/grant:r", f"{principal}:(F)"],
-                    capture_output=True,
-                    timeout=5,
-                    creationflags=0x08000000,
-                )
-                if res.returncode != 0:
-                    print(f"[tls_cert] warning: failed to restrict ACL on {path}", flush=True)
+            if not principal:
+                print(f"[tls_cert] error: empty principal, refusing ACL fail-open on {path}", flush=True)
+                return False
+            icacls_exe = os.path.join(_windows_system32_dir(), "icacls.exe")
+            if not os.path.isfile(icacls_exe):
+                print(f"[tls_cert] error: missing System32 icacls.exe at {icacls_exe}", flush=True)
+                return False
+            res = subprocess.run(
+                [
+                    icacls_exe,
+                    path,
+                    "/inheritance:r",
+                    "/grant:r",
+                    f"{principal}:(F)",
+                    "*S-1-5-32-544:(F)",
+                    "*S-1-5-18:(F)",
+                ],
+                capture_output=True,
+                timeout=5,
+                creationflags=_CREATE_NO_WINDOW,
+            )
+            if res.returncode != 0:
+                print(f"[tls_cert] error: failed to restrict ACL on {path} (exit={res.returncode})", flush=True)
+                return False
+            return True
         else:
             os.chmod(path, 0o600)
+            return True
     except Exception as exc:
-        print(f"[tls_cert] warning: key ACL restriction failed: {exc}", flush=True)
+        print(f"[tls_cert] error: key ACL restriction failed: {exc}", flush=True)
+        return False
 
 
 def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> None:
-    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    if restrict_acl and os.name != "nt":
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(content)
-    else:
-        if restrict_acl and os.name == "nt":
-            # Pre-create empty temp file and tighten ACL before writing secret material
-            with open(tmp, "wb"):
+    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    try:
+        if restrict_acl and os.name != "nt":
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+        else:
+            if restrict_acl and os.name == "nt":
+                # Pre-create empty temp file and tighten ACL before writing secret material (fail-closed)
+                with open(tmp, "wb"):
+                    pass
+                if not _restrict_private_key_permissions(tmp):
+                    raise PermissionError(f"Failed to restrict private key ACL on {tmp}")
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(content)
+                f.flush()
+                os.fsync(f.fileno())
+            if restrict_acl and not _restrict_private_key_permissions(tmp):
+                raise PermissionError(f"Failed to re-verify private key ACL on {tmp}")
+        os.replace(tmp, path)
+        if restrict_acl and not _restrict_private_key_permissions(path):
+            raise PermissionError(f"Failed to enforce private key ACL on {path}")
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
                 pass
-            _restrict_private_key_permissions(tmp)
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(content)
-        if restrict_acl:
-            _restrict_private_key_permissions(tmp)
-    os.replace(tmp, path)
-    if restrict_acl:
-        _restrict_private_key_permissions(path)
 
 
 def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:

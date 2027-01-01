@@ -1318,6 +1318,11 @@ export class LinkServer {
         if (colon > 0) {
           const k: string = lines[i].substring(0, colon).trim().toLowerCase();
           const v: string = lines[i].substring(colon + 1).trim();
+          if (k === 'content-length' && st.headers.has(k)) {
+            this.sendJson(client, 400, '{"ok":false,"error":"duplicate content-length"}');
+            st.closed = true;
+            return;
+          }
           st.headers.set(k, v);
         }
       }
@@ -1452,6 +1457,15 @@ export class LinkServer {
     }
 
     if (st.method === 'GET' && st.path === '/api/info') {
+      if (!this.isAuthorized(st)) {
+        this.sendJson(client, 200, JSON.stringify({
+          ok: true,
+          service: 'pivotlink',
+          version: '2.2.4'
+        }));
+        st.closed = true;
+        return;
+      }
       this.sendJson(client, 200, JSON.stringify({
         ok: true,
         service: 'pivotlink',
@@ -1701,6 +1715,11 @@ export class LinkServer {
 
     if (st.method === 'GET' && st.path === '/api/files/download') {
       const name: string = this.sanitizeFilename(this.getQueryParam(st.query, 'name'));
+      if (name.toLowerCase().endsWith('.part') || this.activeUploadNames.has(name)) {
+        this.sendJson(client, 404, '{"ok":false,"error":"file unavailable"}');
+        st.closed = true;
+        return;
+      }
       const full: string = `${this.baseDir}/${name}`;
       this.sendFile(client, full, name);
       st.closed = true;

@@ -1841,7 +1841,7 @@ export class GyroMouseTracker {
     this.prevRz = 0;
     this.gMoving = false;
     this.gQuietTimerS = 0;
-    this.ahrs.clearPrevGyro();
+    this.ahrs.reset();
     this.euroX.reset();
     this.euroY.reset();
     this.euroX.filter(0, 0.01);

@@ -334,13 +334,20 @@ namespace MyComputerInstallerApp
                 "My Computer Discovery UDP 19812",
             };
             System.Collections.Generic.List<string> existing = new System.Collections.Generic.List<string>();
+            string sysDir = !string.IsNullOrWhiteSpace(Environment.SystemDirectory)
+                ? Environment.SystemDirectory.Trim()
+                : Path.Combine(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SystemRoot"))
+                    ? Environment.GetEnvironmentVariable("SystemRoot").Trim()
+                    : @"C:\Windows", "System32");
+            string netshExe = Path.Combine(sysDir, "netsh.exe");
+            string cmdExe = Path.Combine(sysDir, "cmd.exe");
             foreach (string rule in rules)
             {
                 try
                 {
                     using (Process chk = Process.Start(new ProcessStartInfo
                     {
-                        FileName = "netsh.exe",
+                        FileName = netshExe,
                         Arguments = string.Format("advfirewall firewall show rule name=\"{0}\"", rule),
                         CreateNoWindow = true,
                         UseShellExecute = false
@@ -360,13 +367,13 @@ namespace MyComputerInstallerApp
             for (int i = 0; i < existing.Count; i++)
             {
                 if (i > 0) batch.Append(" & ");
-                batch.AppendFormat("netsh advfirewall firewall delete rule name=\"{0}\" >nul 2>&1", existing[i]);
+                batch.AppendFormat("\"{0}\" advfirewall firewall delete rule name=\"{1}\" >nul 2>&1", netshExe, existing[i]);
             }
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo
                 {
-                    FileName = "cmd.exe",
+                    FileName = cmdExe,
                     Arguments = "/c " + batch.ToString(),
                     Verb = "runas",
                     WindowStyle = ProcessWindowStyle.Hidden,
@@ -608,19 +615,26 @@ namespace MyComputerInstallerApp
             {
                 try
                 {
+                    string sysDir = !string.IsNullOrWhiteSpace(Environment.SystemDirectory)
+                        ? Environment.SystemDirectory.Trim()
+                        : Path.Combine(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SystemRoot"))
+                            ? Environment.GetEnvironmentVariable("SystemRoot").Trim()
+                            : @"C:\Windows", "System32");
+                    string certutilExe = Path.Combine(sysDir, "certutil.exe");
+                    string cmdExe = Path.Combine(sysDir, "cmd.exe");
                     System.Text.StringBuilder certCmd = new System.Text.StringBuilder();
                     if (hasTrustedPub)
                     {
-                        certCmd.AppendFormat("certutil -delstore TrustedPublisher {0} >nul 2>&1", vddCertThumbprint);
+                        certCmd.AppendFormat("\"{0}\" -delstore TrustedPublisher {1} >nul 2>&1", certutilExe, vddCertThumbprint);
                     }
                     if (hasRoot)
                     {
                         if (certCmd.Length > 0) certCmd.Append(" & ");
-                        certCmd.AppendFormat("certutil -delstore Root {0} >nul 2>&1", vddCertThumbprint);
+                        certCmd.AppendFormat("\"{0}\" -delstore Root {1} >nul 2>&1", certutilExe, vddCertThumbprint);
                     }
                     using (Process p = Process.Start(new ProcessStartInfo
                     {
-                        FileName = "cmd.exe",
+                        FileName = cmdExe,
                         Arguments = "/c " + certCmd.ToString(),
                         Verb = "runas",
                         WindowStyle = ProcessWindowStyle.Hidden,

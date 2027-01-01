@@ -57,8 +57,8 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Built: $OutExe ($((Get-Item $OutExe).Length) bytes)"
 
 Write-Host "[3/5] Running full unit tests and AST static gates..."
-$PyExe = "D:\Python310\python.exe"
-if (-not (Test-Path $PyExe)) { $PyExe = "python" }
+$PyCmd = Get-Command python -ErrorAction SilentlyContinue
+$PyExe = if ($PyCmd) { $PyCmd.Source } elseif (Test-Path "D:\Python310\python.exe") { "D:\Python310\python.exe" } else { "python" }
 & $PyExe -m unittest discover -s (Join-Path $Root "desktop\tests") -p "test_*.py" -v
 if ($LASTEXITCODE -ne 0) {
     throw "Unit tests failed with exit code $LASTEXITCODE"
@@ -233,7 +233,6 @@ if (Test-Path $OutExe) {
     $fh = (Get-FileHash -Path $OutExe -Algorithm SHA256).Hash
     $sumEntries += "$fh  ../My Computer.exe"
 }
-$ChecksumsTmp = "$ChecksumsPath.tmp"
 Write-Utf8NoBomAtomic -targetPath $ChecksumsPath -content (($sumEntries -join "`n") + "`n")
 Write-Host "  SHA256SUMS written atomically (UTF-8 no BOM + fsync): $ChecksumsPath ($($sumEntries.Count) entries)"
 
@@ -442,7 +441,6 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
                 Write-Warning "Rollback cleanup error for $rel : $($_.Exception.Message)"
             }
         }
-        if (Test-Path "$manifestPath.tmp") { Remove-Item -Path "$manifestPath.tmp" -Force -ErrorAction SilentlyContinue }
         Remove-Item -Recurse -Force $StageSyncDir -ErrorAction SilentlyContinue
         if ($rollbackAllOk) {
             Remove-Item -Recurse -Force $BackupSyncDir -ErrorAction SilentlyContinue

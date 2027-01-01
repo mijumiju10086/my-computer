@@ -1698,7 +1698,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("exitCodeFile", vdd_src)
 
         rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
-        self.assertIn("$ChecksumsTmp", rel_ps)
+        self.assertIn("Write-Utf8NoBomAtomic -targetPath $ChecksumsPath", rel_ps)
         self.assertIn("$manifestTmp", rel_ps)
         self.assertIn("ConvertFrom-Json", rel_ps)
         self.assertIn("$manifestBak", rel_ps)
@@ -2960,6 +2960,92 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertEqual(max_valid_holder["size"], 32768)
         self.assertEqual(len(max_valid_holder["s"]), max_valid_holder["size"] - 1)
         self.assertEqual(got_max, max_valid_holder["s"])
+
+    def test_round39_audit_fixes(self):
+        import tempfile
+        from unittest import mock
+        import tls_cert
+        import server as srv
+        import diagnostics
+        import usb_tunnel
+
+        # H1/M5: System32 absolute path helpers in server.py / tls_cert.py / usb_tunnel.py / diagnostics.py
+        if os.name == "nt":
+            self.assertTrue(os.path.isabs(srv._sys32_exe("netsh.exe")))
+            self.assertTrue(srv._sys32_exe("netsh.exe").lower().endswith(r"\netsh.exe"))
+            self.assertTrue(os.path.isabs(srv._windows_powershell_exe()))
+            self.assertTrue(srv._windows_powershell_exe().lower().endswith(r"\powershell.exe"))
+            self.assertTrue(os.path.isabs(tls_cert._windows_powershell_exe()))
+            self.assertTrue(tls_cert._windows_powershell_exe().lower().endswith(r"\powershell.exe"))
+
+        # H2: tls_cert._atomic_write_text fail-closed when ACL restriction fails + cleans up .tmp
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = os.path.join(tmpdir, "server.key")
+            with mock.patch.object(tls_cert, "_restrict_private_key_permissions", return_value=False):
+                with self.assertRaises(PermissionError):
+                    tls_cert._atomic_write_text(target, "SECRET_KEY_MATERIAL", restrict_acl=True)
+            self.assertFalse(os.path.exists(target))
+            leftovers = [f for f in os.listdir(tmpdir) if ".tmp" in f]
+            self.assertEqual(leftovers, [])
+
+        # H2: server._write_local_token_file fail-closed when icacls fails + cleans up .tmp
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as tmpdir:
+                token_path = os.path.join(tmpdir, "token.txt")
+                fake_proc = mock.MagicMock(returncode=5)
+                with mock.patch.object(srv, "CONFIG_DIR", tmpdir), \
+                     mock.patch.object(srv, "LOCAL_TOKEN_FILE", token_path), \
+                     mock.patch.object(srv, "LOCAL_TOKEN", "dummy-token-value"), \
+                     mock.patch.object(srv.subprocess, "run", return_value=fake_proc):
+                    srv._write_local_token_file()
+                self.assertFalse(os.path.exists(token_path))
+                leftovers = [f for f in os.listdir(tmpdir) if ".tmp" in f]
+                self.assertEqual(leftovers, [])
+
+        # M1/M2/M3: Harmony & Android ImuMouseTracker parity checks
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        ets_imu = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets").read_text(encoding="utf-8")
+        recal_idx = ets_imu.rindex("public recalibrate(): void")
+        recal_body = ets_imu[recal_idx:recal_idx + 1200]
+        self.assertIn("this.ahrs.reset();", recal_body)
+        self.assertNotIn("this.ahrs.clearPrevGyro();", recal_body)
+
+        java_imu = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "ImuMouseTracker.java").read_text(encoding="utf-8")
+        click_idx = java_imu.index("public synchronized void notifyClickImpulse()")
+        click_body = java_imu[click_idx:click_idx + 400]
+        self.assertIn("aVelX = 0.0;", click_body)
+        self.assertIn("aVelY = 0.0;", click_body)
+        self.assertIn("aPrevAx = 0.0;", click_body)
+        self.assertIn("aPrevAy = 0.0;", click_body)
+        self.assertIn("gAhrs.reset();", java_imu)
+        self.assertIn("aAhrs.reset();", java_imu)
+        self.assertIn("if (aGyroCalibCount >= 200)", java_imu)
+
+        # M6/L7: LinkServer duplicate Content-Length, .part download guard, /api/info auth gate
+        link_srv = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("duplicate content-length", link_srv)
+        self.assertIn("name.toLowerCase().endsWith('.part')", link_srv)
+        self.assertIn("this.activeUploadNames.has(name)", link_srv)
+        info_idx = link_srv.index("if (st.method === 'GET' && st.path === '/api/info')")
+        info_body = link_srv[info_idx:info_idx + 400]
+        self.assertIn("if (!this.isAuthorized(st))", info_body)
+
+        # L1: Index.ets DPI Slider flush gated on End/Click
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("SliderChangeMode.End || mode === SliderChangeMode.Click", idx_ets)
+
+        # M4/M7/L2/L5: CI C# compile, upload_release SHA256SUMS/APK, Tray PID match, build_release dead var removed
+        ci_yml = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("MyComputerTray.cs", ci_yml)
+        self.assertIn("MyComputerInstaller.cs", ci_yml)
+        upload_py = (root / "scripts" / "upload_release.py").read_text(encoding="utf-8")
+        self.assertIn("SHA256SUMS.txt", upload_py)
+        self.assertIn("MyComputerTablet.apk", upload_py)
+        tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("GetWindowThreadProcessId", tray_cs)
+        build_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertNotIn("$ChecksumsTmp", build_ps1)
 
 
 if __name__ == "__main__":

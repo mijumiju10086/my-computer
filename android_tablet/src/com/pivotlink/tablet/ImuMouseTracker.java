@@ -541,6 +541,10 @@ public class ImuMouseTracker implements SensorEventListener {
         gAccDy = 0.0;
         aAccDx = 0.0;
         aAccDy = 0.0;
+        aVelX = 0.0;
+        aVelY = 0.0;
+        aPrevAx = 0.0;
+        aPrevAy = 0.0;
     }
 
     public synchronized void recalibrate() {
@@ -668,7 +672,7 @@ public class ImuMouseTracker implements SensorEventListener {
         gRefMag = 9.80665;
         gPrevRx = 1; gPrevRy = 0; gPrevRz = 0;
         gMoving = false; gQuietTimerS = 0.0; gClickGuardS = 0.0;
-        gAhrs.clearPrevGyro();
+        gAhrs.reset();
         gEuroX.reset(); gEuroY.reset();
         gEuroX.filter(0.0, 0.01); gEuroY.filter(0.0, 0.01);
         gWinIdx = 0; gWinCount = 0;
@@ -687,7 +691,7 @@ public class ImuMouseTracker implements SensorEventListener {
         aGyroCalibCount = 0;
         aPrevExX = 1; aPrevExY = 0; aPrevExZ = 0;
         aLastGyroMag = 0.0;
-        aAhrs.clearPrevGyro();
+        aAhrs.reset();
         aEuroX.reset(); aEuroY.reset();
         aEuroX.filter(0.0, 0.01); aEuroY.filter(0.0, 0.01);
         aWinIdx = 0; aWinCount = 0;
@@ -1072,6 +1076,9 @@ public class ImuMouseTracker implements SensorEventListener {
             return;
         }
         if (aCalibrating) {
+            if (aGyroCalibCount >= 200) {
+                return;
+            }
             aGyroSumX += gxRaw; aGyroSumY += gyRaw; aGyroSumZ += gzRaw;
             if (gxRaw < aGyroMinX) aGyroMinX = gxRaw; if (gxRaw > aGyroMaxX) aGyroMaxX = gxRaw;
             if (gyRaw < aGyroMinY) aGyroMinY = gyRaw; if (gyRaw > aGyroMaxY) aGyroMaxY = gyRaw;

@@ -235,6 +235,9 @@ namespace MyComputerApp
         [DllImport("user32.dll")]
         private static extern bool IsWindowVisible(IntPtr hWnd);
 
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
         private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
         private const int WM_SETICON = 0x0080;
 
@@ -252,6 +255,7 @@ namespace MyComputerApp
 
         internal static void ApplyAppWindowIconAsync()
         {
+            int selfPid = Process.GetCurrentProcess().Id;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -267,10 +271,13 @@ namespace MyComputerApp
                         EnumWindows((hWnd, lParam) =>
                         {
                             if (!IsWindowVisible(hWnd)) return true;
+                            uint wndPid = 0;
+                            GetWindowThreadProcessId(hWnd, out wndPid);
                             StringBuilder sb = new StringBuilder(128);
                             GetWindowText(hWnd, sb, sb.Capacity);
                             string title = sb.ToString();
-                            if (title.IndexOf("My Computer", StringComparison.OrdinalIgnoreCase) >= 0)
+                            bool exactTitle = string.Equals(title, "My Computer", StringComparison.OrdinalIgnoreCase);
+                            if (wndPid == (uint)selfPid || (exactTitle && title.Length > 0))
                             {
                                 SendMessage(hWnd, WM_SETICON, new IntPtr(1), _cachedBigIcon.Handle);
                                 SendMessage(hWnd, WM_SETICON, new IntPtr(0), _cachedSmallIcon.Handle);
