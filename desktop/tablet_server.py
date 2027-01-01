@@ -931,8 +931,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(404, {"ok": False, "error": "tablet ui missing"})
                 return
             except ValueError as exc:
-                print(f"[tablet] error: {exc}", flush=True)
                 self._send_json(500, {"ok": False, "error": "tablet ui template invalid"})
+                _audit_action("tablet_ui_template_invalid", "", self.client_address[0], str(exc))
+                try:
+                    print(f"[tablet] error: {exc}", flush=True)
+                except Exception:
+                    pass
                 return
             is_gz = False
             if GzipFileCache.accepts_gzip(self.headers.get("Accept-Encoding", "")):
@@ -1637,7 +1641,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 show_cursor=show_cursor,
             )
             if not jpeg_bytes:
-                self._send_json(500, {"ok": False, "error": str(meta.get("error") or "capture_failed")})
+                _audit_action("screen.capture_failed", "", self.client_address[0], str(meta.get("error") or ""))
+                self._send_json(500, {"ok": False, "error": "capture_failed"})
                 return
             self.send_response(200)
             self._send_cors()
@@ -1766,7 +1771,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     ON_HARMONY_PAIRED(phone_ip, phone_port, token, device_name)
                 except Exception as e:
-                    self._send_json(500, {"ok": False, "error": str(e)})
+                    _audit_action("pair_harmony.error", "", self.client_address[0], str(e))
+                    self._send_json(500, {"ok": False, "error": "harmony_pair_failed"})
                     return
             self._send_json(
                 200,
@@ -1948,7 +1954,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 except OSError:
                     pass
                 self.close_connection = True
-                self._send_json(500, {"ok": False, "error": str(e)})
+                _audit_action("upload.error", "", self.client_address[0], str(e))
+                self._send_json(500, {"ok": False, "error": "upload_failed"})
                 return
             finally:
                 _release_upload_path(dest)
@@ -2035,7 +2042,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     self._send_json(400, {"ok": False, "error": "unsupported display mode"})
             except Exception as exc:
-                self._send_json(500, {"ok": False, "error": str(exc)})
+                _audit_action("screen.display_mode.error", caller_id, cip, str(exc))
+                self._send_json(500, {"ok": False, "error": "display_mode_failed"})
             return
 
         if path == "/api/usb/enable":

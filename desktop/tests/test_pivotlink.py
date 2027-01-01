@@ -4226,21 +4226,26 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 self.assertEqual(ctx404.exception.code, 404)
                 ctx404.exception.close()
 
-            # Round 58 (30d6a52 LOW-1): 500 response must not leak local path
+            # Round 58 (30d6a52 LOW-1) & Round 59 (d01150c LOW-1): 500 response must be exact
+            # sanitized JSON even if stdout print raises, and must record via _audit_action.
             with mock.patch.object(
                 tablet_server,
                 "_render_html_with_script_nonce",
                 side_effect=ValueError(r"Expected lowercase attribute-free <script> tag in C:\secret\tablet.html, got b'<SCRIPT>'"),
+            ), mock.patch.object(tablet_server, "_audit_action") as mock_audit, mock.patch(
+                "builtins.print", side_effect=OSError("broken pipe")
             ):
                 req500 = urllib.request.Request(f"http://127.0.0.1:{port}/")
                 with self.assertRaises(urllib.error.HTTPError) as ctx500:
                     urllib.request.urlopen(req500, timeout=3)
                 self.assertEqual(ctx500.exception.code, 500)
-                err_body = ctx500.exception.read().decode("utf-8", errors="replace")
+                import json as _json
+                err_payload = _json.loads(ctx500.exception.read().decode("utf-8"))
                 ctx500.exception.close()
-                self.assertIn("tablet ui template invalid", err_body)
-                self.assertNotIn("secret", err_body)
-                self.assertNotIn("tablet.html", err_body)
+                self.assertEqual(err_payload, {"ok": False, "error": "tablet ui template invalid"})
+                mock_audit.assert_called_once()
+                self.assertEqual(mock_audit.call_args.args[0], "tablet_ui_template_invalid")
+                self.assertIn("secret", mock_audit.call_args.args[3])
         finally:
             srv.shutdown()
             srv.server_close()
@@ -4274,6 +4279,15 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                         with tablet_server._HTML_SPLIT_CACHE_LOCK:
                             self.assertEqual(len(tablet_server._HTML_SPLIT_CACHE), 2)
                             self.assertNotIn(evict_paths[0], tablet_server._HTML_SPLIT_CACHE)
+                            self.assertIn(evict_paths[1], tablet_server._HTML_SPLIT_CACHE)
+                            self.assertIn(evict_paths[2], tablet_server._HTML_SPLIT_CACHE)
+                        # Round 59 (d01150c residual): updating an existing key at full capacity
+                        # must refresh it in-place without evicting the other entry.
+                        Path(evict_paths[1]).write_bytes(b"<html><script>updated_1</script></html>")
+                        out_u1 = tablet_server._render_html_with_script_nonce(evict_paths[1], "EV2")
+                        self.assertEqual(out_u1, b'<html><script nonce="EV2">updated_1</script></html>')
+                        with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                            self.assertEqual(len(tablet_server._HTML_SPLIT_CACHE), 2)
                             self.assertIn(evict_paths[1], tablet_server._HTML_SPLIT_CACHE)
                             self.assertIn(evict_paths[2], tablet_server._HTML_SPLIT_CACHE)
                 finally:
