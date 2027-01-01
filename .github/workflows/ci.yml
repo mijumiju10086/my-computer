@@ -70,6 +70,18 @@ jobs:
           assert win_net_utils.verify_discovery_payload({"proto": 1, "service": "pivotlink", "version": "2.2.4", "host": "10.0.0.2", "port": 19810}, sender_ip="192.168.1.10", now_ts=now) == (False, False)
           print("UDP discovery HMAC v2 & v1 host check OK")
 
+      - name: Verify fly-mouse state machine & A11y invariants
+        shell: python
+        run: |
+          import pathlib
+          html = pathlib.Path("desktop/ui/tablet.html").read_text(encoding="utf-8")
+          assert 'id="flyMouseModal" role="dialog" aria-modal="true"' in html
+          assert "if (!flyRunningIntent) {" in html and "startFlyMouse(flyEngine);" in html
+          assert "Date.now() - flyRecalibPendingTs >= 2000" in html
+          ets = pathlib.Path("harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
+          assert "if (!this.pcConnected) {" in ets
+          print("Fly-mouse state machine & A11y invariants OK")
+
       - name: Compile-check C# Tray & Installer executables
         shell: pwsh
         run: |

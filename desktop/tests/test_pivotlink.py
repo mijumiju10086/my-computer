@@ -3041,7 +3041,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("MyComputerInstaller.cs", ci_yml)
         upload_py = (root / "scripts" / "upload_release.py").read_text(encoding="utf-8")
         self.assertIn("SHA256SUMS.txt", upload_py)
-        self.assertIn("MyComputerTablet.apk", upload_py)
+        self.assertIn("MyComputer-v{ver}-android.apk", upload_py)
         tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
         self.assertIn("GetWindowThreadProcessId", tray_cs)
         build_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
@@ -3864,6 +3864,94 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             stop_udp.set()
             cli.close()
             th_udp.join(timeout=2.0)
+
+    def test_round53_full_audit_fixes(self):
+        import threading
+        import time
+        from pathlib import Path
+
+        import discovery_beacon
+        import server
+        import tablet_server
+
+        root = Path(__file__).resolve().parents[2]
+
+        # HIGH-1 & LOW-4: tablet.html fly-mouse recalibration state machine + modal ARIA
+        html = (root / "desktop" / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertIn('id="flyMouseModal" role="dialog" aria-modal="true"', html)
+        self.assertIn("var flyRecalibPendingTs = 0;", html)
+        self.assertIn("Date.now() - flyRecalibPendingTs >= 2000", html)
+        self.assertIn("if (!flyRunningIntent) {", html)
+        self.assertIn("startFlyMouse(flyEngine);", html)
+        self.assertTrue((root / "docs" / "RELEASE_NOTES_v2.2.4.md").is_file())
+
+        # HIGH-2: upload_release.py aligned assets, fail-closed missing check, URL-encoded name
+        up_py = (root / "scripts" / "upload_release.py").read_text(encoding="utf-8")
+        self.assertIn("MyComputer-v{ver}-android.apk", up_py)
+        self.assertIn("MyComputer-v{ver}-harmony-release.zip", up_py)
+        self.assertIn("urllib.parse.quote(name, safe=\"\")", up_py)
+        self.assertIn("sys.exit(1)", up_py)
+        self.assertNotIn("MyComputerTablet.apk", up_py)
+
+        # MEDIUM-1: bounded connection caps on LAN and local HTTP servers
+        self.assertEqual(tablet_server._ThreadedLANServer._MAX_ACTIVE_CONNS, 64)
+        self.assertEqual(tablet_server._ThreadedLANServer._MAX_CONNS_PER_IP, 16)
+        self.assertEqual(server.ThreadedHTTPServer._MAX_ACTIVE_CONNS, 64)
+
+        # MEDIUM-2: discovery_beacon keeps 2.5s cadence when stop_event is set (not 0.5s)
+        calls = []
+        stop_ev = threading.Event()
+        ready_ev = threading.Event()
+
+        def _fake_sign(*args, **kwargs):
+            calls.append(time.monotonic())
+            return {"proto": 2, "ts": 1700000000, "sig": "0" * 64}
+
+        th = threading.Thread(
+            target=discovery_beacon._run_beacon_cycle,
+            kwargs=dict(
+                app_version="2.2.4",
+                discovery_port=0,
+                sign_fn=_fake_sign,
+                stop_event=stop_ev,
+                bind_host="127.0.0.1",
+                lan_ip_override="127.0.0.1",
+                tablet_port_override=19801,
+                ready_event=ready_ev,
+            ),
+            daemon=True,
+        )
+        th.start()
+        self.assertTrue(ready_ev.wait(timeout=2.0))
+        time.sleep(1.3)
+        stop_ev.set()
+        th.join(timeout=2.0)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(len(calls), 1, f"expected 1 broadcast in 1.3s with stop_event, got {len(calls)}")
+
+        # MEDIUM-3: tablet_server.py CSP + Referrer-Policy on HTML responses
+        ts_py = (root / "desktop" / "tablet_server.py").read_text(encoding="utf-8")
+        self.assertGreaterEqual(ts_py.count('"Content-Security-Policy"'), 2)
+        self.assertGreaterEqual(ts_py.count('"Referrer-Policy", "no-referrer"'), 2)
+
+        # MEDIUM-4: CI fly-mouse state machine & A11y step
+        ci_yml = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("Verify fly-mouse state machine & A11y invariants", ci_yml)
+
+        # MEDIUM-5: THIRD_PARTY_NOTICES.md provenance hashes
+        notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertIn("9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066", notices)
+        self.assertIn("18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E", notices)
+
+        # LOW-3: tray.log rotation in MyComputerTray.cs
+        tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("tray.log.1", tray_cs)
+        self.assertIn("maxLogBytes = 2L * 1024L * 1024L", tray_cs)
+
+        # LOW-5: HarmonyOS startActiveMouseEngine checks pcConnected
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        eng_idx = idx_ets.index("private async startActiveMouseEngine(")
+        self.assertIn("if (!this.pcConnected)", idx_ets[eng_idx:eng_idx + 200])
 
 
 if __name__ == "__main__":

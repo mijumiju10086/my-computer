@@ -2455,6 +2455,16 @@ struct Index {
   }
 
   private async startActiveMouseEngine(engine: 'accel' | 'gyro'): Promise<void> {
+    if (!this.pcConnected) {
+      this.opticalEngine = engine;
+      this.opticalTrackingOk = false;
+      this.opticalRunning = false;
+      this.opticalStatusText = '未连接电脑';
+      this.opticalMetricText = '请先连接后再使用';
+      this.opticalErrorText = '未连接到电脑，请先连接后再启动飞鼠';
+      this.syncVolumeMouseKeys();
+      return;
+    }
     const gen: number = ++this.opticalEngineGen;
     this.opticalEngine = engine;
     this.opticalErrorText = '';

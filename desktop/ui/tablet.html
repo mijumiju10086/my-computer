@@ -1476,7 +1476,7 @@
   <div class="fly-footer">
     <button type="button" class="fly-more-btn" id="flyMoreBtn">更多</button>
   </div>
-  <div class="fly-modal-mask" id="flyMouseModal">
+  <div class="fly-modal-mask" id="flyMouseModal" role="dialog" aria-modal="true" aria-label="飞鼠设置">
     <div class="fly-modal-card">
       <div class="fly-modal-hdr">
         <div class="fly-modal-title-row">
@@ -6708,16 +6708,20 @@
     window.__isFlyMouseResumeWanted = function() {
       return currentScreen === 'flymouse' && flyRunningIntent && !flyPaused;
     };
+    var flyRecalibPendingTs = 0;
     window.__onFlyMouseNativeState = function(ok, error) {
       if (ok) {
         flyRunningIntent = true;
         flyPaused = false;
         setFlyErr('');
         if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
-        if (elStatus) elStatus.textContent = '正在恢复传感器追踪…';
+        if (elStatus && (Date.now() - flyRecalibPendingTs >= 2000)) {
+          elStatus.textContent = '正在恢复传感器追踪…';
+        }
       } else {
         flyRunningIntent = false;
         flyPaused = true;
+        flyRecalibPendingTs = 0;
         setFlyErr(error === '' ? '' : (error || '飞鼠恢复失败，请重新启动'));
         if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
       }
@@ -6893,7 +6897,17 @@
           if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
           return;
         }
+        if (!flyRunningIntent) {
+          flyRecalibPendingTs = Date.now();
+          startFlyMouse(flyEngine);
+          if (elModal) elModal.classList.remove('show');
+          if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+          return;
+        }
         if (flyPaused) {
+          flyPaused = false;
+          flyRecalibPendingTs = Date.now();
+          if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
           try {
             if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMousePaused === 'function') {
               window.AndroidBridge.setFlyMousePaused(false);
@@ -6908,6 +6922,7 @@
           if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
           return;
         }
+        flyRecalibPendingTs = Date.now();
         try {
           if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
             window.AndroidBridge.recalibrateFlyMouse();

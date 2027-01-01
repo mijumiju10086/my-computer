@@ -1,0 +1,21 @@
+# Third-Party Notices & Bundled Binary Provenance
+
+This repository is licensed under the MIT License (see `LICENSE`). The bundled binary assets below are tracked for offline installer reliability and cross-device display/capture interoperability.
+
+## 1. Virtual Display Driver (MttVDD)
+
+- **Repository path**: `desktop/vdd_bundle/VirtualDisplayDriver-x64.Driver.Only.zip`
+- **Size**: `189,381` bytes
+- **SHA-256**: `9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066`
+- **Upstream project**: [VirtualDrivers/Virtual-Display-Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (`x64.Driver.Only` release archive)
+- **Contents**: `MttVDD.dll`, `MttVDD.cat`, `MttVDD.inf`, `vdd_settings.xml`
+- **License**: See upstream repository MIT License.
+- **Verification**: `desktop/vdd_manager.py` validates archive signatures, INF/DLL/XML SHA-256 hashes, and `pnputil` installation status before activating the driver.
+
+## 2. `mc_adb_grab.dex`
+
+- **Repository path**: `desktop/mc_adb_grab.dex`
+- **Size**: `3,844` bytes
+- **SHA-256**: `18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E`
+- **Origin**: Project-local ADB helper dex compiled for low-latency screen frame capture over USB tunnel.
+- **Note**: Retain source build provenance alongside future dex updates so the artifact remains reproducibly auditable.

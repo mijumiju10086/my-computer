@@ -4,6 +4,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -59,19 +60,21 @@ def main() -> None:
     assets = [
         (f"MyComputer-v{ver}-win64.zip", dist_dir / f"MyComputer-v{ver}-win64.zip"),
         (f"MyComputer-Setup-v{ver}-win64.exe", dist_dir / f"MyComputer-Setup-v{ver}-win64.exe"),
-        ("MyComputerTablet.apk", dist_dir / "MyComputerTablet.apk"),
+        (f"MyComputer-v{ver}-android.apk", dist_dir / f"MyComputer-v{ver}-android.apk"),
+        (f"MyComputer-v{ver}-harmony-release.zip", dist_dir / f"MyComputer-v{ver}-harmony-release.zip"),
         ("SHA256SUMS.txt", dist_dir / "SHA256SUMS.txt"),
     ]
+    missing = [name for name, path in assets if not any(a["name"] == name for a in rel["assets"]) and not path.is_file()]
+    if missing:
+        print("ERROR: missing required release asset(s) locally:", ", ".join(missing), file=sys.stderr)
+        sys.exit(1)
     for name, path in assets:
         if any(a["name"] == name for a in rel["assets"]):
             print(name, "exists")
             continue
-        if not path.is_file():
-            print(name, "missing locally:", path)
-            continue
         with open(path, "rb") as fh:
             data = fh.read()
-        up = rel["upload_url"].split("{")[0] + "?name=" + name
+        up = rel["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(name, safe="")
         a = req(up, data, "POST", "application/octet-stream")
         print(name, "uploaded", a["size"])
 

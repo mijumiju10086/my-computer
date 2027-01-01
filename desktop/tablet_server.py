@@ -663,6 +663,63 @@ HARMONY_TOKEN_VERIFIER = None
 class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    _MAX_ACTIVE_CONNS = 64
+    _MAX_CONNS_PER_IP = 16
+
+    def __init__(self, server_address, RequestHandlerClass):
+        self._conn_sem = threading.BoundedSemaphore(self._MAX_ACTIVE_CONNS)
+        self._ip_lock = threading.Lock()
+        self._ip_counts: Dict[str, int] = {}
+        super().__init__(server_address, RequestHandlerClass)
+
+    def _close_rejected(self, request) -> None:
+        try:
+            self.shutdown_request(request)
+        except Exception:
+            try:
+                request.close()
+            except Exception:
+                pass
+
+    def process_request(self, request, client_address):
+        ip = client_address[0] if isinstance(client_address, tuple) and client_address else ""
+        if not self._conn_sem.acquire(blocking=False):
+            self._close_rejected(request)
+            return
+        with self._ip_lock:
+            cur = self._ip_counts.get(ip, 0)
+            if ip and cur >= self._MAX_CONNS_PER_IP:
+                self._conn_sem.release()
+                self._close_rejected(request)
+                return
+            if ip:
+                self._ip_counts[ip] = cur + 1
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            if ip:
+                with self._ip_lock:
+                    nxt = self._ip_counts.get(ip, 1) - 1
+                    if nxt <= 0:
+                        self._ip_counts.pop(ip, None)
+                    else:
+                        self._ip_counts[ip] = nxt
+            self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        ip = client_address[0] if isinstance(client_address, tuple) and client_address else ""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            if ip:
+                with self._ip_lock:
+                    nxt = self._ip_counts.get(ip, 1) - 1
+                    if nxt <= 0:
+                        self._ip_counts.pop(ip, None)
+                    else:
+                        self._ip_counts[ip] = nxt
+            self._conn_sem.release()
 
 
 class TabletHandler(http.server.BaseHTTPRequestHandler):
@@ -836,6 +893,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
+            )
             self.send_header("Vary", "Accept-Encoding")
             if is_gz:
                 self.send_header("Content-Encoding", "gzip")
@@ -1029,6 +1092,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
+            )
             self.send_header("Content-Length", str(len(html_page)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()

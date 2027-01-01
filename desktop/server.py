@@ -2206,6 +2206,33 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    _MAX_ACTIVE_CONNS = 64
+
+    def __init__(self, server_address, RequestHandlerClass):
+        self._conn_sem = threading.BoundedSemaphore(self._MAX_ACTIVE_CONNS)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request, client_address):
+        if not self._conn_sem.acquire(blocking=False):
+            try:
+                self.shutdown_request(request)
+            except Exception:
+                try:
+                    request.close()
+                except Exception:
+                    pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_sem.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_sem.release()
 
 
 def main() -> None:

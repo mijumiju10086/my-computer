@@ -194,7 +194,7 @@ def _run_beacon_cycle(
                     else:
                         sock.sendto(payload, addr)
                 except socket.timeout:
-                    break
+                    continue
                 except OSError as exc:
                     log.debug("UDP discovery recv/send error: %s", exc)
                     break
