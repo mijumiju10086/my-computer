@@ -542,6 +542,39 @@ export class AccelMouseTracker {
     }
   }
 
+  private displayRotation: number = 0;
+  private rmX: number = 0;
+  private rmY: number = 0;
+  private rmZ: number = 0;
+
+  public setDisplayRotation(rotationDeg: number): void {
+    if (!Number.isFinite(rotationDeg)) {
+      return;
+    }
+    const norm: number = ((Math.round(rotationDeg / 90) * 90) % 360 + 360) % 360;
+    if (norm !== this.displayRotation) {
+      this.displayRotation = norm;
+      this.recalibrate();
+    }
+  }
+
+  private remapAxes(x: number, y: number, z: number): void {
+    switch (this.displayRotation) {
+      case 90:
+        this.rmX = y; this.rmY = -x; this.rmZ = z;
+        break;
+      case 180:
+        this.rmX = -x; this.rmY = -y; this.rmZ = z;
+        break;
+      case 270:
+        this.rmX = -y; this.rmY = x; this.rmZ = z;
+        break;
+      default:
+        this.rmX = x; this.rmY = y; this.rmZ = z;
+        break;
+    }
+  }
+
   public setPaused(p: boolean): void {
     const wasPaused: boolean = this.paused;
     this.paused = p;
@@ -701,6 +734,11 @@ export class AccelMouseTracker {
   }
 
   public stop(): void {
+    if (!this.running) {
+      this.stopGyroHelper();
+      this.stopAccelHelper();
+      return;
+    }
     this.running = false;
     this.stopGyroHelper();
     this.stopAccelHelper();
@@ -871,15 +909,20 @@ export class AccelMouseTracker {
       this.hzWindowStart = now;
     }
 
+    this.remapAxes(data.x, data.y, data.z);
+    const rx: number = this.rmX;
+    const ry: number = this.rmY;
+    const rz: number = this.rmZ;
+
     if (this.calibrating) {
       this.gCalibCount++;
-      this.sumWx += data.x; this.sumWy += data.y; this.sumWz += data.z;
-      if (data.x < this.minWx) this.minWx = data.x;
-      if (data.x > this.maxWx) this.maxWx = data.x;
-      if (data.y < this.minWy) this.minWy = data.y;
-      if (data.y > this.maxWy) this.maxWy = data.y;
-      if (data.z < this.minWz) this.minWz = data.z;
-      if (data.z > this.maxWz) this.maxWz = data.z;
+      this.sumWx += rx; this.sumWy += ry; this.sumWz += rz;
+      if (rx < this.minWx) this.minWx = rx;
+      if (rx > this.maxWx) this.maxWx = rx;
+      if (ry < this.minWy) this.minWy = ry;
+      if (ry > this.maxWy) this.maxWy = ry;
+      if (rz < this.minWz) this.minWz = rz;
+      if (rz > this.maxWz) this.maxWz = rz;
       if (this.gCalibCount > 200) {
         this.resetCalibAccumulators();
       }
@@ -891,9 +934,9 @@ export class AccelMouseTracker {
       return;
     }
 
-    const wx: number = data.x - this.gyroBiasX;
-    const wy: number = data.y - this.gyroBiasY;
-    const wz: number = data.z - this.gyroBiasZ;
+    const wx: number = rx - this.gyroBiasX;
+    const wy: number = ry - this.gyroBiasY;
+    const wz: number = rz - this.gyroBiasZ;
 
     if (this.paused) {
       const compWxP: number = wx - this.slowDriftX;
@@ -905,14 +948,14 @@ export class AccelMouseTracker {
       return;
     }
 
-    this.winWx[this.winIdx] = data.x;
-    this.winWy[this.winIdx] = data.y;
-    this.winWz[this.winIdx] = data.z;
+    this.winWx[this.winIdx] = rx;
+    this.winWy[this.winIdx] = ry;
+    this.winWz[this.winIdx] = rz;
     this.winIdx = (this.winIdx + 1) % 18;
     if (this.winCount < 18) this.winCount++;
 
-    this.slowWx[this.slowWIdx] = data.x;
-    this.slowWy[this.slowWIdx] = data.y;
+    this.slowWx[this.slowWIdx] = rx;
+    this.slowWy[this.slowWIdx] = ry;
     this.slowWIdx = (this.slowWIdx + 1) % 150;
     if (this.slowWCount < 150) this.slowWCount++;
 
@@ -1165,16 +1208,21 @@ export class AccelMouseTracker {
       return;
     }
 
+    this.remapAxes(data.x, data.y, data.z);
+    const arx: number = this.rmX;
+    const ary: number = this.rmY;
+    const arz: number = this.rmZ;
+
     if (this.calibrating) {
       this.aCalibCount++;
-      this.sumAx += data.x; this.sumAy += data.y; this.sumAz += data.z;
-      this.sumAxx += data.x * data.x; this.sumAyy += data.y * data.y; this.sumAzz += data.z * data.z;
-      if (data.x < this.minAx) this.minAx = data.x;
-      if (data.x > this.maxAx) this.maxAx = data.x;
-      if (data.y < this.minAy) this.minAy = data.y;
-      if (data.y > this.maxAy) this.maxAy = data.y;
-      if (data.z < this.minAz) this.minAz = data.z;
-      if (data.z > this.maxAz) this.maxAz = data.z;
+      this.sumAx += arx; this.sumAy += ary; this.sumAz += arz;
+      this.sumAxx += arx * arx; this.sumAyy += ary * ary; this.sumAzz += arz * arz;
+      if (arx < this.minAx) this.minAx = arx;
+      if (arx > this.maxAx) this.maxAx = arx;
+      if (ary < this.minAy) this.minAy = ary;
+      if (ary > this.maxAy) this.maxAy = ary;
+      if (arz < this.minAz) this.minAz = arz;
+      if (arz > this.maxAz) this.maxAz = arz;
       if (this.aCalibCount > 200) {
         this.resetCalibAccumulators();
       }
@@ -1194,9 +1242,9 @@ export class AccelMouseTracker {
       ((this.lastGyroTsNs > 0 && Math.abs(data.timestamp - this.lastGyroTsNs) < 250000000) ||
        (now >= this.lastGyroMs && now - this.lastGyroMs < 250));
 
-    const lx: number = data.x - this.accBiasX;
-    const ly: number = data.y - this.accBiasY;
-    const lz: number = data.z - this.accBiasZ;
+    const lx: number = arx - this.accBiasX;
+    const ly: number = ary - this.accBiasY;
+    const lz: number = arz - this.accBiasZ;
     const aMag: number = Math.sqrt(lx * lx + ly * ly + lz * lz);
     const gyroMag: number = gyroFresh ? this.lastGyroMag : 0.0;
 
@@ -1752,6 +1800,10 @@ export class GyroMouseTracker {
   private boundGyroCb: ((data: sensor.GyroscopeResponse) => void) | null = null;
   private boundAccelCb: ((data: sensor.AccelerometerResponse) => void) | null = null;
   private displayRotation: number = 0;
+  private rmX: number = 0;
+  private rmY: number = 0;
+  private rmZ: number = 0;
+  private gyroSampleBuf: sensor.GyroscopeResponse = { x: 0, y: 0, z: 0, timestamp: 0 } as sensor.GyroscopeResponse;
 
   public setDisplayRotation(rotationDeg: number): void {
     if (!Number.isFinite(rotationDeg)) {
@@ -1764,16 +1816,20 @@ export class GyroMouseTracker {
     }
   }
 
-  private remapAxes(x: number, y: number, z: number): [number, number, number] {
+  private remapAxes(x: number, y: number, z: number): void {
     switch (this.displayRotation) {
       case 90:
-        return [y, -x, z];
+        this.rmX = y; this.rmY = -x; this.rmZ = z;
+        break;
       case 180:
-        return [-x, -y, z];
+        this.rmX = -x; this.rmY = -y; this.rmZ = z;
+        break;
       case 270:
-        return [-y, x, z];
+        this.rmX = -y; this.rmY = x; this.rmZ = z;
+        break;
       default:
-        return [x, y, z];
+        this.rmX = x; this.rmY = y; this.rmZ = z;
+        break;
     }
   }
 
@@ -1940,10 +1996,10 @@ export class GyroMouseTracker {
         return;
       }
 
-      const rm: [number, number, number] = this.remapAxes(d.x, d.y, d.z);
-      const ax: number = rm[0];
-      const ay: number = rm[1];
-      const az: number = rm[2];
+      this.remapAxes(d.x, d.y, d.z);
+      const ax: number = this.rmX;
+      const ay: number = this.rmY;
+      const az: number = this.rmZ;
       const mag: number = Math.sqrt(ax * ax + ay * ay + az * az);
       if (mag <= 2.0) {
         return;
@@ -1986,9 +2042,12 @@ export class GyroMouseTracker {
 
     // 2) Attach 100Hz gyroscope (with split-screen/display rotation axis remapping)
     this.boundGyroCb = (data: sensor.GyroscopeResponse) => {
-      const m: [number, number, number] = this.remapAxes(data.x, data.y, data.z);
-      const mapped: sensor.GyroscopeResponse = { x: m[0], y: m[1], z: m[2], timestamp: data.timestamp } as sensor.GyroscopeResponse;
-      this.onSample(mapped);
+      this.remapAxes(data.x, data.y, data.z);
+      this.gyroSampleBuf.x = this.rmX;
+      this.gyroSampleBuf.y = this.rmY;
+      this.gyroSampleBuf.z = this.rmZ;
+      this.gyroSampleBuf.timestamp = data.timestamp;
+      this.onSample(this.gyroSampleBuf);
     };
 
     try {

@@ -2460,8 +2460,32 @@ struct Index {
       this.accelTracker.setDpiScale(this.opticalDpi);
       this.accelTracker.setInvertAxes(this.opticalInvertAxes);
       this.accelTracker.setPaused(this.opticalPaused);
+      try {
+        const dispRot: number = display.getDefaultDisplaySync().rotation * 90;
+        this.accelTracker.setDisplayRotation(dispRot);
+      } catch (_rotErrA) {}
+      if (this.displayChangeCb === null) {
+        this.displayChangeCb = (_id: number) => {
+          try {
+            const rotDeg: number = display.getDefaultDisplaySync().rotation * 90;
+            this.gyroTracker.setDisplayRotation(rotDeg);
+            this.accelTracker.setDisplayRotation(rotDeg);
+          } catch (_rotCbErrA) {}
+        };
+        try {
+          display.on('change', this.displayChangeCb);
+        } catch (_onErrA) {
+          this.displayChangeCb = null;
+        }
+      }
       const err: string = this.accelTracker.start();
       if (err.length > 0) {
+        if (this.displayChangeCb !== null) {
+          try {
+            display.off('change', this.displayChangeCb);
+          } catch (_offErrA) {}
+          this.displayChangeCb = null;
+        }
         this.opticalErrorText = err;
         this.opticalStatusText = '启动失败';
       } else {
@@ -2498,6 +2522,7 @@ struct Index {
         try {
           const rotDeg: number = display.getDefaultDisplaySync().rotation * 90;
           this.gyroTracker.setDisplayRotation(rotDeg);
+          this.accelTracker.setDisplayRotation(rotDeg);
         } catch (_rotCbErr) {}
       };
       try {

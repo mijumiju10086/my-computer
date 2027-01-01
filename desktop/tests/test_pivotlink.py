@@ -3491,6 +3491,98 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         ci_yml = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("Smoke-test UDP discovery HMAC v2 & v1 compatibility", ci_yml)
 
+    def test_round47_remaining_audit_fixes(self):
+        import hashlib
+        import hmac
+        import re
+        import threading
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+
+        # F02: Android ImuMouseTracker resets sensorUnreliableRetryCount in recalibrate() & start()
+        imu_java = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "ImuMouseTracker.java").read_text(encoding="utf-8")
+        recalib_j = imu_java.index("public synchronized void recalibrate()")
+        start_j = imu_java.index("public synchronized String start(String mode)")
+        self.assertIn("sensorUnreliableRetryCount = 0;", imu_java[recalib_j:recalib_j + 400])
+        self.assertIn("sensorUnreliableRetryCount = 0;", imu_java[start_j:start_j + 900])
+
+        # F03: Web tablet.html & Android MainActivity prevent disconnected recalibrate/resume bypass
+        tablet_html = (root / "desktop" / "ui" / "tablet.html").read_text(encoding="utf-8")
+        recal_btn_idx = tablet_html.index("if (elBtnRecalib)")
+        recal_btn_slice = tablet_html[recal_btn_idx:recal_btn_idx + 2200]
+        self.assertIn("if (!authed || !token)", recal_btn_slice)
+        self.assertGreaterEqual(recal_btn_slice.count("syncVolumeMouseBridge()"), 3)
+
+        main_java = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java").read_text(encoding="utf-8")
+        recal_m = main_java.index("public void recalibrateFlyMouse()")
+        self.assertIn("flyMouseRunIntent && t.isRunning()", main_java[recal_m:recal_m + 350])
+        pause_m = main_java.index("public void setFlyMousePaused(final boolean paused)")
+        self.assertIn("if (!flyMouseRunIntent)", main_java[pause_m:pause_m + 450])
+
+        # F05 & F06: Harmony AccelMouseTracker rotation remap, stop idempotency, zero-alloc hot path
+        imu_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets").read_text(encoding="utf-8")
+        accel_cls = imu_ets[imu_ets.index("export class AccelMouseTracker"):imu_ets.index("export class GyroMouseTracker")]
+        self.assertIn("public setDisplayRotation(rotationDeg: number)", accel_cls)
+        self.assertIn("this.remapAxes(data.x, data.y, data.z);", accel_cls)
+        stop_a = accel_cls.index("public stop(): void")
+        self.assertIn("if (!this.running)", accel_cls[stop_a:stop_a + 180])
+        gyro_cls = imu_ets[imu_ets.index("export class GyroMouseTracker"):]
+        self.assertIn("private gyroSampleBuf:", gyro_cls)
+        self.assertNotIn("const mapped: sensor.GyroscopeResponse =", gyro_cls)
+
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertGreaterEqual(idx_ets.count("this.accelTracker.setDisplayRotation("), 3)
+
+        # F07: Harmony LanDiscovery SHA-256 constants match FIPS 180-4 & HMAC-SHA256 structure is RFC 2104
+        lan_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LanDiscovery.ets").read_text(encoding="utf-8")
+        self.assertIn("0x5c", lan_ets)
+        self.assertIn("0x36", lan_ets)
+        self.assertIn("if (keyBytes.length > 64)", lan_ets)
+        m_k = re.search(r"const SHA256_K:\s*number\[\]\s*=\s*\[([^\]]+)\];", lan_ets)
+        self.assertIsNotNone(m_k)
+        k_vals = [int(x.strip(), 16) for x in m_k.group(1).split(",") if x.strip()]
+        self.assertEqual(len(k_vals), 64)
+        self.assertEqual(k_vals[0], 0x428a2f98)
+        self.assertEqual(k_vals[-1], 0xc67178f2)
+        # Cross-check standard Python HMAC-SHA256 vector
+        self.assertEqual(
+            hmac.new(b"key", b"The quick brown fox jumps over the lazy dog", hashlib.sha256).hexdigest(),
+            "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+        )
+
+        # R01 & R05: Extracted discovery_beacon module logs errors and retries without exiting
+        import discovery_beacon
+        import win_net_utils
+
+        self.assertTrue((root / "desktop" / "discovery_beacon.py").is_file())
+        self.assertIn("discovery_beacon", (root / "desktop" / "win_net_utils.py").read_text(encoding="utf-8"))
+        self.assertTrue(callable(win_net_utils.start_pc_discovery_beacon))
+
+        stop_ev = threading.Event()
+        calls = []
+
+        def fake_cycle(ver, port, sign_fn, stop_event=None):
+            calls.append(len(calls) + 1)
+            if len(calls) == 1:
+                raise RuntimeError("transient socket error")
+            stop_event.set()
+
+        with mock.patch.object(discovery_beacon, "_run_beacon_cycle", side_effect=fake_cycle):
+            with self.assertLogs("mycomputer.discovery_beacon", level="WARNING") as cm:
+                th = discovery_beacon.start_pc_discovery_beacon(
+                    "2.2.4",
+                    discovery_port=0,
+                    sign_fn=lambda *a, **kw: {},
+                    stop_event=stop_ev,
+                    retry_delay_s=0.01,
+                )
+                th.join(timeout=2.0)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(calls, [1, 2])
+        self.assertTrue(any("transient socket error" in msg for msg in cm.output))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

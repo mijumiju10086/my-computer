@@ -2283,7 +2283,7 @@ public class MainActivity extends Activity {
         public void recalibrateFlyMouse() {
             synchronized (flyMouseLifecycleLock) {
                 ImuMouseTracker t = imuMouseTracker;
-                if (t != null) {
+                if (t != null && flyMouseRunIntent && t.isRunning()) {
                     t.recalibrate();
                 }
             }
@@ -2307,7 +2307,9 @@ public class MainActivity extends Activity {
                 final String restartError;
                 synchronized (flyMouseLifecycleLock) {
                     ImuMouseTracker t = imuMouseTracker;
-                    if (t == null || !t.isRunning()) {
+                    if (!flyMouseRunIntent) {
+                        restartError = null;
+                    } else if (t == null || !t.isRunning()) {
                         restartError = startFlyMouse(flyMouseMode);
                     } else {
                         t.setPaused(false);

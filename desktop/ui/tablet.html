@@ -6883,6 +6883,16 @@
     if (elBtnRecalib) {
       elBtnRecalib.addEventListener('click', function() {
         vib(10);
+        if (!authed || !token) {
+          flyPaused = true;
+          if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
+          if (elStatus) elStatus.textContent = '未连接电脑';
+          if (elMetric) elMetric.textContent = '请先连接后再使用';
+          setFlyErr('未连接到电脑，请先连接后再校准飞鼠');
+          if (elModal) elModal.classList.remove('show');
+          if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
+          return;
+        }
         if (flyPaused) {
           try {
             if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMousePaused === 'function') {
@@ -6895,6 +6905,7 @@
             }
           } catch (_) {}
           if (elModal) elModal.classList.remove('show');
+          if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
           return;
         }
         try {

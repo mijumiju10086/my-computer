@@ -551,6 +551,7 @@ public class ImuMouseTracker implements SensorEventListener {
         sensorUnreliable = false;
         unreliableSensorMask = 0;
         sensorUnreliableSinceMs = 0L;
+        sensorUnreliableRetryCount = 0;
         if ("gyro".equals(engine)) {
             resetGyroCalib();
             if (running) {
@@ -585,6 +586,7 @@ public class ImuMouseTracker implements SensorEventListener {
         sensorUnreliable = false;
         unreliableSensorMask = 0;
         sensorUnreliableSinceMs = 0L;
+        sensorUnreliableRetryCount = 0;
 
         if ("gyro".equals(engine)) {
             gAhrs.reset();
