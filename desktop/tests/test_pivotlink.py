@@ -4371,9 +4371,13 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             # 2) POST /api/pair_harmony
             audits.clear()
             with mock.patch.object(
+                tablet_server.PAIR_RATE_LIMITER, "allow", return_value=(True, 0)
+            ), mock.patch.object(
                 tablet_server.TABLET_PEERS, "verify_and_consume_pin_ex", return_value=(True, "")
             ), mock.patch.object(
                 tablet_server.PAIR_RATE_LIMITER, "reset"
+            ), mock.patch.object(
+                tablet_server.DEVICE_MANAGER, "register_or_touch"
             ), mock.patch.object(
                 tablet_server, "ON_HARMONY_PAIRED", side_effect=RuntimeError("SECRET_PAIR")
             ), mock.patch.object(
@@ -4399,7 +4403,9 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
 
             # 3) POST /api/upload
             audits.clear()
-            with mock.patch.object(
+            with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(
+                tablet_server, "RECEIVED_DIR", tmpdir
+            ), mock.patch.object(
                 tablet_server.TabletHandler, "_authed", return_value=True
             ), mock.patch.object(
                 tablet_server.TabletHandler, "_authed_peer_id", return_value="peer_up_1"
@@ -4444,15 +4450,6 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             srv.shutdown()
             srv.server_close()
             th.join(timeout=2.0)
-
-        # Clean up any leftover test_r60.bin created by upload mock test
-        try:
-            import os
-            from pathlib import Path as _Path
-            for f in _Path(tablet_server.RECEIVED_DIR).glob("test_r60*.bin"):
-                f.unlink(missing_ok=True)
-        except OSError:
-            pass
 
 
 if __name__ == "__main__":

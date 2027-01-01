@@ -1773,8 +1773,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     ON_HARMONY_PAIRED(phone_ip, phone_port, token, device_name)
                 except Exception as e:
-                    cip = str(self.client_address[0] if self.client_address else "")
-                    _audit_action("pair_harmony.error", "", cip, str(e))
+                    _audit_action("pair_harmony.error", "", client_ip, str(e))
                     self._send_json(500, {"ok": False, "error": "harmony_pair_failed"})
                     return
             self._send_json(
