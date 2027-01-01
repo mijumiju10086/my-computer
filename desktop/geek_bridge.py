@@ -248,7 +248,7 @@ class GeekBridge:
             if proc.stdin:
                 proc.stdin.close()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at geek_bridge.py:248: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         cls._terminate_proc(proc)
 
     @staticmethod
@@ -263,9 +263,9 @@ class GeekBridge:
                 proc.kill()
                 proc.wait(timeout=1.0)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at geek_bridge.py:263: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at geek_bridge.py:265: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _get_session(self, backend: str, target: str) -> _StreamSession:
         dev_key = f"{backend}:{target}"
@@ -371,7 +371,7 @@ class GeekBridge:
             try:
                 s.close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at geek_bridge.py:371: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def auto_connect_hdc_wireless(self, fallback_ip: str = "", force: bool = False) -> Optional[str]:
         now = time.time()
@@ -744,18 +744,18 @@ class GeekBridge:
                                         self._last_frame_ts = sess.last_frame_ts
                                         sess.frame_cond.notify_all()
                             except Exception as _exc:
-                                _mc_logger.debug("suppressed %s at geek_bridge.py:744: %s", type(_exc).__name__, _exc)
+                                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                         in_frame = False
                         chunks = []
                     elif in_frame:
                         chunks.append(line)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at geek_bridge.py:750: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         finally:
             try:
                 stdout.close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at geek_bridge.py:755: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             self._terminate_proc(proc)
             with sess.lock:
                 if sess.proc is proc:
@@ -847,7 +847,7 @@ class GeekBridge:
                         self.screen_height = ph
                         self._device_sizes[f"adb:{target}"] = (pw, ph)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at geek_bridge.py:847: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 data = raw_png
                 if Image is not None:
                     try:
@@ -862,7 +862,7 @@ class GeekBridge:
                             img.convert("RGB").save(buf, format="JPEG", quality=quality)
                             data = buf.getvalue()
                     except Exception as _exc:
-                        _mc_logger.debug("suppressed %s at geek_bridge.py:862: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 self._last_frame = data
                 self._last_frame_ts = time.time()
                 return data, None
@@ -885,7 +885,7 @@ class GeekBridge:
                         self._last_frame_ts = time.time()
                         return raw, None
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at geek_bridge.py:885: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
             # Fallback path: classic snapshot_display + file recv
             rc, out, err = self._run(["-t", target, "shell", f"snapshot_display -w {sw} -h {sh} -f {remote_path}"], timeout=8.0)
@@ -1046,7 +1046,7 @@ class GeekBridge:
             with open(meta_path, "w", encoding="utf-8") as f:
                 _json.dump({"backend": backend, "serial": target, "label": label}, f, ensure_ascii=False)
         except OSError as _exc:
-            _mc_logger.debug("suppressed %s at geek_bridge.py:1046: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _read_device_photo_meta(self, folder: str) -> Tuple[str, str]:
         meta_path = os.path.join(self.synced_photos_dir, folder, ".device_meta.json")
@@ -1057,7 +1057,7 @@ class GeekBridge:
                     d = _json.load(f)
                 return str(d.get("backend") or ""), str(d.get("label") or folder)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at geek_bridge.py:1057: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         if folder.startswith("adb_"):
             return "adb", f"平板 ADB · {folder[4:]}"
         if folder.startswith("hdc_"):
@@ -1253,7 +1253,7 @@ class GeekBridge:
                     if os.path.exists(part_dest):
                         os.unlink(part_dest)
                 except OSError as _exc:
-                    _mc_logger.debug("suppressed %s at geek_bridge.py:1253: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 errors.append(f"{fname}: {err_p or out_p}")
 
         self._prune_thumbnails(max_thumbs=500)
@@ -1292,21 +1292,21 @@ class GeekBridge:
                     try:
                         os.unlink(fpath)
                     except OSError as _exc:
-                        _mc_logger.debug("suppressed %s at geek_bridge.py:1292: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     continue
                 try:
                     survivors.append((os.path.getmtime(fpath), fpath))
                 except OSError as _exc:
-                    _mc_logger.debug("suppressed %s at geek_bridge.py:1297: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             if len(survivors) > max_thumbs:
                 survivors.sort(key=lambda x: x[0])
                 for _, fpath in survivors[: len(survivors) - max_thumbs]:
                     try:
                         os.unlink(fpath)
                     except OSError as _exc:
-                        _mc_logger.debug("suppressed %s at geek_bridge.py:1304: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at geek_bridge.py:1306: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _ensure_thumbnail(self, img_path: str, thumb_key: str = "") -> Optional[str]:
         if Image is None:

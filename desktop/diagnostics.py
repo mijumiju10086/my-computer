@@ -41,7 +41,7 @@ def check_local_port(port: int, host: str = "127.0.0.1", timeout: float = 0.25) 
         try:
             s.close()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at diagnostics.py:41: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def discover_lan_ipv4s() -> List[str]:
@@ -56,14 +56,14 @@ def discover_lan_ipv4s() -> List[str]:
         finally:
             s.close()
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at diagnostics.py:56: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
             if is_rfc1918_ipv4(ip) and ip not in found:
                 found.append(ip)
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at diagnostics.py:63: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return found
 
 
@@ -79,7 +79,7 @@ def check_windows_firewall_rules(ports: Sequence[int] = DEFAULT_PORTS) -> Tuple[
             if 0 < n < len(buf) and buf.value.strip():
                 sys32 = buf.value.strip()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at diagnostics.py:79: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         netsh_exe = os.path.join(sys32, "netsh.exe")
         res = subprocess.run(
             [netsh_exe, "advfirewall", "firewall", "show", "rule", "name=all", "dir=in"],
@@ -165,7 +165,7 @@ def run_diagnostics(
             import bt_bridge
             bt_supported_fallback = bool(getattr(bt_bridge, "BT_SUPPORTED", False))
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at diagnostics.py:165: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         bt = {"supported": bt_supported_fallback, "running": False}
     bt_sup = bool(bt.get("supported"))
     bt_run = bool(bt.get("running"))

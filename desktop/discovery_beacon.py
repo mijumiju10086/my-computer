@@ -204,7 +204,7 @@ def _run_beacon_cycle(
         try:
             sock.close()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at discovery_beacon.py:204: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def start_pc_discovery_beacon(

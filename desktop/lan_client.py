@@ -74,12 +74,12 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
             finally:
                 probe.close()
         except OSError as _exc:
-            _mc_logger.debug("suppressed %s at lan_client.py:74: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         for host in targets:
             try:
                 sock.sendto(probe_bytes, (host, DISCOVERY_PORT))
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at lan_client.py:79: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -125,6 +125,7 @@ class PivotLinkClient:
         tls_port: int = 0,
         tls_cert_sha256: str = "",
         require_tls: bool = False,
+        on_tls_info: Optional[Callable[[int, str], None]] = None,
     ) -> None:
         self.host = host.strip()
         self.port = int(port)
@@ -134,6 +135,7 @@ class PivotLinkClient:
         self.tls_cert_sha256 = (tls_cert_sha256 or "").strip().upper().replace(":", "")
         self.require_tls = bool(require_tls)
         self.tls_locked = bool(self.tls_port > 0 and len(self.tls_cert_sha256) == 64)
+        self._on_tls_info = on_tls_info
 
     def _open_conn(self, timeout: float) -> http.client.HTTPConnection:
         if self.tls_port > 0 and len(self.tls_cert_sha256) == 64:
@@ -154,6 +156,8 @@ class PivotLinkClient:
             self.tls_port = adv_port
             self.tls_cert_sha256 = adv_fp
             self.tls_locked = True
+            if self._on_tls_info is not None:
+                self._on_tls_info(adv_port, adv_fp)
         elif self.tls_locked:
             raise ssl.SSLError("peer dropped TLS advertisement after lock (downgrade blocked)")
 
@@ -238,7 +242,6 @@ class PivotLinkClient:
         conn = self._open_conn(timeout=upload_timeout)
         try:
             conn.putrequest("POST", "/api/files/upload")
-            conn.putheader("Host", f"{self.host}:{self.tls_port if self.tls_locked else self.port}")
             conn.putheader("Connection", "close")
             conn.putheader("Content-Type", "application/octet-stream")
             conn.putheader("Content-Length", str(size))
@@ -307,7 +310,7 @@ class PivotLinkClient:
                     if os.path.exists(dest_path):
                         os.unlink(dest_path)
                 except OSError as _exc:
-                    _mc_logger.debug("suppressed %s at lan_client.py:307: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 return {
                     "ok": False,
                     "error": f"incomplete download ({got}/{total} bytes)",

@@ -126,7 +126,7 @@ def _register_win32_spp_sdp(channel: int) -> Optional[tuple]:
         if rc == 0:
             return (ws2, qs, guid, sa, csaddr)
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at bt_bridge.py:126: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return None
 
 
@@ -137,7 +137,7 @@ def _unregister_win32_spp_sdp(state: Optional[tuple]) -> None:
         ws2, qs, _guid, _sa, _csaddr = state
         ws2.WSASetServiceW(ctypes.byref(qs), 2, 0)  # RNRSERVICE_DELETE = 2
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at bt_bridge.py:137: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 class BluetoothSppServer:
@@ -165,7 +165,7 @@ class BluetoothSppServer:
             try:
                 self._on_log(msg)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at bt_bridge.py:165: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
@@ -210,7 +210,7 @@ class BluetoothSppServer:
                         try:
                             s.close()
                         except Exception as _exc:
-                            _mc_logger.debug("suppressed %s at bt_bridge.py:210: %s", type(_exc).__name__, _exc)
+                            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             if srv is None:
                 with self._lock:
                     self._error = f"未检测到可用蓝牙适配器或端口绑定失败: {last_err}"
@@ -249,12 +249,12 @@ class BluetoothSppServer:
             try:
                 s.close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at bt_bridge.py:249: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         for c in conns:
             try:
                 c.close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at bt_bridge.py:254: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _accept_loop(self) -> None:
         while True:
@@ -282,7 +282,7 @@ class BluetoothSppServer:
                     try:
                         s.close()
                     except Exception as _exc:
-                        _mc_logger.debug("suppressed %s at bt_bridge.py:282: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 _unregister_win32_spp_sdp(sdp_state)
                 break
             threading.Thread(
@@ -343,7 +343,7 @@ class BluetoothSppServer:
                                 try:
                                     self._on_clipboard(clip)
                                 except Exception as _exc:
-                                    _mc_logger.debug("suppressed %s at bt_bridge.py:343: %s", type(_exc).__name__, _exc)
+                                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                             set_clipboard_text(clip)
                         self._send(conn, {"ok": True})
                     elif mtype == "clipboard_get":
@@ -355,12 +355,12 @@ class BluetoothSppServer:
                     else:
                         self._send(conn, {"ok": False, "error": "unknown_type"})
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at bt_bridge.py:355: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         finally:
             try:
                 conn.close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at bt_bridge.py:360: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             with self._lock:
                 if hasattr(self, "_client_socks"):
                     self._client_socks.discard(conn)
@@ -374,4 +374,4 @@ class BluetoothSppServer:
             raw = (json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8")
             conn.sendall(raw)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at bt_bridge.py:374: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)

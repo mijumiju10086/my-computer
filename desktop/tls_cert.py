@@ -38,7 +38,7 @@ def _windows_system32_dir() -> str:
                 if val:
                     return val
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tls_cert.py:38: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
 
 
@@ -222,7 +222,7 @@ def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> N
             try:
                 os.unlink(tmp)
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at tls_cert.py:222: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
@@ -288,12 +288,12 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
                 try:
                     os.replace(key_bak, key_path)
                 except OSError as _exc:
-                    _mc_logger.debug("suppressed %s at tls_cert.py:288: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             elif os.path.exists(key_path):
                 try:
                     os.unlink(key_path)
                 except OSError as _exc:
-                    _mc_logger.debug("suppressed %s at tls_cert.py:293: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             raise
         return fp
     finally:
@@ -302,7 +302,7 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
                 if os.path.exists(p_clean):
                     os.unlink(p_clean)
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at tls_cert.py:302: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def ensure_lan_tls_cert(
@@ -328,7 +328,7 @@ def ensure_lan_tls_cert(
                 if ctx is not None:
                     return cert_path, key_path, fp
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tls_cert.py:328: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     try:
         os.makedirs(data_dir, exist_ok=True)
@@ -346,7 +346,7 @@ def ensure_lan_tls_cert(
                 ),
             )
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tls_cert.py:346: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         return cert_path, key_path, fp
     except Exception:
         return None, None, ""

@@ -128,7 +128,7 @@ def _release_gdi_cache() -> None:
         if _gdi_hdc_screen:
             user32.ReleaseDC(None, _gdi_hdc_screen)
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at screen_stream.py:128: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     _gdi_hdc_screen = None
     _gdi_hdc_mem = None
 
@@ -148,7 +148,7 @@ if IS_WINDOWS:
         try:
             user32.SetProcessDPIAware()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at screen_stream.py:148: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     SRCCOPY = 0x00CC0020
     CAPTUREBLT = 0x40000000
@@ -312,7 +312,7 @@ if IS_WINDOWS:
             release_fn = _COM_RELEASE_FUNC(vtable[2])
             release_fn(ptr)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at screen_stream.py:312: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _ensure_gdiplus() -> bool:
         global _gdiplus_token
@@ -507,7 +507,7 @@ def capture_jpeg(
                     _last_frame_meta = meta
                     return dx_jpg, dict(meta)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at screen_stream.py:507: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
         if not _ensure_gdiplus():
             return None, {"error": "gdiplus_init_failed"}
@@ -564,7 +564,7 @@ def capture_jpeg(
                         try:
                             gdi32.DeleteObject(old_cached)
                         except Exception as _exc:
-                            _mc_logger.debug("suppressed %s at screen_stream.py:564: %s", type(_exc).__name__, _exc)
+                            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 hbmp = gdi32.CreateCompatibleBitmap(hdc_screen, out_w, out_h)
                 if not hbmp:
                     _release_gdi_cache()
@@ -594,7 +594,7 @@ def capture_jpeg(
                 try:
                     _draw_cursor_on_dc(hdc_mem, src_l, src_t, src_w, src_h, out_w, out_h)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at screen_stream.py:594: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
             # Deselect bitmap before handing HBITMAP to GDI+
             gdi32.SelectObject(hdc_mem, old_bmp)

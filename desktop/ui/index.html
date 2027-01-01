@@ -4039,9 +4039,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) refr
 
 // Delegated event dispatcher (CSP nonce-strict, zero unsafe-inline / zero eval)
 const _EV_HANDLERS = {
-  copyHistory: (el) => copyHistory(Number(el.dataset.evArg)),
-  repushHistory: (el) => repushHistory(Number(el.dataset.evArg)),
-  selectBgPreset: (el) => selectBgPreset(el.dataset.evArg),
+  copyHistory: function() { copyHistory(Number(this.dataset.evArg)); },
+  repushHistory: function() { repushHistory(Number(this.dataset.evArg)); },
+  selectBgPreset: function() { selectBgPreset(this.dataset.evArg); },
   h0: function(event) { unpairDevice() },
   h1: function(event) { switchTab('home', this) },
   h2: function(event) { switchTab('clip', this) },

@@ -153,7 +153,7 @@ if os.path.isfile(_old_peers_path) and not os.path.isfile(PEERS_FILE):
         with open(_old_peers_path, "rb") as _src, open(PEERS_FILE, "wb") as _dst:
             _dst.write(_src.read())
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at tablet_server.py:153: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 RECEIVED_DIR = os.path.join(DATA_DIR, "received_files")
 try:
     os.makedirs(RECEIVED_DIR, exist_ok=True)
@@ -216,7 +216,7 @@ def record_file_source(filename: str, device_id: str, device_name: str, device_t
                 if os.path.exists(tmp):
                     os.unlink(tmp)
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:216: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def _resolve_peer_name(peer_id: str) -> str:
@@ -227,7 +227,7 @@ def _resolve_peer_name(peer_id: str) -> str:
             if p.get("id") == peer_id:
                 return str(p.get("alias") or p.get("name") or "平板")
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at tablet_server.py:227: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return "平板"
 ON_AUDIT_EVENT = None
 ON_HARMONY_REVOKED = None
@@ -294,7 +294,7 @@ def _audit_action(action: str, peer_id: str, client_ip: str, detail: str = "") -
         try:
             ON_AUDIT_EVENT(action, peer_id, client_ip, detail)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tablet_server.py:294: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def _sha256(s: str) -> str:
@@ -363,13 +363,13 @@ def detect_pc_lan_ip() -> str:
             if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
                 candidates.append(ip)
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at tablet_server.py:363: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     for ip in candidates:
         try:
             if ipaddress.ip_address(ip).is_private:
                 return ip
         except ValueError as _exc:
-            _mc_logger.debug("suppressed %s at tablet_server.py:369: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     if candidates:
         return candidates[0]
     # Fallback: local RFC1918 route table lookup (never sends packets on UDP connect)
@@ -384,7 +384,7 @@ def detect_pc_lan_ip() -> str:
             finally:
                 s.close()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tablet_server.py:384: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return "127.0.0.1"
 
 
@@ -427,7 +427,7 @@ class TabletPeerStore:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:427: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def resolve_peer_id(self, token: str) -> str:
         if not token:
@@ -546,11 +546,11 @@ class TabletPeerStore:
             try:
                 DEVICE_MANAGER.revoke_device(old_id)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:546: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             try:
                 revoke_screen_tickets_for_peer(old_id)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:550: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         return token, peer_id, ""
 
     def pair_with_id(self, pin: str, device_name: str, client_ip: str = "global", client_id: str = "") -> Tuple[Optional[str], str]:
@@ -689,7 +689,7 @@ def _sync_devices_from_peers() -> None:
             if item.get("alias"):
                 DEVICE_MANAGER.rename_device(pid, str(item.get("alias")))
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at tablet_server.py:689: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 _sync_devices_from_peers()
@@ -720,7 +720,7 @@ class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             try:
                 request.close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:720: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def process_request(self, request, client_address):
         ip = client_address[0] if isinstance(client_address, tuple) and client_address else ""
@@ -772,7 +772,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.connection.settimeout(30.0)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tablet_server.py:772: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -863,7 +863,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     cip = str(self.client_address[0] if self.client_address else "").strip()
                     pid = f"harmony:{cip}" if cip else "harmony_paired"
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:863: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         req_scope = screen_ticket_scope or ("cmd" if allow_screen_ticket else None)
         if not pid and req_scope:
             stik = (self.headers.get("X-Screen-Ticket") or "").strip()
@@ -886,7 +886,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     DEVICE_MANAGER.register_or_touch(device_id=pid, remote_ip=cip)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:886: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         return pid
 
     def _is_extended_display_forbidden(self, peer_id: str) -> bool:
@@ -938,7 +938,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     print(f"[tablet] error: {exc}", flush=True)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:938: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 self._send_json(500, {"ok": False, "error": "tablet ui template invalid"})
                 return
             is_gz = False
@@ -1337,7 +1337,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                         sndbuf = 524288 if max_w >= 1600 else 262144
                         self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, sndbuf)
                     except OSError as _exc:
-                        _mc_logger.debug("suppressed %s at tablet_server.py:1337: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     b_sep = f"--{boundary}\r\n".encode("ascii")
                     self.wfile.write(b_sep)
                     self.wfile.flush()
@@ -1409,12 +1409,12 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                                     break
                                 dirty_ev.wait(min(rem, 0.02))
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError) as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:1409: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             finally:
                 try:
                     notify_extended_stream_state(mon_idx, False)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:1414: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 with _ACTIVE_STREAMS_LOCK:
                     _ACTIVE_STREAMS.pop(stream_id, None)
             return
@@ -1554,7 +1554,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                         items.append({"name": fn, "size": st.st_size, "mtime": int(st.st_mtime)})
                 items.sort(key=lambda x: x["mtime"], reverse=True)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:1554: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             self._send_json(200, {"ok": True, "files": items[:30]})
             return
 
@@ -1589,7 +1589,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 524288)
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:1589: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             with open(fp, "rb") as f:
                 while True:
                     chunk = f.read(524288)
@@ -1699,7 +1699,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     allow_unrevoke=True,
                 )
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:1699: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             self._send_json(
                 200,
                 {
@@ -1770,7 +1770,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     allow_unrevoke=True,
                 )
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:1770: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             if callable(ON_HARMONY_PAIRED):
                 try:
                     ON_HARMONY_PAIRED(phone_ip, phone_port, token, device_name)
@@ -1841,9 +1841,9 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                         try:
                             ON_TABLET_CLIPBOARD(txt)
                         except Exception as _exc:
-                            _mc_logger.debug("suppressed %s at tablet_server.py:1841: %s", type(_exc).__name__, _exc)
+                            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     except Exception as _exc:
-                        _mc_logger.debug("suppressed %s at tablet_server.py:1843: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 set_clipboard_text(txt)
             self._send_json(200, {"ok": True})
             return
@@ -1930,7 +1930,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             try:
                 self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
             except OSError as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:1930: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             try:
                 with open(part_path, "wb") as out:
                     while remaining > 0:
@@ -1943,7 +1943,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     try:
                         os.unlink(part_path)
                     except OSError as _exc:
-                        _mc_logger.debug("suppressed %s at tablet_server.py:1943: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     self.close_connection = True
                     self._send_json(400, {"ok": False, "error": "incomplete upload"})
                     return
@@ -1956,7 +1956,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     if os.path.exists(part_path):
                         os.unlink(part_path)
                 except OSError as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:1956: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                 self.close_connection = True
                 cip = str(self.client_address[0] if self.client_address else "")
                 try:
@@ -2123,7 +2123,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     ON_HARMONY_REVOKED(did)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:2123: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             self._send_json(
                 200,
                 {"ok": bool(ok_peer or res.get("ok")), "deviceId": did, "revokedTickets": revoked_tickets},
@@ -2147,7 +2147,7 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 try:
                     ON_HARMONY_REVOKED(did)
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at tablet_server.py:2147: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             self._send_json(200, {"ok": bool(ok or dm_res.get("ok")), "revokedTickets": revoked_tickets})
             return
 
@@ -2176,7 +2176,7 @@ class _ThreadedHTTPSLANServer(_ThreadedLANServer):
             try:
                 (tls_sock or request).close()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:2176: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             return
         super().process_request_thread(tls_sock, client_address)
 
@@ -2193,13 +2193,13 @@ def start_tablet_server() -> Dict[str, Any]:
         try:
             start_vdd_disconnect_watchdog()
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at tablet_server.py:2193: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         # Pre-warm DXGI + D3D11 + GDI+ with exact primary monitor target_rect so first mirroring frame avoids ~146ms cold-start
         def _bg_warmup_dxgi() -> None:
             try:
                 capture_jpeg(monitor_idx=0, max_width=1280, quality=70, show_cursor=True, force_fresh=True)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at tablet_server.py:2199: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         threading.Thread(target=_bg_warmup_dxgi, daemon=True, name="DxgiWarmup").start()
         try:
             cert_path, key_path, fp = ensure_lan_tls_cert(DATA_DIR, [lan_ip])

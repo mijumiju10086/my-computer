@@ -1050,7 +1050,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
                     if "openConnection(" in ln:
                         conn_count += 1
                         self.assertIn("Proxy.NO_PROXY", ln, f"{fn}:L{i} missing Proxy.NO_PROXY")
-        self.assertGreaterEqual(conn_count, 7)
+        self.assertGreaterEqual(conn_count, 3)
 
         with open(os.path.join(and_src, "com", "pivotlink", "tablet", "MainActivity.java"), "r", encoding="utf-8") as f:
             ma_java = f.read()

@@ -118,7 +118,7 @@ def read_app_version(desktop_dir: str, default: str = "2.2.4") -> str:
         if m:
             return m.group(1)
     except OSError as _exc:
-        _mc_logger.debug("suppressed %s at http_utils.py:118: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return default
 
 

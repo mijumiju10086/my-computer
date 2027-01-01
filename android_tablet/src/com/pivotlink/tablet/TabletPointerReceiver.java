@@ -301,8 +301,7 @@ public class TabletPointerReceiver {
             String payloadText = text == null ? "" : text;
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/clipboard");
-                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn = openPhoneHttpConnection(host, "/api/clipboard");
                 conn.setRequestMethod("POST");
                 conn.setDoOutput(true);
                 conn.setConnectTimeout(3000);
@@ -361,8 +360,7 @@ public class TabletPointerReceiver {
             }
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/files/list");
-                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn = openPhoneHttpConnection(host, "/api/files/list");
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(5000);
@@ -420,8 +418,7 @@ public class TabletPointerReceiver {
             byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/ring");
-                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn = openPhoneHttpConnection(host, "/api/ring");
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(4500);
@@ -468,8 +465,7 @@ public class TabletPointerReceiver {
             byte[] bodyBytes = (cmdJson != null ? cmdJson : "{}").getBytes(StandardCharsets.UTF_8);
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/cmd");
-                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn = openPhoneHttpConnection(host, "/api/cmd");
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(1500);
                 conn.setReadTimeout(2500);
@@ -545,8 +541,15 @@ public class TabletPointerReceiver {
             public void run() {
                 HttpURLConnection conn = null;
                 try {
-                    URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/pair");
-                    conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                    String prevHost = sanitizeHost(prefs.getString(KEY_HOST, ""));
+                    if (!prevHost.isEmpty() && !prevHost.equals(host)) {
+                        prefs.edit()
+                                .remove(KEY_TLS_PORT)
+                                .remove(KEY_TLS_SHA256)
+                                .remove(KEY_TLS_LOCKED)
+                                .apply();
+                    }
+                    conn = openPhoneHttpConnection(host, "/api/pair");
                     conn.setInstanceFollowRedirects(false);
                     conn.setRequestMethod("POST");
                     conn.setConnectTimeout(3500);
@@ -585,6 +588,7 @@ public class TabletPointerReceiver {
                             emitStatus();
                             return;
                         }
+                        recordPhoneTlsInfo(res);
                         prefs.edit()
                                 .putString(KEY_HOST, host)
                                 .putString(KEY_TOKEN, tok)
@@ -641,6 +645,11 @@ public class TabletPointerReceiver {
         closeActiveSockets();
         connected = false;
         transport = "offline";
+        prefs.edit()
+                .remove(KEY_TLS_PORT)
+                .remove(KEY_TLS_SHA256)
+                .remove(KEY_TLS_LOCKED)
+                .apply();
         TabletCursorService svc = TabletCursorService.getInstance();
         if (svc != null) {
             svc.handleReleaseAll();

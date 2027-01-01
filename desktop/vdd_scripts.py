@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 import pathlib
-from typing import Callable, Optional, Sequence
+from typing import Callable, Iterable, Optional
 
 
 def build_vdd_install_script(
@@ -19,7 +19,7 @@ def build_vdd_install_script(
     pinned_dll_sha: str,
     pinned_inf_sha: str,
     pinned_xml_sha: str,
-    cert_thumbprints: Sequence[str],
+    cert_thumbprints: Iterable[str],
 ) -> pathlib.Path:
     custom = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
     if custom:

@@ -242,7 +242,7 @@ def detect_virtual_displays(adapter_names: Optional[Sequence[str]] = None) -> Di
                 if 0 < n < len(buf) and buf.value.strip():
                     sys32 = buf.value.strip()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at usb_tunnel.py:242: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             ps_exe = os.path.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")
             res = subprocess.run(
                 [

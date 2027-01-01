@@ -1,16 +1,18 @@
-# Release obfuscation rules (enable=false in build-profile.json5 until
-# verified with a full DevEco Studio signed release smoke test on device).
+# Release obfuscation rules (enable=true in build-profile.json5).
+# Verified with DevEco Studio release CompileArkTS + PackageHap (unsigned HAP).
+# Note: signed on-device release smoke test still requires matching .sign bundleName.
 -enable-property-obfuscation
 -enable-toplevel-obfuscation
 -enable-filename-obfuscation
 -enable-export-obfuscation
 
-# Preserve EntryAbility lifecycle & exported protocol/serialization field names
+# Preserve EntryAbility lifecycle, JSON wire protocol, persistence, and UI model field names
 -keep-property-name
 ok
 error
 code
 token
+tokenHash
 nonce
 sig
 proto
@@ -22,4 +24,62 @@ ts
 retryAfter
 deviceId
 deviceName
+device
 paired
+pairedAt
+pairedCount
+pin
+name
+text
+action
+duration
+silent
+size
+mtime
+direction
+updatedAt
+seq
+id
+pcName
+seenAt
+verified
+battery
+charging
+geekMode
+ringing
+ringSilentDefault
+uinputReady
+tlsPort
+tlsCertSha256
+tlsRequired
+fails
+lockedUntil
+peer
+locked
+type
+theme
+color1
+color2
+color3
+angle
+preset
+customOverride
+ticket
+cmdTicket
+includeCmd
+cmd
+dx
+dy
+delta
+button
+key
+mods
+count
+items
+files
+msg
+status
+transport
+url
+httpsPort
+tlsActive

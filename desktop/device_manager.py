@@ -29,7 +29,7 @@ def infer_transport_from_ip(remote_ip: str, hint: str = "") -> str:
         if addr.is_private:
             return "wifi"
     except ValueError as _exc:
-        _mc_logger.debug("suppressed %s at device_manager.py:29: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return "unknown"
 
 
@@ -104,7 +104,7 @@ class DeviceManager:
             try:
                 self._on_revoke(did)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at device_manager.py:104: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         if not rec:
             return {"ok": False, "error": "设备不存在或已解绑"}
         return {"ok": True, "revokedDeviceId": did}

@@ -166,7 +166,7 @@ def _windows_system32_dir() -> str:
                 if val:
                     return val
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at win_net_utils.py:166: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
 
 
@@ -227,7 +227,7 @@ def _probe_network_profile_sync() -> str:
                 return any(k in low for k in ("public", "any", "公用", "任何"))
             both_rules_cover_public = _covers_public(out1) and _covers_public(out2)
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at win_net_utils.py:227: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     if has_public_adapter is True:
         prof = "Allowed" if both_rules_cover_public else "Public"
@@ -253,7 +253,7 @@ def _start_net_profile_monitor() -> None:
             try:
                 _probe_network_profile_sync()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at win_net_utils.py:253: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             _net_profile_wake.wait(45.0)
             _net_profile_wake.clear()
 

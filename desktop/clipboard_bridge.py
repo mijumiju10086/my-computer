@@ -107,7 +107,7 @@ def get_clipboard_text() -> str:
             except FileNotFoundError:
                 continue
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at clipboard_bridge.py:107: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return ""
 
 
@@ -177,7 +177,7 @@ def set_clipboard_text(text: str) -> bool:
             except FileNotFoundError:
                 continue
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at clipboard_bridge.py:177: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return False
 
 
@@ -297,7 +297,7 @@ def _png_to_dib(png: bytes) -> bytes:
                 if bf_off + stride * abs(bh) <= len(png):
                     return png[14:]
         except struct.error as _exc:
-            _mc_logger.debug("suppressed %s at clipboard_bridge.py:297: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         return b""
     if not png.startswith(b"\x89PNG\r\n\x1a\n"):
         return b""
@@ -575,4 +575,4 @@ class ClipboardWatcher:
                 if text_changed:
                     self.on_local_text(cur)
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at clipboard_bridge.py:575: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)

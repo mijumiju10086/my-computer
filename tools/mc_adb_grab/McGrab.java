@@ -32,20 +32,43 @@ public final class McGrab {
         }
     }
 
+    private static final int MAX_DIMENSION = 16384;
+    private static final long MAX_PIXEL_BYTES = 128L * 1024L * 1024L;
+
     private static byte[] captureOnce(int maxWidth, int quality) throws Exception {
         Process proc = new ProcessBuilder("/system/bin/screencap").start();
-        BufferedInputStream in = new BufferedInputStream(proc.getInputStream());
-        byte[] header = new byte[12];
-        readFully(in, header, header.length);
-        ByteBuffer hb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
-        int width = hb.getInt();
-        int height = hb.getInt();
-        hb.getInt(); // pixel format (RGBA_8888)
+        BufferedInputStream in = null;
+        int width;
+        int height;
+        byte[] raw;
+        try {
+            in = new BufferedInputStream(proc.getInputStream());
+            byte[] header = new byte[12];
+            readFully(in, header, header.length);
+            ByteBuffer hb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN);
+            width = hb.getInt();
+            height = hb.getInt();
+            hb.getInt(); // pixel format (RGBA_8888)
 
-        int pixelBytes = width * height * 4;
-        byte[] raw = new byte[pixelBytes];
-        readFully(in, raw, raw.length);
-        proc.waitFor();
+            if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                throw new IOException("Invalid screencap dimensions: " + width + "x" + height);
+            }
+            long pixelBytesLong = (long) width * (long) height * 4L;
+            if (pixelBytesLong <= 0L || pixelBytesLong > MAX_PIXEL_BYTES) {
+                throw new IOException("Screencap frame exceeds safety limit: " + pixelBytesLong);
+            }
+            raw = new byte[(int) pixelBytesLong];
+            readFully(in, raw, raw.length);
+            proc.waitFor();
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
+            }
+            proc.destroy();
+        }
 
         Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         bmp.copyPixelsFromBuffer(ByteBuffer.wrap(raw));

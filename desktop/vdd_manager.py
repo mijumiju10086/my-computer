@@ -59,7 +59,7 @@ def _windows_system32_dir() -> str:
                 if val:
                     return val
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at vdd_manager.py:59: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
 
 
@@ -90,7 +90,7 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
             creationflags=0x08000000,
         )
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at vdd_manager.py:90: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 IS_WINDOWS: bool = platform.system() == "Windows"
 CREATE_NO_WINDOW: int = 0x08000000 if IS_WINDOWS else 0
@@ -142,7 +142,7 @@ def _load_config() -> None:
             if isinstance(data, dict) and "autoRestoreOnDisconnect" in data:
                 _AUTO_RESTORE_ENABLED = bool(data["autoRestoreOnDisconnect"])
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at vdd_manager.py:142: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def set_auto_restore(enabled: bool) -> bool:
@@ -161,9 +161,9 @@ def set_auto_restore(enabled: bool) -> bool:
                     try:
                         tmp.unlink()
                     except Exception as _exc:
-                        _mc_logger.debug("suppressed %s at vdd_manager.py:161: %s", type(_exc).__name__, _exc)
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         except Exception as _exc:
-            _mc_logger.debug("suppressed %s at vdd_manager.py:163: %s", type(_exc).__name__, _exc)
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         return _AUTO_RESTORE_ENABLED
 
 
@@ -198,7 +198,7 @@ def _clear_install_exit_status() -> None:
         if ef.exists():
             ef.unlink()
     except OSError as _exc:
-        _mc_logger.debug("suppressed %s at vdd_manager.py:198: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def _query_pnp_display_devices() -> List[Dict[str, str]]:
@@ -305,7 +305,7 @@ def get_vdd_status(monitors: Optional[List[Dict[str, Any]]] = None) -> Dict[str,
                 last_ds_switch_code = ed.get("displaySwitchExitCode")
                 last_updated_at = ed.get("updatedAt")
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at vdd_manager.py:305: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     return {
         "ok": True,
@@ -374,9 +374,9 @@ def _write_install_exit_status(code: int, message: str, display_switch_exit_code
                 try:
                     tmp.unlink()
                 except Exception as _exc:
-                    _mc_logger.debug("suppressed %s at vdd_manager.py:374: %s", type(_exc).__name__, _exc)
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at vdd_manager.py:376: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 def _install_vdd_uac_locked(silent: bool = True) -> Dict[str, Any]:
@@ -805,7 +805,7 @@ def start_vdd_disconnect_watchdog() -> None:
                 if has_active_virtual_display() and not has_physical_external_monitor():
                     restore_single_display()
             except Exception as _exc:
-                _mc_logger.debug("suppressed %s at vdd_manager.py:805: %s", type(_exc).__name__, _exc)
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     t = threading.Thread(target=_loop, name="VddDisconnectWatchdog", daemon=True)
     t.start()
@@ -819,7 +819,7 @@ def _restore_on_exit() -> None:
         if auto_ok and (ext_by_app or has_active_virtual_display()) and not has_physical_external_monitor():
             restore_single_display()
     except Exception as _exc:
-        _mc_logger.debug("suppressed %s at vdd_manager.py:819: %s", type(_exc).__name__, _exc)
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
 
 atexit.register(_restore_on_exit)

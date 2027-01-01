@@ -694,11 +694,15 @@ struct Index {
   }
 
   private buildPcApiBaseUrl(host: string): string {
-    if (this.pcTlsActive && this.pcHttpsPort > 0) {
+    // Only use HTTPS when a verified CA cert path is configured; otherwise fall back to LAN HTTP
+    // so HarmonyOS HttpRequest does not fail handshake against PC self-signed TLS certificates.
+    if (this.pcTlsActive && this.pcHttpsPort > 0 && this.pcTlsCaPath.length > 0) {
       return `https://${host}:${this.pcHttpsPort}`;
     }
     return `http://${host}:19801`;
   }
+
+  private pcTlsCaPath: string = '';
 
   private async pullBgThemeFromPc(): Promise<void> {
     const host: string = this.resolvePcThemeHost();
@@ -715,6 +719,7 @@ struct Index {
       const resp: http.HttpResponse = await req.request(`${this.buildPcApiBaseUrl(host)}/api/bg-theme`, {
         method: http.RequestMethod.GET,
         header: hdrs,
+        caPath: this.pcTlsCaPath.length > 0 ? this.pcTlsCaPath : undefined,
         usingProxy: false,
         connectTimeout: 1800,
         readTimeout: 2500
@@ -794,6 +799,7 @@ struct Index {
         method: http.RequestMethod.POST,
         header: hdrs,
         extraData: payload,
+        caPath: this.pcTlsCaPath.length > 0 ? this.pcTlsCaPath : undefined,
         usingProxy: false,
         connectTimeout: 2000,
         readTimeout: 3000
@@ -2909,6 +2915,7 @@ struct Index {
             method: http.RequestMethod.POST,
             header: hdrs,
             extraData: '{"includeCmd":true}',
+            caPath: this.pcTlsCaPath.length > 0 ? this.pcTlsCaPath : undefined,
             usingProxy: false,
             connectTimeout: 1800,
             readTimeout: 2500
