@@ -389,7 +389,8 @@ function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeo
             $pidToKill = try {{ $p.Id }} catch {{ $null }}
             if ($pidToKill) {{
                 try {{
-                    $tk = Join-Path $env:SystemRoot 'System32\\taskkill.exe'
+                    $sysRoot = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {{ $env:SystemRoot.Trim() }} else {{ 'C:\\Windows' }}
+                    $tk = Join-Path $sysRoot 'System32\\taskkill.exe'
                     if (Test-Path -LiteralPath $tk) {{
                         $tkPsi = New-Object System.Diagnostics.ProcessStartInfo($tk, "/PID $pidToKill /T /F")
                         $tkPsi.CreateNoWindow = $true
@@ -410,8 +411,9 @@ function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeo
         try {{ $p.Dispose() }} catch {{ }}
     }}
 }}
-$pnputilExe = Join-Path $env:SystemRoot 'System32\\pnputil.exe'
-$displaySwitchExe = Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe'
+$sysRoot = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {{ $env:SystemRoot.Trim() }} else {{ 'C:\\Windows' }}
+$pnputilExe = Join-Path $sysRoot 'System32\\pnputil.exe'
+$displaySwitchExe = Join-Path $sysRoot 'System32\\DisplaySwitch.exe'
 Log "Start bundled MIT VDD silent setup"
 
 $vddLockCreated = $false
@@ -483,8 +485,10 @@ if ($actualZipHash -ne '{pinned_zip_sha}') {{
 
 $targetDir = 'C:\\VirtualDisplayDriver'
 New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
-$icaclsExe = Join-Path $env:SystemRoot 'System32\\icacls.exe'
-& $icaclsExe $targetDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+$icaclsExe = Join-Path $sysRoot 'System32\\icacls.exe'
+if (Test-Path -LiteralPath $icaclsExe) {{
+    & $icaclsExe $targetDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+}}
 Expand-Archive -Path $zipPath -DestinationPath $targetDir -Force
 Log "Extracted bundled VDD to $targetDir"
 
@@ -1048,7 +1052,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                     )
                     + "; Start-Sleep -Milliseconds 800"
                     + "; $dsRc = -1; $dsP = $null"
-                    + "; try { $sr = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\\Windows' }; $dsP = Start-Process -FilePath (Join-Path $sr 'System32\\DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
+                    + "; try { $sr = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { $env:SystemRoot.Trim() } else { 'C:\\Windows' }; $dsP = Start-Process -FilePath (Join-Path $sr 'System32\\DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
                     + "; $exitCode = if ($dsRc -eq 0) { 0 } else { 10 }"
                     + "; $msg = if ($dsRc -eq 0) { 'Existing open VDD enabled' } else { \"Existing open VDD enabled but DisplaySwitch /extend exited $dsRc\" }"
                     + "; $o=[ordered]@{exitCode=$exitCode;message=$msg;displaySwitchExitCode=$dsRc;updatedAt=(Get-Date).ToString('o')}"

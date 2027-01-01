@@ -2654,7 +2654,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             vdd_src.count('os.environ.get("SystemRoot", "").strip() or r"C:\\Windows"'),
             3,
         )
-        self.assertIn("$sr = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\\\\Windows' }", vdd_src)
+        self.assertIn(
+            "$sr = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { $env:SystemRoot.Trim() } else { 'C:\\\\Windows' }",
+            vdd_src,
+        )
 
         # 3. Failure-path tests
         import vdd_manager
@@ -2707,6 +2710,61 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 self.assertEqual(r.returncode, 0, msg=r.stderr)
                 self.assertEqual(r.stdout.strip(), "CAUGHT")
                 self.assertEqual(list(Path(td).glob("*.tmp")), [])
+
+    def test_round31_real_behavioral_checks(self):
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+
+        # 1. Zero raw Join-Path $env:SystemRoot left; all PS SystemRoot reads trim & fallback via IsNullOrWhiteSpace
+        self.assertNotIn("Join-Path $env:SystemRoot", vdd_src)
+        self.assertGreaterEqual(vdd_src.count("[string]::IsNullOrWhiteSpace($env:SystemRoot)"), 3)
+        self.assertIn("if (Test-Path -LiteralPath $icaclsExe)", vdd_src)
+
+        # 2. Failure-path tests
+        import vdd_manager
+        with tempfile.TemporaryDirectory() as td:
+            old_data = os.environ.get("MYCOMPUTER_DATA_DIR")
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                # 2a. set_auto_restore cleans up .tmp when os.replace fails
+                with mock.patch("os.replace", side_effect=OSError("disk full")):
+                    vdd_manager.set_auto_restore(True)
+                self.assertEqual(list(Path(td).rglob("*.tmp")), [])
+
+                # 2b. run_display_switch falls back to C:\Windows when SystemRoot is whitespace-only
+                if os.name == "nt":
+                    fake_res = mock.Mock(returncode=0)
+                    with mock.patch.dict(os.environ, {"SystemRoot": "   "}):
+                        with mock.patch.object(vdd_manager.subprocess, "run", return_value=fake_res) as mock_run:
+                            rc = vdd_manager.run_display_switch("extend")
+                            self.assertEqual(rc, 0)
+                            called_cmd = mock_run.call_args[0][0]
+                            self.assertEqual(called_cmd[0].lower(), r"c:\windows\system32\displayswitch.exe")
+            finally:
+                if old_data is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_data
+
+        # 2c. Real PowerShell whitespace-only SystemRoot fallback test
+        if os.name == "nt":
+            ps = (
+                "$ErrorActionPreference='Stop'; $env:SystemRoot='   '; "
+                "$sr = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { $env:SystemRoot.Trim() } else { 'C:\\Windows' }; "
+                "Write-Output (Join-Path $sr 'System32\\DisplaySwitch.exe')"
+            )
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(r.returncode, 0, msg=r.stderr)
+            self.assertEqual(r.stdout.strip().lower(), r"c:\windows\system32\displayswitch.exe")
 
 
 if __name__ == "__main__":
