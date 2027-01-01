@@ -93,6 +93,10 @@ export interface ServerEvents {
  * - /api/files/delete removes a shared file cleanly.
  */
 export class LinkServer {
+  private static readonly MAX_ACTIVE_CONNS: number = 64;
+  private static readonly MAX_CTRL_CONNS: number = 16;
+  private activeConns: number = 0;
+  private activeCtrlConns: number = 0;
   private server: socket.TCPSocketServer | null = null;
   private ctrlServer: socket.TCPSocketServer | null = null;
   private ctrlSessions: Map<string, CtrlSession> = new Map<string, CtrlSession>();
@@ -892,6 +896,22 @@ export class LinkServer {
       } catch (_e) {
       }
       csrv.on('connect', (client: socket.TCPSocketConnection) => {
+        if (this.activeCtrlConns >= LinkServer.MAX_CTRL_CONNS) {
+          hilog.warn(DOMAIN, TAG, 'CtrlStreamServer connection cap reached (%d), dropping', this.activeCtrlConns);
+          try {
+            client.close().catch(() => {});
+          } catch (_capErr) {
+          }
+          return;
+        }
+        this.activeCtrlConns++;
+        let ctrlDropped: boolean = false;
+        const releaseCtrlConn = (): void => {
+          if (!ctrlDropped) {
+            ctrlDropped = true;
+            this.activeCtrlConns = Math.max(0, this.activeCtrlConns - 1);
+          }
+        };
         let authed: boolean = false;
         let authBuf: string = '';
         let ctrlLineBuf: string = '';
@@ -1012,12 +1032,14 @@ export class LinkServer {
           }
         });
         client.on('close', () => {
+          releaseCtrlConn();
           clearTimeout(authTimer);
           if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess) {
             this.removeCtrlSession(boundSess.peerId);
           }
         });
         client.on('error', () => {
+          releaseCtrlConn();
           clearTimeout(authTimer);
           if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess) {
             this.removeCtrlSession(boundSess.peerId);
@@ -1202,6 +1224,22 @@ export class LinkServer {
   }
 
   private handleConnection(client: socket.TCPSocketConnection): void {
+    if (this.activeConns >= LinkServer.MAX_ACTIVE_CONNS) {
+      hilog.warn(DOMAIN, TAG, 'LinkServer connection cap reached (%d), dropping', this.activeConns);
+      try {
+        client.close().catch(() => {});
+      } catch (_capErr) {
+      }
+      return;
+    }
+    this.activeConns++;
+    let connReleased: boolean = false;
+    const releaseConn = (): void => {
+      if (!connReleased) {
+        connReleased = true;
+        this.activeConns = Math.max(0, this.activeConns - 1);
+      }
+    };
     const st: ConnState = {
       headerDone: false,
       method: '',
@@ -1259,6 +1297,7 @@ export class LinkServer {
     });
 
     const onDrop = (): void => {
+      releaseConn();
       if (st.idleTimer !== -1) {
         clearTimeout(st.idleTimer);
         st.idleTimer = -1;

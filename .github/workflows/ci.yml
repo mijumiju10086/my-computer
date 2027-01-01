@@ -56,6 +56,20 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s desktop/tests -p "test_*.py" -v
 
+      - name: Smoke-test UDP discovery HMAC v2 & v1 compatibility
+        shell: python
+        run: |
+          import sys
+          sys.path.insert(0, "desktop")
+          import win_net_utils
+          now = 1700000000
+          sig = win_net_utils.sign_discovery_payload("pivotlink", "2.2.4", "", 19810, ts=now, nonce="0123456789abcdef")
+          pkt = {"service": "pivotlink", "version": "2.2.4", "host": "", "port": 19810, **sig}
+          assert win_net_utils.verify_discovery_payload(pkt, sender_ip="192.168.1.10", now_ts=now, expected_nonce="0123456789abcdef") == (True, True)
+          assert win_net_utils.verify_discovery_payload(pkt, sender_ip="192.168.1.10", now_ts=now, expected_nonce="wrong") == (False, False)
+          assert win_net_utils.verify_discovery_payload({"proto": 1, "service": "pivotlink", "version": "2.2.4", "host": "10.0.0.2", "port": 19810}, sender_ip="192.168.1.10", now_ts=now) == (False, False)
+          print("UDP discovery HMAC v2 & v1 host check OK")
+
       - name: Compile-check C# Tray & Installer executables
         shell: pwsh
         run: |

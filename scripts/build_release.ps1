@@ -28,12 +28,13 @@ if (Test-Path $ApkPath) {
 }
 
 Write-Host "[2/5] Building My Computer.exe tray binary..."
-$Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$SysRoot = if ($env:SystemRoot) { $env:SystemRoot } else { "C:\Windows" }
+$Csc = Join-Path $SysRoot "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (-not (Test-Path $Csc)) {
-    $Csc = "C:\Windows\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+    $Csc = Join-Path $SysRoot "Microsoft.NET\Framework\v4.0.30319\csc.exe"
 }
 if (-not (Test-Path $Csc)) {
-    throw "csc.exe not found under C:\Windows\Microsoft.NET\Framework*"
+    throw "csc.exe not found under $SysRoot\Microsoft.NET\Framework*"
 }
 $OutExe = Join-Path $Root "My Computer.exe"
 $IconPath = Join-Path $Root "desktop\MyComputer.ico"
@@ -58,7 +59,10 @@ Write-Host "  Built: $OutExe ($((Get-Item $OutExe).Length) bytes)"
 
 Write-Host "[3/5] Running full unit tests and AST static gates..."
 $PyCmd = Get-Command python -ErrorAction SilentlyContinue
-$PyExe = if ($PyCmd) { $PyCmd.Source } elseif (Test-Path "D:\Python310\python.exe") { "D:\Python310\python.exe" } else { "python" }
+if (-not $PyCmd) {
+    $PyCmd = Get-Command py -ErrorAction SilentlyContinue
+}
+$PyExe = if ($PyCmd) { $PyCmd.Source } else { "python" }
 & $PyExe -m unittest discover -s (Join-Path $Root "desktop\tests") -p "test_*.py" -v
 if ($LASTEXITCODE -ne 0) {
     throw "Unit tests failed with exit code $LASTEXITCODE"

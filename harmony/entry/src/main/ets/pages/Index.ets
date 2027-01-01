@@ -441,7 +441,11 @@ struct Index {
     this.pullBgThemeFromPc();
     if (this.opticalMouseOpen && this.opticalPausedByBg) {
       this.opticalPausedByBg = false;
-      this.startActiveMouseEngine(this.opticalEngine);
+      if (!this.opticalRunning) {
+        this.startActiveMouseEngine(this.opticalEngine);
+      }
+    } else if (!this.opticalMouseOpen) {
+      this.opticalPausedByBg = false;
     }
     this.syncVolumeMouseKeys();
   }
@@ -489,7 +493,11 @@ struct Index {
     }
     if (this.opticalMouseOpen && this.opticalPausedByBg) {
       this.opticalPausedByBg = false;
-      this.startActiveMouseEngine(this.opticalEngine);
+      if (!this.opticalRunning) {
+        this.startActiveMouseEngine(this.opticalEngine);
+      }
+    } else if (!this.opticalMouseOpen) {
+      this.opticalPausedByBg = false;
     }
     this.syncVolumeMouseKeys();
   }

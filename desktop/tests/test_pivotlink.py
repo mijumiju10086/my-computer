@@ -3450,6 +3450,47 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(list(Path(td).glob("*.tmp")), [])
             self.assertEqual(list(Path(td).glob("*.bak")), [])
 
+    def test_round46_full_audit_fixes(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+
+        # F01: GyroMouseTracker.recalibrate() resets cached gravity vector and flag
+        imu_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets").read_text(encoding="utf-8")
+        recalib_idx = imu_ets.rindex("public recalibrate(): void")
+        recalib_slice = imu_ets[recalib_idx:recalib_idx + 1400]
+        self.assertIn("this.upX = 0;", recalib_slice)
+        self.assertIn("this.upY = 0;", recalib_slice)
+        self.assertIn("this.upZ = 1;", recalib_slice)
+        self.assertIn("this.hasGravity = false;", recalib_slice)
+
+        # F04: Index.ets guards background resume against double-starting an already-running tracker
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertGreaterEqual(idx_ets.count("if (!this.opticalRunning)"), 2)
+
+        # R04/R03: LinkServer enforces connection caps with idempotent release & warning logs
+        ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("MAX_ACTIVE_CONNS: number = 64", ls_ets)
+        self.assertIn("MAX_CTRL_CONNS: number = 16", ls_ets)
+        self.assertIn("releaseConn()", ls_ets)
+        self.assertIn("releaseCtrlConn()", ls_ets)
+        self.assertIn("connection cap reached", ls_ets)
+
+        # R06: build_release.ps1 uses $env:SystemRoot and has no hardcoded D:\Python310 path
+        br_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("$SysRoot = if ($env:SystemRoot)", br_ps1)
+        self.assertNotIn(r"D:\Python310\python.exe", br_ps1)
+
+        # R07: README matches CI unittest discovery command and documents new modules
+        readme = (root / "README.md").read_text(encoding="utf-8")
+        self.assertIn('python -m unittest discover -s desktop/tests -p "test_*.py" -v', readme)
+        self.assertIn("win_net_utils.py", readme)
+        self.assertIn("tls_cert.py", readme)
+
+        # R02: CI workflow includes UDP discovery HMAC smoke test
+        ci_yml = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("Smoke-test UDP discovery HMAC v2 & v1 compatibility", ci_yml)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
