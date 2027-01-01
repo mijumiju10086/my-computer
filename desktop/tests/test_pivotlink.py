@@ -4521,6 +4521,63 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertNotIn("const SHA256_K", ld)
         self.assertNotIn("const SHA256_K", pm)
 
+    def test_round62_remaining_94d365c(self):
+        import hashlib
+        import re
+        import server_csp
+
+        # M-04 & M-06: Console per-request nonce CSP & extracted server_csp module
+        ui_file = os.path.join(os.path.dirname(os.path.dirname(__file__)), "ui", "index.html")
+        raw1, gz1, n1 = server_csp.render_index_html(ui_file, "tok_test_abc", "identity")
+        raw2, gz2, n2 = server_csp.render_index_html(ui_file, "tok_test_abc", "gzip")
+        self.assertFalse(gz1)
+        self.assertTrue(gz2)
+        self.assertNotEqual(n1, n2)
+        csp1 = server_csp.build_console_csp(n1)
+        self.assertIn(f"script-src 'nonce-{n1}'", csp1)
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", csp1)
+        self.assertIn(f'<script nonce="{n1}"', raw1.decode("utf-8"))
+
+        # Zero inline HTML event attributes & A11y button type & hidden polling gate
+        from pathlib import Path
+        idx_html = Path(ui_file).read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r'(?<!\.)\bon(?:click|change|input|keydown)\s*=', idx_html, re.I)), 0)
+        self.assertEqual(len(re.findall(r'<button(?![^>]*\btype=)[^>]*>', idx_html, re.I)), 0)
+        self.assertIn("if (!document.hidden) refreshState()", idx_html)
+        self.assertIn("visibilitychange", idx_html)
+
+        tab_file = Path(__file__).resolve().parent.parent / "ui" / "tablet.html"
+        tab_html = tab_file.read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r'<button(?![^>]*\btype=)[^>]*>', tab_html, re.I)), 0)
+
+        # M-07: dex SHA-256 pinning & provenance documentation
+        root = Path(__file__).resolve().parent.parent.parent
+        dex_sha = hashlib.sha256((root / "desktop" / "mc_adb_grab.dex").read_bytes()).hexdigest().upper()
+        self.assertEqual(dex_sha, "18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E")
+        notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertIn("McGrab.java", notices)
+        self.assertIn("D8 8.2.2-dev", notices)
+
+        # L-01 & M-02: privacy.html honest HarmonyOS LinkServer plaintext disclosure
+        priv = (root / "docs" / "privacy.html").read_text(encoding="utf-8")
+        self.assertIn("19810", priv)
+        self.assertIn("尚未启用 TLS", priv)
+
+        # Brand, i18n, WebView, upload_release, CI gates
+        oh_pkg = (root / "harmony" / "entry" / "oh-package.json5").read_text(encoding="utf-8")
+        self.assertIn("My Computer entry module", oh_pkg)
+        en_str = root / "harmony" / "entry" / "src" / "main" / "resources" / "en_US" / "element" / "string.json"
+        self.assertTrue(en_str.is_file())
+        ma = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("setAllowContentAccess(false)", ma)
+        up = (root / "scripts" / "upload_release.py").read_text(encoding="utf-8")
+        self.assertIn("MyComputer-v{ver}-android.apk", up)
+        self.assertIn("urllib.error.HTTPError", up)
+        ci = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("mc_adb_grab.dex", ci)
+        self.assertIn("LanUrlPolicyTest", ci)
+        self.assertIn("CryptoUtil.ets", ci)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

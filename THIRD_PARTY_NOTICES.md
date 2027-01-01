@@ -16,6 +16,7 @@ This repository is licensed under the MIT License (see `LICENSE`). The bundled b
 
 - **Repository path**: `desktop/mc_adb_grab.dex`
 - **Size**: `3,844` bytes
-- **SHA-256**: `18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E`
-- **Origin**: Project-local ADB helper dex compiled for low-latency screen frame capture over USB tunnel.
+- **SHA-256**: `18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E` (pinned in `.github/workflows/ci.yml` and desktop tests)
+- **Origin & Forensic Metadata**: Project-local ADB helper dex compiled for low-latency screen frame capture over USB tunnel. DEX header `dex\n035`, original source filename recorded as `McGrab.java`, compiled with `D8 8.2.2-dev` (`compilation-mode: debug`, `min-api: 1`, sha-1 `facedf41bbd28b563d1e9e09c5f72d7c5ca598d5`). Static string inspection confirms use of `android.graphics.Bitmap`, `java.nio.ByteBuffer`, and `java.lang.ProcessBuilder` only.
+- **Provenance Status**: Full repository and local workspace search (`D:\Work`, `F:\ai信息`) confirmed no `.java`/`.kt` source for `McGrab.java` is currently retained. SHA-256 pinning enforces tamper detection until source is reconstructed/archived under `tools/mc_adb_grab/`.
 - **Note**: Retain source build provenance alongside future dex updates so the artifact remains reproducibly auditable.

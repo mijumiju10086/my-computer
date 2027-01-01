@@ -1,4 +1,25 @@
+# Release obfuscation rules (enable=false in build-profile.json5 until
+# verified with a full DevEco Studio signed release smoke test on device).
 -enable-property-obfuscation
 -enable-toplevel-obfuscation
 -enable-filename-obfuscation
 -enable-export-obfuscation
+
+# Preserve EntryAbility lifecycle & exported protocol/serialization field names
+-keep-property-name
+ok
+error
+code
+token
+nonce
+sig
+proto
+service
+version
+host
+port
+ts
+retryAfter
+deviceId
+deviceName
+paired

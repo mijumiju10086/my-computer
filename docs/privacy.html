@@ -219,7 +219,7 @@
     <h2>4. 本地传输机制、安全边界与你的权利</h2>
     <ul>
       <li>无需注册账号，不集成任何广告、统计或社交登录 SDK，自动绕过系统代理。</li>
-      <li><strong>局域网传输说明</strong>：由于 Android <code>network_security_config.xml</code> 不支持内网 IP 网段通配，Android 端在系统层允许局域网明文 HTTP（仅用于内网发现、首次 6 位配对码握手及携带一次性短期 ticket 的 WebView MJPEG 画面流 <code>19801</code>），应用层严格拦截一切非 RFC1918/回环地址；配对完成后，所有令牌鉴权 API、剪贴板与文件传输均升级至 TLS 1.2+ 端口 <code>19802</code> 并按主机 IP 固定校验 SHA-256 证书指纹，Android 端文件上传走原生通道（<code>openDirectConnection</code>），不降级明文。</li>
+      <li><strong>局域网传输说明</strong>：由于 Android <code>network_security_config.xml</code> 不支持内网 IP 网段通配，Android 端在系统层允许局域网明文 HTTP（仅用于内网发现、首次 6 位配对码握手及携带一次性短期 ticket 的 WebView MJPEG 画面流 <code>19801</code>），应用层严格拦截一切非 RFC1918/回环地址；电脑端配对完成后，所有令牌鉴权 API、剪贴板与文件传输均升级至 TLS 1.2+ 端口 <code>19802</code> 并按主机 IP 固定校验 SHA-256 证书指纹，Android 端文件上传走原生通道（<code>openDirectConnection</code>），不降级明文。<strong>HarmonyOS 端说明</strong>：当前版本 HarmonyOS 内置 <code>LinkServer</code>（HTTP <code>19810</code> 与 TCP 控制 <code>19813</code>）尚未启用 TLS，电脑/平板反向访问鸿蒙手机的局域网通道仍为明文传输；请仅在可信私人局域网或 USB 隧道下使用。</li>
       <li>伴侣端遵循最小权限原则，仅可移除自身信任（跨设备操作返回 HTTP 403）；电脑端支持随时移除任意平板信任。</li>
       <li>卸载 Windows 程序时会尝试提权清理 5 条 My Computer 防火墙规则，并可选清理内置浏览器缓存目录；卸载移动应用会立即清除所有本地配置与凭证。</li>
     </ul>

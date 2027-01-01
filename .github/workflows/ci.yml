@@ -46,7 +46,16 @@ jobs:
           v_oh = re.search(r'"version"\s*:\s*"([^"]+)"', pathlib.Path("harmony/entry/oh-package.json5").read_text(encoding="utf-8")).group(1)
           v_and = re.search(r'android:versionName="([^"]+)"', pathlib.Path("android_tablet/AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
           assert v_srv == v_app == v_oh == v_and, f"Version mismatch: srv={v_srv}, app={v_app}, oh={v_oh}, and={v_and}"
-          print(f"tablet.html/css parity, version ({v_srv}) & redlines OK ({ha[:16]})")
+          dex_sha = hashlib.sha256(pathlib.Path("desktop/mc_adb_grab.dex").read_bytes()).hexdigest().upper()
+          assert dex_sha == "18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E", f"mc_adb_grab.dex SHA-256 drift: {dex_sha}"
+          ic_a = hashlib.sha256(pathlib.Path("android_tablet/res/mipmap-xxxhdpi/ic_launcher.png").read_bytes()).hexdigest()
+          ic_h1 = hashlib.sha256(pathlib.Path("harmony/entry/src/main/resources/base/media/icon.png").read_bytes()).hexdigest()
+          ic_h2 = hashlib.sha256(pathlib.Path("harmony/AppScope/resources/base/media/app_icon.png").read_bytes()).hexdigest()
+          assert ic_a == ic_h1 == ic_h2, f"App icon mismatch: android={ic_a}, harmony_entry={ic_h1}, harmony_app={ic_h2}"
+          ic_d1 = hashlib.sha256(pathlib.Path("desktop/ui/icon.png").read_bytes()).hexdigest()
+          ic_d2 = hashlib.sha256(pathlib.Path("docs/icon.png").read_bytes()).hexdigest()
+          assert ic_d1 == ic_d2, f"Desktop/docs icon mismatch: {ic_d1} vs {ic_d2}"
+          print(f"tablet.html/css parity, icon parity, dex pin, version ({v_srv}) & redlines OK ({ha[:16]})")
 
       - name: Verify inline JS syntax across HTML pages
         shell: python
@@ -114,3 +123,48 @@ jobs:
             desktop/MyComputerInstaller.cs
           if ($LASTEXITCODE -ne 0) { throw "MyComputerInstaller.cs compile failed ($LASTEXITCODE)" }
           Write-Host "C# compile check OK"
+
+      - name: Compile & test Android pure-Java LanUrlPolicy
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Run LanUrlPolicy unit checks & Harmony CryptoUtil RFC4231 test
+        shell: python
+        run: |
+          import pathlib, re, subprocess, tempfile, os
+          with tempfile.TemporaryDirectory() as td:
+              pkg_dir = pathlib.Path(td) / "com" / "pivotlink" / "tablet"
+              pkg_dir.mkdir(parents=True)
+              driver = pathlib.Path(td) / "LanUrlPolicyTest.java"
+              driver.write_text(
+                  "package com.pivotlink.tablet;\n"
+                  "public class LanUrlPolicyTest {\n"
+                  "  public static void main(String[] args) {\n"
+                  "    if (!LanUrlPolicy.isAllowedLanHttpUrl(\"http://192.168.1.5:19801\")) throw new AssertionError(\"lan\");\n"
+                  "    if (!LanUrlPolicy.isAllowedLanHttpUrl(\"https://10.0.0.2:19802\")) throw new AssertionError(\"10net\");\n"
+                  "    if (!LanUrlPolicy.isAllowedLanHttpUrl(\"http://127.0.0.1:19801\")) throw new AssertionError(\"loopback\");\n"
+                  "    if (LanUrlPolicy.isAllowedLanHttpUrl(\"http://example.com:80\")) throw new AssertionError(\"wan\");\n"
+                  "    if (LanUrlPolicy.isAllowedLanHttpUrl(\"file:///etc/passwd\")) throw new AssertionError(\"file\");\n"
+                  "    System.out.println(\"LanUrlPolicy unit checks OK\");\n"
+                  "  }\n"
+                  "}\n",
+                  encoding="utf-8",
+              )
+              src = pathlib.Path("android_tablet/src/com/pivotlink/tablet/LanUrlPolicy.java")
+              subprocess.check_call(["javac", "-d", td, str(src), str(driver)])
+              subprocess.check_call(["java", "-cp", td, "com.pivotlink.tablet.LanUrlPolicyTest"])
+          # Verify HarmonyOS CryptoUtil.ets HMAC-SHA256 RFC 4231 vector #2 via Node.js
+          ts = pathlib.Path("harmony/entry/src/main/ets/core/CryptoUtil.ets").read_text(encoding="utf-8")
+          js = re.sub(r"import\s+\{\s*util\s*\}\s+from\s+'@kit\.ArkTS';", "const util = { TextEncoder: class { encodeInto(s) { return new TextEncoder().encode(s); } } };", ts)
+          js = re.sub(r"\bexport\s+", "", js)
+          js = re.sub(r"const\s+([A-Za-z0-9_]+)\s*:\s*[^=]+=", r"const \1 =", js)
+          js = re.sub(r"function\s+([A-Za-z0-9_]+)\s*\(([^)]*)\)\s*:\s*[^{]+", lambda m: f"function {m.group(1)}(" + re.sub(r":\s*[^,)]+", "", m.group(2)) + ")", js)
+          js = re.sub(r"let\s+([A-Za-z0-9_]+)\s*:\s*[^=]+=", r"let \1 =", js)
+          js += "\nconst out = hmacSha256Hex('Jefe', 'what do ya want for nothing?');\n"
+          js += "if (out !== '5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843') { console.error('FAIL', out); process.exit(1); }\n"
+          js += "console.log('Harmony CryptoUtil RFC4231 OK');\n"
+          r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8")
+          assert r.returncode == 0, f"CryptoUtil test failed: {r.stderr or r.stdout}"
+          print(r.stdout.strip())

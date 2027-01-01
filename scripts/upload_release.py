@@ -4,6 +4,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -51,8 +52,11 @@ def main() -> None:
                 "Content-Type": ctype,
             },
         )
-        with urllib.request.urlopen(r, timeout=60) as resp:
-            return json.load(resp)
+        try:
+            with urllib.request.urlopen(r, timeout=60) as resp:
+                return json.load(resp)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"GitHub API request failed ({method} HTTP {exc.code})") from None
 
     rel = req(f"https://api.github.com/repos/mijumiju10086/my-computer/releases/tags/v{ver}")
     print("release", rel["id"], [a["name"] for a in rel["assets"]])

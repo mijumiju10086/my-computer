@@ -22,12 +22,12 @@
         <button type="button" id="adbDebugBadge" class="hdr-link">无线调试说明</button>
       </div>
       <div class="spacer"></div>
-      <button class="btn" id="btnPhonePad" style="display:none;">鸿蒙直连</button>
-      <button class="btn primary" id="btnAddPc">+ 添加电脑</button>
-      <button class="icon-btn" id="btnSettings" title="设置">
+      <button type="button" class="btn" id="btnPhonePad" style="display:none;">鸿蒙直连</button>
+      <button type="button" class="btn primary" id="btnAddPc">+ 添加电脑</button>
+      <button type="button" class="icon-btn" id="btnSettings" title="设置">
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       </button>
-      <button class="icon-btn" id="btnTheme" title="切换深浅色"><svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
+      <button type="button" class="icon-btn" id="btnTheme" title="切换深浅色"><svg id="themeIcon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>
     </div>
     <div class="app-sub" id="homeSub" style="display:none"></div>
   </div>
@@ -41,13 +41,13 @@
         </div>
       </div>
       <div class="row" style="flex-shrink:0;gap:6px;">
-        <button class="btn sm" id="btnHomeBt">蓝牙直连</button>
-        <button class="btn sm" id="btnBannerRetry">重连</button>
-        <button class="btn sm" id="btnBannerSwitch">切换电脑</button>
+        <button type="button" class="btn sm" id="btnHomeBt">蓝牙直连</button>
+        <button type="button" class="btn sm" id="btnBannerRetry">重连</button>
+        <button type="button" class="btn sm" id="btnBannerSwitch">切换电脑</button>
       </div>
     </div>
     <div class="cta-row">
-      <button class="cta-card cta-primary" id="btnOpenDeck">
+      <button type="button" class="cta-card cta-primary" id="btnOpenDeck">
         <span class="cta-card-main">
           <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg></span>
           <span class="cta-card-txt">
@@ -57,7 +57,7 @@
         </span>
         <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
-      <button class="cta-card" id="btnOpenScreen">
+      <button type="button" class="cta-card" id="btnOpenScreen">
         <span class="cta-card-main">
           <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg></span>
           <span class="cta-card-txt">
@@ -67,7 +67,7 @@
         </span>
         <span class="cta-card-chev" aria-hidden="true">›</span>
       </button>
-      <button class="cta-card" id="btnOpenGamepad">
+      <button type="button" class="cta-card" id="btnOpenGamepad">
         <span class="cta-card-main">
           <span class="cta-card-ico"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="4"/><path d="M6 12h4M8 10v4M15 11h.01M18 13h.01"/></svg></span>
           <span class="cta-card-txt">
@@ -92,23 +92,23 @@
     </div>
     <div class="quick-type-row">
       <input class="text-in" id="typeInput" placeholder="输入文字直接键入电脑...">
-      <button class="btn ink" id="btnTypeSend" disabled>发送</button>
+      <button type="button" class="btn ink" id="btnTypeSend" disabled>发送</button>
     </div>
     <div class="cards-grid">
       <div class="card">
         <div class="card-title">
           <span>剪贴板同步</span>
           <div class="card-title-actions">
-            <button class="btn sm" id="btnCopyClip" style="display:none;">复制</button>
-            <button class="btn sm" id="btnClipHistory" style="display:none !important;">历史记录</button>
+            <button type="button" class="btn sm" id="btnCopyClip" style="display:none;">复制</button>
+            <button type="button" class="btn sm" id="btnClipHistory" style="display:none !important;">历史记录</button>
           </div>
         </div>
         <div class="card-toolbar">
-          <button class="btn primary" id="btnPullClip" style="flex:1;" disabled>↓ 获取文本</button>
-          <button class="btn" id="btnPushClip" style="flex:1;">↑ 发送文本</button>
+          <button type="button" class="btn primary" id="btnPullClip" style="flex:1;" disabled>↓ 获取文本</button>
+          <button type="button" class="btn" id="btnPushClip" style="flex:1;">↑ 发送文本</button>
           <span class="clip-tb-sep" aria-hidden="true" style="display:none !important;"></span>
-          <button class="btn subtle" id="btnPullImgClip" style="display:none !important;">获取图片</button>
-          <button class="btn subtle" id="btnPushImgClip" style="display:none !important;">发送图片</button>
+          <button type="button" class="btn subtle" id="btnPullImgClip" style="display:none !important;">获取图片</button>
+          <button type="button" class="btn subtle" id="btnPushImgClip" style="display:none !important;">发送图片</button>
           <input type="file" id="clipImgPicker" accept="image/png,image/jpeg,image/webp" style="display:none">
         </div>
         <div class="clip-box is-empty" id="clipPreview">连接电脑后即可同步剪贴板</div>
@@ -120,13 +120,13 @@
       <div class="card">
         <div class="card-title">
           <span>照片与文件 (<span id="fileCountNum">0</span>)</span>
-          <button class="btn sm" id="btnRefreshFiles">刷新</button>
+          <button type="button" class="btn sm" id="btnRefreshFiles">刷新</button>
         </div>
         <div class="card-toolbar">
           <input type="file" id="filePicker" multiple style="display:none">
           <input type="file" id="photoPicker" accept="image/*,video/*" multiple style="display:none">
-          <button class="btn" id="btnPickPhoto" style="flex:1;">选择相册照片</button>
-          <button class="btn" id="btnPickFile" style="flex:1;">选择任意文件</button>
+          <button type="button" class="btn" id="btnPickPhoto" style="flex:1;">选择相册照片</button>
+          <button type="button" class="btn" id="btnPickFile" style="flex:1;">选择任意文件</button>
         </div>
         <div id="uploadLog" style="font-size:12.5px;color:var(--muted);"></div>
         <div id="filesList" class="files-tray" data-empty-text="连接电脑后可互传照片与文件"></div>
@@ -134,16 +134,16 @@
       <details class="fold-panel" id="quickCtrlFold" style="display:none !important;">
         <summary>更多电脑快捷控制（媒体 / 演示 / 锁屏）</summary>
         <div class="fold-body">
-          <button class="btn sm" data-act="ime_switch">切换中英</button>
-          <button class="btn sm" data-act="play_pause">播放/暂停</button>
-          <button class="btn sm" data-act="vol_down">音量 -</button>
-          <button class="btn sm" data-act="vol_up">音量 +</button>
-          <button class="btn sm" data-act="vol_mute">静音</button>
-          <button class="btn sm" data-act="desktop">显示桌面</button>
-          <button class="btn sm" data-act="task_view">任务视图</button>
-          <button class="btn sm" data-act="ppt_prev">PPT 上一页</button>
-          <button class="btn sm" data-act="ppt_next">PPT 下一页</button>
-          <button class="btn danger sm" data-act="lock">锁屏</button>
+          <button type="button" class="btn sm" data-act="ime_switch">切换中英</button>
+          <button type="button" class="btn sm" data-act="play_pause">播放/暂停</button>
+          <button type="button" class="btn sm" data-act="vol_down">音量 -</button>
+          <button type="button" class="btn sm" data-act="vol_up">音量 +</button>
+          <button type="button" class="btn sm" data-act="vol_mute">静音</button>
+          <button type="button" class="btn sm" data-act="desktop">显示桌面</button>
+          <button type="button" class="btn sm" data-act="task_view">任务视图</button>
+          <button type="button" class="btn sm" data-act="ppt_prev">PPT 上一页</button>
+          <button type="button" class="btn sm" data-act="ppt_next">PPT 下一页</button>
+          <button type="button" class="btn danger sm" data-act="lock">锁屏</button>
         </div>
       </details>
     </div>
@@ -152,25 +152,25 @@
 
 <div class="screen" id="screen-deck">
   <div class="portrait-left-stack" id="portraitLeftStack">
-    <button class="p-edge-btn" id="btnPortraitKbToggle">⌨ 键盘</button>
-    <button class="p-edge-btn" id="btnPortraitLandscape">横屏 ↻</button>
-    <button class="p-edge-btn" id="btnDeckMorePortrait">⋯ 更多</button>
+    <button type="button" class="p-edge-btn" id="btnPortraitKbToggle">⌨ 键盘</button>
+    <button type="button" class="p-edge-btn" id="btnPortraitLandscape">横屏 ↻</button>
+    <button type="button" class="p-edge-btn" id="btnDeckMorePortrait">⋯ 更多</button>
   </div>
   <div class="landscape-top-bar" id="landscapeTopBar">
-    <button class="deck-top-pill" id="btnLandscapeKbToggle">⌨ 键盘</button>
-    <button class="deck-top-pill" id="btnLandscapePortrait">竖屏</button>
+    <button type="button" class="deck-top-pill" id="btnLandscapeKbToggle">⌨ 键盘</button>
+    <button type="button" class="deck-top-pill" id="btnLandscapePortrait">竖屏</button>
   </div>
   <div class="portrait-kb-bar" id="portraitKbBar">
     <div class="portrait-kb-panel">
-      <button class="pill-btn" id="btnDeckBackPortrait" style="display:none;">← 返回</button>
+      <button type="button" class="pill-btn" id="btnDeckBackPortrait" style="display:none;">← 返回</button>
       <div class="portrait-kb-input-row" id="portraitKbInputRow">
         <input type="text" class="portrait-kb-input" id="portraitKbInput" placeholder="使用手机键盘输入，回车直接发送到电脑..." autocomplete="off" />
-        <button class="pill-btn" id="btnPortraitKbSend" style="background:var(--accent);color:#fff;border-color:var(--accent);">发送</button>
+        <button type="button" class="pill-btn" id="btnPortraitKbSend" style="background:var(--accent);color:#fff;border-color:var(--accent);">发送</button>
       </div>
       <div class="portrait-kb-quick-row">
-        <button class="pill-btn" id="btnPortraitBksp">退格</button>
-        <button class="pill-btn" id="btnPortraitEnter">回车</button>
-        <button class="pill-btn" id="btnPortraitEsc">Esc</button>
+        <button type="button" class="pill-btn" id="btnPortraitBksp">退格</button>
+        <button type="button" class="pill-btn" id="btnPortraitEnter">回车</button>
+        <button type="button" class="pill-btn" id="btnPortraitEsc">Esc</button>
       </div>
     </div>
     <button class="portrait-kb-close-tab" id="btnPortraitKbClose" type="button">⌃ 收起键盘</button>
@@ -178,7 +178,7 @@
   <div class="kb-wrap" id="kbWrap"></div>
   <div class="pad-deck" id="padDeck">
     <div class="palm-rest left">
-      <button class="pill-btn" id="btnDeckBack">← 返回</button>
+      <button type="button" class="pill-btn" id="btnDeckBack">← 返回</button>
     </div>
     <div class="trackpad-shell">
       <div class="pad-surface" id="padSurface"><div class="pad-hud" id="padHud">精准触控板 · 轻点左键 · 双指轻点右键</div></div>
@@ -195,7 +195,7 @@
       </div>
     </div>
     <div class="palm-rest right">
-      <button class="pill-btn" id="btnDeckMore">⋯ 更多</button>
+      <button type="button" class="pill-btn" id="btnDeckMore">⋯ 更多</button>
       <div class="zoom-slider-v" id="zoomSlider" title="上下滑动放大缩小">
         <div class="zoom-step" id="zoomInBtn">+</div>
         <div class="zoom-track-v" id="zoomTrack"><div class="zoom-knob" id="zoomKnob"></div></div>
@@ -292,7 +292,7 @@
 <div class="screen" id="screen-gamepad">
   <div class="gp-bar">
     <div class="gp-shoulders"><div class="gp-trig" data-trig="lt">LT</div><div class="gp-trig bumper" data-btn="LB">LB</div></div>
-    <div class="row"><button class="pill-btn" id="btnGpBack">← 返回</button><div class="pill-btn" data-btn="BACK">View</div><span style="font-size:12.5px;color:var(--muted);padding:0 4px;">Xbox 360 手柄</span><div class="pill-btn" data-btn="START">Menu</div></div>
+    <div class="row"><button type="button" class="pill-btn" id="btnGpBack">← 返回</button><div class="pill-btn" data-btn="BACK">View</div><span style="font-size:12.5px;color:var(--muted);padding:0 4px;">Xbox 360 手柄</span><div class="pill-btn" data-btn="START">Menu</div></div>
     <div class="gp-shoulders"><div class="gp-trig bumper" data-btn="RB">RB</div><div class="gp-trig" data-trig="rt">RT</div></div>
   </div>
   <div class="gp-main">
@@ -313,9 +313,9 @@
 
 <div class="screen" id="screen-display">
   <div class="disp-bar" id="dispBar">
-    <button class="disp-pill" id="btnDispBack">← 返回</button>
-    <button class="disp-pill active" id="btnDispMirror" title="镜像电脑主屏">镜像屏</button>
-    <button class="disp-pill" id="btnDispExtend" title="使用第二屏 / 扩展屏">拓展屏</button>
+    <button type="button" class="disp-pill" id="btnDispBack">← 返回</button>
+    <button type="button" class="disp-pill active" id="btnDispMirror" title="镜像电脑主屏">镜像屏</button>
+    <button type="button" class="disp-pill" id="btnDispExtend" title="使用第二屏 / 扩展屏">拓展屏</button>
     <select class="disp-sel" id="dispMonitorSel" title="选择屏幕"><option value="0">主屏</option></select>
     <select class="disp-sel" id="dispQualitySel" title="清晰度">
       <option value="960,44">极速 960p</option>
@@ -329,38 +329,38 @@
       <option value="45">45 FPS</option>
       <option value="60">60 FPS</option>
     </select>
-    <button class="disp-pill active" id="btnDispProto" title="切换传输模式（零缓冲画布 / MJPEG / 逐帧）">零缓冲流</button>
-    <button class="disp-pill" id="btnDispUsb" style="display:none !important;" title="切换 USB 有线超低延迟通道 (127.0.0.1)">USB 极速</button>
-    <button class="disp-pill active" id="btnDispMode">触屏直点</button>
-    <button class="disp-pill" id="btnDispFit" title="切换自适应或铺满画面">自适应</button>
-    <button class="disp-pill" id="btnDispShortcuts" title="展开常用组合键与文字输入">快捷键</button>
-    <button class="disp-pill" id="btnDispRightClick">右键</button>
-    <button class="disp-pill" id="btnDispPause">暂停</button>
-    <button class="disp-pill" id="btnDispHideBar">隐藏栏</button>
+    <button type="button" class="disp-pill active" id="btnDispProto" title="切换传输模式（零缓冲画布 / MJPEG / 逐帧）">零缓冲流</button>
+    <button type="button" class="disp-pill" id="btnDispUsb" style="display:none !important;" title="切换 USB 有线超低延迟通道 (127.0.0.1)">USB 极速</button>
+    <button type="button" class="disp-pill active" id="btnDispMode">触屏直点</button>
+    <button type="button" class="disp-pill" id="btnDispFit" title="切换自适应或铺满画面">自适应</button>
+    <button type="button" class="disp-pill" id="btnDispShortcuts" title="展开常用组合键与文字输入">快捷键</button>
+    <button type="button" class="disp-pill" id="btnDispRightClick">右键</button>
+    <button type="button" class="disp-pill" id="btnDispPause">暂停</button>
+    <button type="button" class="disp-pill" id="btnDispHideBar">隐藏栏</button>
   </div>
   <div class="disp-shortcut-bar hidden" id="dispShortcutBar">
-    <button class="disp-pill" data-disp-vk="91">Win</button>
-    <button class="disp-pill" data-disp-vk="27">Esc</button>
-    <button class="disp-pill" data-disp-vk="9" data-disp-mods="alt">Alt+Tab</button>
-    <button class="disp-pill" data-disp-vk="68" data-disp-mods="win">Win+D</button>
-    <button class="disp-pill" data-disp-vk="67" data-disp-mods="ctrl">Ctrl+C</button>
-    <button class="disp-pill" data-disp-vk="86" data-disp-mods="ctrl">Ctrl+V</button>
-    <button class="disp-pill" data-disp-vk="90" data-disp-mods="ctrl">Ctrl+Z</button>
-    <button class="disp-pill" data-disp-vk="65" data-disp-mods="ctrl">Ctrl+A</button>
-    <button class="disp-pill" data-disp-vk="46">Del</button>
-    <button class="disp-pill" data-disp-vk="13">Enter</button>
+    <button type="button" class="disp-pill" data-disp-vk="91">Win</button>
+    <button type="button" class="disp-pill" data-disp-vk="27">Esc</button>
+    <button type="button" class="disp-pill" data-disp-vk="9" data-disp-mods="alt">Alt+Tab</button>
+    <button type="button" class="disp-pill" data-disp-vk="68" data-disp-mods="win">Win+D</button>
+    <button type="button" class="disp-pill" data-disp-vk="67" data-disp-mods="ctrl">Ctrl+C</button>
+    <button type="button" class="disp-pill" data-disp-vk="86" data-disp-mods="ctrl">Ctrl+V</button>
+    <button type="button" class="disp-pill" data-disp-vk="90" data-disp-mods="ctrl">Ctrl+Z</button>
+    <button type="button" class="disp-pill" data-disp-vk="65" data-disp-mods="ctrl">Ctrl+A</button>
+    <button type="button" class="disp-pill" data-disp-vk="46">Del</button>
+    <button type="button" class="disp-pill" data-disp-vk="13">Enter</button>
     <input id="dispKbInput" type="text" placeholder="键入文字到电脑..." autocomplete="off">
-    <button class="disp-pill active" id="btnDispKbSend">发送</button>
+    <button type="button" class="disp-pill active" id="btnDispKbSend">发送</button>
   </div>
   <div class="disp-stage" id="dispStage">
     <img id="screenImg" alt="电脑画面回传">
     <canvas id="screenCanvas" aria-label="电脑画面零缓冲画布"></canvas>
     <div class="disp-empty" id="dispEmpty">正在连接电脑画面...</div>
-    <button class="disp-restore" id="btnDispShowBar">☰ 控制栏</button>
+    <button type="button" class="disp-restore" id="btnDispShowBar">☰ 控制栏</button>
     <div class="disp-mouse-bar" id="dispMouseBar">
-      <button class="disp-pill" id="btnDispML">左键</button>
-      <button class="disp-pill" id="btnDispMDrag">拖拽锁</button>
-      <button class="disp-pill" id="btnDispMR">右键</button>
+      <button type="button" class="disp-pill" id="btnDispML">左键</button>
+      <button type="button" class="disp-pill" id="btnDispMDrag">拖拽锁</button>
+      <button type="button" class="disp-pill" id="btnDispMR">右键</button>
     </div>
     <div class="disp-hud" id="dispHud">等待画面...</div>
   </div>
@@ -368,20 +368,20 @@
 
 <div class="modal-bg" id="addPcModal">
   <div class="modal">
-    <div class="row" style="justify-content:space-between;margin-bottom:12px;"><span style="font-size:18px;font-weight:700;">电脑设备管理</span><button class="btn" id="btnCloseAddPc" style="height:32px;padding:0 12px;">关闭</button></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:12px;"><span style="font-size:18px;font-weight:700;">电脑设备管理</span><button type="button" class="btn" id="btnCloseAddPc" style="height:32px;padding:0 12px;">关闭</button></div>
     <div style="font-size:13.5px;font-weight:700;margin-bottom:8px;">已连接与已保存电脑</div>
     <div id="savedPcsList" style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"></div>
     <div style="height:1px;background:var(--line);margin-bottom:14px;"></div>
     <div id="discoveredPcsSection" style="margin-bottom:14px;">
       <div class="row" style="justify-content:space-between;margin-bottom:6px;">
         <span style="font-size:13.5px;font-weight:700;">附近自动发现的电脑</span>
-        <button class="btn" id="btnScanPcs" style="height:26px;padding:0 10px;font-size:11.5px;">刷新扫描</button>
+        <button type="button" class="btn" id="btnScanPcs" style="height:26px;padding:0 10px;font-size:11.5px;">刷新扫描</button>
       </div>
       <div id="discoveredPcsList" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
     </div>
     <div class="row" style="justify-content:space-between;margin-bottom:6px;">
       <span style="font-size:13.5px;font-weight:700;">一步连接电脑</span>
-      <button class="btn primary" id="btnScanQr" style="height:28px;padding:0 10px;font-size:12px;">扫码配对</button>
+      <button type="button" class="btn primary" id="btnScanQr" style="height:28px;padding:0 10px;font-size:12px;">扫码配对</button>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
       <div style="padding:9px 10px;border-radius:10px;background:rgba(16,185,129,0.10);border:1px solid rgba(16,185,129,0.34);">
@@ -397,7 +397,7 @@
     <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">电脑端 6 位配对码</div>
     <div class="row" style="margin-bottom:10px;width:100%;">
       <input class="text-in" id="pinInput" inputmode="numeric" maxlength="6" placeholder="输入 6 位配对码" style="flex:1;min-width:0;width:0;letter-spacing:3px;text-align:center;font-weight:700;font-size:15px;">
-      <button class="btn primary" id="btnPairSubmit" style="flex-shrink:0;white-space:nowrap;">立即连接</button>
+      <button type="button" class="btn primary" id="btnPairSubmit" style="flex-shrink:0;white-space:nowrap;">立即连接</button>
     </div>
     <div style="margin-bottom:8px;">
       <button type="button" id="btnToggleManualUrl" style="background:none;border:none;padding:2px 0;color:var(--muted);font-size:12px;cursor:pointer;">没自动搜到？手动输入电脑地址 ▾</button>
@@ -412,9 +412,9 @@
           <span style="font-size:13px;font-weight:700;">蓝牙无网直连</span>
         </div>
         <div class="row" style="gap:6px;">
-          <button class="btn" id="btnBtSysSettings" style="height:26px;padding:0 10px;font-size:11.5px;">系统蓝牙</button>
-          <button class="btn" id="btnBtRefresh" style="height:26px;padding:0 10px;font-size:11.5px;">刷新设备</button>
-          <button class="btn" id="btnBtDisconnect" style="display:none;height:26px;padding:0 10px;font-size:11.5px;color:var(--signal);">断开蓝牙</button>
+          <button type="button" class="btn" id="btnBtSysSettings" style="height:26px;padding:0 10px;font-size:11.5px;">系统蓝牙</button>
+          <button type="button" class="btn" id="btnBtRefresh" style="height:26px;padding:0 10px;font-size:11.5px;">刷新设备</button>
+          <button type="button" class="btn" id="btnBtDisconnect" style="display:none;height:26px;padding:0 10px;font-size:11.5px;color:var(--signal);">断开蓝牙</button>
         </div>
       </div>
       <div style="padding:8px 10px;border-radius:9px;background:rgba(245,158,11,0.12);border:1px solid rgba(251,191,36,0.35);margin-bottom:8px;font-size:12px;color:#fcd34d;line-height:1.45;">
@@ -426,7 +426,7 @@
     </div>
     <div class="row" style="justify-content:space-between;margin-top:8px;">
       <div id="pairErr" style="font-size:12.5px;color:var(--signal);"></div>
-      <button class="btn" id="btnRetryConn" style="height:32px;padding:0 12px;font-size:12.5px;">重新探测</button>
+      <button type="button" class="btn" id="btnRetryConn" style="height:32px;padding:0 12px;font-size:12.5px;">重新探测</button>
     </div>
   </div>
 </div>
@@ -434,15 +434,15 @@
   <div class="modal" style="width:min(440px,100%);">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
       <span style="font-size:17px;font-weight:700;">独立拓展屏管理</span>
-      <button class="btn" id="btnCloseExtendGuide" style="height:30px;padding:0 12px;font-size:12px;">关闭</button>
+      <button type="button" class="btn" id="btnCloseExtendGuide" style="height:30px;padding:0 12px;font-size:12px;">关闭</button>
     </div>
     <div id="extendGuideStatus" style="font-size:13px;color:var(--sub);line-height:1.6;margin-bottom:12px;">已内置开源虚拟屏驱动，首次点击开启时仅需在电脑端确认一次 UAC 授权即可自动完成配置。</div>
     <div style="display:flex;flex-direction:column;gap:8px;">
-      <button class="btn primary" id="btnExtendSwitch" style="width:100%;height:38px;">一键开启独立拓展屏（首次自动配置）</button>
-      <button class="btn" id="btnExtendRestore" style="width:100%;height:36px;">恢复电脑单屏（防止鼠标留在副屏）</button>
-      <button class="btn" id="btnExtendSettings" style="width:100%;height:36px;">打开电脑显示设置（调整屏幕布局方向）</button>
-      <button class="btn" id="btnExtendRefresh" style="width:100%;height:34px;font-size:12.5px;">重新检测屏幕列表</button>
-      <button class="btn" id="btnExtendInstallVdd" style="width:100%;height:32px;font-size:12px;color:var(--muted);">重新修复内置虚拟屏驱动</button>
+      <button type="button" class="btn primary" id="btnExtendSwitch" style="width:100%;height:38px;">一键开启独立拓展屏（首次自动配置）</button>
+      <button type="button" class="btn" id="btnExtendRestore" style="width:100%;height:36px;">恢复电脑单屏（防止鼠标留在副屏）</button>
+      <button type="button" class="btn" id="btnExtendSettings" style="width:100%;height:36px;">打开电脑显示设置（调整屏幕布局方向）</button>
+      <button type="button" class="btn" id="btnExtendRefresh" style="width:100%;height:34px;font-size:12.5px;">重新检测屏幕列表</button>
+      <button type="button" class="btn" id="btnExtendInstallVdd" style="width:100%;height:32px;font-size:12px;color:var(--muted);">重新修复内置虚拟屏驱动</button>
     </div>
   </div>
 </div>
@@ -450,7 +450,7 @@
   <div class="modal" style="width:min(400px,100%);">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
       <span style="font-size:16px;font-weight:700;">扫描电脑端配对二维码</span>
-      <button class="btn" id="btnCloseQrScan" style="height:30px;padding:0 10px;font-size:12px;">取消</button>
+      <button type="button" class="btn" id="btnCloseQrScan" style="height:30px;padding:0 10px;font-size:12px;">取消</button>
     </div>
     <div style="position:relative;width:100%;aspect-ratio:1/1;background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--line);">
       <video id="qrVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;"></video>
@@ -461,29 +461,29 @@
 </div>
 <div class="modal-bg" id="deckMoreModal">
   <div class="modal" style="width:min(420px,100%);">
-    <div class="row" style="justify-content:space-between;margin-bottom:12px;"><span style="font-size:16px;font-weight:700;">更多与快捷操作</span><button class="btn" id="btnCloseDeckMore" style="height:30px;padding:0 10px;font-size:12px;">关闭</button></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:12px;"><span style="font-size:16px;font-weight:700;">更多与快捷操作</span><button type="button" class="btn" id="btnCloseDeckMore" style="height:30px;padding:0 10px;font-size:12px;">关闭</button></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
-      <button class="btn" id="btnToggleKb" style="height:38px;font-size:13px;">纯触控板</button>
-      <button class="btn" id="btnDeckTheme" style="height:38px;font-size:13px;">深浅色切换</button>
+      <button type="button" class="btn" id="btnToggleKb" style="height:38px;font-size:13px;">纯触控板</button>
+      <button type="button" class="btn" id="btnDeckTheme" style="height:38px;font-size:13px;">深浅色切换</button>
     </div>
     <div style="height:1px;background:var(--line);margin-bottom:12px;"></div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;">
-      <button class="btn" data-act="ctrl_c" style="height:38px;font-size:12.5px;">复制</button>
-      <button class="btn" data-act="ctrl_v" style="height:38px;font-size:12.5px;">粘贴</button>
-      <button class="btn" data-act="ctrl_z" style="height:38px;font-size:12.5px;">撤销</button>
-      <button class="btn" data-act="ctrl_a" style="height:38px;font-size:12.5px;">全选</button>
-      <button class="btn" data-act="ime_switch" style="height:38px;font-size:12.5px;">切换中英</button>
-      <button class="btn" data-act="desktop" style="height:38px;font-size:12.5px;">显示桌面</button>
-      <button class="btn" data-act="task_view" style="height:38px;font-size:12.5px;">任务视图</button>
-      <button class="btn" data-act="vol_mute" style="height:38px;font-size:12.5px;">静音</button>
-      <button class="btn" data-act="lock" style="height:38px;font-size:12.5px;color:var(--signal);">锁屏</button>
+      <button type="button" class="btn" data-act="ctrl_c" style="height:38px;font-size:12.5px;">复制</button>
+      <button type="button" class="btn" data-act="ctrl_v" style="height:38px;font-size:12.5px;">粘贴</button>
+      <button type="button" class="btn" data-act="ctrl_z" style="height:38px;font-size:12.5px;">撤销</button>
+      <button type="button" class="btn" data-act="ctrl_a" style="height:38px;font-size:12.5px;">全选</button>
+      <button type="button" class="btn" data-act="ime_switch" style="height:38px;font-size:12.5px;">切换中英</button>
+      <button type="button" class="btn" data-act="desktop" style="height:38px;font-size:12.5px;">显示桌面</button>
+      <button type="button" class="btn" data-act="task_view" style="height:38px;font-size:12.5px;">任务视图</button>
+      <button type="button" class="btn" data-act="vol_mute" style="height:38px;font-size:12.5px;">静音</button>
+      <button type="button" class="btn" data-act="lock" style="height:38px;font-size:12.5px;color:var(--signal);">锁屏</button>
     </div>
-    <button class="btn primary" id="btnDeckExitFromMore" style="width:100%;height:38px;margin-top:10px;font-size:13px;">退出触控板</button>
+    <button type="button" class="btn primary" id="btnDeckExitFromMore" style="width:100%;height:38px;margin-top:10px;font-size:13px;">退出触控板</button>
   </div>
 </div>
 <div class="modal-bg" id="settingsModal">
   <div class="modal">
-    <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">设置</span><button class="btn" id="btnCloseSettings" style="height:32px;padding:0 12px;">关闭</button></div>
+    <div class="row" style="justify-content:space-between;margin-bottom:14px;"><span style="font-size:18px;font-weight:700;">设置</span><button type="button" class="btn" id="btnCloseSettings" style="height:32px;padding:0 12px;">关闭</button></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">设备名称</div>
     <div class="row" style="margin-bottom:16px;"><input class="text-in" id="deviceNameIn" placeholder="设备名称" value="Android 平板"></div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">主题强调色与玻璃质感（三端同步）</div>
@@ -494,7 +494,7 @@
       <label class="bg-color-item">主色2 <input type="color" id="tabBgColor2" value="#6d28d9"></label>
       <label class="bg-color-item">底色3 <input type="color" id="tabBgColor3" value="#0f172a"></label>
       <label class="bg-color-item">角度 <input type="range" id="tabBgAngle" min="0" max="360" value="135" style="width:88px;"> <span id="tabBgAngleVal">135°</span></label>
-      <button class="btn primary" id="btnSaveBgTheme" style="height:34px;padding:0 12px;font-size:12px;">保存并同步三端</button>
+      <button type="button" class="btn primary" id="btnSaveBgTheme" style="height:34px;padding:0 12px;font-size:12px;">保存并同步三端</button>
     </div>
     <div style="font-size:14px;font-weight:600;margin-bottom:6px;">已信任设备 (<span id="peerCountNum">0</span>)</div>
     <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">每台设备只需配对一次即可自动免密重连。</div>
@@ -502,8 +502,8 @@
     <div id="settingsDiagSection" style="display:none !important;">
       <div style="font-size:14px;font-weight:600;margin-bottom:6px;">连接自检与 USB 有线直连</div>
       <div class="row" style="gap:8px;margin-bottom:10px;">
-        <button class="btn" id="btnRunDiag" style="flex:1;height:36px;font-size:12.5px;">一键自检</button>
-        <button class="btn" id="btnUseUsb" style="flex:1;height:36px;font-size:12.5px;">切 USB 有线隧道</button>
+        <button type="button" class="btn" id="btnRunDiag" style="flex:1;height:36px;font-size:12.5px;">一键自检</button>
+        <button type="button" class="btn" id="btnUseUsb" style="flex:1;height:36px;font-size:12.5px;">切 USB 有线隧道</button>
       </div>
       <div id="diagResultBox" style="display:none;font-size:12px;line-height:1.6;padding:10px;border-radius:10px;background:var(--inset);border:1px solid var(--line);margin-bottom:16px;"></div>
     </div>
@@ -522,13 +522,13 @@
 </div>
 <div id="imgLightboxModal" class="img-lightbox">
   <img id="imgLightboxSrc" alt="剪贴板大图预览">
-  <button id="imgLightboxCloseBtn" class="btn primary sm">关闭预览</button>
+  <button type="button" id="imgLightboxCloseBtn" class="btn primary sm">关闭预览</button>
 </div>
 <div class="modal-bg" id="phonePadModal">
   <div class="modal">
     <div class="row" style="justify-content:space-between;margin-bottom:10px;">
       <span style="font-size:17px;font-weight:700;letter-spacing:0.01em;">鸿蒙设备直连（手机 / 鸿蒙电脑）</span>
-      <button class="btn ghost sm" id="btnClosePhonePad">关闭</button>
+      <button type="button" class="btn ghost sm" id="btnClosePhonePad">关闭</button>
     </div>
     <div style="font-size:12.5px;color:var(--sub);line-height:1.6;margin-bottom:14px;">
       免 Windows 电脑、纯局域网直连。支持鸿蒙端触控板控本机、双向剪贴板，以及免电脑双向文件互传（兼容鸿蒙手机与鸿蒙电脑）。
@@ -542,7 +542,7 @@
             <div id="phoneCursorSvcText" style="font-size:12px;color:var(--muted);margin-top:2px;">未开启（需开启「My Computer 触控光标」）</div>
           </div>
         </div>
-        <button class="btn primary sm" id="btnOpenA11y">去开启</button>
+        <button type="button" class="btn primary sm" id="btnOpenA11y">去开启</button>
       </div>
     </div>
     <div class="card" style="margin-bottom:12px;padding:14px 16px;border-radius:14px;">
@@ -558,9 +558,9 @@
         <input class="text-in" id="phoneCodeIn" placeholder="6 位配对码" maxlength="8" style="flex:1;height:40px;">
       </div>
       <div class="row" style="gap:8px;flex-wrap:nowrap;">
-        <button class="btn primary" id="btnPairPhonePad" style="flex:1;min-width:0;height:40px;">配对并直连</button>
-        <button class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;min-width:0;height:40px;">重连上次设备</button>
-        <button class="btn danger" id="btnDisconnectPhonePad" style="display:none;flex:0 0 auto;min-width:88px;height:40px;">断开</button>
+        <button type="button" class="btn primary" id="btnPairPhonePad" style="flex:1;min-width:0;height:40px;">配对并直连</button>
+        <button type="button" class="btn" id="btnReconnectPhonePad" style="display:none;flex:1;min-width:0;height:40px;">重连上次设备</button>
+        <button type="button" class="btn danger" id="btnDisconnectPhonePad" style="display:none;flex:0 0 auto;min-width:88px;height:40px;">断开</button>
       </div>
       <div id="phonePadStatusText" style="font-size:12.5px;color:var(--sub);margin-top:10px;line-height:1.5;">当前未连接鸿蒙设备</div>
       <div id="phonePadErrText" style="display:none;font-size:12px;color:#f87171;margin-top:4px;"></div>
@@ -579,12 +579,12 @@
       </div>
       <div id="phoneClipRow" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
         <div class="row" style="gap:8px;flex-wrap:nowrap;">
-          <button class="btn sm" id="btnPhoneClipPull" style="flex:1;min-width:0;height:34px;">↓ 拉取对方剪贴板</button>
-          <button class="btn sm" id="btnPhoneClipPush" style="flex:1;min-width:0;height:34px;">↑ 发送到对方剪贴板</button>
+          <button type="button" class="btn sm" id="btnPhoneClipPull" style="flex:1;min-width:0;height:34px;">↓ 拉取对方剪贴板</button>
+          <button type="button" class="btn sm" id="btnPhoneClipPush" style="flex:1;min-width:0;height:34px;">↑ 发送到对方剪贴板</button>
         </div>
         <div class="row" style="gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
-          <button class="btn sm" id="btnPhoneRingStart" style="flex:1;min-width:110px;height:32px;">响铃查找对方</button>
-          <button class="btn sm" id="btnPhoneRingStop" style="height:32px;padding:0 12px;">停止</button>
+          <button type="button" class="btn sm" id="btnPhoneRingStart" style="flex:1;min-width:110px;height:32px;">响铃查找对方</button>
+          <button type="button" class="btn sm" id="btnPhoneRingStop" style="height:32px;padding:0 12px;">停止</button>
           <label class="row" style="gap:5px;font-size:12px;color:var(--sub);cursor:pointer;">
             <input type="checkbox" id="phoneRingSilentChk" style="width:14px;height:14px;accent-color:var(--accent);">
             <span>静音</span>
@@ -595,25 +595,25 @@
           <div class="row" style="justify-content:space-between;align-items:center;gap:6px;margin-bottom:6px;">
             <span style="font-size:12.5px;font-weight:600;">遥控鸿蒙电脑（HDC / uinput）</span>
             <div class="row" style="gap:5px;">
-              <button class="btn sm" id="btnHmLeftClick" style="height:26px;padding:0 8px;font-size:11px;">左键</button>
-              <button class="btn sm" id="btnHmRightClick" style="height:26px;padding:0 8px;font-size:11px;">右键</button>
-              <button class="btn sm" id="btnHmBackspace" style="height:26px;padding:0 8px;font-size:11px;">退格</button>
-              <button class="btn sm" id="btnHmEnter" style="height:26px;padding:0 8px;font-size:11px;">回车</button>
+              <button type="button" class="btn sm" id="btnHmLeftClick" style="height:26px;padding:0 8px;font-size:11px;">左键</button>
+              <button type="button" class="btn sm" id="btnHmRightClick" style="height:26px;padding:0 8px;font-size:11px;">右键</button>
+              <button type="button" class="btn sm" id="btnHmBackspace" style="height:26px;padding:0 8px;font-size:11px;">退格</button>
+              <button type="button" class="btn sm" id="btnHmEnter" style="height:26px;padding:0 8px;font-size:11px;">回车</button>
             </div>
           </div>
           <div id="phoneHmPad" style="height:86px;border-radius:10px;background:var(--inset);border:1px dashed var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--muted);touch-action:none;user-select:none;">单指滑动控制鸿蒙电脑光标 · 轻点左键</div>
           <div class="row" style="gap:6px;margin-top:6px;">
             <input class="text-in" id="phoneHmTextIn" placeholder="输入文字发送到鸿蒙电脑..." style="flex:1;height:32px;font-size:12px;">
-            <button class="btn sm primary" id="btnHmSendText" style="height:32px;padding:0 10px;font-size:11.5px;">发送</button>
+            <button type="button" class="btn sm primary" id="btnHmSendText" style="height:32px;padding:0 10px;font-size:11.5px;">发送</button>
           </div>
         </div>
         <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
           <div class="row" style="justify-content:space-between;align-items:center;gap:6px;margin-bottom:8px;">
             <span style="font-size:12.5px;font-weight:600;">免电脑文件互传</span>
             <div class="row" style="gap:6px;">
-              <button class="btn sm" id="btnPhoneFileRefresh" style="height:28px;padding:0 9px;font-size:11.5px;">刷新</button>
-              <button class="btn sm" id="btnPhoneSendPhoto" style="height:28px;padding:0 9px;font-size:11.5px;">发照片</button>
-              <button class="btn primary sm" id="btnPhoneSendFile" style="height:28px;padding:0 9px;font-size:11.5px;">发文件</button>
+              <button type="button" class="btn sm" id="btnPhoneFileRefresh" style="height:28px;padding:0 9px;font-size:11.5px;">刷新</button>
+              <button type="button" class="btn sm" id="btnPhoneSendPhoto" style="height:28px;padding:0 9px;font-size:11.5px;">发照片</button>
+              <button type="button" class="btn primary sm" id="btnPhoneSendFile" style="height:28px;padding:0 9px;font-size:11.5px;">发文件</button>
             </div>
           </div>
           <div id="phoneFilesStatus" style="display:none;font-size:11.5px;color:var(--muted);margin-bottom:6px;line-height:1.4;"></div>
@@ -1048,8 +1048,8 @@
           </div>
         </div>
         <div class="row" style="flex-shrink:0;">
-          <button class="btn ${isCur ? '' : 'primary'}" data-switch-pc="${idx}" style="height:30px;padding:0 10px;font-size:12px;">${isCur ? '重连' : '切换'}</button>
-          <button class="btn" data-del-pc="${idx}" style="height:30px;padding:0 8px;font-size:12px;color:var(--muted);" title="移除">×</button>
+          <button type="button" class="btn ${isCur ? '' : 'primary'}" data-switch-pc="${idx}" style="height:30px;padding:0 10px;font-size:12px;">${isCur ? '重连' : '切换'}</button>
+          <button type="button" class="btn" data-del-pc="${idx}" style="height:30px;padding:0 8px;font-size:12px;color:var(--muted);" title="移除">×</button>
         </div>
       </div>`;
     }).join('');
@@ -1144,7 +1144,7 @@
       const label = escHtml(p.pcName || 'Windows PC');
       const addr = escHtml((p.host || '') + ':' + (p.port || 19801));
       const active = cleanBase(p.url) === curU;
-      return `<button class="btn" data-pick-pc="${idx}" style="height:auto;padding:8px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;${active ? 'border-color:var(--ok);' : ''}">
+      return `<button type="button" class="btn" data-pick-pc="${idx}" style="height:auto;padding:8px 12px;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;${active ? 'border-color:var(--ok);' : ''}">
         <span style="font-size:13px;font-weight:700;">${label}${active ? ' ✓' : ''}</span>
         <span style="font-size:11px;color:var(--muted);">${addr}</span>
       </button>`;
@@ -2306,7 +2306,7 @@
             '<div class="file-name" title="' + escHtml(f.name) + '">' + escHtml(f.name) + '</div>' +
             '<div class="file-sub">' + fmtBytes(f.size) + (dt ? (' · ' + dt) : '') + '</div>' +
           '</div>' +
-          '<button class="btn sm row-act" data-dl="' + escHtml(f.name) + '" title="复制到本机（保留源文件）">复制到本机</button>' +
+          '<button type="button" class="btn sm row-act" data-dl="' + escHtml(f.name) + '" title="复制到本机（保留源文件）">复制到本机</button>' +
         '</div>';
       }).join('');
       list.querySelectorAll('img[data-thumb-name]').forEach((imgEl) => {
@@ -2494,7 +2494,7 @@
         const label = p.displayName || p.alias || p.name || 'Android 设备';
         const isSelf = p.isSelf !== false;
         const actionHtml = isSelf
-          ? `<button class="btn" data-revoke="${escHtml(p.id || '')}" data-peer-name="${escHtml(label)}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除本机信任</button>`
+          ? `<button type="button" class="btn" data-revoke="${escHtml(p.id || '')}" data-peer-name="${escHtml(label)}" style="height:32px;padding:0 12px;font-size:12px;color:var(--signal);">移除本机信任</button>`
           : `<div style="font-size:11.5px;color:var(--muted);">其他已配对设备，如需移除请在电脑端操作</div>`;
         return `<div class="peer-item"><div class="peer-head"><strong>${escHtml(label)}${isSelf ? '（本机）' : ''}</strong><span style="font-size:12px;color:var(--muted);">展开 ▾</span></div><div class="peer-detail"><div style="margin-bottom:8px;">配对时间：${escHtml(dt)}</div>${actionHtml}</div></div>`;
       }).join('');

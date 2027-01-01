@@ -67,6 +67,7 @@ def _resolve_apk_path() -> str:
         if os.path.isfile(cand):
             return cand
     return ""
+from server_csp import build_console_csp, render_index_html
 from win_net_utils import (
     DISCOVERY_AUTH_ALGO,
     DISCOVERY_PROTO_VERSION,
@@ -1184,39 +1185,9 @@ KVM = PcToPhoneInputShare(
 KVM.start()
 BT_SERVER: Optional[BluetoothSppServer] = None
 
-_INDEX_HTML_LOCK = threading.Lock()
-_INDEX_HTML_CACHE: Dict[str, Any] = {"key": None, "raw": b"", "gz": b""}
-
-
 def _get_cached_index_html(accept_encoding: str) -> Tuple[bytes, bool]:
-    try:
-        st = os.stat(UI_FILE)
-        cache_key = (st.st_mtime_ns, st.st_size, LOCAL_TOKEN)
-    except OSError:
-        cache_key = None
-    if cache_key is not None:
-        with _INDEX_HTML_LOCK:
-            if _INDEX_HTML_CACHE["key"] == cache_key:
-                if GzipFileCache.accepts_gzip(accept_encoding):
-                    return _INDEX_HTML_CACHE["gz"], True
-                return _INDEX_HTML_CACHE["raw"], False
-    with open(UI_FILE, "r", encoding="utf-8") as f:
-        html = f.read()
-    meta_tag = f'<meta name="local-token" content="{LOCAL_TOKEN}">'
-    if '<meta charset="UTF-8">' in html:
-        html = html.replace('<meta charset="UTF-8">', f'<meta charset="UTF-8">\n{meta_tag}', 1)
-    else:
-        html = meta_tag + html
-    raw = html.encode("utf-8")
-    gz = gzip.compress(raw, compresslevel=6)
-    if cache_key is not None:
-        with _INDEX_HTML_LOCK:
-            _INDEX_HTML_CACHE["key"] = cache_key
-            _INDEX_HTML_CACHE["raw"] = raw
-            _INDEX_HTML_CACHE["gz"] = gz
-    if GzipFileCache.accepts_gzip(accept_encoding):
-        return gz, True
-    return raw, False
+    data, is_gz, _nonce = render_index_html(UI_FILE, LOCAL_TOKEN, accept_encoding)
+    return data, is_gz
 
 
 def _revoke_harmony_session(did: str = "") -> bool:
@@ -1348,7 +1319,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 return
 
         if path in ("/", "/index.html"):
-            data, is_gz = _get_cached_index_html(self.headers.get("Accept-Encoding", ""))
+            data, is_gz, csp_nonce = render_index_html(UI_FILE, LOCAL_TOKEN, self.headers.get("Accept-Encoding", ""))
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Vary", "Accept-Encoding")
@@ -1359,11 +1330,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
-            )
+            self.send_header("Content-Security-Policy", build_console_csp(csp_nonce))
             self.end_headers()
             self.wfile.write(data)
             return

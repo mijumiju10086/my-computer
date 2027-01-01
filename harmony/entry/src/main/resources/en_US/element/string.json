@@ -1,0 +1,8 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "My Computer cross-device entry module" },
+    { "name": "EntryAbility_desc", "value": "My Computer main entry" },
+    { "name": "EntryAbility_label", "value": "My Computer" },
+    { "name": "perm_bluetooth_reason", "value": "Used to connect to a paired PC over Bluetooth SPP when Wi-Fi or LAN is unavailable" }
+  ]
+}

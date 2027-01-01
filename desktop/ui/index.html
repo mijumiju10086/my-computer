@@ -1278,7 +1278,7 @@
           <span id="sideBattery" class="bat-pill"></span>
         </div>
       </div>
-      <button id="sidePhoneRemoveBtn" type="button" class="btn sm danger" style="display:none;" onclick="unpairDevice()">移除</button>
+      <button id="sidePhoneRemoveBtn" type="button" class="btn sm danger" style="display:none;" data-ev-click="h0">移除</button>
     </div>
     <div id="sideTabletList" style="display:none;flex-direction:column;gap:5px;padding-top:8px;border-top:1px solid var(--border);"></div>
   </div>
@@ -1286,37 +1286,37 @@
   <nav class="nav">
     <div class="nav-group">
       <div class="nav-group-label">核心互联</div>
-      <button class="nav-btn active" data-tab="home" onclick="switchTab('home', this)">
+      <button type="button" class="nav-btn active" data-tab="home" data-ev-click="h1">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
         概览与秒传
       </button>
-      <button class="nav-btn" data-tab="clip" onclick="switchTab('clip', this)">
+      <button type="button" class="nav-btn" data-tab="clip" data-ev-click="h2">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/></svg>
         剪贴板流
       </button>
-      <button class="nav-btn" data-tab="files" onclick="switchTab('files', this)">
+      <button type="button" class="nav-btn" data-tab="files" data-ev-click="h3">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         文件中心
       </button>
     </div>
     <div class="nav-group">
       <div class="nav-group-label">设备扩展</div>
-      <button class="nav-btn" data-tab="photos" onclick="switchTab('photos', this)">
+      <button type="button" class="nav-btn" data-tab="photos" data-ev-click="h4">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
         相册同步
       </button>
-      <button class="nav-btn" data-tab="mirror" onclick="switchTab('mirror', this)">
+      <button type="button" class="nav-btn" data-tab="mirror" data-ev-click="h5">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
         投屏反控
       </button>
-      <button class="nav-btn" data-tab="extend" onclick="switchTab('extend', this); loadVddStatus();">
+      <button type="button" class="nav-btn" data-tab="extend" data-ev-click="h6">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="14" height="11" rx="2"/><rect x="10" y="9" width="12" height="10" rx="2"/><line x1="6" y1="19" x2="10" y2="19"/></svg>
         镜像屏 / 扩展屏
       </button>
     </div>
     <div class="nav-group">
       <div class="nav-group-label">系统</div>
-      <button class="nav-btn" data-tab="pair" onclick="switchTab('pair', this)">
+      <button type="button" class="nav-btn" data-tab="pair" data-ev-click="h7">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         设备与设置
       </button>
@@ -1326,26 +1326,26 @@
   <div class="sidebar-footer">
     <div class="footer-section-title">
       <span>核心同步开关</span>
-      <button id="btnClipPause" class="btn sm" onclick="toggleClipPause()">暂停 5 分钟</button>
+      <button type="button" id="btnClipPause" class="btn sm" data-ev-click="h8">暂停 5 分钟</button>
     </div>
     <label class="toggle-row">
       <span>自动同步剪贴板</span>
       <span class="switch">
-        <input id="autoClip" type="checkbox" onchange="updateSettings()" />
+        <input id="autoClip" type="checkbox" data-ev-change="h9" />
         <span class="slider"></span>
       </span>
     </label>
     <label class="toggle-row">
       <span>复制文件自动秒传</span>
       <span class="switch">
-        <input id="autoFiles" type="checkbox" onchange="updateSettings()" />
+        <input id="autoFiles" type="checkbox" data-ev-change="h9" />
         <span class="slider"></span>
       </span>
     </label>
     <label class="toggle-row">
       <span>自动接收手机文件</span>
       <span class="switch">
-        <input id="autoRecv" type="checkbox" onchange="updateSettings()" />
+        <input id="autoRecv" type="checkbox" data-ev-change="h9" />
         <span class="slider"></span>
       </span>
     </label>
@@ -1355,7 +1355,7 @@
         <label class="toggle-row">
           <span>边缘滑入键鼠共享<small>Esc/F12 随时切回</small></span>
           <span class="switch">
-            <input id="edgeKvm" type="checkbox" onchange="toggleEdgeKvm()" />
+            <input id="edgeKvm" type="checkbox" data-ev-change="h10" />
             <span class="slider"></span>
           </span>
         </label>
@@ -1365,9 +1365,9 @@
             <small id="kvmTargetBadge" style="color:var(--accent);font-weight:600;">自动</small>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px;">
-            <button id="btnKvmAuto" class="btn sm" onclick="setKvmTarget('auto')">自动</button>
-            <button id="btnKvmHarmony" class="btn sm" onclick="setKvmTarget('harmony')">鸿蒙</button>
-            <button id="btnKvmAndroid" class="btn sm" onclick="setKvmTarget('android')">安卓</button>
+            <button type="button" id="btnKvmAuto" class="btn sm" data-ev-click="h11">自动</button>
+            <button type="button" id="btnKvmHarmony" class="btn sm" data-ev-click="h12">鸿蒙</button>
+            <button type="button" id="btnKvmAndroid" class="btn sm" data-ev-click="h13">安卓</button>
           </div>
         </div>
         <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:5px;">
@@ -1376,11 +1376,11 @@
             <small id="ctrlTransportBadge" style="color:var(--accent);font-weight:600;">检测中</small>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
-            <button id="btnModeUsb" class="btn sm" onclick="setCtrlMode('usb')">
+            <button type="button" id="btnModeUsb" class="btn sm" data-ev-click="h14">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="7" r="1"/><circle cx="4" cy="20" r="1"/><path d="M4.7 19.3 19 5"/><path d="m21 3-3 1 2 2Z"/><path d="M9.26 7.68 5 12l2 5"/><path d="m10 14 5 2 3.5-3.5"/><path d="m18 12 1-1 1 1-1 1Z"/></svg>
               USB
             </button>
-            <button id="btnModeWifi" class="btn sm" onclick="setCtrlMode('wifi')">
+            <button type="button" id="btnModeWifi" class="btn sm" data-ev-click="h15">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h.01"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/></svg>
               Wi-Fi
             </button>
@@ -1405,11 +1405,11 @@
         </div>
       </div>
       <div class="row">
-        <button id="btnSendTop" class="btn primary" onclick="document.getElementById('filePicker').click()">
+        <button type="button" id="btnSendTop" class="btn primary" data-ev-click="h16">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
           发送文件
         </button>
-        <button id="themeToggleBtn" class="theme-btn" title="切换浅色 / 深色模式" onclick="toggleTheme()">
+        <button type="button" id="themeToggleBtn" class="theme-btn" title="切换浅色 / 深色模式" data-ev-click="h17">
           <svg id="themeIconSun" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
           <svg id="themeIconMoon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
         </button>
@@ -1422,7 +1422,7 @@
           <div style="font-size:13.5px;font-weight:700;color:var(--amber);">首次使用：允许手机与平板连接（仅需点 1 次）</div>
           <div style="font-size:12px;color:var(--text-2);margin-top:2px;">Windows 默认拦截局域网连入，点击右侧一键放行后即可自动发现本机。</div>
         </div>
-        <button class="btn primary sm" onclick="fixFirewallRules()">允许设备连接</button>
+        <button type="button" class="btn primary sm" data-ev-click="h18">允许设备连接</button>
       </div>
     </div>
 
@@ -1436,7 +1436,7 @@
             </h3>
             <span id="dropHintLabel" class="card-hint">拖拽 / 点击 / Ctrl+V</span>
           </div>
-          <div id="dropzone" class="dropzone" onclick="document.getElementById('filePicker').click()">
+          <div id="dropzone" class="dropzone" data-ev-click="h16">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
               <polyline points="17 8 12 3 7 8"/>
@@ -1444,7 +1444,7 @@
             </svg>
             <div id="dropzoneTitle" class="dropzone-title">拖入文件、点击选择，或直接粘贴截图</div>
             <div id="uploadStatus" class="dropzone-sub"></div>
-            <input id="filePicker" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
+            <input id="filePicker" type="file" multiple style="display:none" data-ev-change="h19" />
           </div>
           <div id="homeTransferList" class="transfer-list" style="display:none"></div>
         </div>
@@ -1452,7 +1452,7 @@
         <div class="card home-card-clip">
           <div class="card-head">
             <h3>最近剪贴板</h3>
-            <button class="btn sm" onclick="switchTab('clip', document.querySelector('[data-tab=clip]'))">查看全部</button>
+            <button type="button" class="btn sm" data-ev-click="h20">查看全部</button>
           </div>
           <div id="homeClipList" class="list">
             <div class="empty">暂无记录，复制一段文字即可自动同步</div>
@@ -1470,15 +1470,15 @@
             <div class="pair-code-block">
               <div style="font-size:12px;color:var(--muted);font-weight:500;">一次性 6 位配对码</div>
               <div id="tabletPinVal" style="font-size:32px;font-weight:700;letter-spacing:3px;font-family:Consolas,monospace;color:var(--text);line-height:1.15;">------</div>
-              <button type="button" class="pair-url-btn" onclick="copyUrlText('tabletUrlVal')" title="点击复制局域网地址">
+              <button type="button" class="pair-url-btn" data-ev-click="h21" title="点击复制局域网地址">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                 <span id="tabletUrlVal" style="word-break:break-all;">获取中...</span>
                 <span class="pair-url-copy-tag">复制</span>
               </button>
               <div id="tlsStatusVal" style="display:none;"></div>
               <div class="row" style="margin-top:8px;flex-wrap:wrap;">
-                <button class="btn sm ink" onclick="copyPinText('tabletPinVal')">复制配对码</button>
-                <button class="btn sm" onclick="rotateUnifiedPin()">刷新配对码</button>
+                <button type="button" class="btn sm ink" data-ev-click="h22">复制配对码</button>
+                <button type="button" class="btn sm" data-ev-click="h23">刷新配对码</button>
               </div>
             </div>
             <div class="pair-divider"></div>
@@ -1504,9 +1504,9 @@
             <span class="card-hint">本机排障（离线时也可用）</span>
           </div>
           <div class="row" style="flex-wrap:wrap;gap:8px;">
-            <button class="btn sm" onclick="fixFirewallRules()">允许设备连接</button>
-            <button class="btn sm" onclick="setupUsbTunnel()">USB 直连</button>
-            <button id="btToggleBtn" class="btn sm" onclick="toggleBtChannel()">开启蓝牙通道</button>
+            <button type="button" class="btn sm" data-ev-click="h18">允许设备连接</button>
+            <button type="button" class="btn sm" data-ev-click="h24">USB 直连</button>
+            <button type="button" id="btToggleBtn" class="btn sm" data-ev-click="h25">开启蓝牙通道</button>
           </div>
           <div id="offlineBridgeHint" style="font-size:12.5px;color:var(--muted);display:none;"></div>
           <div style="font-size:12.5px;color:var(--muted);background:var(--inset);border:1px solid var(--border);border-radius:var(--r-sm);padding:9px 12px;line-height:1.55;">
@@ -1515,8 +1515,8 @@
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:10px;border-top:1px solid var(--border);flex-wrap:wrap;">
             <span style="font-size:12.5px;color:var(--text-2);">查找手机（默认响铃 + 震动）</span>
             <div class="row" style="gap:8px;">
-              <button id="btnHomeRingStart" class="btn sm" onclick="openRingConfirm()">响铃查找</button>
-              <button id="btnHomeRingStop" class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
+              <button type="button" id="btnHomeRingStart" class="btn sm" data-ev-click="h26">响铃查找</button>
+              <button type="button" id="btnHomeRingStop" class="btn sm ghost" data-ev-click="h27">停止</button>
             </div>
           </div>
         </div>
@@ -1532,13 +1532,13 @@
       </div>
       <div class="row" style="flex-wrap:wrap;gap:8px">
         <span id="harmonyClipNotice" class="clip-oneway-pill" title="鸿蒙系统隐私机制限制后台自动读取手机剪贴板">鸿蒙单向：电脑直传手机 · 手机需点「粘贴」传回电脑</span>
-        <button class="btn sm" onclick="openOnboarding()">新手指引</button>
+        <button type="button" class="btn sm" data-ev-click="h28">新手指引</button>
       </div>
     </div>
     <div class="card">
       <div class="row">
         <textarea id="clipInput" rows="2" placeholder="输入文本手动推送到已连接设备..."></textarea>
-        <button class="btn primary" style="height:58px;padding:0 18px" onclick="sendManualClip()">推送</button>
+        <button type="button" class="btn primary" style="height:58px;padding:0 18px" data-ev-click="h29">推送</button>
       </div>
     </div>
     <div id="clipDevicePills" class="geek-device-pills"></div>
@@ -1552,8 +1552,8 @@
         <h2>文件中心</h2>
       </div>
       <div class="row">
-        <button class="btn" onclick="openLocalDir()">打开接收目录</button>
-        <button class="btn primary" onclick="refreshFiles()">刷新列表</button>
+        <button type="button" class="btn" data-ev-click="h30">打开接收目录</button>
+        <button type="button" class="btn primary" data-ev-click="h31">刷新列表</button>
       </div>
     </div>
     <div id="filesTransferList" class="transfer-list" style="display:none;margin-top:0;margin-bottom:12px"></div>
@@ -1570,10 +1570,10 @@
         <h2>相册同步</h2>
       </div>
       <div class="row">
-        <button class="btn" onclick="openWirelessGuide('harmony')">无线调试指引</button>
-        <button class="btn" onclick="openPhotosDir()">打开目录</button>
-        <button id="btnSync12" class="btn primary" onclick="syncPhotos(12)">同步最新 12 张</button>
-        <button id="btnSync30" class="btn" onclick="syncPhotos(30)">最新 30 张</button>
+        <button type="button" class="btn" data-ev-click="h32">无线调试指引</button>
+        <button type="button" class="btn" data-ev-click="h33">打开目录</button>
+        <button type="button" id="btnSync12" class="btn primary" data-ev-click="h34">同步最新 12 张</button>
+        <button type="button" id="btnSync30" class="btn" data-ev-click="h35">最新 30 张</button>
       </div>
     </div>
     <div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;margin-bottom:8px">
@@ -1593,13 +1593,13 @@
       </div>
       <div class="row">
         <div class="row" style="gap:4px;background:var(--bg);padding:3px;border-radius:10px;border:1px solid var(--border)">
-          <button id="btnQualityFast" class="btn sm primary" onclick="setMirrorQuality('fast')" title="更低延迟，流畅操作">极速</button>
-          <button id="btnQualitySharp" class="btn sm" onclick="setMirrorQuality('sharp')" title="更高清晰度，适合看字">清晰</button>
+          <button type="button" id="btnQualityFast" class="btn sm primary" data-ev-click="h36" title="更低延迟，流畅操作">极速</button>
+          <button type="button" id="btnQualitySharp" class="btn sm" data-ev-click="h37" title="更高清晰度，适合看字">清晰</button>
         </div>
-        <button class="btn" onclick="openWirelessGuide('harmony')">无线调试指引</button>
-        <button id="btnMirrorToggle" class="btn primary" onclick="toggleMirrorLoop()">开启实时刷新</button>
-        <button class="btn" onclick="refreshMirrorOnce()">刷新一帧</button>
-        <button class="btn" onclick="popoutMirrorWindow()">弹出小窗</button>
+        <button type="button" class="btn" data-ev-click="h32">无线调试指引</button>
+        <button type="button" id="btnMirrorToggle" class="btn primary" data-ev-click="h38">开启实时刷新</button>
+        <button type="button" class="btn" data-ev-click="h39">刷新一帧</button>
+        <button type="button" class="btn" data-ev-click="h40">弹出小窗</button>
       </div>
     </div>
     <div id="geekDevicePills" class="geek-device-pills"></div>
@@ -1610,18 +1610,18 @@
           <span class="mirror-drag-tip">拖动弹出</span>
         </div>
         <div class="popout-topbar">
-          <select id="popoutDeviceSelect" onchange="selectGeekDevice(this.value)"></select>
-          <button class="btn sm" style="background:#222730;color:#F1F5F9;border-color:#353D4B" onclick="toggleMirrorLoop()">实时/暂停</button>
-          <button class="btn sm" style="background:#222730;color:#F1F5F9;border-color:#353D4B" onclick="refreshMirrorOnce()">刷新</button>
+          <select id="popoutDeviceSelect" data-ev-change="h41"></select>
+          <button type="button" class="btn sm" style="background:#222730;color:#F1F5F9;border-color:#353D4B" data-ev-click="h38">实时/暂停</button>
+          <button type="button" class="btn sm" style="background:#222730;color:#F1F5F9;border-color:#353D4B" data-ev-click="h39">刷新</button>
         </div>
         <div id="screenWrap" class="screen-wrap">
           <img id="phoneScreen" draggable="false" style="display:none" alt="设备画面" />
           <div id="screenEmpty" class="screen-empty">选择上方手机或平板开始投屏</div>
         </div>
         <div class="phone-keys" aria-label="导航栏">
-          <button class="btn sm" onclick="sendGeekKey(2)" title="返回"><span class="nav-sym">◁</span>返回</button>
-          <button class="btn sm" onclick="sendGeekKey(1)" title="桌面"><span class="nav-sym">○</span>桌面</button>
-          <button class="btn sm" onclick="sendGeekKey(2078)" title="多任务"><span class="nav-sym">□</span>菜单</button>
+          <button type="button" class="btn sm" data-ev-click="h42" title="返回"><span class="nav-sym">◁</span>返回</button>
+          <button type="button" class="btn sm" data-ev-click="h43" title="桌面"><span class="nav-sym">○</span>桌面</button>
+          <button type="button" class="btn sm" data-ev-click="h44" title="多任务"><span class="nav-sym">□</span>菜单</button>
         </div>
       </div>
       <div class="mirror-side-col" style="display:flex;flex-direction:column;gap:14px">
@@ -1631,23 +1631,23 @@
             <span id="mirrorGeekBadge" class="badge">检测中...</span>
           </div>
           <div class="row">
-            <select id="geekDeviceSelect" onchange="selectGeekDevice(this.value)" style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)">
+            <select id="geekDeviceSelect" data-ev-change="h41" style="flex:1;min-width:180px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--text)">
               <option value="">自动选择可用设备...</option>
             </select>
-            <button class="btn sm" onclick="refreshGeekStatus()">刷新</button>
+            <button type="button" class="btn sm" data-ev-click="h45">刷新</button>
           </div>
         </div>
         <div class="card">
           <div class="card-head"><h3>键盘直输与按键</h3></div>
           <div class="row">
-            <input id="geekTextInput" type="text" placeholder="输入英文/数字，回车发送..." onkeydown="if(event.key==='Enter')sendGeekText()" />
-            <button class="btn primary" onclick="sendGeekText()">发送</button>
+            <input id="geekTextInput" type="text" placeholder="输入英文/数字，回车发送..." data-ev-keydown="h46" />
+            <button type="button" class="btn primary" data-ev-click="h47">发送</button>
           </div>
           <div class="row" style="flex-wrap:wrap">
-            <button class="btn sm" onclick="sendGeekKey(2054)">回车</button>
-            <button class="btn sm" onclick="sendGeekKey(2055)">退格</button>
-            <button class="btn sm" onclick="sendGeekKey(18)">电源键</button>
-            <button class="btn sm" onclick="pushGeekTextAsClipboard()">中文走剪贴板</button>
+            <button type="button" class="btn sm" data-ev-click="h48">回车</button>
+            <button type="button" class="btn sm" data-ev-click="h49">退格</button>
+            <button type="button" class="btn sm" data-ev-click="h50">电源键</button>
+            <button type="button" class="btn sm" data-ev-click="h51">中文走剪贴板</button>
           </div>
         </div>
       </div>
@@ -1662,8 +1662,8 @@
         <p>电脑统一出码，鸿蒙手机与安卓平板输入此 6 位配对码即可免密直连</p>
       </div>
       <div class="row">
-        <button class="btn" onclick="rotateUnifiedPin()">刷新配对码</button>
-        <button class="btn danger" onclick="unpairDevice()">
+        <button type="button" class="btn" data-ev-click="h23">刷新配对码</button>
+        <button type="button" class="btn danger" data-ev-click="h0">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71"/><path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71"/><line x1="8" y1="2" x2="8" y2="5"/><line x1="2" y1="8" x2="5" y2="8"/><line x1="16" y1="19" x2="16" y2="22"/><line x1="19" y1="16" x2="22" y2="16"/></svg>
           断开手机配对
         </button>
@@ -1680,8 +1680,8 @@
           <div id="pairTabUrlVal" style="font-size:13px;color:var(--muted);margin-top:4px;">电脑地址：获取中...</div>
         </div>
         <div class="row">
-          <button class="btn primary" onclick="copyPinText('pairTabPinVal')">复制配对码</button>
-          <button class="btn" onclick="rotateUnifiedPin()">刷新配对码</button>
+          <button type="button" class="btn primary" data-ev-click="h52">复制配对码</button>
+          <button type="button" class="btn" data-ev-click="h23">刷新配对码</button>
         </div>
       </div>
       <div style="font-size:12.5px;color:var(--muted);margin-top:6px;">打开鸿蒙手机或安卓平板上的 My Computer，在主页输入上方 6 位配对码即可自动连接本机，电脑端无需输入任何配对码。</div>
@@ -1694,11 +1694,11 @@
       <p class="muted" style="font-size:12.5px;margin-bottom:12px;">黑白灰为主基调，所选配色主要应用于主按钮、选中态、开关与徽章，并在背景边缘点缀低饱和微光；保存后电脑、平板、手机同步生效。</p>
       <div id="bgPresetGrid" class="bg-preset-grid"></div>
       <div class="bg-custom-row">
-        <label class="bg-color-item">主色 1 <input type="color" id="bgColor1" value="#1e3a8a" oninput="previewCustomBgTheme()"></label>
-        <label class="bg-color-item">主色 2 <input type="color" id="bgColor2" value="#6d28d9" oninput="previewCustomBgTheme()"></label>
-        <label class="bg-color-item">底色 3 <input type="color" id="bgColor3" value="#0f172a" oninput="previewCustomBgTheme()"></label>
-        <label class="bg-color-item">角度 <input type="range" id="bgAngle" min="0" max="360" value="135" style="width:90px;" oninput="previewCustomBgTheme()"> <span id="bgAngleVal">135°</span></label>
-        <button class="btn sm primary" onclick="saveBgThemeToServer()">保存并同步三端</button>
+        <label class="bg-color-item">主色 1 <input type="color" id="bgColor1" value="#1e3a8a" data-ev-input="h53"></label>
+        <label class="bg-color-item">主色 2 <input type="color" id="bgColor2" value="#6d28d9" data-ev-input="h53"></label>
+        <label class="bg-color-item">底色 3 <input type="color" id="bgColor3" value="#0f172a" data-ev-input="h53"></label>
+        <label class="bg-color-item">角度 <input type="range" id="bgAngle" min="0" max="360" value="135" style="width:90px;" data-ev-input="h53"> <span id="bgAngleVal">135°</span></label>
+        <button type="button" class="btn sm primary" data-ev-click="h54">保存并同步三端</button>
       </div>
     </div>
     <div class="card">
@@ -1712,8 +1712,8 @@
           <div style="font-size:12.5px;color:var(--muted);margin-top:2px;">仅通过触觉通道震动提醒（无声），点击后需二次确认，防止误触。</div>
         </div>
         <div class="row">
-          <button class="btn sm" onclick="openRingConfirm()">震动查找</button>
-          <button class="btn sm ghost" onclick="triggerRing('stop')">停止</button>
+          <button type="button" class="btn sm" data-ev-click="h26">震动查找</button>
+          <button type="button" class="btn sm ghost" data-ev-click="h27">停止</button>
         </div>
       </div>
     </div>
@@ -1736,8 +1736,8 @@
         <p>把平板变成电脑的零缓冲超低延迟无线或 USB 有线副屏，支持开源虚拟扩展屏与自动恢复单屏</p>
       </div>
       <div class="row">
-        <button class="btn" onclick="loadVddStatus()">刷新屏幕状态</button>
-        <button class="btn primary" onclick="setupUsbTunnel()">一键开启 USB 极速通道</button>
+        <button type="button" class="btn" data-ev-click="h55">刷新屏幕状态</button>
+        <button type="button" class="btn primary" data-ev-click="h24">一键开启 USB 极速通道</button>
       </div>
     </div>
 
@@ -1748,13 +1748,13 @@
       </div>
       <p id="vddStatusHint" class="muted" style="font-size:12.5px;line-height:1.6;">已内置 MIT 开源虚拟屏驱动：首次点击「一键开启拓展屏」将自动静默配置（仅需确认一次系统 UAC 授权），无需额外下载或打开网页，之后即开即用。</p>
       <div class="row" style="flex-wrap:wrap;gap:8px;">
-        <button class="btn primary" onclick="runVddAction('enable')">一键开启拓展屏</button>
-        <button class="btn" onclick="runVddAction('disable')">恢复电脑单屏</button>
-        <button class="btn" onclick="loadVddStatus()">刷新屏幕状态</button>
-        <button class="btn ghost" onclick="runVddAction('install')">修复内置驱动</button>
+        <button type="button" class="btn primary" data-ev-click="h56">一键开启拓展屏</button>
+        <button type="button" class="btn" data-ev-click="h57">恢复电脑单屏</button>
+        <button type="button" class="btn" data-ev-click="h55">刷新屏幕状态</button>
+        <button type="button" class="btn ghost" data-ev-click="h58">修复内置驱动</button>
       </div>
       <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text-2);cursor:pointer;padding-top:6px;border-top:1px solid var(--border);">
-        <input type="checkbox" id="vddAutoRestoreChk" checked onchange="runVddAction('auto_restore', { enabled: this.checked })" />
+        <input type="checkbox" id="vddAutoRestoreChk" checked data-ev-change="h59" />
         平板断开拓展屏 12 秒后自动恢复电脑单屏（防止鼠标误入不可见副屏）
       </label>
     </div>
@@ -1772,7 +1772,7 @@
   </section>
 </main>
 
-<div id="ringConfirmModal" class="modal-backdrop" onclick="if(event.target===this)closeRingConfirm()">
+<div id="ringConfirmModal" class="modal-backdrop" data-ev-click="h60">
   <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="ringConfirmTitle">
     <h4 id="ringConfirmTitle">确认查找手机？</h4>
     <p>默认将向已配对设备发送<strong>声音 + 震动响铃查找</strong>提醒；如需在图书馆或安静场景使用，可勾选下方静音开关。</p>
@@ -1781,18 +1781,18 @@
       <span>静音模式（仅震动不发声）</span>
     </label>
     <div class="modal-actions">
-      <button class="btn ghost" onclick="closeRingConfirm()">取消</button>
-      <button class="btn primary" onclick="confirmRingStart()">确认响铃查找</button>
+      <button type="button" class="btn ghost" data-ev-click="h61">取消</button>
+      <button type="button" class="btn primary" data-ev-click="h62">确认响铃查找</button>
     </div>
   </div>
 </div>
 
-<div id="wirelessGuideModal" class="modal-backdrop" onclick="if(event.target===this)closeWirelessGuide()">
+<div id="wirelessGuideModal" class="modal-backdrop" data-ev-click="h63">
   <div class="modal-box" style="max-width:460px">
     <h3 id="wirelessGuideTitle">如何开启无线调试</h3>
     <div class="row" style="gap:6px;margin-top:8px">
-      <button id="wgTabHarmony" class="btn sm primary" onclick="switchWirelessGuideTab('harmony')">鸿蒙 HarmonyOS</button>
-      <button id="wgTabAndroid" class="btn sm" onclick="switchWirelessGuideTab('android')">安卓 Android</button>
+      <button type="button" id="wgTabHarmony" class="btn sm primary" data-ev-click="h64">鸿蒙 HarmonyOS</button>
+      <button type="button" id="wgTabAndroid" class="btn sm" data-ev-click="h65">安卓 Android</button>
     </div>
     <div id="wgStepsHarmony" class="guide-steps">
       <div class="guide-step"><span class="guide-num">1</span><div>打开手机「设置 → 关于本机」，连续点击<strong>版本号</strong> 7 次开启开发者模式。</div></div>
@@ -1805,17 +1805,17 @@
       <div class="guide-step"><span class="guide-num">3</span><div>首次配对后保持在同一 Wi-Fi，电脑会自动重连投屏与相册同步。</div></div>
     </div>
     <div class="modal-actions" style="justify-content:space-between">
-      <button class="btn sm" onclick="refreshGeekStatus();toast('已重新扫描无线调试设备')">重新检测设备</button>
-      <button class="btn primary" onclick="closeWirelessGuide()">知道了</button>
+      <button type="button" class="btn sm" data-ev-click="h66">重新检测设备</button>
+      <button type="button" class="btn primary" data-ev-click="h67">知道了</button>
     </div>
   </div>
 </div>
 
-<div id="onboardingModal" class="modal-backdrop" onclick="if(event.target===this)closeOnboarding()">
+<div id="onboardingModal" class="modal-backdrop" data-ev-click="h68">
   <div class="modal-box" style="width:min(560px,100%);">
     <div class="modal-head">
       <h3>快速上手指引</h3>
-      <button type="button" class="modal-close" onclick="closeOnboarding()" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+      <button type="button" class="modal-close" data-ev-click="h69" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
     <div class="guide-steps">
       <div class="guide-step"><span class="guide-num">1</span><div><strong>鸿蒙剪贴板单向自动</strong>：电脑复制即直传手机；<br>受系统限制，手机需在 App 内点<strong>「粘贴」</strong>传回电脑。</div></div>
@@ -1824,33 +1824,33 @@
     </div>
     <div class="modal-actions" style="justify-content:space-between;align-items:center;">
       <label class="dont-show-lbl"><input type="checkbox" id="onboardingDontShow"> 下次不再自动弹出</label>
-      <button class="btn primary" onclick="closeOnboarding()">我知道了</button>
+      <button type="button" class="btn primary" data-ev-click="h69">我知道了</button>
     </div>
   </div>
 </div>
 
-<div id="confirmActionModal" class="modal-backdrop" onclick="if(event.target===this)resolveConfirmModal(false)">
+<div id="confirmActionModal" class="modal-backdrop" data-ev-click="h70">
   <div class="modal-dialog" style="max-width:480px;">
     <div class="modal-head">
       <h4 id="confirmActionTitle">确认操作</h4>
-      <button type="button" class="modal-close" onclick="resolveConfirmModal(false)" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
+      <button type="button" class="modal-close" data-ev-click="h71" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg></button>
     </div>
     <p id="confirmActionDesc" style="white-space:pre-line;line-height:1.65;"></p>
     <div class="modal-actions">
-      <button type="button" class="btn" onclick="resolveConfirmModal(false)">取消</button>
-      <button type="button" id="confirmActionOkBtn" class="btn danger-solid" onclick="resolveConfirmModal(true)">确认移除</button>
+      <button type="button" class="btn" data-ev-click="h71">取消</button>
+      <button type="button" id="confirmActionOkBtn" class="btn danger-solid" data-ev-click="h72">确认移除</button>
     </div>
   </div>
 </div>
 
 <div id="toasts" class="toasts"></div>
-<div id="lightbox" class="lightbox" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="lightbox" class="lightbox" data-ev-click="h73">
   <img id="lightboxImg" src="" alt="原图预览" />
   <div class="row" style="gap:10px">
     <span id="lightboxCaption" class="muted"></span>
-    <button class="btn sm primary" onclick="copySyncedPhoto(currentLightboxPhoto)">复制图片（可直接粘贴到其他应用）</button>
-    <button class="btn sm" onclick="openSyncedPhoto(currentLightboxPhoto)">系统看图打开</button>
-    <button class="btn sm" onclick="document.getElementById('lightbox').classList.remove('open')">关闭</button>
+    <button type="button" class="btn sm primary" data-ev-click="h74">复制图片（可直接粘贴到其他应用）</button>
+    <button type="button" class="btn sm" data-ev-click="h75">系统看图打开</button>
+    <button type="button" class="btn sm" data-ev-click="h76">关闭</button>
   </div>
 </div>
 
@@ -2023,14 +2023,14 @@ function renderClipDevicePills(items) {
     activeClipDeviceFilter = 'all';
   }
   const pills = [
-    `<div class="geek-dev-pill${activeClipDeviceFilter === 'all' ? ' active' : ''}" onclick="setClipDeviceFilter('all')"><span>全部设备</span><span class="geek-dev-kind">${items.length}</span></div>`
+    `<div class="geek-dev-pill${activeClipDeviceFilter === 'all' ? ' active' : ''}" data-ev-click="h77"><span>全部设备</span><span class="geek-dev-kind">${items.length}</span></div>`
   ];
   for (const [k, cnt] of counts.entries()) {
     const sep = k.indexOf(':');
     const dt = k.slice(0, sep);
     const dn = k.slice(sep + 1);
     const kind = dt === 'pc' ? '电脑' : (dt === 'tablet' ? '平板' : '手机');
-    pills.push(`<div class="geek-dev-pill${activeClipDeviceFilter === k ? ' active' : ''}" data-clip-filter="${escapeHtml(k)}" onclick="setClipDeviceFilter(this.dataset.clipFilter)"><span class="geek-dev-kind">${kind}</span><span>${escapeHtml(dn)} (${cnt})</span></div>`);
+    pills.push(`<div class="geek-dev-pill${activeClipDeviceFilter === k ? ' active' : ''}" data-clip-filter="${escapeHtml(k)}" data-ev-click="h78"><span class="geek-dev-kind">${kind}</span><span>${escapeHtml(dn)} (${cnt})</span></div>`);
   }
   box.innerHTML = pills.join('');
 }
@@ -2063,8 +2063,8 @@ function _buildSingleClipCard(it, origIdx) {
           <span class="muted">${escapeHtml(it.time)} · ${it.length} 字</span>
         </div>
         <div class="row">
-          <button class="btn sm" onclick="copyHistory(${origIdx})">复制</button>
-          <button class="btn sm" data-repush="1"${canRepush ? '' : ' disabled title="当前无在线设备，暂不可重发"'} onclick="repushHistory(${origIdx})">重发</button>
+          <button type="button" class="btn sm" data-ev-click="copyHistory" data-ev-arg="${origIdx}">复制</button>
+          <button type="button" class="btn sm" data-repush="1"${canRepush ? '' : ' disabled title="当前无在线设备，暂不可重发"'} data-ev-click="repushHistory" data-ev-arg="${origIdx}">重发</button>
         </div>
       </div>
       <div class="clip-body">${escapeHtml(preview)}</div>
@@ -2923,14 +2923,14 @@ function renderFileDevicePills() {
     activeFileDeviceFilter = 'all';
   }
   const pills = [
-    `<div class="geek-dev-pill${activeFileDeviceFilter === 'all' ? ' active' : ''}" onclick="setFileDeviceFilter('all')"><span>全部设备</span><span class="geek-dev-kind">${allFilesCache.length}</span></div>`
+    `<div class="geek-dev-pill${activeFileDeviceFilter === 'all' ? ' active' : ''}" data-ev-click="h81"><span>全部设备</span><span class="geek-dev-kind">${allFilesCache.length}</span></div>`
   ];
   for (const [k, cnt] of counts.entries()) {
     const sep = k.indexOf(':');
     const st = k.slice(0, sep);
     const sd = k.slice(sep + 1);
     const kind = st === 'tablet' ? '平板' : (st === 'phone' ? '手机' : (st === 'pc_to_phone' ? '发往手机' : '电脑本地'));
-    pills.push(`<div class="geek-dev-pill${activeFileDeviceFilter === k ? ' active' : ''}" data-file-filter="${escapeHtml(k)}" onclick="setFileDeviceFilter(this.dataset.fileFilter)"><span class="geek-dev-kind">${kind}</span><span>${escapeHtml(sd)} (${cnt})</span></div>`);
+    pills.push(`<div class="geek-dev-pill${activeFileDeviceFilter === k ? ' active' : ''}" data-file-filter="${escapeHtml(k)}" data-ev-click="h82"><span class="geek-dev-kind">${kind}</span><span>${escapeHtml(sd)} (${cnt})</span></div>`);
   }
   box.innerHTML = pills.join('');
 }
@@ -2986,8 +2986,8 @@ function renderFileList() {
     const rows = files.map(f => {
       const loc = f.location || 'phone';
       const actionBtn = loc === 'phone'
-        ? `<button class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}" title="复制到电脑（保留源文件）">复制到电脑</button>`
-        : `<button class="btn sm" data-file-action="open_dir" data-file-name="${escapeHtml(f.name)}">打开目录</button>`;
+        ? `<button type="button" class="btn sm primary" data-file-action="download" data-file-name="${escapeHtml(f.name)}" title="复制到电脑（保留源文件）">复制到电脑</button>`
+        : `<button type="button" class="btn sm" data-file-action="open_dir" data-file-name="${escapeHtml(f.name)}">打开目录</button>`;
       const sizeText = f.size >= 1048576 ? (f.size / 1048576).toFixed(2) + ' MB' : (f.size / 1024).toFixed(1) + ' KB';
       const sent = formatFileSentTime(f.mtime || f.sentAt || f.time || f.ts);
       const timeHtml = sent.short ? ` · <span class="file-time" title="发送时间：${escapeHtml(sent.full)}">${escapeHtml(sent.short)}</span>` : '';
@@ -2998,7 +2998,7 @@ function renderFileList() {
             <div class="file-meta">${sizeText}${timeHtml}</div>
             <div class="file-actions">
               ${actionBtn}
-              <button class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}" data-file-location="${escapeHtml(loc)}">删除</button>
+              <button type="button" class="btn sm danger" data-file-action="delete" data-file-name="${escapeHtml(f.name)}" data-file-location="${escapeHtml(loc)}">删除</button>
             </div>
           </div>
         </div>
@@ -3113,15 +3113,15 @@ async function refreshGeekStatus() {
         const safeId = escapeHtml(dev.id || '');
         const friendly = formatFriendlyDeviceName(isTablet ? (pc.connectedTablets && pc.connectedTablets[0] ? pc.connectedTablets[0].name : dev.serial) : (pc.deviceName || dev.serial));
         const safeBackend = escapeHtml(dev.backend || '');
-        pillHtmls.push(`<div class="geek-dev-pill${isAct ? ' active' : ''}" data-geek-dev="${safeId}" onclick="selectGeekDevice(this.dataset.geekDev)">
+        pillHtmls.push(`<div class="geek-dev-pill${isAct ? ' active' : ''}" data-geek-dev="${safeId}" data-ev-click="h83">
           <span class="geek-dev-kind">${kindTxt} · ${modeTxt}</span>
           <span>${escapeHtml(friendly)}</span>
-          <button type="button" class="geek-dev-popbtn" data-pop-dev="${safeId}" data-pop-backend="${safeBackend}" onclick="event.stopPropagation();popoutMirrorWindow(this.dataset.popDev, this.dataset.popBackend)" title="弹出该设备的自适应小窗">弹出小窗</button>
+          <button type="button" class="geek-dev-popbtn" data-pop-dev="${safeId}" data-pop-backend="${safeBackend}" data-ev-click="h84" title="弹出该设备的自适应小窗">弹出小窗</button>
         </div>`);
       }
       if (!hasPhone) {
         const pName = formatFriendlyDeviceName(pc.deviceName || '鸿蒙手机');
-        pillHtmls.unshift(`<div class="geek-dev-pill offline" onclick="openWirelessGuide('harmony')" title="点击查看鸿蒙无线调试开启指引">
+        pillHtmls.unshift(`<div class="geek-dev-pill offline" data-ev-click="h32" title="点击查看鸿蒙无线调试开启指引">
           <span class="geek-dev-kind">手机 · 未开调试</span>
           <span>${escapeHtml(pName)}</span>
         </div>`);
@@ -3129,7 +3129,7 @@ async function refreshGeekStatus() {
       if (!hasTablet) {
         const onlineTab = (Array.isArray(pc.connectedTablets) ? pc.connectedTablets : []).find(t => t.online) || (pc.connectedTablets && pc.connectedTablets[0]);
         const tName = formatFriendlyDeviceName((onlineTab && (onlineTab.displayName || onlineTab.name)) || '安卓平板');
-        pillHtmls.push(`<div class="geek-dev-pill offline" onclick="openWirelessGuide('android')" title="点击查看安卓无线调试开启指引">
+        pillHtmls.push(`<div class="geek-dev-pill offline" data-ev-click="h85" title="点击查看安卓无线调试开启指引">
           <span class="geek-dev-kind">平板 · 未开调试</span>
           <span>${escapeHtml(tName)}</span>
         </div>`);
@@ -3257,19 +3257,19 @@ function renderPhotoDevicePills() {
   const phoneDev = devices.find(d => d.backend === 'hdc');
   const tabletDev = devices.find(d => d.backend === 'adb');
   const pills = [
-    `<div class="geek-dev-pill${activePhotoDeviceFilter === 'all' ? ' active' : ''}" onclick="selectPhotoFilter('all', '')"><span>全部设备</span><span class="geek-dev-kind">${totalUnique} 张</span></div>`
+    `<div class="geek-dev-pill${activePhotoDeviceFilter === 'all' ? ' active' : ''}" data-ev-click="h86"><span>全部设备</span><span class="geek-dev-kind">${totalUnique} 张</span></div>`
   ];
   if (phoneDev || phoneItems.length > 0) {
     const pName = photoGroupDisplayName('phone');
     const modeTxt = phoneDev ? (String(phoneDev.serial || '').includes(':') ? '无线' : 'USB') : '离线';
     const devId = phoneDev ? phoneDev.id : '';
-    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === 'phone' ? ' active' : ''}" data-pfilter="phone" data-pdevid="${escapeHtml(devId)}" onclick="selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid)"><span class="geek-dev-kind">手机 · ${modeTxt}</span><span>${escapeHtml(pName)} (${phoneItems.length} 张)</span></div>`);
+    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === 'phone' ? ' active' : ''}" data-pfilter="phone" data-pdevid="${escapeHtml(devId)}" data-ev-click="h87"><span class="geek-dev-kind">手机 · ${modeTxt}</span><span>${escapeHtml(pName)} (${phoneItems.length} 张)</span></div>`);
   }
   if (tabletDev || tabletItems.length > 0) {
     const tName = photoGroupDisplayName('tablet');
     const modeTxt = tabletDev ? (String(tabletDev.serial || '').includes(':') ? '无线' : 'USB') : '离线';
     const devId = tabletDev ? tabletDev.id : '';
-    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === 'tablet' ? ' active' : ''}" data-pfilter="tablet" data-pdevid="${escapeHtml(devId)}" onclick="selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid)"><span class="geek-dev-kind">平板 · ${modeTxt}</span><span>${escapeHtml(tName)} (${tabletItems.length} 张)</span></div>`);
+    pills.push(`<div class="geek-dev-pill${activePhotoDeviceFilter === 'tablet' ? ' active' : ''}" data-pfilter="tablet" data-pdevid="${escapeHtml(devId)}" data-ev-click="h87"><span class="geek-dev-kind">平板 · ${modeTxt}</span><span>${escapeHtml(tName)} (${tabletItems.length} 张)</span></div>`);
   }
   box.innerHTML = pills.join('');
 }
@@ -3950,7 +3950,7 @@ function renderBgPresetUI() {
   grid.innerHTML = BG_THEME_PRESETS.map(p => {
     const active = currentBgTheme.preset === p.id ? ' active' : '';
     const bg = `linear-gradient(${p.angle}deg, ${p.color1}, ${p.color2}, ${p.color3})`;
-    return `<button type="button" class="bg-preset-chip${active}" onclick="selectBgPreset('${p.id}')"><span class="bg-swatch-dot" style="background:${bg}"></span><span>${p.name}</span></button>`;
+    return `<button type="button" class="bg-preset-chip${active}" data-ev-click="selectBgPreset" data-ev-arg="${p.id}"><span class="bg-swatch-dot" style="background:${bg}"></span><span>${p.name}</span></button>`;
   }).join('');
   const c1 = document.getElementById('bgColor1');
   const c2 = document.getElementById('bgColor2');
@@ -4034,7 +4034,112 @@ applyBgThemeVars(currentBgTheme);
 renderBgPresetUI();
 fetch('/api/bg-theme').then(r => r.json()).then(d => { if (d && d.ok && d.theme) syncBgThemeFromServer(d.theme); }).catch(() => {});
 
-setInterval(refreshState, 2000);
+setInterval(() => { if (!document.hidden) refreshState(); }, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshState(); });
+
+// Delegated event dispatcher (CSP nonce-strict, zero unsafe-inline / zero eval)
+const _EV_HANDLERS = {
+  copyHistory: (el) => copyHistory(Number(el.dataset.evArg)),
+  repushHistory: (el) => repushHistory(Number(el.dataset.evArg)),
+  selectBgPreset: (el) => selectBgPreset(el.dataset.evArg),
+  h0: function(event) { unpairDevice() },
+  h1: function(event) { switchTab('home', this) },
+  h2: function(event) { switchTab('clip', this) },
+  h3: function(event) { switchTab('files', this) },
+  h4: function(event) { switchTab('photos', this) },
+  h5: function(event) { switchTab('mirror', this) },
+  h6: function(event) { switchTab('extend', this); loadVddStatus(); },
+  h7: function(event) { switchTab('pair', this) },
+  h8: function(event) { toggleClipPause() },
+  h9: function(event) { updateSettings() },
+  h10: function(event) { toggleEdgeKvm() },
+  h11: function(event) { setKvmTarget('auto') },
+  h12: function(event) { setKvmTarget('harmony') },
+  h13: function(event) { setKvmTarget('android') },
+  h14: function(event) { setCtrlMode('usb') },
+  h15: function(event) { setCtrlMode('wifi') },
+  h16: function(event) { document.getElementById('filePicker').click() },
+  h17: function(event) { toggleTheme() },
+  h18: function(event) { fixFirewallRules() },
+  h19: function(event) { uploadFiles(this.files) },
+  h20: function(event) { switchTab('clip', document.querySelector('[data-tab=clip]')) },
+  h21: function(event) { copyUrlText('tabletUrlVal') },
+  h22: function(event) { copyPinText('tabletPinVal') },
+  h23: function(event) { rotateUnifiedPin() },
+  h24: function(event) { setupUsbTunnel() },
+  h25: function(event) { toggleBtChannel() },
+  h26: function(event) { openRingConfirm() },
+  h27: function(event) { triggerRing('stop') },
+  h28: function(event) { openOnboarding() },
+  h29: function(event) { sendManualClip() },
+  h30: function(event) { openLocalDir() },
+  h31: function(event) { refreshFiles() },
+  h32: function(event) { openWirelessGuide('harmony') },
+  h33: function(event) { openPhotosDir() },
+  h34: function(event) { syncPhotos(12) },
+  h35: function(event) { syncPhotos(30) },
+  h36: function(event) { setMirrorQuality('fast') },
+  h37: function(event) { setMirrorQuality('sharp') },
+  h38: function(event) { toggleMirrorLoop() },
+  h39: function(event) { refreshMirrorOnce() },
+  h40: function(event) { popoutMirrorWindow() },
+  h41: function(event) { selectGeekDevice(this.value) },
+  h42: function(event) { sendGeekKey(2) },
+  h43: function(event) { sendGeekKey(1) },
+  h44: function(event) { sendGeekKey(2078) },
+  h45: function(event) { refreshGeekStatus() },
+  h46: function(event) { if(event.key==='Enter')sendGeekText() },
+  h47: function(event) { sendGeekText() },
+  h48: function(event) { sendGeekKey(2054) },
+  h49: function(event) { sendGeekKey(2055) },
+  h50: function(event) { sendGeekKey(18) },
+  h51: function(event) { pushGeekTextAsClipboard() },
+  h52: function(event) { copyPinText('pairTabPinVal') },
+  h53: function(event) { previewCustomBgTheme() },
+  h54: function(event) { saveBgThemeToServer() },
+  h55: function(event) { loadVddStatus() },
+  h56: function(event) { runVddAction('enable') },
+  h57: function(event) { runVddAction('disable') },
+  h58: function(event) { runVddAction('install') },
+  h59: function(event) { runVddAction('auto_restore', { enabled: this.checked }) },
+  h60: function(event) { if(event.target===this)closeRingConfirm() },
+  h61: function(event) { closeRingConfirm() },
+  h62: function(event) { confirmRingStart() },
+  h63: function(event) { if(event.target===this)closeWirelessGuide() },
+  h64: function(event) { switchWirelessGuideTab('harmony') },
+  h65: function(event) { switchWirelessGuideTab('android') },
+  h66: function(event) { refreshGeekStatus();toast('已重新扫描无线调试设备') },
+  h67: function(event) { closeWirelessGuide() },
+  h68: function(event) { if(event.target===this)closeOnboarding() },
+  h69: function(event) { closeOnboarding() },
+  h70: function(event) { if(event.target===this)resolveConfirmModal(false) },
+  h71: function(event) { resolveConfirmModal(false) },
+  h72: function(event) { resolveConfirmModal(true) },
+  h73: function(event) { if(event.target===this)this.classList.remove('open') },
+  h74: function(event) { copySyncedPhoto(currentLightboxPhoto) },
+  h75: function(event) { openSyncedPhoto(currentLightboxPhoto) },
+  h76: function(event) { document.getElementById('lightbox').classList.remove('open') },
+  h77: function(event) { setClipDeviceFilter('all') },
+  h78: function(event) { setClipDeviceFilter(this.dataset.clipFilter) },
+  h81: function(event) { setFileDeviceFilter('all') },
+  h82: function(event) { setFileDeviceFilter(this.dataset.fileFilter) },
+  h83: function(event) { selectGeekDevice(this.dataset.geekDev) },
+  h84: function(event) { event.stopPropagation();popoutMirrorWindow(this.dataset.popDev, this.dataset.popBackend) },
+  h85: function(event) { openWirelessGuide('android') },
+  h86: function(event) { selectPhotoFilter('all', '') },
+  h87: function(event) { selectPhotoFilter(this.dataset.pfilter, this.dataset.pdevid) },
+};
+['click', 'change', 'input', 'keydown'].forEach((evType) => {
+  const attr = 'data-ev-' + evType;
+  document.addEventListener(evType, (e) => {
+    const t = e.target && e.target.closest ? e.target.closest('[' + attr + ']') : null;
+    if (!t) return;
+    const key = t.getAttribute(attr);
+    const fn = _EV_HANDLERS[key];
+    if (fn) fn.call(t, e);
+  });
+});
+
 </script>
 </body>
 </html>
