@@ -19,7 +19,7 @@
         <svg class="brand-logo-svg" viewBox="0 0 32 10" aria-hidden="true"><circle cx="4" cy="5" r="3.5" fill="currentColor"/><rect x="7.5" y="4" width="17" height="2" fill="currentColor"/><circle cx="28" cy="5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
         <div class="app-title">My Computer</div>
         <span class="hdr-sep"></span>
-        <button type="button" id="adbDebugBadge" class="hdr-link" onclick="alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。')">无线调试说明</button>
+        <button type="button" id="adbDebugBadge" class="hdr-link">无线调试说明</button>
       </div>
       <div class="spacer"></div>
       <button class="btn" id="btnPhonePad" style="display:none;">鸿蒙直连</button>
@@ -520,9 +520,9 @@
     </div>
   </div>
 </div>
-<div id="imgLightboxModal" class="img-lightbox" onclick="if(event.target===this)this.classList.remove('open')">
+<div id="imgLightboxModal" class="img-lightbox">
   <img id="imgLightboxSrc" alt="剪贴板大图预览">
-  <button class="btn primary sm" onclick="document.getElementById('imgLightboxModal').classList.remove('open')">关闭预览</button>
+  <button id="imgLightboxCloseBtn" class="btn primary sm">关闭预览</button>
 </div>
 <div class="modal-bg" id="phonePadModal">
   <div class="modal">
@@ -5460,6 +5460,7 @@
       showScreen('flymouse');
       if (!authed || !token) {
         flyPaused = true;
+        flyRecalibPendingTs = 0;
         if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
         if (elStatus) elStatus.textContent = '未连接电脑';
         if (elMetric) elMetric.textContent = '请先连接后再使用';
@@ -5474,6 +5475,7 @@
           if (err) {
             setFlyErr(String(err));
             flyPaused = true;
+            flyRecalibPendingTs = 0;
             if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
           } else {
             flyRunningIntent = true;
@@ -5483,11 +5485,13 @@
         } else {
           setFlyErr('当前浏览器环境不支持原生传感器，请使用安卓或鸿蒙 App');
           flyPaused = true;
+          flyRecalibPendingTs = 0;
           if (elStatus) elStatus.textContent = '未检测到原生传感器桥接';
           if (elMetric) elMetric.textContent = '仅支持 App 内使用';
         }
       } catch (e) {
         flyPaused = true;
+        flyRecalibPendingTs = 0;
         setFlyErr('飞鼠启动失败：' + String(e && e.message ? e.message : e));
       }
     }
@@ -5692,19 +5696,23 @@
           return;
         }
         if (flyPaused) {
-          flyPaused = false;
-          flyRecalibPendingTs = Date.now();
-          if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
           try {
             if (window.AndroidBridge && typeof window.AndroidBridge.setFlyMousePaused === 'function') {
               window.AndroidBridge.setFlyMousePaused(false);
             }
-          } catch (_) {}
-          try {
             if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
               window.AndroidBridge.recalibrateFlyMouse();
             }
-          } catch (_) {}
+            flyPaused = false;
+            flyRecalibPendingTs = Date.now();
+            setFlyErr('');
+            if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
+          } catch (e) {
+            flyPaused = true;
+            flyRecalibPendingTs = 0;
+            if (elBtnPause) { elBtnPause.textContent = '恢复追踪'; elBtnPause.classList.add('active'); }
+            setFlyErr('飞鼠恢复校准失败：' + String(e && e.message ? e.message : e));
+          }
           if (elModal) elModal.classList.remove('show');
           if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
           return;
@@ -5714,7 +5722,10 @@
           if (window.AndroidBridge && typeof window.AndroidBridge.recalibrateFlyMouse === 'function') {
             window.AndroidBridge.recalibrateFlyMouse();
           }
-        } catch (_) {}
+        } catch (e) {
+          flyRecalibPendingTs = 0;
+          setFlyErr('飞鼠校准失败：' + String(e && e.message ? e.message : e));
+        }
         if (elModal) elModal.classList.remove('show');
         if (typeof syncVolumeMouseBridge === 'function') syncVolumeMouseBridge();
       });
@@ -5754,6 +5765,24 @@
       elBtnExit.addEventListener('click', function() {
         vib(10);
         showScreen('home');
+      });
+    }
+    var elAdbBadge = $('adbDebugBadge');
+    if (elAdbBadge) {
+      elAdbBadge.addEventListener('click', function() {
+        alert('在系统「开发者选项 → 无线调试」中开启后，电脑端可自动识别平板并进行投屏反控与相册同步。');
+      });
+    }
+    var elLightbox = $('imgLightboxModal');
+    if (elLightbox) {
+      elLightbox.addEventListener('click', function(e) {
+        if (e.target === elLightbox) elLightbox.classList.remove('open');
+      });
+    }
+    var elLightboxClose = $('imgLightboxCloseBtn');
+    if (elLightboxClose && elLightbox) {
+      elLightboxClose.addEventListener('click', function() {
+        elLightbox.classList.remove('open');
       });
     }
   })();

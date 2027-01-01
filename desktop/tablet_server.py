@@ -886,9 +886,20 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(TABLET_UI_FILE):
                 self._send_json(404, {"ok": False, "error": "tablet ui missing"})
                 return
-            data, is_gz = _HTML_GZIP_CACHE.get(
-                TABLET_UI_FILE, self.headers.get("Accept-Encoding", "")
+            raw_html_bytes, _ = _HTML_GZIP_CACHE.get(TABLET_UI_FILE, "")
+            csp_nonce = secrets.token_urlsafe(16)
+            html_str = raw_html_bytes.decode("utf-8").replace(
+                "<script>", f'<script nonce="{csp_nonce}">', 1
             )
+            html_out = html_str.encode("utf-8")
+            accept_enc = self.headers.get("Accept-Encoding", "").lower()
+            is_gz = False
+            if "gzip" in accept_enc:
+                import gzip as _gzip
+                data = _gzip.compress(html_out, compresslevel=1)
+                is_gz = True
+            else:
+                data = html_out
             self.send_response(200)
             self._send_cors()
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -897,8 +908,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
+                f"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+                f"script-src 'self' 'nonce-{csp_nonce}'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
             )
             self.send_header("Vary", "Accept-Encoding")
             if is_gz:
@@ -1107,7 +1118,13 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 "lastTapTs=now;}downPt=null;lastPt=null;}},{passive:false});"
                 "wrap.addEventListener('touchcancel',()=>{clearTimeout(longTimer);if(dragging){dragging=false;sendCmd({type:'mouse_btn',button:'left',state:'up'});}downPt=null;lastPt=null;pinchDist=null;pinchMid=null;});"
                 "</script></body></html>"
-            ).encode("utf-8")
+            )
+            csp_nonce = secrets.token_urlsafe(16)
+            html_page = (
+                html_page.replace("<script>", f'<script nonce="{csp_nonce}">', 1)
+                .replace("<style>", f'<style nonce="{csp_nonce}">', 1)
+                .encode("utf-8")
+            )
             self.send_response(200)
             self._send_cors()
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1116,8 +1133,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
+                f"default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'nonce-{csp_nonce}'; "
+                f"script-src 'self' 'nonce-{csp_nonce}'; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'",
             )
             self.send_header("Content-Length", str(len(html_page)))
             self.send_header("Cache-Control", "no-store")

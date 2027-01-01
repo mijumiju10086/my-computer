@@ -4021,6 +4021,38 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertTrue((root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "CmdTask.java").is_file())
         self.assertTrue((root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "LanUrlPolicy.java").is_file())
 
+    def test_round55_audit_0fe0ed3_4low(self):
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+
+        # LOW-1: flyRecalibPendingTs reset on all startFlyMouse failure paths & no optimistic flip on resume
+        html = (root / "desktop" / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertGreaterEqual(html.count("flyRecalibPendingTs = 0;"), 7)
+        self.assertIn("飞鼠恢复校准失败：", html)
+        self.assertIn("飞鼠校准失败：", html)
+        self.assertNotIn('onclick="alert(', html)
+        self.assertNotIn('onclick="if(event.target===this)', html)
+        self.assertNotIn("onclick=\"document.getElementById('imgLightboxModal')", html)
+
+        # LOW-2: tray.log rotation guarded by static lock object
+        tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("private static readonly object _logLock = new object();", tray_cs)
+        self.assertIn("lock (_logLock)", tray_cs)
+
+        # LOW-3: CSP removes 'unsafe-inline' from script-src on / and /phone-mirror using per-response nonce
+        ts_py = (root / "desktop" / "tablet_server.py").read_text(encoding="utf-8")
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", ts_py)
+        self.assertGreaterEqual(ts_py.count("script-src 'self' 'nonce-{csp_nonce}'"), 2)
+        self.assertIn("style-src 'self' 'nonce-{csp_nonce}'", ts_py)
+
+        # LOW-4: UDP probe branch checks monotonic hmac256 lock inside _ctrl_state_lock
+        srv_py = (root / "desktop" / "server.py").read_text(encoding="utf-8")
+        self.assertGreaterEqual(
+            srv_py.count('if self._udp_mac_mode == "hmac256" and matched_mode != "hmac256":'),
+            2,
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

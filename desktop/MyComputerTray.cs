@@ -46,34 +46,39 @@ namespace MyComputerApp
             MessageBox.Show(message, "My Computer", MessageBoxButtons.OK, icon);
         }
 
+        private static readonly object _logLock = new object();
+
         private static void LogTrayEvent(string message)
         {
-            try
+            lock (_logLock)
             {
-                string logDir = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "MyComputer"
-                );
-                Directory.CreateDirectory(logDir);
-                string logFile = Path.Combine(logDir, "tray.log");
-                const long maxLogBytes = 2L * 1024L * 1024L;
-                FileInfo fi = new FileInfo(logFile);
-                if (fi.Exists && fi.Length >= maxLogBytes)
+                try
                 {
-                    string rotated = Path.Combine(logDir, "tray.log.1");
-                    if (File.Exists(rotated))
+                    string logDir = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "MyComputer"
+                    );
+                    Directory.CreateDirectory(logDir);
+                    string logFile = Path.Combine(logDir, "tray.log");
+                    const long maxLogBytes = 2L * 1024L * 1024L;
+                    FileInfo fi = new FileInfo(logFile);
+                    if (fi.Exists && fi.Length >= maxLogBytes)
                     {
-                        File.Delete(rotated);
+                        string rotated = Path.Combine(logDir, "tray.log.1");
+                        if (File.Exists(rotated))
+                        {
+                            File.Delete(rotated);
+                        }
+                        File.Move(logFile, rotated);
                     }
-                    File.Move(logFile, rotated);
+                    File.AppendAllText(
+                        logFile,
+                        string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}{2}", DateTime.Now, message, Environment.NewLine),
+                        Encoding.UTF8
+                    );
                 }
-                File.AppendAllText(
-                    logFile,
-                    string.Format("[{0:yyyy-MM-dd HH:mm:ss}] {1}{2}", DateTime.Now, message, Environment.NewLine),
-                    Encoding.UTF8
-                );
+                catch { }
             }
-            catch { }
         }
 
         private static bool TryAcquireOrRecoverMutex(Mutex m, string mutexName, bool initiallyOwned, string pathLabel)

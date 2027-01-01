@@ -978,7 +978,9 @@ class AppState:
                                 with self._ctrl_state_lock:
                                     if self._udp_nonce != nonce:
                                         continue
-                                    # Lock negotiated MAC mode on probe to prevent mid-session downgrade
+                                    # Lock negotiated MAC mode monotonically inside lock to prevent downgrade
+                                    if self._udp_mac_mode == "hmac256" and matched_mode != "hmac256":
+                                        continue
                                     self._udp_mac_mode = matched_mode
                                     cs = self._ctrl_sock
                                 if cs is not None:
