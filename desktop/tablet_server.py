@@ -13,6 +13,7 @@ v1.6.1 Fixes:
 - Safe HTTP/1.1 body draining on early 401 POST responses.
 """
 
+import gzip
 import hashlib
 import hmac
 import http.server
@@ -77,6 +78,31 @@ from vdd_manager import (
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SERVER_VERSION = read_app_version(BASE_DIR)
 _HTML_GZIP_CACHE = GzipFileCache(compresslevel=6, min_bytes=1024)
+_HTML_SPLIT_CACHE_LOCK = threading.Lock()
+_HTML_SPLIT_CACHE: Dict[str, Tuple[int, int, bytes, bytes]] = {}
+
+
+def _render_html_with_script_nonce(path: str, csp_nonce: str) -> bytes:
+    """Inject a per-response CSP nonce into the single <script> tag using an mtime/size-keyed byte cache."""
+    st = os.stat(path)
+    key_mtime = st.st_mtime_ns
+    key_size = st.st_size
+    with _HTML_SPLIT_CACHE_LOCK:
+        cached = _HTML_SPLIT_CACHE.get(path)
+        if cached is not None and cached[0] == key_mtime and cached[1] == key_size:
+            prefix, suffix = cached[2], cached[3]
+        else:
+            raw, _ = _HTML_GZIP_CACHE.get(path, "")
+            marker = b"<script>"
+            count = raw.count(marker)
+            if count != 1:
+                raise ValueError(f"Expected exactly 1 <script> tag in {path}, found {count}")
+            idx = raw.index(marker)
+            prefix = raw[:idx]
+            suffix = raw[idx + len(marker):]
+            _HTML_SPLIT_CACHE[path] = (key_mtime, key_size, prefix, suffix)
+    tag = f'<script nonce="{csp_nonce}">'.encode("utf-8")
+    return prefix + tag + suffix
 PAIR_RATE_LIMITER = SlidingWindowRateLimiter(max_requests=12, window_sec=60.0)
 APK_RATE_LIMITER = SlidingWindowRateLimiter(max_requests=10, window_sec=60.0)
 
@@ -886,17 +912,16 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(TABLET_UI_FILE):
                 self._send_json(404, {"ok": False, "error": "tablet ui missing"})
                 return
-            raw_html_bytes, _ = _HTML_GZIP_CACHE.get(TABLET_UI_FILE, "")
             csp_nonce = secrets.token_urlsafe(16)
-            html_str = raw_html_bytes.decode("utf-8").replace(
-                "<script>", f'<script nonce="{csp_nonce}">', 1
-            )
-            html_out = html_str.encode("utf-8")
+            try:
+                html_out = _render_html_with_script_nonce(TABLET_UI_FILE, csp_nonce)
+            except ValueError as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+                return
             accept_enc = self.headers.get("Accept-Encoding", "").lower()
             is_gz = False
             if "gzip" in accept_enc:
-                import gzip as _gzip
-                data = _gzip.compress(html_out, compresslevel=1)
+                data = gzip.compress(html_out, compresslevel=1)
                 is_gz = True
             else:
                 data = html_out

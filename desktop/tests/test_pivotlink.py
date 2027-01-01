@@ -4053,6 +4053,96 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             2,
         )
 
+    def test_round56_audit_c5c19e9_2low(self):
+        import gzip
+        import re
+        import tempfile
+        import threading
+        import urllib.request
+        from pathlib import Path
+
+        import tablet_server
+
+        # LOW-1: byte-split nonce cache helper works, caches, and fails closed on != 1 <script> tags
+        with tempfile.TemporaryDirectory() as td:
+            p_ok = Path(td) / "ok.html"
+            p_ok.write_bytes(b"<html><body><script>var x=1;</script></body></html>")
+            out1 = tablet_server._render_html_with_script_nonce(str(p_ok), "NONCE_A")
+            out2 = tablet_server._render_html_with_script_nonce(str(p_ok), "NONCE_B")
+            self.assertEqual(out1, b'<html><body><script nonce="NONCE_A">var x=1;</script></body></html>')
+            self.assertEqual(out2, b'<html><body><script nonce="NONCE_B">var x=1;</script></body></html>')
+
+            p_bad0 = Path(td) / "bad0.html"
+            p_bad0.write_bytes(b"<html><body>no script</body></html>")
+            with self.assertRaises(ValueError):
+                tablet_server._render_html_with_script_nonce(str(p_bad0), "N")
+
+            p_bad2 = Path(td) / "bad2.html"
+            p_bad2.write_bytes(b"<html><script></script><script></script></html>")
+            with self.assertRaises(ValueError):
+                tablet_server._render_html_with_script_nonce(str(p_bad2), "N")
+
+        # LOW-2: Dynamic HTTP CSP nonce verification on /, / (gzip), and /phone-mirror
+        srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            def _fetch(path, headers=None):
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=headers or {})
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    raw = resp.read()
+                    enc = resp.headers.get("Content-Encoding", "")
+                    if enc == "gzip":
+                        raw = gzip.decompress(raw)
+                    return resp.status, resp.headers.get("Content-Security-Policy", ""), enc, raw.decode("utf-8")
+
+            s1, csp1, _, body1 = _fetch("/")
+            s2, csp2, _, body2 = _fetch("/")
+            self.assertEqual(s1, 200)
+            self.assertEqual(s2, 200)
+            m1 = re.search(r"script-src 'self' 'nonce-([^']+)'", csp1)
+            m2 = re.search(r"script-src 'self' 'nonce-([^']+)'", csp2)
+            self.assertIsNotNone(m1)
+            self.assertIsNotNone(m2)
+            n1, n2 = m1.group(1), m2.group(1)
+            self.assertNotEqual(n1, n2)
+            self.assertNotIn("script-src 'self' 'unsafe-inline'", csp1)
+            self.assertIn(f'<script nonce="{n1}">', body1)
+            self.assertIn(f'<script nonce="{n2}">', body2)
+
+            sg, cspg, encg, bodyg = _fetch("/", headers={"Accept-Encoding": "gzip"})
+            self.assertEqual(sg, 200)
+            self.assertEqual(encg, "gzip")
+            mg = re.search(r"script-src 'self' 'nonce-([^']+)'", cspg)
+            self.assertIsNotNone(mg)
+            self.assertIn(f'<script nonce="{mg.group(1)}">', bodyg)
+
+            import urllib.error
+            with self.assertRaises(urllib.error.HTTPError) as ctx401:
+                _fetch("/phone-mirror")
+            self.assertEqual(ctx401.exception.code, 401)
+            ctx401.exception.close()
+
+            pm_ticket = tablet_server.issue_screen_ticket("test_round56_csp", scope="stream")
+            try:
+                sp, cspp, _, bodyp = _fetch(f"/phone-mirror?ticket={pm_ticket}")
+            finally:
+                tablet_server.revoke_screen_tickets_for_peer("test_round56_csp")
+            self.assertEqual(sp, 200)
+            mp_s = re.search(r"script-src 'self' 'nonce-([^']+)'", cspp)
+            mp_c = re.search(r"style-src 'self' 'nonce-([^']+)'", cspp)
+            self.assertIsNotNone(mp_s)
+            self.assertIsNotNone(mp_c)
+            self.assertEqual(mp_s.group(1), mp_c.group(1))
+            self.assertNotIn("'unsafe-inline'", cspp)
+            self.assertIn(f'<script nonce="{mp_s.group(1)}">', bodyp)
+            self.assertIn(f'<style nonce="{mp_c.group(1)}">', bodyp)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join(timeout=2.0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
