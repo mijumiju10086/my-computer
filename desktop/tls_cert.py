@@ -273,6 +273,8 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
         had_prev_key = os.path.exists(key_path)
         if had_prev_key:
             shutil.copy2(key_path, key_bak)
+            if not _restrict_private_key_permissions(key_bak):
+                raise PermissionError("failed to restrict TLS private key backup permissions (fail-closed)")
         os.replace(key_tmp, key_path)
         try:
             os.replace(cert_tmp, cert_path)

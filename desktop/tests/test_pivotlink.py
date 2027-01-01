@@ -3408,6 +3408,42 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(list(Path(td).glob("*.tmp")), [])
             self.assertEqual(list(Path(td).glob("*.bak")), [])
 
+            # No previous key: when replacing cert fails, newly placed key_p MUST be unlinked
+            Path(key_p).unlink()
+            Path(cert_p).unlink()
+            calls["n"] = 0
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_ok_run), \
+                 mock.patch.object(tls_cert, "_restrict_private_key_permissions", return_value=True), \
+                 mock.patch.object(tls_cert, "_pem_cert_fingerprint", return_value="55667788"), \
+                 mock.patch.object(tls_cert.os, "replace", side_effect=_fail_second_replace):
+                with self.assertRaises(OSError):
+                    tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertFalse(Path(key_p).exists())
+            self.assertFalse(Path(cert_p).exists())
+            self.assertEqual(list(Path(td).glob("*.tmp")), [])
+            self.assertEqual(list(Path(td).glob("*.bak")), [])
+
+            # Backup key ACL restriction failure MUST fail closed without replacing key_p
+            Path(key_p).write_text("old-key-2", encoding="utf-8")
+            Path(cert_p).write_text("old-cert-2", encoding="utf-8")
+            acl_calls = {"n": 0}
+
+            def _fail_backup_acl(_path):
+                acl_calls["n"] += 1
+                return acl_calls["n"] == 1
+
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_ok_run), \
+                 mock.patch.object(tls_cert, "_restrict_private_key_permissions", side_effect=_fail_backup_acl), \
+                 mock.patch.object(tls_cert, "_pem_cert_fingerprint", return_value="99AABBCC"):
+                with self.assertRaises(PermissionError):
+                    tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertEqual(Path(key_p).read_text(encoding="utf-8"), "old-key-2")
+            self.assertEqual(Path(cert_p).read_text(encoding="utf-8"), "old-cert-2")
+            self.assertEqual(list(Path(td).glob("*.tmp")), [])
+            self.assertEqual(list(Path(td).glob("*.bak")), [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
