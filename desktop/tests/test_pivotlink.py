@@ -2872,8 +2872,12 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         if os.name != "nt":
             self.skipTest("Windows-only GetSystemDirectoryW check")
 
-        # 1. Return value 0 (API failure) with whitespace/unset/custom SystemRoot
-        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", return_value=0):
+        # 1. Return value 0 (API failure) with populated buf.value and whitespace/unset/custom SystemRoot
+        def _fake_zero(buf, size):
+            buf.value = r"C:\ZeroRet\System32"
+            return 0
+
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=_fake_zero):
             with mock.patch.dict(os.environ, {"SystemRoot": "   "}):
                 self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\Windows\System32")
             with mock.patch.dict(os.environ, {}, clear=False):
@@ -2921,23 +2925,37 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             with mock.patch.dict(os.environ, {"SystemRoot": r"E:\WinDir"}):
                 self.assertEqual(vdd_manager._windows_system32_dir(), os.path.join(r"E:\WinDir", "System32"))
 
-        # 6. Valid return values: normal and upper boundary (len(buf) - 1 = 32767)
+        # 6. Valid return values: normal, whitespace-padded strip(), and exact upper boundary (len(s) == len(buf) - 1)
         def _fake_ok(buf, size):
             s = r"C:\FakeWin\System32"
             buf.value = s
             return len(s)
 
-        def _fake_max_valid(buf, size):
-            s = r"C:\MaxValid\System32"
+        def _fake_strip(buf, size):
+            s = "  " + r"C:\TrimWin\System32" + "  "
             buf.value = s
-            return size - 1
+            return len(s)
+
+        max_valid_holder = {}
+
+        def _fake_max_valid(buf, size):
+            prefix = "C:\\"
+            suffix = "\\System32"
+            s = prefix + ("a" * (size - 1 - len(prefix) - len(suffix))) + suffix
+            self.assertEqual(len(s), size - 1)
+            max_valid_holder["s"] = s
+            buf.value = s
+            return len(s)
 
         with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=_fake_ok):
             with mock.patch.dict(os.environ, {"SystemRoot": r"D:\Ignored"}):
                 self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\FakeWin\System32")
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=_fake_strip):
+            with mock.patch.dict(os.environ, {"SystemRoot": r"D:\Ignored"}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\TrimWin\System32")
         with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=_fake_max_valid):
             with mock.patch.dict(os.environ, {"SystemRoot": r"D:\Ignored"}):
-                self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\MaxValid\System32")
+                self.assertEqual(vdd_manager._windows_system32_dir(), max_valid_holder["s"])
 
 
 if __name__ == "__main__":
