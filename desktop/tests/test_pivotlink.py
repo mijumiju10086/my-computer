@@ -4213,6 +4213,9 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             with urllib.request.urlopen(req, timeout=3) as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertNotEqual(resp.headers.get("Content-Encoding", ""), "gzip")
+                raw_q0 = resp.read()
+                self.assertFalse(raw_q0.startswith(b"\x1f\x8b"))
+                self.assertIn(b'<script nonce="', raw_q0)
 
             with mock.patch.object(
                 tablet_server, "_render_html_with_script_nonce", side_effect=FileNotFoundError("gone")
@@ -4222,10 +4225,65 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                     urllib.request.urlopen(req404, timeout=3)
                 self.assertEqual(ctx404.exception.code, 404)
                 ctx404.exception.close()
+
+            # Round 58 (30d6a52 LOW-1): 500 response must not leak local path
+            with mock.patch.object(
+                tablet_server,
+                "_render_html_with_script_nonce",
+                side_effect=ValueError(r"Expected lowercase attribute-free <script> tag in C:\secret\tablet.html, got b'<SCRIPT>'"),
+            ):
+                req500 = urllib.request.Request(f"http://127.0.0.1:{port}/")
+                with self.assertRaises(urllib.error.HTTPError) as ctx500:
+                    urllib.request.urlopen(req500, timeout=3)
+                self.assertEqual(ctx500.exception.code, 500)
+                err_body = ctx500.exception.read().decode("utf-8", errors="replace")
+                ctx500.exception.close()
+                self.assertIn("tablet ui template invalid", err_body)
+                self.assertNotIn("secret", err_body)
+                self.assertNotIn("tablet.html", err_body)
         finally:
             srv.shutdown()
             srv.server_close()
             th.join(timeout=2.0)
+
+        # Round 58 (30d6a52 LOW-1 & LOW-2): distinct ValueError messages & FIFO eviction cap
+        with tempfile.TemporaryDirectory() as td:
+            p_upper2 = Path(td) / "upper2.html"
+            p_upper2.write_bytes(b"<html><SCRIPT>1</SCRIPT></html>")
+            with self.assertRaisesRegex(ValueError, "lowercase attribute-free"):
+                tablet_server._render_html_with_script_nonce(str(p_upper2), "N")
+
+            p_empty2 = Path(td) / "empty2.html"
+            p_empty2.write_bytes(b"<html>no script</html>")
+            with self.assertRaisesRegex(ValueError, "found 0"):
+                tablet_server._render_html_with_script_nonce(str(p_empty2), "N")
+
+            evict_paths = []
+            for idx in range(3):
+                ep = Path(td) / f"evict_{idx}.html"
+                ep.write_bytes(f"<html><script>{idx}</script></html>".encode("utf-8"))
+                evict_paths.append(str(ep))
+            try:
+                with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                    saved_cache = dict(tablet_server._HTML_SPLIT_CACHE)
+                    tablet_server._HTML_SPLIT_CACHE.clear()
+                try:
+                    with mock.patch.object(tablet_server, "_HTML_SPLIT_CACHE_MAX_ENTRIES", 2):
+                        for ep in evict_paths:
+                            tablet_server._render_html_with_script_nonce(ep, "EV")
+                        with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                            self.assertEqual(len(tablet_server._HTML_SPLIT_CACHE), 2)
+                            self.assertNotIn(evict_paths[0], tablet_server._HTML_SPLIT_CACHE)
+                            self.assertIn(evict_paths[1], tablet_server._HTML_SPLIT_CACHE)
+                            self.assertIn(evict_paths[2], tablet_server._HTML_SPLIT_CACHE)
+                finally:
+                    with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                        tablet_server._HTML_SPLIT_CACHE.clear()
+                        tablet_server._HTML_SPLIT_CACHE.update(saved_cache)
+            finally:
+                with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                    for ep in evict_paths:
+                        tablet_server._HTML_SPLIT_CACHE.pop(ep, None)
 
 
 if __name__ == "__main__":

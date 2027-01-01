@@ -97,10 +97,14 @@ def _render_html_with_script_nonce(path: str, csp_nonce: str) -> bytes:
             else:
                 raw = f.read()
                 matches = list(_SCRIPT_TAG_RE.finditer(raw))
-                if len(matches) != 1 or matches[0].group(0) != b"<script>":
+                if len(matches) != 1:
                     raise ValueError(
-                        f"Expected exactly 1 lowercase attribute-free <script> tag in {path}, "
-                        f"found {len(matches)}"
+                        f"Expected exactly 1 <script> tag in {path}, found {len(matches)}"
+                    )
+                if matches[0].group(0) != b"<script>":
+                    raise ValueError(
+                        f"Expected lowercase attribute-free <script> tag in {path}, "
+                        f"got {matches[0].group(0)!r}"
                     )
                 m = matches[0]
                 prefix = raw[:m.start()]
@@ -927,7 +931,8 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(404, {"ok": False, "error": "tablet ui missing"})
                 return
             except ValueError as exc:
-                self._send_json(500, {"ok": False, "error": str(exc)})
+                print(f"[tablet] error: {exc}", flush=True)
+                self._send_json(500, {"ok": False, "error": "tablet ui template invalid"})
                 return
             is_gz = False
             if GzipFileCache.accepts_gzip(self.headers.get("Accept-Encoding", "")):
