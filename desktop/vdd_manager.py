@@ -21,6 +21,7 @@ import re
 import subprocess
 import threading
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 _BUNDLED_VDD_ZIP_SHA256 = "9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066"
@@ -53,7 +54,7 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
         principal = f"{domain}\\{user}" if (domain and user) else user
         if not principal:
             return
-        icacls_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "icacls.exe")
+        icacls_exe = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32", "icacls.exe")
         if not os.path.isfile(icacls_exe):
             return
         subprocess.run(
@@ -133,9 +134,16 @@ def set_auto_restore(enabled: bool) -> bool:
         payload = json.dumps({"autoRestoreOnDisconnect": _AUTO_RESTORE_ENABLED}, ensure_ascii=False, indent=2)
         try:
             cfg = _config_path()
-            tmp = cfg.with_suffix(cfg.suffix + f".{os.getpid()}.tmp")
-            tmp.write_text(payload, encoding="utf-8")
-            os.replace(str(tmp), str(cfg))
+            tmp = cfg.with_suffix(cfg.suffix + f".{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            try:
+                tmp.write_text(payload, encoding="utf-8")
+                os.replace(str(tmp), str(cfg))
+            finally:
+                if tmp.exists():
+                    try:
+                        tmp.unlink()
+                    except Exception:
+                        pass
         except Exception:
             pass
         return _AUTO_RESTORE_ENABLED
@@ -149,7 +157,7 @@ def _powershell_exe() -> str:
     """Return absolute path to System32 WindowsPowerShell powershell.exe."""
     if IS_WINDOWS:
         cand = os.path.join(
-            os.environ.get("SystemRoot", r"C:\Windows"),
+            os.environ.get("SystemRoot", "").strip() or r"C:\Windows",
             "System32",
             "WindowsPowerShell",
             "v1.0",
@@ -771,7 +779,7 @@ def _write_install_exit_status(code: int, message: str, display_switch_exit_code
             "displaySwitchExitCode": display_switch_exit_code,
             "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds"),
         }
-        tmp = ef.with_suffix(ef.suffix + f".{os.getpid()}.tmp")
+        tmp = ef.with_suffix(ef.suffix + f".{os.getpid()}.{uuid.uuid4().hex}.tmp")
         try:
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(str(tmp), str(ef))
@@ -916,7 +924,7 @@ def run_display_switch(mode: str, timeout: float = 8.0) -> Optional[int]:
         raise ValueError(f"Unsupported DisplaySwitch mode: {mode}")
     if not IS_WINDOWS:
         return None
-    ds_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "DisplaySwitch.exe")
+    ds_exe = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32", "DisplaySwitch.exe")
     try:
         res = subprocess.run(
             [ds_exe, f"/{mode}"],
@@ -1040,7 +1048,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                     )
                     + "; Start-Sleep -Milliseconds 800"
                     + "; $dsRc = -1; $dsP = $null"
-                    + "; try { $dsP = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
+                    + "; try { $sr = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\\Windows' }; $dsP = Start-Process -FilePath (Join-Path $sr 'System32\\DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
                     + "; $exitCode = if ($dsRc -eq 0) { 0 } else { 10 }"
                     + "; $msg = if ($dsRc -eq 0) { 'Existing open VDD enabled' } else { \"Existing open VDD enabled but DisplaySwitch /extend exited $dsRc\" }"
                     + "; $o=[ordered]@{exitCode=$exitCode;message=$msg;displaySwitchExitCode=$dsRc;updatedAt=(Get-Date).ToString('o')}"

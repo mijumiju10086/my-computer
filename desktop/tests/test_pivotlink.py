@@ -2557,7 +2557,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # 1. No bare "icacls.exe" fallback in _restrict_vdd_acl
         self.assertNotIn('icacls_exe = "icacls.exe"', vdd_src)
         self.assertIn(
-            'icacls_exe = os.path.join(os.environ.get("SystemRoot", r"C:\\Windows"), "System32", "icacls.exe")\n'
+            'icacls_exe = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\\Windows", "System32", "icacls.exe")\n'
             "        if not os.path.isfile(icacls_exe):\n"
             "            return",
             vdd_src,
@@ -2632,6 +2632,81 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             )
             self.assertEqual(r_to.returncode, 0, msg=r_to.stderr)
             self.assertEqual(r_to.stdout.strip(), "-1")
+
+    def test_round30_real_behavioral_checks(self):
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+
+        # 1. UUID-suffixed .tmp files (no PID-only .tmp names left in vdd_manager.py)
+        self.assertIn("import uuid", vdd_src)
+        self.assertNotIn('f".{os.getpid()}.tmp"', vdd_src)
+        self.assertEqual(vdd_src.count('f".{os.getpid()}.{uuid.uuid4().hex}.tmp"'), 2)
+
+        # 2. Safe SystemRoot fallback when env var is empty/whitespace
+        self.assertNotIn('os.environ.get("SystemRoot", r"C:\\Windows")', vdd_src)
+        self.assertGreaterEqual(
+            vdd_src.count('os.environ.get("SystemRoot", "").strip() or r"C:\\Windows"'),
+            3,
+        )
+        self.assertIn("$sr = if ($env:SystemRoot) { $env:SystemRoot } else { 'C:\\\\Windows' }", vdd_src)
+
+        # 3. Failure-path tests
+        import vdd_manager
+        with tempfile.TemporaryDirectory() as td:
+            # 3a. os.replace fails -> .tmp cleaned up in finally
+            old_data = os.environ.get("MYCOMPUTER_DATA_DIR")
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                with mock.patch("os.replace", side_effect=OSError("disk full")):
+                    vdd_manager._write_install_exit_status(1, "fail-r30", None)
+                vdd_dir = Path(td) / "vdd"
+                self.assertEqual(list(vdd_dir.glob("*.tmp")), [])
+                self.assertFalse((vdd_dir / "install_exit.json").exists())
+            finally:
+                if old_data is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_data
+
+            # 3b. _restrict_vdd_acl with nonexistent SystemRoot returns safely without calling subprocess.run
+            if os.name == "nt":
+                target = Path(td) / "dummy.txt"
+                target.write_text("x", encoding="utf-8")
+                with mock.patch.dict(os.environ, {"SystemRoot": str(Path(td) / "no_such_windows")}):
+                    with mock.patch.object(vdd_manager.subprocess, "run") as mock_run:
+                        vdd_manager._restrict_vdd_acl(target)
+                        mock_run.assert_not_called()
+
+        # 3c. Real PowerShell failure path: Move-Item fails (destination locked exclusively) -> .tmp removed in finally
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as td:
+                dest = Path(td) / "install_exit.json"
+                dest.write_text("{}", encoding="utf-8")
+                dest_ps = str(dest).replace("'", "''")
+                ps = (
+                    "$ErrorActionPreference='Stop'; "
+                    f"$lock=[System.IO.File]::Open('{dest_ps}','Open','ReadWrite','None'); "
+                    f"$t='{dest_ps}.' + [System.Guid]::NewGuid().ToString('N') + '.tmp'; "
+                    "try { "
+                    "try { [System.IO.File]::WriteAllText($t,'{}',(New-Object System.Text.UTF8Encoding($false))); "
+                    f"Move-Item -LiteralPath $t -Destination '{dest_ps}' -Force }} "
+                    "finally { if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue } } "
+                    "} catch { Write-Output 'CAUGHT' } "
+                    "finally { if ($lock) { $lock.Dispose() } }"
+                )
+                r = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                self.assertEqual(r.returncode, 0, msg=r.stderr)
+                self.assertEqual(r.stdout.strip(), "CAUGHT")
+                self.assertEqual(list(Path(td).glob("*.tmp")), [])
 
 
 if __name__ == "__main__":
