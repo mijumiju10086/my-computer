@@ -1988,8 +1988,8 @@ if (-not (Test-Path '{old_fail_bak}')) {{ throw 'Old failed backup must be prese
         # 2. vdd_manager: _run_display_switch_extend uses absolute path & timeout
         vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
         self.assertIn("Invoke-ExeWithTimeout", vdd_src)
-        self.assertIn("System32\\\\pnputil.exe", vdd_src)
-        self.assertIn("System32\\\\DisplaySwitch.exe", vdd_src)
+        self.assertIn("Join-Path $sysDir 'pnputil.exe'", vdd_src)
+        self.assertIn("Join-Path $sysDir 'DisplaySwitch.exe'", vdd_src)
         with mock.patch.object(vdd_manager.subprocess, "run", side_effect=subprocess.TimeoutExpired("DisplaySwitch.exe", 8)):
             self.assertIsNone(vdd_manager._run_display_switch_extend(timeout=8.0))
         fake_res = mock.Mock(returncode=1)
@@ -2145,6 +2145,7 @@ if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
             for ln in vdd_src.splitlines()
             if "DisplaySwitch.exe" in ln
             and "System32" not in ln
+            and "$sysDir" not in ln
             and not ln.strip().startswith("#")
             and not ln.strip().startswith('"""')
         ]
@@ -2493,6 +2494,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             and "system32" not in ln.lower()
             and "icacls_exe" not in ln.lower()
             and "$icaclsexe" not in ln.lower()
+            and "$icaclsprc" not in ln.lower()
+            and "$icaclsrc" not in ln.lower()
+            and not ln.strip().startswith("Log ")
+            and not ln.strip().startswith("Write-ExitStatus ")
             and not ln.strip().startswith("#")
         ]
         self.assertEqual(bare_icacls, [], msg=f"Found bare icacls references: {bare_icacls}")
@@ -2655,7 +2660,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             3,
         )
         self.assertIn(
-            "$sr = if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { $env:SystemRoot.Trim() } else { 'C:\\\\Windows' }",
+            "[Environment]::SystemDirectory",
             vdd_src,
         )
 
@@ -2721,15 +2726,17 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         root = Path(__file__).resolve().parents[2]
         vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
 
-        # 1. Zero raw Join-Path $env:SystemRoot left; all PS SystemRoot reads trim & fallback via IsNullOrWhiteSpace
+        # 1. Zero raw Join-Path $env:SystemRoot left; all PS System32 reads use [Environment]::SystemDirectory with IsNullOrWhiteSpace fallback
         self.assertNotIn("Join-Path $env:SystemRoot", vdd_src)
+        self.assertGreaterEqual(vdd_src.count("[Environment]::SystemDirectory"), 3)
         self.assertGreaterEqual(vdd_src.count("[string]::IsNullOrWhiteSpace($env:SystemRoot)"), 3)
-        self.assertIn("if (Test-Path -LiteralPath $icaclsExe)", vdd_src)
+        self.assertIn("if (-not (Test-Path -LiteralPath $icaclsExe))", vdd_src)
 
-        # 2. Failure-path tests
+        # 2. Failure-path tests (restore global _AUTO_RESTORE_ENABLED)
         import vdd_manager
         with tempfile.TemporaryDirectory() as td:
             old_data = os.environ.get("MYCOMPUTER_DATA_DIR")
+            old_auto = vdd_manager._AUTO_RESTORE_ENABLED
             os.environ["MYCOMPUTER_DATA_DIR"] = td
             try:
                 # 2a. set_auto_restore cleans up .tmp when os.replace fails
@@ -2747,6 +2754,8 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                             called_cmd = mock_run.call_args[0][0]
                             self.assertEqual(called_cmd[0].lower(), r"c:\windows\system32\displayswitch.exe")
             finally:
+                with vdd_manager._STATE_LOCK:
+                    vdd_manager._AUTO_RESTORE_ENABLED = old_auto
                 if old_data is None:
                     os.environ.pop("MYCOMPUTER_DATA_DIR", None)
                 else:
@@ -2765,6 +2774,39 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr)
             self.assertEqual(r.stdout.strip().lower(), r"c:\windows\system32\displayswitch.exe")
+
+    def test_round32_real_behavioral_checks(self):
+        import os
+        import subprocess
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+
+        # 1. Elevated icacls is fail-closed with exit code 11 on missing binary or non-zero $LASTEXITCODE
+        self.assertIn('Write-ExitStatus 11 "System32 icacls.exe missing"', vdd_src)
+        self.assertIn("exit 11", vdd_src)
+        self.assertIn("if ($LASTEXITCODE -ne 0)", vdd_src)
+        self.assertIn('Write-ExitStatus 11 "icacls failed (exit=$icaclsRc)"', vdd_src)
+
+        # 2. Isolated $tkSysDir inside Invoke-ExeWithTimeout vs top-level $sysDir
+        self.assertIn("$tkSysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory))", vdd_src)
+        self.assertIn("$tk = Join-Path $tkSysDir 'taskkill.exe'", vdd_src)
+        self.assertIn("$sysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory))", vdd_src)
+
+        # 3. Real PowerShell check: [Environment]::SystemDirectory resolves to real System32 even if $env:SystemRoot is whitespace
+        if os.name == "nt":
+            ps = (
+                "$ErrorActionPreference='Stop'; $env:SystemRoot='   '; "
+                "$sd = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) { [Environment]::SystemDirectory.Trim() } else { 'C:\\Windows\\System32' }; "
+                "Write-Output (Test-Path -LiteralPath (Join-Path $sd 'icacls.exe'))"
+            )
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(r.returncode, 0, msg=r.stderr)
+            self.assertEqual(r.stdout.strip(), "True")
 
 
 if __name__ == "__main__":
