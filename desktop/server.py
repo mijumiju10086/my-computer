@@ -67,275 +67,30 @@ def _resolve_apk_path() -> str:
         if os.path.isfile(cand):
             return cand
     return ""
-_net_profile_cache: Dict[str, Any] = {"ts": 0.0, "profile": "Unknown"}
-_net_profile_lock = threading.Lock()
-_net_profile_wake = threading.Event()
-_net_profile_started = False
-
-
-def _windows_system32_dir() -> str:
-    """Return authoritative Windows System32 directory via GetSystemDirectoryW with safe fallback."""
-    if os.name == "nt":
-        try:
-            buf = ctypes.create_unicode_buffer(32768)
-            n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
-            if 0 < n < len(buf):
-                val = buf.value.strip()
-                if val:
-                    return val
-        except Exception:
-            pass
-    return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
-
-
-def _sys32_exe(name: str) -> str:
-    return os.path.join(_windows_system32_dir(), name)
-
-
-def _windows_powershell_exe() -> str:
-    return os.path.join(_windows_system32_dir(), "WindowsPowerShell", "v1.0", "powershell.exe")
-
-
-def _probe_network_profile_sync() -> str:
-    if os.name != "nt":
-        return "Private"
-    prof = "Unknown"
-    has_public_adapter: Optional[bool] = None
-    ps_exe = _windows_powershell_exe()
-    netsh_exe = _sys32_exe("netsh.exe")
-    try:
-        r = subprocess.run(
-            [
-                ps_exe, "-NoProfile", "-Command",
-                "(Get-NetConnectionProfile | Where-Object {$_.NetworkCategory -eq 'Public' "
-                "-and $_.InterfaceAlias -notmatch 'vEthernet|WSL|Hyper-V|TAP|TUN|WireGuard|Tailscale|ZeroTier|Clash|Mihomo|Loopback'} "
-                "| Measure-Object).Count",
-            ],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        out = (r.stdout or "").strip()
-        if out.isdigit():
-            has_public_adapter = int(out) > 0
-    except Exception:
-        has_public_adapter = None
-
-    both_rules_ok = False
-    both_rules_cover_public = False
-    try:
-        # Check BOTH HTTP 19801 and HTTPS 19802 firewall allow rules and whether they cover Public profile
-        r_fw = subprocess.run(
-            [netsh_exe, "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19801"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        r_fw2 = subprocess.run(
-            [netsh_exe, "advfirewall", "firewall", "show", "rule", "name=My Computer Companion TCP 19802"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        out1 = r_fw.stdout or ""
-        out2 = r_fw2.stdout or ""
-        both_rules_ok = (
-            r_fw.returncode == 0 and "19801" in out1
-            and r_fw2.returncode == 0 and "19802" in out2
-        )
-        if both_rules_ok:
-            def _covers_public(txt: str) -> bool:
-                low = txt.lower()
-                return any(k in low for k in ("public", "any", "公用", "任何"))
-            both_rules_cover_public = _covers_public(out1) and _covers_public(out2)
-    except Exception:
-        pass
-
-    if has_public_adapter is True:
-        prof = "Allowed" if both_rules_cover_public else "Public"
-    elif has_public_adapter is False:
-        prof = "Allowed" if both_rules_ok else "Private"
-    else:
-        prof = "Allowed" if both_rules_cover_public else "Unknown"
-
-    with _net_profile_lock:
-        _net_profile_cache["ts"] = time.monotonic()
-        _net_profile_cache["profile"] = prof
-    return prof
-
-
-def _start_net_profile_monitor() -> None:
-    global _net_profile_started
-    if _net_profile_started or os.name != "nt":
-        return
-    _net_profile_started = True
-
-    def _worker() -> None:
-        while True:
-            try:
-                _probe_network_profile_sync()
-            except Exception:
-                pass
-            _net_profile_wake.wait(45.0)
-            _net_profile_wake.clear()
-
-    threading.Thread(target=_worker, name="NetProfileMonitor", daemon=True).start()
-
-
-def _detect_network_profile(force: bool = False) -> str:
-    if os.name != "nt":
-        return "Private"
-    if force:
-        return _probe_network_profile_sync()
-    if not _net_profile_started:
-        _start_net_profile_monitor()
-    with _net_profile_lock:
-        return str(_net_profile_cache["profile"])
-
-
-class _SHELLEXECUTEINFOW(ctypes.Structure):
-    _fields_ = [
-        ("cbSize", wt.DWORD),
-        ("fMask", wt.ULONG),
-        ("hwnd", wt.HWND),
-        ("lpVerb", wt.LPCWSTR),
-        ("lpFile", wt.LPCWSTR),
-        ("lpParameters", wt.LPCWSTR),
-        ("lpDirectory", wt.LPCWSTR),
-        ("nShow", ctypes.c_int),
-        ("hInstApp", wt.HINSTANCE),
-        ("lpIDList", ctypes.c_void_p),
-        ("lpClass", wt.LPCWSTR),
-        ("hkeyClass", wt.HKEY),
-        ("dwHotKey", wt.DWORD),
-        ("hIconOrMonitor", wt.HANDLE),
-        ("hProcess", wt.HANDLE),
-    ]
-
-
-def _trigger_firewall_fix_uac() -> Tuple[bool, str]:
-    if os.name != "nt":
-        return False, "仅 Windows 支持自动配置防火墙"
-    try:
-        py_exe = (sys.executable or "").replace("'", "''")
-        netsh_exe = _sys32_exe("netsh.exe").replace("'", "''")
-        ps_exe = _windows_powershell_exe()
-        prog_rule = (
-            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Python Runtime' >$null 2>&1; "
-            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Python Runtime' dir=in action=allow program='{py_exe}' profile=private,domain,public; "
-            if py_exe else ""
-        )
-        ps_cmd = (
-            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Companion TCP 19801' >$null 2>&1; "
-            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Companion TCP 19802' >$null 2>&1; "
-            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Companion UDP 19814' >$null 2>&1; "
-            f"& '{netsh_exe}' advfirewall firewall delete rule name='My Computer Discovery UDP 19812' >$null 2>&1; "
-            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Companion TCP 19801' dir=in action=allow protocol=TCP localport=19801 profile=private,domain,public; "
-            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Companion TCP 19802' dir=in action=allow protocol=TCP localport=19802 profile=private,domain,public; "
-            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Companion UDP 19814' dir=in action=allow protocol=UDP localport=19814 profile=private,domain,public; "
-            f"& '{netsh_exe}' advfirewall firewall add rule name='My Computer Discovery UDP 19812' dir=in action=allow protocol=UDP localport=19812 profile=private,domain,public; "
-            + prog_rule
-        )
-        encoded_ps = base64.b64encode(ps_cmd.encode("utf-16le")).decode("ascii")
-        args = f"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_ps}"
-        sei = _SHELLEXECUTEINFOW()
-        sei.cbSize = ctypes.sizeof(_SHELLEXECUTEINFOW)
-        sei.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
-        sei.lpVerb = "runas"
-        sei.lpFile = ps_exe
-        sei.lpParameters = args
-        sei.nShow = 0
-        _shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-        _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        _shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SHELLEXECUTEINFOW)]
-        _shell32.ShellExecuteExW.restype = wt.BOOL
-        _kernel32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
-        _kernel32.WaitForSingleObject.restype = wt.DWORD
-        _kernel32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
-        _kernel32.GetExitCodeProcess.restype = wt.BOOL
-        _kernel32.CloseHandle.argtypes = [wt.HANDLE]
-        _kernel32.CloseHandle.restype = wt.BOOL
-        ok_launch = bool(_shell32.ShellExecuteExW(ctypes.byref(sei)))
-        if not ok_launch:
-            err = ctypes.get_last_error()
-            if err == 1223:
-                return False, "已取消系统授权，如需放行可再次点击"
-            return False, f"授权窗口启动失败 (code={err})"
-        hproc = sei.hProcess
-        if hproc:
-            try:
-                wait_rc = _kernel32.WaitForSingleObject(hproc, 25000)
-                if wait_rc == 0:
-                    exit_code = wt.DWORD(1)
-                    _kernel32.GetExitCodeProcess(hproc, ctypes.byref(exit_code))
-                    prof = _detect_network_profile(force=True)
-                    if exit_code.value == 0 and prof == "Allowed":
-                        return True, "已完成局域网放行，手机和平板现在可以直接连接"
-                    if exit_code.value == 0:
-                        return True, "防火墙规则已写入，请刷新状态确认"
-                    return False, f"防火墙配置返回错误码 {exit_code.value}"
-                return True, "防火墙规则正在后台应用，请稍候几秒"
-            finally:
-                _kernel32.CloseHandle(hproc)
-        _net_profile_wake.set()
-        return True, "已弹出系统授权窗口，点击「是」后将自动放行局域网端口"
-    except Exception as e:
-        return False, str(e)
+from win_net_utils import (
+    DISCOVERY_AUTH_ALGO,
+    DISCOVERY_PROTO_VERSION,
+    _SHELLEXECUTEINFOW,
+    _detect_network_profile,
+    _net_profile_cache,
+    _net_profile_lock,
+    _net_profile_wake,
+    _probe_network_profile_sync,
+    _start_net_profile_monitor,
+    _sys32_exe,
+    _trigger_firewall_fix_uac,
+    _windows_powershell_exe,
+    _windows_system32_dir,
+    sign_discovery_payload,
+    start_pc_discovery_beacon,
+    verify_discovery_payload,
+)
 
 
 def _start_pc_discovery_beacon() -> None:
-    """Broadcast PC presence on UDP 19812 and answer MYCOMPUTER_DISCOVER probes so phones/tablets find PCs with zero IP typing."""
-    def _worker() -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            try:
-                sock.bind(("0.0.0.0", PC_DISCOVERY_PORT))
-            except OSError:
-                sock.bind(("0.0.0.0", 0))
-            sock.settimeout(2.5)
-            hostname = socket.gethostname() or "Windows PC"
-            while True:
-                lan_ip = ""
-                try:
-                    from tablet_server import detect_pc_lan_ip, TABLET_PORT
-                    lan_ip = detect_pc_lan_ip()
-                    tport = TABLET_PORT
-                except Exception:
-                    tport = 19801
-                payload = json.dumps({
-                    "service": "mycomputer_pc",
-                    "version": APP_VERSION,
-                    "pcName": hostname,
-                    "host": lan_ip,
-                    "port": tport,
-                }, ensure_ascii=False).encode("utf-8")
-                if lan_ip and lan_ip != "127.0.0.1":
-                    targets = [("255.255.255.255", PC_DISCOVERY_PORT)]
-                    parts = lan_ip.split(".")
-                    if len(parts) == 4:
-                        targets.append((f"{parts[0]}.{parts[1]}.{parts[2]}.255", PC_DISCOVERY_PORT))
-                    for tgt in targets:
-                        try:
-                            sock.sendto(payload, tgt)
-                        except OSError:
-                            pass
-                deadline = time.monotonic() + 2.5
-                while time.monotonic() < deadline:
-                    try:
-                        data, addr = sock.recvfrom(512)
-                        if data.strip().startswith(b"MYCOMPUTER_DISCOVER") and lan_ip and lan_ip != "127.0.0.1":
-                            sock.sendto(payload, addr)
-                    except socket.timeout:
-                        break
-                    except OSError:
-                        break
-        except Exception:
-            pass
-        finally:
-            try:
-                sock.close()
-            except Exception:
-                pass
-    threading.Thread(target=_worker, name="PcDiscoveryBeacon", daemon=True).start()
+    """Broadcast PC presence on UDP 19812 with proto=2 HMAC-SHA256 negotiation."""
+    start_pc_discovery_beacon(APP_VERSION, PC_DISCOVERY_PORT)
+
 def _load_or_create_local_token() -> str:
     try:
         if os.path.isfile(LOCAL_TOKEN_FILE):

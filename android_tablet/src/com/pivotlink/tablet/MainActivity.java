@@ -1842,6 +1842,24 @@ public class MainActivity extends Activity {
                         int port = obj.optInt("port", 19801);
                         String url = "http://" + host + ":" + port;
                         if (!isAllowedLanHttpUrl(url)) continue;
+                        String version = obj.optString("version", "");
+                        int proto = obj.optInt("proto", 1);
+                        boolean verified = false;
+                        if (proto >= 2) {
+                            String auth = obj.optString("auth", "").toLowerCase(java.util.Locale.US);
+                            String sig = obj.optString("sig", "").toLowerCase(java.util.Locale.US);
+                            String nonce = obj.optString("nonce", "");
+                            long ts = obj.optLong("ts", 0L);
+                            long nowS = System.currentTimeMillis() / 1000L;
+                            if (!"hmac-sha256".equals(auth) || sig.length() != 64 || nonce.isEmpty() || Math.abs(nowS - ts) > 300L) {
+                                continue;
+                            }
+                            String canonical = "v2|mycomputer_pc|" + version + "|" + host + "|" + port + "|" + ts + "|" + nonce;
+                            if (!verifyDiscoveryHmac(canonical, sig)) {
+                                continue;
+                            }
+                            verified = true;
+                        }
                         String pcName = obj.optString("pcName", "Windows PC").trim();
                         if (pcName.isEmpty()) pcName = "Windows PC";
                         JSONObject item = new JSONObject();
@@ -1849,7 +1867,9 @@ public class MainActivity extends Activity {
                         item.put("host", host);
                         item.put("port", port);
                         item.put("url", url);
-                        item.put("version", obj.optString("version", ""));
+                        item.put("version", version);
+                        item.put("proto", proto);
+                        item.put("verified", verified);
                         item.put("seenAt", System.currentTimeMillis());
                         discoveredPcs.put(host + ":" + port, item);
                         pushDiscoveredPcsToWeb();
@@ -1884,9 +1904,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean verifyDiscoveryHmac(String canonical, String sigHex) {
+        try {
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            javax.crypto.spec.SecretKeySpec ks = new javax.crypto.spec.SecretKeySpec(
+                    "pivotlink-discovery-v2".getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+            mac.init(ks);
+            byte[] digest = mac.doFinal(canonical.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(64);
+            for (byte b : digest) {
+                sb.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+            }
+            return java.security.MessageDigest.isEqual(
+                    sb.toString().getBytes(StandardCharsets.UTF_8),
+                    sigHex.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     private void sendDiscoveryProbe() {
         try {
-            byte[] payload = "MYCOMPUTER_DISCOVER".getBytes(StandardCharsets.UTF_8);
+            String nonce = java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+            byte[] payload = ("MYCOMPUTER_DISCOVER_V2 " + nonce).getBytes(StandardCharsets.UTF_8);
             DatagramPacket pkt = new DatagramPacket(
                     payload,
                     payload.length,

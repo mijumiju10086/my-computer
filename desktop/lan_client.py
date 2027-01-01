@@ -12,6 +12,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import secrets
 import socket
 import time
 import urllib.parse
@@ -22,8 +23,12 @@ DEFAULT_HTTP_PORT = 19810
 
 
 def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
-    """Broadcast PIVOTLINK_DISCOVER on UDP 19811 and collect responding HarmonyOS devices."""
+    """Broadcast PIVOTLINK_DISCOVER_V2 on UDP 19811 (v1 compatible) and verify proto=2 HMAC-SHA256 replies."""
+    from win_net_utils import verify_discovery_payload
+
     found: Dict[str, Dict[str, Any]] = {}
+    probe_nonce = secrets.token_hex(8)
+    probe_bytes = f"PIVOTLINK_DISCOVER_V2 {probe_nonce}".encode("utf-8")
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -43,7 +48,7 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
             pass
         for host in targets:
             try:
-                sock.sendto(b"PIVOTLINK_DISCOVER", (host, DISCOVERY_PORT))
+                sock.sendto(probe_bytes, (host, DISCOVERY_PORT))
             except OSError:
                 pass
 
@@ -54,6 +59,9 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
                 payload = json.loads(data.decode("utf-8", errors="replace"))
                 if payload.get("service") == "pivotlink":
                     ip = addr[0]
+                    accepted, verified = verify_discovery_payload(payload, sender_ip=ip)
+                    if not accepted:
+                        continue
                     port = int(payload.get("port", DEFAULT_HTTP_PORT))
                     key = f"{ip}:{port}"
                     found[key] = {
@@ -62,6 +70,8 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
                         "device": payload.get("device", "HarmonyOS Phone"),
                         "version": payload.get("version", "0.1.0"),
                         "geekMode": bool(payload.get("geekMode", False)),
+                        "proto": int(payload.get("proto", 1) or 1),
+                        "verified": bool(verified),
                     }
             except socket.timeout:
                 continue

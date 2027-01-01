@@ -1751,6 +1751,28 @@ export class GyroMouseTracker {
   private onTelemetry: ((t: ImuMouseTelemetry) => void) | null = null;
   private boundGyroCb: ((data: sensor.GyroscopeResponse) => void) | null = null;
   private boundAccelCb: ((data: sensor.AccelerometerResponse) => void) | null = null;
+  private displayRotation: number = 0;
+
+  public setDisplayRotation(rotationDeg: number): void {
+    const norm: number = ((Math.round(rotationDeg / 90) * 90) % 360 + 360) % 360;
+    if (norm !== this.displayRotation) {
+      this.displayRotation = norm;
+      this.recalibrate();
+    }
+  }
+
+  private remapAxes(x: number, y: number, z: number): [number, number, number] {
+    switch (this.displayRotation) {
+      case 90:
+        return [y, -x, z];
+      case 180:
+        return [-x, -y, z];
+      case 270:
+        return [-y, x, z];
+      default:
+        return [x, y, z];
+    }
+  }
 
   public setCallbacks(
     onDelta: (dx: number, dy: number) => void,
@@ -1911,14 +1933,18 @@ export class GyroMouseTracker {
         return;
       }
 
-      const mag: number = Math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+      const rm: [number, number, number] = this.remapAxes(d.x, d.y, d.z);
+      const ax: number = rm[0];
+      const ay: number = rm[1];
+      const az: number = rm[2];
+      const mag: number = Math.sqrt(ax * ax + ay * ay + az * az);
       if (mag <= 2.0) {
         return;
       }
       if (!this.hasGravity) {
         if (mag > 8.2 && mag < 11.4) {
           this.gRefMag = mag;
-          this.ahrs.setGravity(d.x / mag, d.y / mag, d.z / mag);
+          this.ahrs.setGravity(ax / mag, ay / mag, az / mag);
           this.upX = this.ahrs.gx;
           this.upY = this.ahrs.gy;
           this.upZ = this.ahrs.gz;
@@ -1936,7 +1962,7 @@ export class GyroMouseTracker {
         }
         // Acceleration rejection: ignore gravity pull whenever |a| deviates from 1g during wrist flicks
         this.ahrs.fuseAccel(
-          d.x, d.y, d.z, this.gRefMag, gMagCheck, aDt,
+          ax, ay, az, this.gRefMag, gMagCheck, aDt,
           true, 0.85, 0.45, 0.45, 0.25
         );
         this.upX = this.ahrs.gx;
@@ -1951,9 +1977,11 @@ export class GyroMouseTracker {
       hilog.warn(DOMAIN, TAG, 'GyroMouseTracker accel unavailable, falling back to gyro-only: %{public}s', JSON.stringify(_e));
     }
 
-    // 2) Attach 100Hz gyroscope
+    // 2) Attach 100Hz gyroscope (with split-screen/display rotation axis remapping)
     this.boundGyroCb = (data: sensor.GyroscopeResponse) => {
-      this.onSample(data);
+      const m: [number, number, number] = this.remapAxes(data.x, data.y, data.z);
+      const mapped: sensor.GyroscopeResponse = { x: m[0], y: m[1], z: m[2], timestamp: data.timestamp } as sensor.GyroscopeResponse;
+      this.onSample(mapped);
     };
 
     try {

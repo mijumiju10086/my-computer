@@ -3047,6 +3047,73 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         build_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
         self.assertNotIn("$ChecksumsTmp", build_ps1)
 
+    def test_round40_l3_l6_l8_fixes(self):
+        from pathlib import Path
+        import win_net_utils
+        import server as srv
+
+        root = Path(__file__).resolve().parents[2]
+
+        # L3: Modular split — win_net_utils exists and server.py re-exports helpers cleanly
+        self.assertTrue((root / "desktop" / "win_net_utils.py").is_file())
+        server_lines = len((root / "desktop" / "server.py").read_text(encoding="utf-8").splitlines())
+        self.assertLess(server_lines, 2350)
+        self.assertIs(srv._windows_system32_dir, win_net_utils._windows_system32_dir)
+        self.assertIs(srv._sys32_exe, win_net_utils._sys32_exe)
+        self.assertIs(srv._windows_powershell_exe, win_net_utils._windows_powershell_exe)
+        self.assertIs(srv.sign_discovery_payload, win_net_utils.sign_discovery_payload)
+        self.assertIs(srv.verify_discovery_payload, win_net_utils.verify_discovery_payload)
+
+        # L6: Real behavioral tests for UDP discovery proto=2 HMAC-SHA256 + v1 compatibility
+        now_ts = 1700000000
+        base = {
+            "service": "mycomputer_pc",
+            "version": "2.2.4",
+            "host": "192.168.1.50",
+            "port": 19801,
+        }
+        sig_fields = win_net_utils.sign_discovery_payload(
+            base["service"], base["version"], base["host"], base["port"], ts=now_ts, nonce="abcdef0123456789"
+        )
+        valid_pkt = dict(base, **sig_fields)
+        self.assertEqual(win_net_utils.verify_discovery_payload(valid_pkt, now_ts=now_ts), (True, True))
+
+        # Tampered host MUST be rejected
+        tampered_host = dict(valid_pkt, host="192.168.1.99")
+        self.assertEqual(win_net_utils.verify_discovery_payload(tampered_host, now_ts=now_ts), (False, False))
+
+        # Tampered sig MUST be rejected
+        bad_sig = dict(valid_pkt, sig=("0" * 64))
+        self.assertEqual(win_net_utils.verify_discovery_payload(bad_sig, now_ts=now_ts), (False, False))
+
+        # Expired timestamp (>300s) MUST be rejected
+        self.assertEqual(win_net_utils.verify_discovery_payload(valid_pkt, now_ts=now_ts + 301), (False, False))
+
+        # Legacy v1 packet (missing proto / proto=1) MUST remain accepted with verified=False
+        self.assertEqual(win_net_utils.verify_discovery_payload(base, now_ts=now_ts), (True, False))
+        v1_pkt = dict(base, proto=1)
+        self.assertEqual(win_net_utils.verify_discovery_payload(v1_pkt, now_ts=now_ts), (True, False))
+
+        # Cross-platform protocol markers present in HarmonyOS / Android / Python client
+        lan_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LanDiscovery.ets").read_text(encoding="utf-8")
+        self.assertIn("MYCOMPUTER_DISCOVER_V2", lan_ets)
+        self.assertIn("PIVOTLINK_DISCOVER_V2", lan_ets)
+        self.assertIn("hmacSha256Hex", lan_ets)
+        self.assertIn("v2|mycomputer_pc|", lan_ets)
+        main_java = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("MYCOMPUTER_DISCOVER_V2", main_java)
+        self.assertIn("verifyDiscoveryHmac", main_java)
+        lan_py = (root / "desktop" / "lan_client.py").read_text(encoding="utf-8")
+        self.assertIn("PIVOTLINK_DISCOVER_V2", lan_py)
+        self.assertIn("verify_discovery_payload", lan_py)
+
+        # L8: Split-screen / display rotation axis remapping in HarmonyOS GyroMouseTracker
+        ets_imu = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets").read_text(encoding="utf-8")
+        self.assertIn("public setDisplayRotation(rotationDeg: number): void", ets_imu)
+        self.assertIn("private remapAxes(x: number, y: number, z: number)", ets_imu)
+        self.assertIn("this.remapAxes(d.x, d.y, d.z)", ets_imu)
+        self.assertIn("this.remapAxes(data.x, data.y, data.z)", ets_imu)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
