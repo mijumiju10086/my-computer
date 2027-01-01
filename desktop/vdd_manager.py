@@ -55,7 +55,7 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
             return
         icacls_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "icacls.exe")
         if not os.path.isfile(icacls_exe):
-            icacls_exe = "icacls.exe"
+            return
         subprocess.run(
             [
                 icacls_exe,
@@ -353,8 +353,12 @@ function Write-ExitStatus([int]$code, [string]$msg, $certRollbackOk = $null, [bo
             updatedAt = (Get-Date).ToString("o")
         }}
         $exitTmp = "$exitFile.$([System.Guid]::NewGuid().ToString('N')).tmp"
-        [System.IO.File]::WriteAllText($exitTmp, ($obj | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
-        Move-Item -LiteralPath $exitTmp -Destination $exitFile -Force
+        try {{
+            [System.IO.File]::WriteAllText($exitTmp, ($obj | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+            Move-Item -LiteralPath $exitTmp -Destination $exitFile -Force
+        }} finally {{
+            if (Test-Path -LiteralPath $exitTmp) {{ Remove-Item -LiteralPath $exitTmp -Force -ErrorAction SilentlyContinue }}
+        }}
     }} catch {{ }}
 }}
 function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeoutSec = 60) {{
@@ -765,11 +769,18 @@ def _write_install_exit_status(code: int, message: str, display_switch_exit_code
             "driverStoreDeleted": False,
             "oemInf": None,
             "displaySwitchExitCode": display_switch_exit_code,
-            "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "updatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="microseconds"),
         }
         tmp = ef.with_suffix(ef.suffix + f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        os.replace(str(tmp), str(ef))
+        try:
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            os.replace(str(tmp), str(ef))
+        finally:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
     except Exception:
         pass
 
@@ -807,8 +818,10 @@ def _install_vdd_uac_locked(silent: bool = True) -> Dict[str, Any]:
             f"catch {{ "
             f"$o=[ordered]@{{exitCode=1223;message=\"UAC canceled or failed: $($_.Exception.Message)\";updatedAt=(Get-Date).ToString('o')}}; "
             f"$t='{exit_ps}.' + [System.Guid]::NewGuid().ToString('N') + '.tmp'; "
+            f"try {{ "
             f"[System.IO.File]::WriteAllText($t,($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false))); "
             f"Move-Item -LiteralPath $t -Destination '{exit_ps}' -Force "
+            f"}} finally {{ if (Test-Path -LiteralPath $t) {{ Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }} }} "
             f"}}"
         )
         subprocess.Popen(
@@ -1027,13 +1040,12 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                     )
                     + "; Start-Sleep -Milliseconds 800"
                     + "; $dsRc = -1; $dsP = $null"
-                    + "; try { $dsP = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { [void]$dsP.WaitForExit(10000); $dsRc = if ($dsP.HasExited) { [int]$dsP.ExitCode } else { -1 } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
+                    + "; try { $dsP = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
                     + "; $exitCode = if ($dsRc -eq 0) { 0 } else { 10 }"
                     + "; $msg = if ($dsRc -eq 0) { 'Existing open VDD enabled' } else { \"Existing open VDD enabled but DisplaySwitch /extend exited $dsRc\" }"
                     + "; $o=[ordered]@{exitCode=$exitCode;message=$msg;displaySwitchExitCode=$dsRc;updatedAt=(Get-Date).ToString('o')}"
                     + f"; $t='{exit_ps}.' + [System.Guid]::NewGuid().ToString('N') + '.tmp'"
-                    + "; [System.IO.File]::WriteAllText($t,($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false)))"
-                    + f"; Move-Item -LiteralPath $t -Destination '{exit_ps}' -Force"
+                    + f"; try {{ [System.IO.File]::WriteAllText($t,($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false))); Move-Item -LiteralPath $t -Destination '{exit_ps}' -Force }} finally {{ if (Test-Path -LiteralPath $t) {{ Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }} }}"
                 )
                 encoded_enable = _encode_ps_command(ps_enable)
                 ps_launch = (
@@ -1041,8 +1053,10 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                     f"catch {{ "
                     f"$o=[ordered]@{{exitCode=1223;message=\"UAC canceled or failed: $($_.Exception.Message)\";updatedAt=(Get-Date).ToString('o')}}; "
                     f"$t='{exit_ps}.' + [System.Guid]::NewGuid().ToString('N') + '.tmp'; "
+                    f"try {{ "
                     f"[System.IO.File]::WriteAllText($t,($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false))); "
                     f"Move-Item -LiteralPath $t -Destination '{exit_ps}' -Force "
+                    f"}} finally {{ if (Test-Path -LiteralPath $t) {{ Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }} }} "
                     f"}}"
                 )
                 subprocess.Popen(

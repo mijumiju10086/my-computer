@@ -2543,6 +2543,96 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 self.assertEqual(parsed["exitCode"], 10)
                 self.assertEqual(parsed["displaySwitchExitCode"], 1)
 
+    def test_round29_real_behavioral_checks(self):
+        import json
+        import os
+        import re
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+
+        # 1. No bare "icacls.exe" fallback in _restrict_vdd_acl
+        self.assertNotIn('icacls_exe = "icacls.exe"', vdd_src)
+        self.assertIn(
+            'icacls_exe = os.path.join(os.environ.get("SystemRoot", r"C:\\Windows"), "System32", "icacls.exe")\n'
+            "        if not os.path.isfile(icacls_exe):\n"
+            "            return",
+            vdd_src,
+        )
+
+        # 2. _write_install_exit_status uses timespec="microseconds" and cleans up tmp in finally
+        self.assertIn('.isoformat(timespec="microseconds")', vdd_src)
+        import vdd_manager
+        with tempfile.TemporaryDirectory() as td:
+            old_env = os.environ.get("MYCOMPUTER_DATA_DIR")
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                vdd_manager._write_install_exit_status(0, "ok-r29", 0)
+                ef = Path(td) / "vdd" / "install_exit.json"
+                data = json.loads(ef.read_text(encoding="utf-8"))
+                self.assertRegex(data["updatedAt"], r"\.\d{6}\+00:00$")
+                self.assertEqual(list((Path(td) / "vdd").glob("*.tmp")), [])
+            finally:
+                if old_env is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_env
+
+        # 3. ps_enable caches Handle, kills on timeout, calls Refresh, checks $null -ne ExitCode
+        self.assertIn("$null = $dsP.Handle;", vdd_src)
+        self.assertIn("if (-not $dsP.WaitForExit(10000))", vdd_src)
+        self.assertIn("$dsP.Kill()", vdd_src)
+        self.assertIn("$dsP.Refresh();", vdd_src)
+        self.assertIn("$null -ne $dsP.ExitCode", vdd_src)
+
+        # 4. All 4 atomic JSON writes clean up .tmp inside finally
+        self.assertIn("if (Test-Path -LiteralPath $exitTmp) {{ Remove-Item -LiteralPath $exitTmp -Force -ErrorAction SilentlyContinue }}", vdd_src)
+        self.assertGreaterEqual(
+            vdd_src.count("if (Test-Path -LiteralPath $t) {{ Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }}"),
+            3,
+        )
+
+        # 5. Real PowerShell behavioral check: Handle + WaitForExit + Kill + Refresh + ExitCode
+        if os.name == "nt":
+            # Case A: fast exit code 7
+            ps_ok = (
+                "$ErrorActionPreference='Stop'; $dsRc = -1; $dsP = $null; "
+                "try { $dsP = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\cmd.exe') "
+                "-ArgumentList '/c exit 7' -WindowStyle Hidden -PassThru -ErrorAction Stop; "
+                "if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(5000)) { "
+                "try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } "
+                "else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } "
+                "catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }; "
+                "Write-Output $dsRc"
+            )
+            r_ok = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_ok],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(r_ok.returncode, 0, msg=r_ok.stderr)
+            self.assertEqual(r_ok.stdout.strip(), "7")
+
+            # Case B: hung process -> timeout, kill, return -1
+            ps_to = (
+                "$ErrorActionPreference='Stop'; $dsRc = 99; $dsP = $null; "
+                "try { $dsP = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\\cmd.exe') "
+                "-ArgumentList '/c ping -n 6 127.0.0.1 >nul' -WindowStyle Hidden -PassThru -ErrorAction Stop; "
+                "if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(300)) { "
+                "try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } "
+                "else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } "
+                "catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }; "
+                "Write-Output $dsRc"
+            )
+            r_to = subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps_to],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+            )
+            self.assertEqual(r_to.returncode, 0, msg=r_to.stderr)
+            self.assertEqual(r_to.stdout.strip(), "-1")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
