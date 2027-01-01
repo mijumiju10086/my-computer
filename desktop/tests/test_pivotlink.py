@@ -2942,8 +2942,8 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             prefix = "C:\\"
             suffix = "\\System32"
             s = prefix + ("a" * (size - 1 - len(prefix) - len(suffix))) + suffix
-            self.assertEqual(len(s), size - 1)
             max_valid_holder["s"] = s
+            max_valid_holder["size"] = size
             buf.value = s
             return len(s)
 
@@ -2955,7 +2955,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\TrimWin\System32")
         with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=_fake_max_valid):
             with mock.patch.dict(os.environ, {"SystemRoot": r"D:\Ignored"}):
-                self.assertEqual(vdd_manager._windows_system32_dir(), max_valid_holder["s"])
+                got_max = vdd_manager._windows_system32_dir()
+        self.assertIn("s", max_valid_holder)
+        self.assertEqual(len(max_valid_holder["s"]), max_valid_holder["size"] - 1)
+        self.assertEqual(got_max, max_valid_holder["s"])
 
 
 if __name__ == "__main__":
