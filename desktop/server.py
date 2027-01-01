@@ -1702,8 +1702,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         os.unlink(tmp_dest)
                 except OSError as _exc:
                     _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
-                STATE.log(f"upload_failed: {e}")
-                self._send_json(502, {"ok": False, "error": "upload_failed"})
+                STATE.log(f"download_failed: {e}")
+                self._send_json(502, {"ok": False, "error": "download_failed"})
             finally:
                 _release_unique_dest(dest)
             return

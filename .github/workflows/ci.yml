@@ -35,14 +35,14 @@ jobs:
           ha = hashlib.sha256(a).hexdigest()
           hb = hashlib.sha256(b).hexdigest()
           assert ha == hb, f"tablet.html mismatch: desktop={ha} vs android={hb}"
-          txt = a.decode("utf-8")
-          assert "@media (min-width: 900px) { .fly-entry-row { display: none !important; } }" in txt, "Missing tablet fly-mouse hide rule"
-          assert "body.form-compact .cta-row { grid-template-columns: repeat(3, minmax(0, 1fr));" in txt, "Missing 3-column compact mode switcher rule"
           ca = pathlib.Path("desktop/ui/tablet.css").read_bytes()
           cb = pathlib.Path("android_tablet/assets/tablet.css").read_bytes()
           hca = hashlib.sha256(ca).hexdigest()
           hcb = hashlib.sha256(cb).hexdigest()
           assert hca == hcb, f"tablet.css mismatch: desktop={hca} vs android={hcb}"
+          css_txt = ca.decode("utf-8")
+          assert "@media (min-width: 900px) { .fly-entry-row { display: none !important; } }" in css_txt, "Missing tablet fly-mouse hide rule"
+          assert "body.form-compact .cta-row { grid-template-columns: repeat(3, minmax(0, 1fr));" in css_txt, "Missing 3-column compact mode switcher rule"
           import re
           v_srv = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', pathlib.Path("desktop/server.py").read_text(encoding="utf-8")).group(1)
           v_app = re.search(r'"versionName"\s*:\s*"([^"]+)"', pathlib.Path("harmony/AppScope/app.json5").read_text(encoding="utf-8")).group(1)

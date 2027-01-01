@@ -367,7 +367,7 @@ class TestV220Modules(unittest.TestCase):
 
         privacy_src = (repo_root / "docs" / "隐私政策.md").read_text(encoding="utf-8")
         self.assertIn("com.pivotlink.tablet", privacy_src)
-        self.assertIn("2.2.0", privacy_src)
+        self.assertRegex(privacy_src, r"对应应用版本\s+2\.2\.\d+")
         self.assertNotIn("[填写", privacy_src)
         privacy_html_src = (repo_root / "docs" / "privacy.html").read_text(encoding="utf-8")
         self.assertIn("com.pivotlink.tablet", privacy_html_src)

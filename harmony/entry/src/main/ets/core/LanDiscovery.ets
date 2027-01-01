@@ -1,5 +1,6 @@
 import { socket } from '@kit.NetworkKit';
 import { util } from '@kit.ArkTS';
+import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { hmacSha256Hex } from './CryptoUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
@@ -33,9 +34,24 @@ function constantTimeEq(a: string, b: string): boolean {
   return diff === 0;
 }
 
+let fallbackNonceCounter: number = 0;
+
 function randomNonceHex(): string {
-  return Math.floor(Math.random() * 0xffffffff).toString(16).padStart(8, '0') +
-    Date.now().toString(16).slice(-8);
+  try {
+    const rand: cryptoFramework.Random = cryptoFramework.createRandom();
+    const blob: cryptoFramework.DataBlob = rand.generateRandomSync(8);
+    let hex: string = '';
+    for (let i = 0; i < blob.data.length; i++) {
+      hex += blob.data[i].toString(16).padStart(2, '0');
+    }
+    if (hex.length === 16) {
+      return hex;
+    }
+  } catch (err) {
+    hilog.warn(DOMAIN, TAG, 'CSPRNG nonce fallback: %{public}s', String(err));
+  }
+  fallbackNonceCounter += 1;
+  return hmacSha256Hex(DEFAULT_DISCOVERY_KEY, `${Date.now()}:${fallbackNonceCounter}`).slice(0, 16);
 }
 
 /**
