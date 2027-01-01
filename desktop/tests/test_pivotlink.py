@@ -1660,7 +1660,9 @@ class PivotLinkIntegrationTest(unittest.TestCase):
 
         rel_ps = (Path(server.__file__).resolve().parents[1] / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
         self.assertIn("UTF8Encoding($false)", rel_ps)
-        self.assertIn("../My Computer.exe", rel_ps)
+        # Audit 43b3801 H-2: SHA256SUMS lists only bare release filenames inside dist/
+        self.assertNotIn("../My Computer.exe", rel_ps)
+        self.assertIn("MyComputer-v$Version-android.apk", rel_ps)
 
         # Live Windows single-instance named mutex integration test (isolated test name)
         if os.name == "nt":

@@ -1,3 +1,5 @@
+import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -12,9 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 SERVER_PY = ROOT / "desktop" / "server.py"
 
 
-def _read_version() -> str:
-    if len(sys.argv) > 1 and sys.argv[1].strip():
-        return sys.argv[1].strip().lstrip("v")
+def _read_version(version_arg: str = "") -> str:
+    if version_arg.strip():
+        return version_arg.strip().lstrip("v")
     head = SERVER_PY.read_text(encoding="utf-8", errors="ignore")[:8192]
     m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', head)
     if not m:
@@ -37,8 +39,88 @@ def _get_token() -> str:
     return pw_lines[0]
 
 
+def verify_checksums_file(dist_dir: pathlib.Path, asset_names: list[str]) -> None:
+    sums_path = dist_dir / "SHA256SUMS.txt"
+    if not sums_path.is_file():
+        raise RuntimeError(f"Missing checksum file: {sums_path}")
+    entries: dict[str, str] = {}
+    for raw_line in sums_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            raise RuntimeError(f"Malformed SHA256SUMS line: {raw_line}")
+        digest, name = parts[0].upper(), parts[1].strip().lstrip("*")
+        entries[name] = digest
+    expected_non_sum = [n for n in asset_names if n != "SHA256SUMS.txt"]
+    missing = [n for n in expected_non_sum if n not in entries]
+    if missing:
+        raise RuntimeError(f"SHA256SUMS.txt missing entries: {', '.join(missing)}")
+    for name in expected_non_sum:
+        fp = dist_dir / name
+        if not fp.is_file():
+            raise RuntimeError(f"Missing local release asset: {fp}")
+        h = hashlib.sha256()
+        with open(fp, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        actual = h.hexdigest().upper()
+        if actual != entries[name]:
+            raise RuntimeError(f"SHA256 mismatch for {name}: expected {entries[name]}, got {actual}")
+
+
+def verify_git_release_state(root: pathlib.Path, ver: str) -> None:
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain"],
+        cwd=str(root),
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ).strip()
+    if status:
+        raise RuntimeError(f"Working tree is not clean:\n{status}")
+    head = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(root),
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ).strip()
+    try:
+        tag_commit = subprocess.check_output(
+            ["git", "rev-list", "-n", "1", f"v{ver}"],
+            cwd=str(root),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ).strip()
+    except subprocess.CalledProcessError:
+        raise RuntimeError(f"Git tag v{ver} does not exist") from None
+    if head != tag_commit:
+        raise RuntimeError(f"HEAD ({head}) does not match tag v{ver} ({tag_commit})")
+
+
 def main() -> None:
-    ver = _read_version()
+    ap = argparse.ArgumentParser(description="Upload verified release assets to GitHub Releases")
+    ap.add_argument("version", nargs="?", default="", help="Version (default: APP_VERSION from desktop/server.py)")
+    ap.add_argument("--replace", action="store_true", help="Delete and replace existing assets of the same name")
+    ap.add_argument("--skip-git-check", action="store_true", help="Skip clean-tree and HEAD==tag verification")
+    args = ap.parse_args()
+
+    ver = _read_version(args.version)
+    dist_dir = ROOT / "dist"
+    assets = [
+        (f"MyComputer-v{ver}-win64.zip", dist_dir / f"MyComputer-v{ver}-win64.zip"),
+        (f"MyComputer-Setup-v{ver}-win64.exe", dist_dir / f"MyComputer-Setup-v{ver}-win64.exe"),
+        (f"MyComputer-v{ver}-android.apk", dist_dir / f"MyComputer-v{ver}-android.apk"),
+        (f"MyComputer-v{ver}-harmony-release.zip", dist_dir / f"MyComputer-v{ver}-harmony-release.zip"),
+        ("SHA256SUMS.txt", dist_dir / "SHA256SUMS.txt"),
+    ]
+    if not args.skip_git_check:
+        verify_git_release_state(ROOT, ver)
+    verify_checksums_file(dist_dir, [name for name, _ in assets])
+
     tok = _get_token()
 
     def req(url: str, data: bytes | None = None, method: str = "GET", ctype: str = "application/json"):
@@ -54,28 +136,33 @@ def main() -> None:
         )
         try:
             with urllib.request.urlopen(r, timeout=60) as resp:
-                return json.load(resp)
+                raw = resp.read()
+                return json.loads(raw.decode("utf-8")) if raw else {}
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"GitHub API request failed ({method} HTTP {exc.code})") from None
 
     rel = req(f"https://api.github.com/repos/mijumiju10086/my-computer/releases/tags/v{ver}")
-    print("release", rel["id"], [a["name"] for a in rel["assets"]])
-    dist_dir = ROOT / "dist"
-    assets = [
-        (f"MyComputer-v{ver}-win64.zip", dist_dir / f"MyComputer-v{ver}-win64.zip"),
-        (f"MyComputer-Setup-v{ver}-win64.exe", dist_dir / f"MyComputer-Setup-v{ver}-win64.exe"),
-        (f"MyComputer-v{ver}-android.apk", dist_dir / f"MyComputer-v{ver}-android.apk"),
-        (f"MyComputer-v{ver}-harmony-release.zip", dist_dir / f"MyComputer-v{ver}-harmony-release.zip"),
-        ("SHA256SUMS.txt", dist_dir / "SHA256SUMS.txt"),
-    ]
-    missing = [name for name, path in assets if not any(a["name"] == name for a in rel["assets"]) and not path.is_file()]
-    if missing:
-        print("ERROR: missing required release asset(s) locally:", ", ".join(missing), file=sys.stderr)
+    existing_by_name = {a["name"]: a for a in rel.get("assets", [])}
+    print("release", rel["id"], list(existing_by_name.keys()))
+
+    conflicts = [name for name, _ in assets if name in existing_by_name]
+    if conflicts and not args.replace:
+        print(
+            "ERROR: release already contains asset(s): "
+            + ", ".join(conflicts)
+            + " (re-run with --replace to overwrite)",
+            file=sys.stderr,
+        )
         sys.exit(1)
+
     for name, path in assets:
-        if any(a["name"] == name for a in rel["assets"]):
-            print(name, "exists")
-            continue
+        if name in existing_by_name and args.replace:
+            asset_id = existing_by_name[name]["id"]
+            req(
+                f"https://api.github.com/repos/mijumiju10086/my-computer/releases/assets/{asset_id}",
+                method="DELETE",
+            )
+            print(name, "deleted old asset", asset_id)
         with open(path, "rb") as fh:
             data = fh.read()
         up = rel["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(name, safe="")

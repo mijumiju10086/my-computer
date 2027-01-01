@@ -544,60 +544,6 @@ namespace MyComputerInstallerApp
             }
             catch { }
 
-            if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
-            {
-                try
-                {
-                    string fullDir = Path.GetFullPath(installDir).TrimEnd('\\', '/');
-                    string root = (Path.GetPathRoot(fullDir) ?? "").TrimEnd('\\', '/');
-                    string[] forbiddenDirs = new[]
-                    {
-                        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                        Environment.GetFolderPath(Environment.SpecialFolder.System),
-                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
-                    };
-                    bool isForbiddenDir = false;
-                    foreach (string fd in forbiddenDirs)
-                    {
-                        if (!string.IsNullOrWhiteSpace(fd))
-                        {
-                            string normFd = Path.GetFullPath(fd).TrimEnd('\\', '/');
-                            if (string.Equals(fullDir, normFd, StringComparison.OrdinalIgnoreCase))
-                            {
-                                isForbiddenDir = true;
-                                break;
-                            }
-                        }
-                    }
-                    bool isSafeTarget =
-                        !string.IsNullOrEmpty(fullDir)
-                        && Path.IsPathRooted(fullDir)
-                        && !string.Equals(fullDir, root, StringComparison.OrdinalIgnoreCase)
-                        && !isForbiddenDir
-                        && fullDir.IndexOfAny(new[] { '"', '&', '|', '<', '>', '^', '%', '\r', '\n' }) < 0
-                        && (File.Exists(Path.Combine(fullDir, "My Computer.exe"))
-                            || File.Exists(Path.Combine(fullDir, "Uninstall.exe"))
-                            || File.Exists(Path.Combine(fullDir, "desktop", "server.py")));
-                    if (isSafeTarget)
-                    {
-                        string sysDirUninst = ResolveSystemDirectory();
-                        Process.Start(new ProcessStartInfo
-                        {
-                            FileName = Path.Combine(sysDirUninst, "cmd.exe"),
-                            Arguments = string.Format("/c ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\"", fullDir),
-                            CreateNoWindow = true,
-                            UseShellExecute = false
-                        });
-                    }
-                }
-                catch { }
-            }
-
             // Clean up pinned Virtual Display Driver self-signed certificate if installed (elevate if present)
             const string vddCertThumbprint = "3CF8CF26D8BA266C3A483AB7D26D4A818E317D76";
             bool hasTrustedPub = false;
@@ -655,6 +601,64 @@ namespace MyComputerInstallerApp
             if (!silent)
             {
                 MessageBox.Show("My Computer 已成功卸载。", "卸载完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+
+            // Defer directory self-removal until after cert cleanup and modal dialog finish,
+            // so Uninstall.exe releases its handle before rmdir executes.
+            if (!string.IsNullOrWhiteSpace(installDir) && Directory.Exists(installDir))
+            {
+                try
+                {
+                    string fullDir = Path.GetFullPath(installDir).TrimEnd('\\', '/');
+                    string root = (Path.GetPathRoot(fullDir) ?? "").TrimEnd('\\', '/');
+                    string[] forbiddenDirs = new[]
+                    {
+                        Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                        Environment.GetFolderPath(Environment.SpecialFolder.System),
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads"),
+                    };
+                    bool isForbiddenDir = false;
+                    foreach (string fd in forbiddenDirs)
+                    {
+                        if (!string.IsNullOrWhiteSpace(fd))
+                        {
+                            string normFd = Path.GetFullPath(fd).TrimEnd('\\', '/');
+                            if (string.Equals(fullDir, normFd, StringComparison.OrdinalIgnoreCase))
+                            {
+                                isForbiddenDir = true;
+                                break;
+                            }
+                        }
+                    }
+                    bool isSafeTarget =
+                        !string.IsNullOrEmpty(fullDir)
+                        && Path.IsPathRooted(fullDir)
+                        && !string.Equals(fullDir, root, StringComparison.OrdinalIgnoreCase)
+                        && !isForbiddenDir
+                        && fullDir.IndexOfAny(new[] { '"', '&', '|', '<', '>', '^', '%', '\r', '\n' }) < 0
+                        && (File.Exists(Path.Combine(fullDir, "My Computer.exe"))
+                            || File.Exists(Path.Combine(fullDir, "Uninstall.exe"))
+                            || File.Exists(Path.Combine(fullDir, "desktop", "server.py")));
+                    if (isSafeTarget)
+                    {
+                        string sysDirUninst = ResolveSystemDirectory();
+                        Process.Start(new ProcessStartInfo
+                        {
+                            FileName = Path.Combine(sysDirUninst, "cmd.exe"),
+                            Arguments = string.Format(
+                                "/c for /l %i in (1,1,5) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\" & if not exist \"{0}\" exit /b 0)",
+                                fullDir),
+                            CreateNoWindow = true,
+                            UseShellExecute = false
+                        });
+                    }
+                }
+                catch { }
             }
             return (silent && !string.IsNullOrEmpty(fwWarn)) ? 2 : 0;
         }

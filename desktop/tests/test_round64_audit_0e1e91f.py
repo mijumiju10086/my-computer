@@ -425,8 +425,8 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
 
         m_saved = re.search(r"public void connectSaved\(final String rawHost\)\s*\{(.*?)\n    \}", java, re.DOTALL)
         self.assertIsNotNone(m_saved)
-        self.assertIn("!prevHost.equals(host)", m_saved.group(1))
-        self.assertIn(".remove(KEY_TLS_LOCKED)", m_saved.group(1))
+        self.assertNotIn(".remove(KEY_TLS_LOCKED)", m_saved.group(1))
+        self.assertNotIn(".remove(KEY_TLS_SHA256)", m_saved.group(1))
 
     def test_20af61e_m03_harmony_pair_requires_ca_path(self) -> None:
         ets = (REPO_ROOT / "harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
@@ -887,6 +887,87 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertEqual(phone_tls_state.normalize_tls_port(" " * 11 + "19815"), 19815)
         self.assertEqual(phone_tls_state.normalize_tls_port(" " * 12 + "19815"), 0)
         self.assertEqual(phone_tls_state.normalize_tls_port(" " * 20 + "19815"), 0)
+
+    def test_43b3801_audit_regressions(self) -> None:
+        import hashlib
+        import importlib.util
+        import threading
+        import tablet_server
+
+        # H-3: _ThreadedHTTPSLANServer TLS handshake failure must release _conn_sem & _ip_counts
+        class FailingSslCtx:
+            def wrap_socket(self, sock, server_side=True, do_handshake_on_connect=False):
+                raise OSError("simulated bad TLS ClientHello")
+
+        class FakeSock:
+            def __init__(self):
+                self.closed = False
+
+            def settimeout(self, t):
+                pass
+
+            def close(self):
+                self.closed = True
+
+        srv = object.__new__(tablet_server._ThreadedHTTPSLANServer)
+        srv._ssl_ctx = FailingSslCtx()
+        srv._conn_sem = threading.BoundedSemaphore(64)
+        srv._ip_lock = threading.Lock()
+        srv._ip_counts = {}
+        srv._MAX_CONNS_PER_IP = 16
+
+        for _ in range(70):
+            assert srv._conn_sem.acquire(blocking=False)
+            with srv._ip_lock:
+                srv._ip_counts["192.168.1.5"] = srv._ip_counts.get("192.168.1.5", 0) + 1
+            sock = FakeSock()
+            srv.process_request_thread(sock, ("192.168.1.5", 50000))
+            self.assertTrue(sock.closed)
+        self.assertEqual(srv._ip_counts, {})
+        # All 64 semaphore slots must still be acquirable (no leak)
+        acquired = 0
+        while srv._conn_sem.acquire(blocking=False):
+            acquired += 1
+        self.assertEqual(acquired, 64)
+
+        # M-1 (PC side): roaming refuses plaintext HTTP token send when tls_locked is False
+        server_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn("refusing to send token over plaintext HTTP", server_src)
+
+        # M-2 (Android source): TabletPointerReceiver uses PHONE_TLS_CTRL_PORT when locked and keeps pin across IP change
+        tpr_src = (
+            REPO_ROOT / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "TabletPointerReceiver.java"
+        ).read_text(encoding="utf-8")
+        self.assertIn("PHONE_TLS_CTRL_PORT", tpr_src.split("void runControlLoop(")[1])
+        self.assertNotIn(".remove(KEY_TLS_SHA256)", tpr_src.split("connectSaved")[1].split("startConnect")[0])
+
+        # M-3: scripts/upload_release.py verify_checksums_file validates matching & catches mismatch/missing
+        spec = importlib.util.spec_from_file_location("upload_release", REPO_ROOT / "scripts" / "upload_release.py")
+        ur = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ur)
+        with tempfile.TemporaryDirectory() as tmp:
+            td = pathlib.Path(tmp)
+            (td / "a.zip").write_bytes(b"hello")
+            good_hash = hashlib.sha256(b"hello").hexdigest().upper()
+            (td / "SHA256SUMS.txt").write_text(f"{good_hash}  a.zip\n", encoding="utf-8")
+            ur.verify_checksums_file(td, ["a.zip", "SHA256SUMS.txt"])
+            (td / "a.zip").write_bytes(b"tampered")
+            with self.assertRaises(RuntimeError):
+                ur.verify_checksums_file(td, ["a.zip", "SHA256SUMS.txt"])
+            with self.assertRaises(RuntimeError):
+                ur.verify_checksums_file(td, ["a.zip", "missing.apk", "SHA256SUMS.txt"])
+
+        # M-5: MyComputerInstaller.cs runs certutil & MessageBox BEFORE cmd rmdir self-delete
+        inst_src = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
+        self.assertLess(inst_src.index("certutil.exe"), inst_src.index("rmdir /s /q"))
+        self.assertLess(inst_src.index('MessageBox.Show("My Computer 已成功卸载。"'), inst_src.index("rmdir /s /q"))
+
+        # H-2: build_release.ps1 SHA256SUMS uses release asset names & omits ../My Computer.exe
+        br_src = (REPO_ROOT / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("MyComputer-v$Version-android.apk", br_src)
+        self.assertIn("MyComputer-v$Version-harmony-release.zip", br_src)
+        self.assertNotIn("../My Computer.exe", br_src)
+        self.assertIn("AllowStaleApk", br_src)
 
 
 if __name__ == "__main__":

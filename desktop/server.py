@@ -907,6 +907,13 @@ class AppState:
                             info_probe = roam_cli.get_info()
                             if not info_probe.get("ok"):
                                 continue
+                            if not roam_cli.tls_locked:
+                                _mc_logger.warning(
+                                    "roaming aborted: refusing to send token over plaintext HTTP to %s (%s)",
+                                    dev_name,
+                                    new_ip,
+                                )
+                                continue
                             roam_cli.token = cur_tok
                             probe = roam_cli.pull_clipboard()
                             if probe.get("ok"):

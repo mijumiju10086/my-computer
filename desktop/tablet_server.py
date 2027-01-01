@@ -722,6 +722,16 @@ class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             except Exception as _exc:
                 _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
+    def _release_conn_slot(self, ip: str) -> None:
+        if ip:
+            with self._ip_lock:
+                nxt = self._ip_counts.get(ip, 1) - 1
+                if nxt <= 0:
+                    self._ip_counts.pop(ip, None)
+                else:
+                    self._ip_counts[ip] = nxt
+        self._conn_sem.release()
+
     def process_request(self, request, client_address):
         ip = client_address[0] if isinstance(client_address, tuple) and client_address else ""
         if not self._conn_sem.acquire(blocking=False):
@@ -738,14 +748,7 @@ class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         try:
             super().process_request(request, client_address)
         except Exception:
-            if ip:
-                with self._ip_lock:
-                    nxt = self._ip_counts.get(ip, 1) - 1
-                    if nxt <= 0:
-                        self._ip_counts.pop(ip, None)
-                    else:
-                        self._ip_counts[ip] = nxt
-            self._conn_sem.release()
+            self._release_conn_slot(ip)
             raise
 
     def process_request_thread(self, request, client_address):
@@ -753,14 +756,7 @@ class _ThreadedLANServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
         try:
             super().process_request_thread(request, client_address)
         finally:
-            if ip:
-                with self._ip_lock:
-                    nxt = self._ip_counts.get(ip, 1) - 1
-                    if nxt <= 0:
-                        self._ip_counts.pop(ip, None)
-                    else:
-                        self._ip_counts[ip] = nxt
-            self._conn_sem.release()
+            self._release_conn_slot(ip)
 
 
 class TabletHandler(http.server.BaseHTTPRequestHandler):
@@ -2163,6 +2159,7 @@ class _ThreadedHTTPSLANServer(_ThreadedLANServer):
         super().__init__(server_address, RequestHandlerClass)
 
     def process_request_thread(self, request, client_address):
+        ip = client_address[0] if isinstance(client_address, tuple) and client_address else ""
         tls_sock = None
         try:
             request.settimeout(5.0)
@@ -2177,6 +2174,7 @@ class _ThreadedHTTPSLANServer(_ThreadedLANServer):
                 (tls_sock or request).close()
             except Exception as _exc:
                 _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+            self._release_conn_slot(ip)
             return
         super().process_request_thread(tls_sock, client_address)
 

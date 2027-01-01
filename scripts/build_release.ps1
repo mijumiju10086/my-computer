@@ -1,5 +1,6 @@
 param(
-    [switch]$NoSyncInstalled
+    [switch]$NoSyncInstalled,
+    [switch]$AllowStaleApk
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,6 +32,41 @@ Write-Host "  tablet.css SHA256: $hc1"
 
 $ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
 if (Test-Path $ApkPath) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $apkStaleReason = $null
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ApkPath)
+    try {
+        $htmlEntry = $zip.GetEntry("assets/tablet.html")
+        $cssEntry = $zip.GetEntry("assets/tablet.css")
+        if (-not $cssEntry) {
+            $apkStaleReason = "APK missing assets/tablet.css (built before CSS split)"
+        } elseif (-not $htmlEntry) {
+            $apkStaleReason = "APK missing assets/tablet.html"
+        } else {
+            $sha256 = [System.Security.Cryptography.SHA256]::Create()
+            try {
+                $hs = $htmlEntry.Open()
+                try { $apkHtmlHash = ([System.BitConverter]::ToString($sha256.ComputeHash($hs)) -replace '-', '') } finally { $hs.Dispose() }
+                $cs = $cssEntry.Open()
+                try { $apkCssHash = ([System.BitConverter]::ToString($sha256.ComputeHash($cs)) -replace '-', '') } finally { $cs.Dispose() }
+            } finally {
+                $sha256.Dispose()
+            }
+            if ($apkHtmlHash -ne $h1) {
+                $apkStaleReason = "APK assets/tablet.html SHA256 ($apkHtmlHash) != source ($h1)"
+            } elseif ($apkCssHash -ne $hc1) {
+                $apkStaleReason = "APK assets/tablet.css SHA256 ($apkCssHash) != source ($hc1)"
+            }
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    if ($apkStaleReason) {
+        if (-not $AllowStaleApk) {
+            throw "Stale Android APK detected: $apkStaleReason. Rebuild via scripts\build_apk.ps1 or pass -AllowStaleApk for local desktop-only builds."
+        }
+        Write-Warning "ALLOWING STALE APK (-AllowStaleApk): $apkStaleReason"
+    }
     Copy-Item -Path $ApkPath -Destination (Join-Path $Root "desktop\ui\MyComputerTablet.apk") -Force
     Copy-Item -Path $ApkPath -Destination (Join-Path $Root "MyComputerTablet.apk") -Force
     $apkHash = (Get-FileHash $ApkPath -Algorithm SHA256).Hash
@@ -257,14 +293,17 @@ foreach ($f in @($ZipPath, $SetupExe)) {
     $sumEntries += "$fh  $(Split-Path -Leaf $f)"
 }
 if (Test-Path $ApkPath) {
-    $apkDist = Join-Path $DistDir "MyComputerTablet.apk"
+    $apkReleaseName = "MyComputer-v$Version-android.apk"
+    $apkDist = Join-Path $DistDir $apkReleaseName
     Copy-Item -Path $ApkPath -Destination $apkDist -Force
     $fh = (Get-FileHash -Path $apkDist -Algorithm SHA256).Hash
-    $sumEntries += "$fh  MyComputerTablet.apk"
+    $sumEntries += "$fh  $apkReleaseName"
 }
-if (Test-Path $OutExe) {
-    $fh = (Get-FileHash -Path $OutExe -Algorithm SHA256).Hash
-    $sumEntries += "$fh  ../My Computer.exe"
+$harmonyZipName = "MyComputer-v$Version-harmony-release.zip"
+$harmonyZipDist = Join-Path $DistDir $harmonyZipName
+if (Test-Path $harmonyZipDist) {
+    $fh = (Get-FileHash -Path $harmonyZipDist -Algorithm SHA256).Hash
+    $sumEntries += "$fh  $harmonyZipName"
 }
 Write-Utf8NoBomAtomic -targetPath $ChecksumsPath -content (($sumEntries -join "`n") + "`n")
 Write-Host "  SHA256SUMS written atomically (UTF-8 no BOM + fsync): $ChecksumsPath ($($sumEntries.Count) entries)"

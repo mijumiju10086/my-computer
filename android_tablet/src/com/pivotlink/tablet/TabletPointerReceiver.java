@@ -619,14 +619,7 @@ public class TabletPointerReceiver {
             emitStatus();
             return;
         }
-        String prevHost = sanitizeHost(prefs.getString(KEY_HOST, ""));
-        if (!prevHost.isEmpty() && !prevHost.equals(host)) {
-            prefs.edit()
-                    .remove(KEY_TLS_PORT)
-                    .remove(KEY_TLS_SHA256)
-                    .remove(KEY_TLS_LOCKED)
-                    .apply();
-        }
+        // Keep pinned TLS fingerprint across IP changes (same device certificate).
         prefs.edit().putString(KEY_HOST, host).apply();
         activeHost = host;
         lastError = "";
@@ -694,10 +687,27 @@ public class TabletPointerReceiver {
                 activeUdpSock = udp;
                 final int localUdpPort = udp.getLocalPort();
 
-                tcp = new Socket();
-                tcp.connect(new InetSocketAddress(host, PHONE_CTRL_PORT), 2500);
-                tcp.setTcpNoDelay(true);
-                tcp.setSoTimeout(3000);
+                boolean useTlsCtrl = prefs.getBoolean(KEY_TLS_LOCKED, false);
+                String pinnedSha = prefs.getString(KEY_TLS_SHA256, "").trim().toLowerCase(Locale.US);
+                if (useTlsCtrl && pinnedSha.length() == 64) {
+                    javax.net.ssl.SSLSocketFactory sf = buildPinnedSocketFactory(pinnedSha);
+                    Socket rawTcp = new Socket();
+                    rawTcp.connect(new InetSocketAddress(host, PHONE_TLS_CTRL_PORT), 2500);
+                    javax.net.ssl.SSLSocket sslTcp = (javax.net.ssl.SSLSocket) sf.createSocket(
+                            rawTcp, host, PHONE_TLS_CTRL_PORT, true);
+                    sslTcp.setTcpNoDelay(true);
+                    sslTcp.setSoTimeout(3000);
+                    sslTcp.startHandshake();
+                    tcp = sslTcp;
+                } else {
+                    if (useTlsCtrl) {
+                        throw new SecurityException("TLS control port locked but certificate fingerprint missing");
+                    }
+                    tcp = new Socket();
+                    tcp.connect(new InetSocketAddress(host, PHONE_CTRL_PORT), 2500);
+                    tcp.setTcpNoDelay(true);
+                    tcp.setSoTimeout(3000);
+                }
                 activeTcpSock = tcp;
 
                 final String localIp = tcp.getLocalAddress().getHostAddress();

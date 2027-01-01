@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: windows-latest
@@ -114,15 +117,17 @@ jobs:
           if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
           $outDir = Join-Path $env:RUNNER_TEMP "pivotlink_cs_check"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-          & $csc /nologo /target:winexe /out:"$outDir\MyComputerTray.exe" `
+          & $csc /nologo /target:winexe /optimize+ /out:"$outDir\MyComputerTray.exe" `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Core.dll `
             desktop/MyComputerTray.cs
           if ($LASTEXITCODE -ne 0) { throw "MyComputerTray.cs compile failed ($LASTEXITCODE)" }
-          & $csc /nologo /target:winexe /out:"$outDir\MyComputerInstaller.exe" `
+          & $csc /nologo /target:winexe /optimize+ /out:"$outDir\MyComputerInstaller.exe" `
             /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Core.dll `
             desktop/MyComputerInstaller.cs
           if ($LASTEXITCODE -ne 0) { throw "MyComputerInstaller.cs compile failed ($LASTEXITCODE)" }
-          Write-Host "C# compile check OK"
+          python -m py_compile scripts/upload_release.py tools/mc_adb_grab/verify_equivalence.py
+          if ($LASTEXITCODE -ne 0) { throw "Release script py_compile failed ($LASTEXITCODE)" }
+          Write-Host "C# & release scripts compile check OK"
 
       - name: Compile & test Android pure-Java LanUrlPolicy
         uses: actions/setup-java@v4
