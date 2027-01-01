@@ -17,7 +17,11 @@ def normalize_tls_fingerprint(raw: Any) -> str:
 
 
 def normalize_tls_port(raw: Any) -> int:
-    """Validate and return a TCP port in 1..65535, or 0 when unset/invalid."""
+    """Validate and return a TCP port in 1..65535, or 0 when unset/invalid.
+
+    For string inputs, raw length is capped at 16 characters before stripping
+    to guard against oversized leading-zero/whitespace inputs.
+    """
     if raw is None or isinstance(raw, (bool, float)):
         return 0
     if isinstance(raw, int):

@@ -540,7 +540,7 @@ class AppState:
         try:
             with open(src, "r", encoding="utf-8") as f:
                 cfg = json.load(f)
-            self.host = str(cfg.get("host", "")).strip()
+            self.host = str(cfg.get("host") or "").strip()
             self.port = int(cfg.get("port", DEFAULT_HTTP_PORT))
             tok_enc = str(cfg.get("token_dpapi", ""))
             self.token = _dpapi_unprotect(tok_enc) if tok_enc else str(cfg.get("token", ""))
@@ -1854,7 +1854,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE._pair_gen += 1
                         STATE.close_ctrl_connection()
                         STATE._reset_phone_tls_locked()
-                        STATE.host = host
+                        STATE.host = host.strip()
                         STATE.port = port
                         STATE.token = cli.token
                         if cli.tls_locked:
@@ -2416,7 +2416,7 @@ def main() -> None:
             with STATE.lock:
                 STATE._pair_gen += 1
                 STATE.close_ctrl_connection()
-                STATE.host = host
+                STATE.host = host.strip()
                 STATE.port = port
                 STATE.token = token
                 STATE.device_name = device_name

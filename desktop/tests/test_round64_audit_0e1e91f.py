@@ -724,6 +724,30 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         ui_html = (DESKTOP_DIR / "ui/index.html").read_text(encoding="utf-8")
         self.assertIn("d.tlsLocked === false", ui_html)
 
+        # L1 (9232247): load_config handles JSON null host as "" and write sites strip host
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            cfg_path.write_text('{"host": null, "port": 19810}', encoding="utf-8")
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    self.assertEqual(st.host, "")
+                finally:
+                    st.shutdown()
+        srv_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn('self.host = str(cfg.get("host") or "").strip()', srv_src)
+        self.assertIn("STATE.host = host.strip()", srv_src)
+        self.assertNotIn("STATE.host = host\n", srv_src)
+
+        # L2 (9232247): normalize_tls_port docstring documents 16-char raw length cap
+        self.assertIn("16 characters", phone_tls_state.normalize_tls_port.__doc__ or "")
+        self.assertEqual(phone_tls_state.normalize_tls_port(" " * 20 + "19815"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
