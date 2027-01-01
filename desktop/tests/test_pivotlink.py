@@ -3791,7 +3791,13 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         ov_int_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
         self.assertTrue(ov_int_lim.allow("10.0.0.1", now=-1e308))
         self.assertTrue(ov_int_lim.allow("10.0.0.2", now=10**308))
+        self.assertFalse(ov_int_lim.allow("10.0.0.3", now=-1e308))
         self.assertIn("10.0.0.2", ov_int_lim._hits)
+        # Directly exercise _is_within_window OverflowError fallback branch in both directions
+        self.assertFalse(discovery_beacon._is_within_window(10**400, 0.0, 1.0))
+        self.assertTrue(discovery_beacon._is_within_window(-10**400, 0.0, 1.0))
+        self.assertTrue(discovery_beacon._is_within_window(0.0, 10**400, 1.0))
+        self.assertFalse(discovery_beacon._is_within_window(0.0, -10**400, 1.0))
         # ULP boundary check: 1 ULP before expiration keeps entry; exact boundary prunes it
         ulp_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
         self.assertTrue(ulp_lim.allow("10.0.0.1", now=100.0))

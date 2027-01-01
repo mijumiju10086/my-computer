@@ -14,7 +14,7 @@ import re
 import socket
 import threading
 import time
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 log = logging.getLogger("mycomputer.discovery_beacon")
 
@@ -36,7 +36,11 @@ def _is_finite_number(value: Any) -> bool:
     return False
 
 
-def _is_within_window(now_ts: int | float, start_ts: int | float, window_s: int | float) -> bool:
+def _is_within_window(
+    now_ts: Union[int, float],
+    start_ts: Union[int, float],
+    window_s: Union[int, float],
+) -> bool:
     """Return True if now_ts - start_ts < window_s without raising OverflowError on huge values."""
     try:
         delta = now_ts - start_ts
@@ -48,16 +52,16 @@ def _is_within_window(now_ts: int | float, start_ts: int | float, window_s: int 
 class _ProbeRateLimiter:
     def __init__(
         self,
-        window_s: float = _RATE_WINDOW_S,
+        window_s: Union[int, float] = _RATE_WINDOW_S,
         max_per_ip: int = _RATE_MAX_PER_IP,
         max_tracked_ips: int = _RATE_MAX_TRACKED_IPS,
     ) -> None:
         self.window_s = window_s
         self.max_per_ip = max_per_ip
         self.max_tracked_ips = max_tracked_ips
-        self._hits: Dict[str, Tuple[float, int]] = {}
+        self._hits: Dict[str, Tuple[Union[int, float], int]] = {}
 
-    def allow(self, ip: str, now: Optional[float] = None) -> bool:
+    def allow(self, ip: str, now: Optional[Union[int, float]] = None) -> bool:
         """Check per-IP quota. Strictly requires exact built-in int limits and int/float window_s/now."""
         if (
             type(self.max_tracked_ips) is not int
