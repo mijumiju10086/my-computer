@@ -4066,21 +4066,25 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # LOW-1: byte-split nonce cache helper works, caches, and fails closed on != 1 <script> tags
         with tempfile.TemporaryDirectory() as td:
             p_ok = Path(td) / "ok.html"
-            p_ok.write_bytes(b"<html><body><script>var x=1;</script></body></html>")
-            out1 = tablet_server._render_html_with_script_nonce(str(p_ok), "NONCE_A")
-            out2 = tablet_server._render_html_with_script_nonce(str(p_ok), "NONCE_B")
-            self.assertEqual(out1, b'<html><body><script nonce="NONCE_A">var x=1;</script></body></html>')
-            self.assertEqual(out2, b'<html><body><script nonce="NONCE_B">var x=1;</script></body></html>')
+            try:
+                p_ok.write_bytes(b"<html><body><script>var x=1;</script></body></html>")
+                out1 = tablet_server._render_html_with_script_nonce(str(p_ok), "NONCE_A")
+                out2 = tablet_server._render_html_with_script_nonce(str(p_ok), "NONCE_B")
+                self.assertEqual(out1, b'<html><body><script nonce="NONCE_A">var x=1;</script></body></html>')
+                self.assertEqual(out2, b'<html><body><script nonce="NONCE_B">var x=1;</script></body></html>')
 
-            p_bad0 = Path(td) / "bad0.html"
-            p_bad0.write_bytes(b"<html><body>no script</body></html>")
-            with self.assertRaises(ValueError):
-                tablet_server._render_html_with_script_nonce(str(p_bad0), "N")
+                p_bad0 = Path(td) / "bad0.html"
+                p_bad0.write_bytes(b"<html><body>no script</body></html>")
+                with self.assertRaises(ValueError):
+                    tablet_server._render_html_with_script_nonce(str(p_bad0), "N")
 
-            p_bad2 = Path(td) / "bad2.html"
-            p_bad2.write_bytes(b"<html><script></script><script></script></html>")
-            with self.assertRaises(ValueError):
-                tablet_server._render_html_with_script_nonce(str(p_bad2), "N")
+                p_bad2 = Path(td) / "bad2.html"
+                p_bad2.write_bytes(b"<html><script></script><script></script></html>")
+                with self.assertRaises(ValueError):
+                    tablet_server._render_html_with_script_nonce(str(p_bad2), "N")
+            finally:
+                with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                    tablet_server._HTML_SPLIT_CACHE.pop(str(p_ok), None)
 
         # LOW-2: Dynamic HTTP CSP nonce verification on /, / (gzip), and /phone-mirror
         srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
@@ -4138,6 +4142,86 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertNotIn("'unsafe-inline'", cspp)
             self.assertIn(f'<script nonce="{mp_s.group(1)}">', bodyp)
             self.assertIn(f'<style nonce="{mp_c.group(1)}">', bodyp)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            th.join(timeout=2.0)
+
+    def test_round57_audit_1dd1b35_4low(self):
+        import tempfile
+        import threading
+        import urllib.error
+        import urllib.request
+        from pathlib import Path
+        from unittest import mock
+
+        import tablet_server
+
+        # LOW-1 + LOW-3 + LOW-4: fstat cache hit/invalidation, no _HTML_GZIP_CACHE pollution,
+        # strict single lowercase attribute-free <script> tag matching, and cache cleanup
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "cached.html"
+            key = str(p)
+            try:
+                p.write_bytes(b"<html><script>1</script></html>")
+                with mock.patch.object(tablet_server._HTML_GZIP_CACHE, "get") as mock_gz_get:
+                    out1 = tablet_server._render_html_with_script_nonce(key, "N1")
+                    mock_gz_get.assert_not_called()
+                self.assertEqual(out1, b'<html><script nonce="N1">1</script></html>')
+                self.assertIn(key, tablet_server._HTML_SPLIT_CACHE)
+
+                # Cache hit should skip _SCRIPT_TAG_RE.finditer (no re-split)
+                with mock.patch.object(tablet_server, "_SCRIPT_TAG_RE") as mock_re:
+                    out2 = tablet_server._render_html_with_script_nonce(key, "N2")
+                    mock_re.finditer.assert_not_called()
+                self.assertEqual(out2, b'<html><script nonce="N2">1</script></html>')
+
+                # File size/content change invalidates cache
+                p.write_bytes(b"<html><script>var updated = 2;</script></html>")
+                out3 = tablet_server._render_html_with_script_nonce(key, "N3")
+                self.assertEqual(out3, b'<html><script nonce="N3">var updated = 2;</script></html>')
+
+                # LOW-3: uppercase or attributed <script> tags fail closed
+                p_upper = Path(td) / "upper.html"
+                p_upper.write_bytes(b"<html><SCRIPT>1</SCRIPT></html>")
+                with self.assertRaises(ValueError):
+                    tablet_server._render_html_with_script_nonce(str(p_upper), "N")
+
+                p_attr = Path(td) / "attr.html"
+                p_attr.write_bytes(b'<html><script type="text/javascript">1</script></html>')
+                with self.assertRaises(ValueError):
+                    tablet_server._render_html_with_script_nonce(str(p_attr), "N")
+
+                p_mixed = Path(td) / "mixed.html"
+                p_mixed.write_bytes(b'<html><script>1</script><SCRIPT>2</SCRIPT></html>')
+                with self.assertRaises(ValueError):
+                    tablet_server._render_html_with_script_nonce(str(p_mixed), "N")
+            finally:
+                with tablet_server._HTML_SPLIT_CACHE_LOCK:
+                    tablet_server._HTML_SPLIT_CACHE.pop(key, None)
+
+        # LOW-2 + LOW-3 (404 race): Accept-Encoding: gzip;q=0 must NOT return gzip; FileNotFoundError -> 404
+        srv = tablet_server._ThreadedLANServer(("127.0.0.1", 0), tablet_server.TabletHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/",
+                headers={"Accept-Encoding": "gzip;q=0"},
+            )
+            with urllib.request.urlopen(req, timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertNotEqual(resp.headers.get("Content-Encoding", ""), "gzip")
+
+            with mock.patch.object(
+                tablet_server, "_render_html_with_script_nonce", side_effect=FileNotFoundError("gone")
+            ):
+                req404 = urllib.request.Request(f"http://127.0.0.1:{port}/")
+                with self.assertRaises(urllib.error.HTTPError) as ctx404:
+                    urllib.request.urlopen(req404, timeout=3)
+                self.assertEqual(ctx404.exception.code, 404)
+                ctx404.exception.close()
         finally:
             srv.shutdown()
             srv.server_close()
