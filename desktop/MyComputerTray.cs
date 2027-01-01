@@ -858,6 +858,8 @@ namespace MyComputerApp
             private void EnsureServerRunning(bool showErrorDialog, out bool errorShown)
             {
                 errorShown = false;
+                string pendingNotice = null;
+                MessageBoxIcon pendingIcon = MessageBoxIcon.Information;
                 lock (_serverLock)
                 {
                     if (IsServerHttpReady())
@@ -882,42 +884,52 @@ namespace MyComputerApp
                             if (!WaitForServerPort(2500, null) && !IsServerHttpReady() && showErrorDialog)
                             {
                                 errorShown = true;
-                                ShowTrayNotice("My Computer 后台服务正在启动或等待互斥锁超时，请稍候重试。", MessageBoxIcon.Information);
+                                pendingNotice = "My Computer 后台服务正在启动或等待互斥锁超时，请稍候重试。";
+                                pendingIcon = MessageBoxIcon.Information;
                             }
-                            return;
                         }
-                        try
+                        else
                         {
-                            if (IsServerHttpReady() || IsPortListening(ServerPort))
+                            try
                             {
-                                _downTicks = 0;
-                                return;
-                            }
-                            string errMsg;
-                            Process proc = StartServerProcess(out errMsg);
-                            if (proc == null)
-                            {
-                                if (showErrorDialog && !string.IsNullOrEmpty(errMsg))
+                                if (IsServerHttpReady() || IsPortListening(ServerPort))
                                 {
-                                    errorShown = true;
-                                    ShowTrayNotice(errMsg, MessageBoxIcon.Warning);
+                                    _downTicks = 0;
+                                    return;
                                 }
-                                return;
+                                string errMsg;
+                                Process proc = StartServerProcess(out errMsg);
+                                if (proc == null)
+                                {
+                                    if (showErrorDialog && !string.IsNullOrEmpty(errMsg))
+                                    {
+                                        errorShown = true;
+                                        pendingNotice = errMsg;
+                                        pendingIcon = MessageBoxIcon.Warning;
+                                    }
+                                }
+                                else
+                                {
+                                    _serverProc = proc;
+                                }
                             }
-                            _serverProc = proc;
-                        }
-                        finally
-                        {
-                            if (acquired)
+                            finally
                             {
-                                try { startMutex.ReleaseMutex(); } catch { }
+                                if (acquired)
+                                {
+                                    try { startMutex.ReleaseMutex(); } catch { }
+                                }
                             }
                         }
                     }
-                    if (WaitForServerPort(15000, _serverProc))
+                    if (pendingNotice == null && _serverProc != null && WaitForServerPort(15000, _serverProc))
                     {
                         _downTicks = 0;
                     }
+                }
+                if (pendingNotice != null)
+                {
+                    ShowTrayNotice(pendingNotice, pendingIcon);
                 }
             }
 

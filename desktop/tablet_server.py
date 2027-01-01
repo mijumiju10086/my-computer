@@ -1877,8 +1877,10 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                     self._send_json(200, res)
                 elif mode == "clone":
                     _audit_action("screen.display_mode", caller_id, cip, "clone")
-                    subprocess.Popen(["DisplaySwitch.exe", "/clone"], creationflags=0x08000000)
-                    self._send_json(200, {"ok": True, "mode": "clone", "message": "已切换为 Windows 复制/镜像显示模式"})
+                    from vdd_manager import set_clone_display
+                    res = set_clone_display()
+                    res["mode"] = "clone"
+                    self._send_json(200 if res.get("ok") else 500, res)
                 elif mode == "open_settings":
                     _audit_action("screen.display_mode", caller_id, cip, "open_settings")
                     os.startfile("ms-settings:display")

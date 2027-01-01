@@ -2134,7 +2134,7 @@ if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
         # 2. vdd_manager.py: taskkill process tree + Dispose + OpenExisting fail-closed + no bare DisplaySwitch.exe
         vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
         self.assertIn("taskkill.exe", vdd_src)
-        self.assertIn("/PID $($p.Id) /T /F", vdd_src)
+        self.assertIn("/PID $pidToKill /T /F", vdd_src)
         self.assertIn("$p.Dispose()", vdd_src)
         self.assertIn("Mutex]::OpenExisting('Global\\\\MyComputer_VddInstall_v1'", vdd_src)
         self.assertIn("catch [System.Threading.WaitHandleCannotBeOpenedException]", vdd_src)
@@ -2172,7 +2172,7 @@ if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
         self.assertIn("return d;", ui_src)
         self.assertIn("const st = await loadVddStatus();", ui_src)
         self.assertIn("st.lastInstallExitCode", ui_src)
-        self.assertIn("ec !== null && ec !== undefined && ec !== 0", ui_src)
+        self.assertIn("st.lastInstallUpdatedAt !== prevUpdatedAt", ui_src)
 
         # 4. build_release.ps1: backup destination reparse check & real ReadOnly attribute restoration on locked target
         rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
@@ -2246,6 +2246,143 @@ if (-not ($attrsAfter -band [System.IO.FileAttributes]::ReadOnly)) {{
                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                 )
                 subprocess.run(["cmd", "/c", f'rmdir "{junc_bak}"'], capture_output=True)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_round26_real_behavioral_checks(self):
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+
+        # 1. MyComputerTray.cs: ShowTrayNotice must be called outside lock (_serverLock) and startMutex
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("string pendingNotice = null;", tray_src)
+        idx_fn = tray_src.index("private void EnsureServerRunning(bool showErrorDialog, out bool errorShown)")
+        idx_end = tray_src.index("private void RefreshTrayStatus()", idx_fn)
+        fn_body = tray_src[idx_fn:idx_end]
+        self.assertEqual(fn_body.count("ShowTrayNotice("), 1)
+        self.assertGreater(fn_body.index("ShowTrayNotice("), fn_body.rindex("startMutex.ReleaseMutex()"))
+        self.assertIn("if (pendingNotice != null)", fn_body)
+
+        # 2. vdd_manager.py: topology lock, clone unification, stale exit clear, absolute powershell, process tree guards
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        self.assertIn("_TOPOLOGY_LOCK = threading.Lock()", vdd_src)
+        self.assertIn("def _powershell_exe() -> str:", vdd_src)
+        self.assertIn("def _clear_install_exit_status() -> None:", vdd_src)
+        self.assertIn("def run_display_switch(mode: str, timeout: float = 8.0)", vdd_src)
+        self.assertIn("def set_clone_display()", vdd_src)
+        self.assertNotIn('["powershell",', vdd_src)
+        self.assertNotIn("Start-Process powershell ", vdd_src)
+        self.assertIn("$pidToKill = try {{ $p.Id }} catch {{ $null }}", vdd_src)
+        self.assertIn("Test-Path -LiteralPath $tk", vdd_src)
+        self.assertIn("Recovered abandoned Global/Local VDD lock mutex", vdd_src)
+
+        import vdd_manager
+        with tempfile.TemporaryDirectory() as td:
+            old_env = os.environ.get("MYCOMPUTER_DATA_DIR")
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                ef = Path(td) / "vdd" / "install_exit.json"
+                ef.parent.mkdir(parents=True, exist_ok=True)
+                ef.write_text('{"exitCode": 6}', encoding="utf-8")
+                self.assertTrue(ef.exists())
+                vdd_manager._clear_install_exit_status()
+                self.assertFalse(ef.exists())
+            finally:
+                if old_env is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_env
+
+        with self.assertRaises(ValueError):
+            vdd_manager.run_display_switch("bogus")
+
+        if vdd_manager.IS_WINDOWS:
+            ps_path = vdd_manager._powershell_exe()
+            self.assertTrue(os.path.isabs(ps_path))
+            self.assertTrue(ps_path.lower().endswith("powershell.exe"))
+
+            with mock.patch.object(vdd_manager.subprocess, "run") as mrun:
+                mrun.return_value = mock.Mock(returncode=0)
+                rc_clone = vdd_manager.set_clone_display()
+                self.assertTrue(rc_clone.get("ok"))
+                self.assertEqual(mrun.call_args[0][0][1], "/clone")
+                self.assertTrue(mrun.call_args[0][0][0].lower().endswith(r"\system32\displayswitch.exe"))
+
+                mrun.return_value = mock.Mock(returncode=3)
+                rc_fail = vdd_manager.set_clone_display()
+                self.assertFalse(rc_fail.get("ok"))
+                self.assertIn("3", rc_fail.get("error", ""))
+
+                mrun.side_effect = subprocess.TimeoutExpired(cmd="DisplaySwitch.exe", timeout=8.0)
+                rc_to = vdd_manager.restore_single_display()
+                self.assertFalse(rc_to.get("ok"))
+                self.assertIn("None", rc_to.get("error", ""))
+
+        # 3. tablet_server.py: no bare DisplaySwitch.exe; routes /clone through set_clone_display
+        ts_src = (root / "desktop" / "tablet_server.py").read_text(encoding="utf-8")
+        self.assertNotIn('DisplaySwitch.exe', ts_src)
+        self.assertIn("from vdd_manager import set_clone_display", ts_src)
+
+        # 4. desktop/ui/index.html: stale exit guard + numeric normalization + inFlight guard
+        ui_src = (root / "desktop" / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("prevUpdatedAt", ui_src)
+        self.assertIn("let inFlight = false;", ui_src)
+        self.assertIn("Number(ecRaw)", ui_src)
+        self.assertIn("st.lastInstallUpdatedAt !== prevUpdatedAt", ui_src)
+
+        # 5. scripts/build_release.ps1: $replaced guard & ReadOnly|Hidden restoration on locked target
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("$replaced = $false", rel_ps)
+        self.assertIn("$clearedReadOnly -and (-not $replaced)", rel_ps)
+
+        if os.name == "nt":
+            # Line-based brace-balanced extraction of Replace-FileAtomic from scripts/build_release.ps1
+            lines = rel_ps.splitlines()
+            start_idx = next(i for i, ln in enumerate(lines) if ln.startswith("function Replace-FileAtomic("))
+            depth = 0
+            end_idx = start_idx
+            for i in range(start_idx, len(lines)):
+                depth += lines[i].count("{") - lines[i].count("}")
+                if i > start_idx and depth == 0:
+                    end_idx = i
+                    break
+            fn_replace = "\n".join(lines[start_idx:end_idx + 1])
+
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                target = td_p / "rh_target.txt"
+                tmp_f = td_p / "rh_target.txt.tmp"
+                target.write_text("old", encoding="utf-8")
+                tmp_f.write_text("new", encoding="utf-8")
+                ps_test = f"""
+$ErrorActionPreference = 'Stop'
+{fn_replace}
+$ro = [System.IO.FileAttributes]::ReadOnly -bor [System.IO.FileAttributes]::Hidden
+[System.IO.File]::SetAttributes('{target}', $ro)
+$fs = [System.IO.File]::Open('{target}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+$failed = $false
+try {{
+    Replace-FileAtomic -tmpPath '{tmp_f}' -targetPath '{target}'
+}} catch {{
+    $failed = $true
+}} finally {{
+    $fs.Dispose()
+}}
+if (-not $failed) {{ throw 'Expected Replace-FileAtomic to fail on locked ReadOnly|Hidden file' }}
+$after = [System.IO.File]::GetAttributes('{target}')
+if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band [System.IO.FileAttributes]::Hidden))) {{
+    throw "Expected ReadOnly|Hidden restored, got: $after"
+}}
+[System.IO.File]::SetAttributes('{target}', [System.IO.FileAttributes]::Normal)
+"""
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps_test],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
 
 

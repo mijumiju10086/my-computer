@@ -159,6 +159,7 @@ function Assert-NoReparsePointInPath([string]$targetPath, [string]$rootBoundary)
 }
 function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
     $clearedReadOnly = $false
+    $replaced = $false
     $origAttrs = $null
     if ((Test-Path -LiteralPath $targetPath)) {
         $existingItem = Get-Item -LiteralPath $targetPath -Force
@@ -175,20 +176,22 @@ function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
     for ($attempt = 0; $attempt -le $delaysMs.Count; $attempt++) {
         try {
             [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+            $replaced = $true
             return
         } catch [System.IO.FileNotFoundException] {
             [System.IO.File]::Move($tmpPath, $targetPath)
+            $replaced = $true
             return
         } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
             if ($attempt -ge $delaysMs.Count) {
-                if ($clearedReadOnly -and (Test-Path -LiteralPath $targetPath)) {
+                if ($clearedReadOnly -and (-not $replaced) -and (Test-Path -LiteralPath $targetPath)) {
                     try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
                 }
                 throw
             }
             Start-Sleep -Milliseconds $delaysMs[$attempt]
         } catch {
-            if ($clearedReadOnly -and (Test-Path -LiteralPath $targetPath)) {
+            if ($clearedReadOnly -and (-not $replaced) -and (Test-Path -LiteralPath $targetPath)) {
                 try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
             }
             throw

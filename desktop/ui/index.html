@@ -2245,6 +2245,11 @@ setTimeout(loadVddStatus, 1200);
 
 let _vddPollTimer = null;
 async function runVddAction(action, extra) {
+  let prevUpdatedAt = null;
+  try {
+    const prevSt = await loadVddStatus();
+    prevUpdatedAt = prevSt ? (prevSt.lastInstallUpdatedAt || null) : null;
+  } catch (_) {}
   try {
     const body = Object.assign({ action }, extra || {});
     const r = await fetch('/api/vdd/action', {
@@ -2258,14 +2263,25 @@ async function runVddAction(action, extra) {
       if (d.installing) {
         if (_vddPollTimer) clearInterval(_vddPollTimer);
         let tries = 0;
+        let inFlight = false;
         _vddPollTimer = setInterval(async () => {
-          tries += 1;
-          const st = await loadVddStatus();
-          const ec = st ? st.lastInstallExitCode : null;
-          const done = st && (st.extendedActive || (ec !== null && ec !== undefined && ec !== 0));
-          if (done || tries >= 10) {
-            clearInterval(_vddPollTimer);
-            _vddPollTimer = null;
+          if (inFlight) return;
+          inFlight = true;
+          try {
+            tries += 1;
+            const st = await loadVddStatus();
+            const ecRaw = st ? st.lastInstallExitCode : null;
+            const ec = (ecRaw === null || ecRaw === undefined || ecRaw === '') ? null : Number(ecRaw);
+            const hasFreshExit = Boolean(
+              st && Number.isFinite(ec) && st.lastInstallUpdatedAt && st.lastInstallUpdatedAt !== prevUpdatedAt
+            );
+            const done = Boolean(st && (st.extendedActive || hasFreshExit));
+            if (done || tries >= 10) {
+              clearInterval(_vddPollTimer);
+              _vddPollTimer = null;
+            }
+          } finally {
+            inFlight = false;
           }
         }, 2500);
       }

@@ -138,13 +138,45 @@ def set_auto_restore(enabled: bool) -> bool:
 
 
 _load_config()
+_TOPOLOGY_LOCK = threading.Lock()
+
+
+def _powershell_exe() -> str:
+    """Return absolute path to System32 WindowsPowerShell powershell.exe."""
+    if IS_WINDOWS:
+        cand = os.path.join(
+            os.environ.get("SystemRoot", r"C:\Windows"),
+            "System32",
+            "WindowsPowerShell",
+            "v1.0",
+            "powershell.exe",
+        )
+        if os.path.isfile(cand):
+            return cand
+    return "powershell.exe"
+
+
+def _clear_install_exit_status() -> None:
+    """Remove stale install_exit.json before launching a new VDD install or enable action."""
+    try:
+        custom_dir = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
+        vdd_dir = (
+            (pathlib.Path(custom_dir) / "vdd")
+            if custom_dir
+            else (pathlib.Path(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")) / "MyComputer" / "vdd")
+        )
+        ef = vdd_dir / "install_exit.json"
+        if ef.exists():
+            ef.unlink()
+    except OSError:
+        pass
 
 
 def _query_pnp_display_devices() -> List[Dict[str, str]]:
     if not IS_WINDOWS:
         return []
     cmd = [
-        "powershell",
+        _powershell_exe(),
         "-NoProfile",
         "-NonInteractive",
         "-Command",
@@ -333,26 +365,31 @@ function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeo
     $p.StartInfo = $psi
     try {{
         [void]$p.Start()
-        $outTask = $p.StandardOutput.ReadToEndAsync()
-        $errTask = $p.StandardError.ReadToEndAsync()
+        $outTask = try {{ $p.StandardOutput.ReadToEndAsync() }} catch {{ $null }}
+        $errTask = try {{ $p.StandardError.ReadToEndAsync() }} catch {{ $null }}
         if (-not $p.WaitForExit($timeoutSec * 1000)) {{
-            try {{
-                $tk = Join-Path $env:SystemRoot 'System32\\taskkill.exe'
-                $tkPsi = New-Object System.Diagnostics.ProcessStartInfo($tk, "/PID $($p.Id) /T /F")
-                $tkPsi.CreateNoWindow = $true
-                $tkPsi.UseShellExecute = $false
-                $tkP = [System.Diagnostics.Process]::Start($tkPsi)
-                if ($tkP) {{ try {{ [void]$tkP.WaitForExit(3000) }} finally {{ $tkP.Dispose() }} }}
-            }} catch {{ }}
+            $pidToKill = try {{ $p.Id }} catch {{ $null }}
+            if ($pidToKill) {{
+                try {{
+                    $tk = Join-Path $env:SystemRoot 'System32\\taskkill.exe'
+                    if (Test-Path -LiteralPath $tk) {{
+                        $tkPsi = New-Object System.Diagnostics.ProcessStartInfo($tk, "/PID $pidToKill /T /F")
+                        $tkPsi.CreateNoWindow = $true
+                        $tkPsi.UseShellExecute = $false
+                        $tkP = [System.Diagnostics.Process]::Start($tkPsi)
+                        if ($tkP) {{ try {{ [void]$tkP.WaitForExit(3000) }} finally {{ $tkP.Dispose() }} }}
+                    }}
+                }} catch {{ }}
+            }}
             try {{ if (-not $p.HasExited) {{ $p.Kill() }} }} catch {{ }}
             return @{{ ExitCode = -1; Output = "TIMEOUT after ${{timeoutSec}}s"; StdErr = "" }}
         }}
         $p.WaitForExit()
-        $stdout = try {{ $outTask.Result }} catch {{ "" }}
-        $stderr = try {{ $errTask.Result }} catch {{ "" }}
+        $stdout = if ($outTask) {{ try {{ $outTask.Result }} catch {{ "" }} }} else {{ "" }}
+        $stderr = if ($errTask) {{ try {{ $errTask.Result }} catch {{ "" }} }} else {{ "" }}
         return @{{ ExitCode = $p.ExitCode; Output = ($stdout + "`n" + $stderr).Trim(); StdErr = $stderr }}
     }} finally {{
-        $p.Dispose()
+        try {{ $p.Dispose() }} catch {{ }}
     }}
 }}
 $pnputilExe = Join-Path $env:SystemRoot 'System32\\pnputil.exe'
@@ -385,6 +422,7 @@ try {{
     try {{
         $vddLockAcquired = $vddLock.WaitOne(0)
     }} catch [System.Threading.AbandonedMutexException] {{
+        Log "Recovered abandoned Global/Local VDD lock mutex"
         $vddLockAcquired = $true
     }}
     if (-not $vddLockAcquired) {{
@@ -712,11 +750,7 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
     try:
         script = _write_vdd_install_script()
         exit_file = script.parent / "install_exit.json"
-        try:
-            if exit_file.exists():
-                exit_file.unlink()
-        except OSError:
-            pass
+        _clear_install_exit_status()
         script_sha = hashlib.sha256(script.read_bytes()).hexdigest().upper()
         script_ps = str(script).replace("'", "''")
         # Verify script SHA-256 inside the elevated process right before execution to close TOCTOU window
@@ -728,12 +762,14 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
         )
         encoded = _encode_ps_command(elevated_guard)
         win_style = "-WindowStyle Hidden" if silent else ""
+        ps_exe = _powershell_exe()
+        ps_exe_sq = ps_exe.replace("'", "''")
         ps_cmd = (
-            f"Start-Process powershell -Verb RunAs {win_style} -ArgumentList "
+            f"Start-Process -FilePath '{ps_exe_sq}' -Verb RunAs {win_style} -ArgumentList "
             f"'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {encoded}'"
         )
         subprocess.Popen(
-            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+            [ps_exe, "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
             creationflags=CREATE_NO_WINDOW,
         )
         return {
@@ -805,14 +841,16 @@ def has_physical_external_monitor() -> bool:
     return any((not a["primary"]) and (not a["isVdd"]) for a in adapters)
 
 
-def _run_display_switch_extend(timeout: float = 8.0) -> Optional[int]:
-    """Run System32 DisplaySwitch.exe /extend with absolute path and timeout; return exit code or None on failure."""
+def run_display_switch(mode: str, timeout: float = 8.0) -> Optional[int]:
+    """Run System32 DisplaySwitch.exe with absolute path and timeout for extend/internal/clone."""
+    if mode not in ("extend", "internal", "clone"):
+        raise ValueError(f"Unsupported DisplaySwitch mode: {mode}")
     if not IS_WINDOWS:
         return None
     ds_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "DisplaySwitch.exe")
     try:
         res = subprocess.run(
-            [ds_exe, "/extend"],
+            [ds_exe, f"/{mode}"],
             capture_output=True,
             timeout=timeout,
             creationflags=CREATE_NO_WINDOW,
@@ -822,11 +860,35 @@ def _run_display_switch_extend(timeout: float = 8.0) -> Optional[int]:
         return None
 
 
+def _run_display_switch_extend(timeout: float = 8.0) -> Optional[int]:
+    """Run System32 DisplaySwitch.exe /extend with absolute path and timeout; return exit code or None on failure."""
+    return run_display_switch("extend", timeout=timeout)
+
+
+def set_clone_display() -> Dict[str, Any]:
+    """Switch Windows to clone/duplicate display mode (/clone) under topology lock."""
+    if not IS_WINDOWS:
+        return {"ok": False, "error": "仅支持 Windows 系统"}
+    if not _TOPOLOGY_LOCK.acquire(timeout=10.0):
+        return {"ok": False, "error": "显示拓扑切换忙，请稍候重试"}
+    try:
+        rc = run_display_switch("clone", timeout=8.0)
+        if rc is None or rc != 0:
+            return {"ok": False, "error": f"切换复制/镜像模式失败（DisplaySwitch 退出码 {rc}）"}
+        return {"ok": True, "message": "已切换为 Windows 复制/镜像显示模式"}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        _TOPOLOGY_LOCK.release()
+
+
 def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
     """Enable extended display; when allow_uac=True (local desktop), may prompt UAC to enable/install VDD."""
     global _EXTENDED_BY_APP, _LAST_EXT_ACTIVITY_TS
     if not IS_WINDOWS:
         return {"ok": False, "extended": False, "error": "仅支持 Windows 系统"}
+    if not _TOPOLOGY_LOCK.acquire(timeout=10.0):
+        return {"ok": False, "extended": False, "error": "显示拓扑切换忙，请稍候重试"}
     try:
         from screen_stream import list_monitors
         mons = list_monitors(force_refresh=True)
@@ -885,6 +947,9 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                 if d.get("instanceId") and _PNP_INSTANCE_ID_RE.match(str(d["instanceId"]).strip())
             ]
             if ids:
+                _clear_install_exit_status()
+                ps_exe = _powershell_exe()
+                ps_exe_sq = ps_exe.replace("'", "''")
                 ps_enable = "; ".join(
                     f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false -ErrorAction SilentlyContinue"
                     for i in ids
@@ -892,8 +957,8 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                 encoded_enable = _encode_ps_command(ps_enable)
                 subprocess.Popen(
                     [
-                        "powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                        f"Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_enable}'",
+                        ps_exe, "-NoProfile", "-WindowStyle", "Hidden", "-Command",
+                        f"Start-Process -FilePath '{ps_exe_sq}' -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_enable}'",
                     ],
                     creationflags=CREATE_NO_WINDOW,
                 )
@@ -925,23 +990,13 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
         }
     except Exception as exc:
         return {"ok": False, "extended": False, "error": str(exc)}
+    finally:
+        _TOPOLOGY_LOCK.release()
 
 
 def _run_display_switch_internal(timeout: float = 8.0) -> Optional[int]:
     """Run System32 DisplaySwitch.exe /internal with absolute path and timeout."""
-    if not IS_WINDOWS:
-        return None
-    ds_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "DisplaySwitch.exe")
-    try:
-        res = subprocess.run(
-            [ds_exe, "/internal"],
-            capture_output=True,
-            timeout=timeout,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        return int(res.returncode)
-    except Exception:
-        return None
+    return run_display_switch("internal", timeout=timeout)
 
 
 def restore_single_display() -> Dict[str, Any]:
@@ -949,6 +1004,8 @@ def restore_single_display() -> Dict[str, Any]:
     global _EXTENDED_BY_APP, _DISCONNECT_TIMER
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
+    if not _TOPOLOGY_LOCK.acquire(timeout=10.0):
+        return {"ok": False, "error": "显示拓扑切换忙，请稍候重试"}
     try:
         rc = _run_display_switch_internal(timeout=8.0)
         if rc is None or rc != 0:
@@ -961,6 +1018,8 @@ def restore_single_display() -> Dict[str, Any]:
         return {"ok": True, "message": "已恢复电脑单屏显示（仅主屏），避免鼠标移出屏幕"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+    finally:
+        _TOPOLOGY_LOCK.release()
 
 
 def has_active_virtual_display() -> bool:
