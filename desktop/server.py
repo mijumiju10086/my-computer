@@ -695,7 +695,7 @@ class AppState:
             host = self.host
             port = self.port
             token = self.token
-            if self._phone_tls_host and self._phone_tls_host != host:
+            if self._phone_tls_host.strip() and self._phone_tls_host.strip() != host.strip():
                 self.phone_tls_port = 0
                 self.phone_tls_cert_sha256 = ""
                 self.phone_tls_locked = False
@@ -1540,6 +1540,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "online": STATE.online,
                     "authExpired": STATE.auth_expired,
                     "latencyMs": STATE.latency_ms,
+                    "tlsLocked": bool(STATE.phone_tls_locked),
                     "battery": STATE.battery,
                     "charging": STATE.charging,
                     "deviceName": STATE.device_name,

@@ -45,6 +45,7 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertEqual(missing, [], f"missing obfuscation keep names: {missing}")
 
         # Dynamic string/comment/regex/template-aware brace-balanced scan of JSON.stringify({...}) literal keys
+        regex_kw = {"return", "case", "typeof", "void", "delete", "in", "of", "new", "throw", "yield", "await"}
         ets_root = REPO_ROOT / "harmony/entry/src/main/ets"
         scanned_keys: set[str] = set()
         for ets_file in sorted(ets_root.rglob("*.ets")):
@@ -54,6 +55,8 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 depth = 0
                 end = start
                 state: list[tuple[str, int]] = []  # ("'", 0) / ('"', 0) / ("`", depth) / ("/", 0)
+                in_char_class = False
+                clean_chars: list[str] = []
                 while end < len(src):
                     ch = src[end]
                     nxt = src[end + 1] if end + 1 < len(src) else ""
@@ -75,28 +78,43 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                         if ch == "\\":
                             end += 2
                             continue
-                        if ch == "/":
+                        if ch == "[":
+                            in_char_class = True
+                        elif ch == "]":
+                            in_char_class = False
+                        elif ch == "/" and not in_char_class:
                             state.pop()
                         end += 1
                         continue
                     if ch == "/" and nxt == "/":
                         nl = src.find("\n", end + 2)
                         end = len(src) if nl == -1 else nl + 1
+                        clean_chars.append("\n")
                         continue
                     if ch == "/" and nxt == "*":
                         close = src.find("*/", end + 2)
                         end = len(src) if close == -1 else close + 2
+                        clean_chars.append(" ")
                         continue
                     if ch in ("'", '"', "`"):
                         state.append((ch, depth))
+                        clean_chars.append('""')
                         end += 1
                         continue
                     if ch == "/":
                         prev_idx = end - 1
                         while prev_idx >= 0 and src[prev_idx] in " \t\r\n":
                             prev_idx -= 1
-                        if prev_idx >= 0 and src[prev_idx] in "=(,:[!&|?{};~":
+                        is_regex = prev_idx >= 0 and src[prev_idx] in "=(,:[!&|?{};~"
+                        if not is_regex and prev_idx >= 0 and src[prev_idx].isalnum():
+                            ws = prev_idx
+                            while ws >= 0 and (src[ws].isalnum() or src[ws] == "_"):
+                                ws -= 1
+                            if src[ws + 1 : prev_idx + 1] in regex_kw:
+                                is_regex = True
+                        if is_regex:
                             state.append(("/", depth))
+                            in_char_class = False
                             end += 1
                             continue
                     if ch == "{":
@@ -108,9 +126,11 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                             end += 1
                             continue
                         if depth == 0:
+                            clean_chars.append("}")
                             break
+                    clean_chars.append(ch)
                     end += 1
-                body = src[start + 1 : end]
+                body = "".join(clean_chars[1:-1])
                 for km in re.finditer(r"(?:^|,|\n)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", body):
                     scanned_keys.add(km.group(1))
         dyn_missing = sorted(scanned_keys - tokens)
@@ -572,6 +592,118 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                     self.assertEqual(st._phone_tls_host, "192.168.1.99")
                 finally:
                     st.shutdown()
+
+    def test_26c777a_l01_l02_l03_l04_l05(self) -> None:
+        import json
+        import phone_tls_state
+        import server
+        import server_csp
+
+        # L1: noembed / noframes / plaintext raw text elements
+        for sample, want in [
+            ("<noembed><script>x</script></noembed><script>real()</script>", 1),
+            ("<noframes><script>x</script></noframes><script>real()</script>", 1),
+            ("<plaintext><script>x</script>", 0),
+        ]:
+            out = server_csp.inject_script_nonces(sample, "N_RAW")
+            self.assertEqual(out.count('nonce="N_RAW"'), want, f"L1 failed: {out}")
+
+        # L2: _load_index_template caches insert_positions and render_index_html skips re-parsing on hit
+        with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8", delete=False) as tf:
+            tf.write('<html><head><meta charset="UTF-8"></head><body><script>1</script></body></html>')
+            tmp_html = tf.name
+        try:
+            _, p1 = server_csp._load_index_template(tmp_html, "TOK")
+            self.assertEqual(len(p1), 1)
+            with mock.patch.object(server_csp, "_compute_script_insert_positions") as mock_parse:
+                raw, _, nonce = server_csp.render_index_html(tmp_html, "TOK", "")
+            mock_parse.assert_not_called()
+            self.assertIn(f'nonce="{nonce}"'.encode("utf-8"), raw)
+        finally:
+            os.unlink(tmp_html)
+
+        # L3: reject float and non-ASCII digits in normalize_tls_port
+        self.assertEqual(phone_tls_state.normalize_tls_port(19815.9), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port("١٢٣"), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port("19815"), 19815)
+
+        # L4: AppState.client() strips hosts before comparing TLS lock host
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    st.host = " 192.168.1.50 "
+                    st._phone_tls_host = "192.168.1.50"
+                    st.phone_tls_port = 19815
+                    st.phone_tls_cert_sha256 = "a" * 64
+                    st.phone_tls_locked = True
+                    cli = st.client()
+                    self.assertTrue(cli.tls_locked)
+                    self.assertEqual(cli.tls_port, 19815)
+                finally:
+                    st.shutdown()
+
+        # L5: behavioral mocked /api/pair fallback probe failure logs warning and returns tlsLocked=False
+        captured: list[tuple[int, dict]] = []
+
+        class FakePairCli:
+            def __init__(self, host, port, token="x"):
+                self.host = host
+                self.port = port
+                self.token = token
+                self.tls_port = 0
+                self.tls_cert_sha256 = ""
+                self.tls_locked = False
+
+            def pair(self, pin):
+                self.token = "new-tok"
+                return {"ok": True, "device": "Phone"}
+
+            def get_info(self):
+                raise OSError("probe timeout")
+
+        h = object.__new__(server.PivotLinkHandler)
+        h.path = "/api/pair"
+        h.headers = {"Host": "127.0.0.1:19800"}
+        h.client_address = ("127.0.0.1", 50000)
+        h._is_valid_host_and_origin = lambda: True
+        h._is_authorized = lambda qs: True
+        h._is_local_authorized = lambda: True
+        h._read_json = lambda: {"host": "192.168.1.77", "port": 19810, "pin": "123456"}
+        h._send_json = lambda code, obj: captured.append((code, obj))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    with (
+                        mock.patch.object(server, "STATE", st),
+                        mock.patch.object(server, "PivotLinkClient", FakePairCli),
+                        mock.patch.object(server._mc_logger, "warning") as mock_warn,
+                    ):
+                        h.do_POST()
+                    mock_warn.assert_called_once()
+                    self.assertEqual(len(captured), 1)
+                    self.assertEqual(captured[0][0], 200)
+                    self.assertIs(captured[0][1].get("tlsLocked"), False)
+                finally:
+                    st.shutdown()
+
+        # L4 UI: index.html surfaces tlsLocked === false
+        ui_html = (DESKTOP_DIR / "ui/index.html").read_text(encoding="utf-8")
+        self.assertIn("d.tlsLocked === false", ui_html)
 
 
 if __name__ == "__main__":

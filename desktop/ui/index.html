@@ -2380,7 +2380,8 @@ async function refreshState() {
       dot.className = d.online ? 'pulse on' : 'pulse';
       if (d.online) {
         const latStr = d.latencyMs != null ? `${Math.round(d.latencyMs)} ms` : '在线';
-        status.textContent = `${d.host || '局域网'} · ${latStr}`;
+        const tlsWarn = d.tlsLocked === false ? ' · 未锁TLS' : '';
+        status.textContent = `${d.host || '局域网'} · ${latStr}${tlsWarn}`;
         status.style.color = '';
         status.onclick = null;
       } else if (d.authExpired) {
