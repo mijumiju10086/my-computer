@@ -43,8 +43,10 @@ def _is_within_window(
 ) -> bool:
     """Return True if now_ts - start_ts < window_s without raising OverflowError.
 
-    On OverflowError (e.g., direct calls with ints beyond float range), falls back
-    to ``now_ts < start_ts`` (forward jump -> expired/False, rollback -> kept/True).
+    Mixed int/float subtraction raises OverflowError when an int exceeds float
+    range (int-int is arbitrary precision; float-float yields +/-inf). On
+    OverflowError, falls back to ``now_ts < start_ts`` (forward jump ->
+    expired/False, rollback -> kept/True).
     """
     try:
         delta = now_ts - start_ts
