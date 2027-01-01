@@ -2957,6 +2957,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             with mock.patch.dict(os.environ, {"SystemRoot": r"D:\Ignored"}):
                 got_max = vdd_manager._windows_system32_dir()
         self.assertIn("s", max_valid_holder)
+        self.assertEqual(max_valid_holder["size"], 32768)
         self.assertEqual(len(max_valid_holder["s"]), max_valid_holder["size"] - 1)
         self.assertEqual(got_max, max_valid_holder["s"])
 
