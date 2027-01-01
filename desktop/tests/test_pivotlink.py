@@ -3425,13 +3425,15 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(list(Path(td).glob("*.bak")), [])
 
             # Backup key ACL restriction failure MUST fail closed without replacing key_p
+            # and MUST restrict key_bak BEFORE copying any private key bytes into it.
             Path(key_p).write_text("old-key-2", encoding="utf-8")
             Path(cert_p).write_text("old-cert-2", encoding="utf-8")
-            acl_calls = {"n": 0}
+            acl_calls = []
 
-            def _fail_backup_acl(_path):
-                acl_calls["n"] += 1
-                return acl_calls["n"] == 1
+            def _fail_backup_acl(target_p):
+                size_at_acl = Path(target_p).stat().st_size if Path(target_p).exists() else -1
+                acl_calls.append((target_p, size_at_acl))
+                return len(acl_calls) == 1
 
             with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
                  mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_ok_run), \
@@ -3439,6 +3441,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                  mock.patch.object(tls_cert, "_pem_cert_fingerprint", return_value="99AABBCC"):
                 with self.assertRaises(PermissionError):
                     tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertEqual(len(acl_calls), 2)
+            self.assertTrue(acl_calls[0][0].endswith(".tmp"))
+            self.assertTrue(acl_calls[1][0].endswith(".bak"))
+            self.assertEqual(acl_calls[1][1], 0)
             self.assertEqual(Path(key_p).read_text(encoding="utf-8"), "old-key-2")
             self.assertEqual(Path(cert_p).read_text(encoding="utf-8"), "old-cert-2")
             self.assertEqual(list(Path(td).glob("*.tmp")), [])
