@@ -111,7 +111,11 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                             while ws >= 0 and (src[ws].isalnum() or src[ws] == "_"):
                                 ws -= 1
                             if src[ws + 1 : prev_idx + 1] in regex_kw:
-                                is_regex = True
+                                dot_idx = ws
+                                while dot_idx >= 0 and src[dot_idx] in " \t\r\n":
+                                    dot_idx -= 1
+                                if dot_idx < 0 or src[dot_idx] != ".":
+                                    is_regex = True
                         if is_regex:
                             state.append(("/", depth))
                             in_char_class = False
@@ -599,10 +603,11 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         import server
         import server_csp
 
-        # L1: noembed / noframes / plaintext raw text elements
+        # L1: noembed / noframes / iframe / plaintext raw text elements
         for sample, want in [
             ("<noembed><script>x</script></noembed><script>real()</script>", 1),
             ("<noframes><script>x</script></noframes><script>real()</script>", 1),
+            ("<iframe><script>x</script></iframe><script>real()</script>", 1),
             ("<plaintext><script>x</script>", 0),
         ]:
             out = server_csp.inject_script_nonces(sample, "N_RAW")
@@ -622,9 +627,11 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         finally:
             os.unlink(tmp_html)
 
-        # L3: reject float and non-ASCII digits in normalize_tls_port
+        # L3: reject float, non-ASCII digits, and overly long digit strings; allow leading zeros
         self.assertEqual(phone_tls_state.normalize_tls_port(19815.9), 0)
         self.assertEqual(phone_tls_state.normalize_tls_port("١٢٣"), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port("9" * 5000), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port("00080"), 80)
         self.assertEqual(phone_tls_state.normalize_tls_port("19815"), 19815)
 
         # L4: AppState.client() strips hosts before comparing TLS lock host
@@ -644,6 +651,7 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                     st.phone_tls_cert_sha256 = "a" * 64
                     st.phone_tls_locked = True
                     cli = st.client()
+                    self.assertEqual(cli.host, "192.168.1.50")
                     self.assertTrue(cli.tls_locked)
                     self.assertEqual(cli.tls_port, 19815)
                 finally:

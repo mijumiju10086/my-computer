@@ -28,7 +28,10 @@ def normalize_tls_port(raw: Any) -> int:
             return 0
         if not (s.isascii() and s.isdigit()):
             return 0
-        port = int(s)
+        s_nz = s.lstrip("0")
+        if not s_nz or len(s_nz) > 5:
+            return 0
+        port = int(s_nz)
     else:
         return 0
     return port if 1 <= port <= 65535 else 0

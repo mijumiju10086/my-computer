@@ -660,9 +660,9 @@ class AppState:
 
     def _update_phone_tls(self, host: str, tls_port: int, cert_sha256: str) -> None:
         with self.lock:
-            if self.host != host:
+            if self.host.strip() != host.strip():
                 return
-            self._apply_phone_tls_locked(host, tls_port, cert_sha256)
+            self._apply_phone_tls_locked(host.strip(), tls_port, cert_sha256)
             try:
                 self.save_config()
             except Exception as _exc:
@@ -690,12 +690,12 @@ class AppState:
 
     def client(self) -> Optional[PivotLinkClient]:
         with self.lock:
-            if not self.host:
+            host = self.host.strip()
+            if not host:
                 return None
-            host = self.host
             port = self.port
             token = self.token
-            if self._phone_tls_host.strip() and self._phone_tls_host.strip() != host.strip():
+            if self._phone_tls_host.strip() and self._phone_tls_host.strip() != host:
                 self.phone_tls_port = 0
                 self.phone_tls_cert_sha256 = ""
                 self.phone_tls_locked = False

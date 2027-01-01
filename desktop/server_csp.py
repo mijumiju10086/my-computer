@@ -35,6 +35,7 @@ class _ScriptNonceFinder(HTMLParser):
         "xmp",
         "noembed",
         "noframes",
+        "iframe",
     )
 
     def __init__(self, line_offsets: List[int]) -> None:
