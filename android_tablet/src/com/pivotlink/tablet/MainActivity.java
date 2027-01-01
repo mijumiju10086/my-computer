@@ -2305,23 +2305,30 @@ public class MainActivity extends Activity {
         public void setFlyMousePaused(final boolean paused) {
             if (!paused) {
                 final String restartError;
+                final boolean didResume;
                 synchronized (flyMouseLifecycleLock) {
                     ImuMouseTracker t = imuMouseTracker;
                     if (!flyMouseRunIntent) {
                         restartError = null;
+                        didResume = false;
                     } else if (t == null || !t.isRunning()) {
                         restartError = startFlyMouse(flyMouseMode);
+                        didResume = (restartError == null || restartError.isEmpty());
                     } else {
                         t.setPaused(false);
                         restartError = null;
+                        didResume = true;
                     }
+                }
+                if (!didResume && (restartError == null || restartError.isEmpty())) {
+                    return;
                 }
                 runOnUiThread(() -> {
                     final WebView wv = webView;
                     if (activityDestroyed || isFinishing() || isDestroyed() || wv == null) {
                         return;
                     }
-                    if (restartError != null && !restartError.isEmpty()) {
+                    if (!didResume) {
                         wv.evaluateJavascript(
                                 "window.__onFlyMouseNativeState && window.__onFlyMouseNativeState(false," +
                                         JSONObject.quote(restartError) + ")", null);

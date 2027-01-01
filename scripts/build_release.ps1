@@ -58,11 +58,26 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Built: $OutExe ($((Get-Item $OutExe).Length) bytes)"
 
 Write-Host "[3/5] Running full unit tests and AST static gates..."
-$PyCmd = Get-Command python -ErrorAction SilentlyContinue
-if (-not $PyCmd) {
-    $PyCmd = Get-Command py -ErrorAction SilentlyContinue
+$PyExe = $null
+foreach ($cand in @("python", "python3")) {
+    $cmd = Get-Command $cand -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and ($cmd.Source -notmatch "WindowsApps\\python")) {
+        $PyExe = $cmd.Source
+        break
+    }
 }
-$PyExe = if ($PyCmd) { $PyCmd.Source } else { "python" }
+if (-not $PyExe) {
+    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($pyLauncher) {
+        $resolved = (& $pyLauncher.Source -3 -c "import sys; print(sys.executable)" 2>$null | Select-Object -First 1)
+        if ($resolved -and (Test-Path $resolved.Trim())) {
+            $PyExe = $resolved.Trim()
+        }
+    }
+}
+if (-not $PyExe) {
+    throw "No usable Python 3 interpreter found (python/python3/py -3)."
+}
 & $PyExe -m unittest discover -s (Join-Path $Root "desktop\tests") -p "test_*.py" -v
 if ($LASTEXITCODE -ne 0) {
     throw "Unit tests failed with exit code $LASTEXITCODE"

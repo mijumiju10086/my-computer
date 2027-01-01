@@ -2428,6 +2428,37 @@ struct Index {
     if (this.opticalLastDy !== t.lastDy) this.opticalLastDy = t.lastDy;
   }
 
+  private attachDisplayChangeListener(): void {
+    try {
+      const dispRot: number = display.getDefaultDisplaySync().rotation * 90;
+      this.gyroTracker.setDisplayRotation(dispRot);
+      this.accelTracker.setDisplayRotation(dispRot);
+    } catch (_rotErr) {}
+    if (this.displayChangeCb === null) {
+      this.displayChangeCb = (_id: number) => {
+        try {
+          const rotDeg: number = display.getDefaultDisplaySync().rotation * 90;
+          this.gyroTracker.setDisplayRotation(rotDeg);
+          this.accelTracker.setDisplayRotation(rotDeg);
+        } catch (_rotCbErr) {}
+      };
+      try {
+        display.on('change', this.displayChangeCb);
+      } catch (_onErr) {
+        this.displayChangeCb = null;
+      }
+    }
+  }
+
+  private detachDisplayChangeListener(): void {
+    if (this.displayChangeCb !== null) {
+      try {
+        display.off('change', this.displayChangeCb);
+      } catch (_offErr) {}
+      this.displayChangeCb = null;
+    }
+  }
+
   private async startActiveMouseEngine(engine: 'accel' | 'gyro'): Promise<void> {
     const gen: number = ++this.opticalEngineGen;
     this.opticalEngine = engine;
@@ -2460,32 +2491,10 @@ struct Index {
       this.accelTracker.setDpiScale(this.opticalDpi);
       this.accelTracker.setInvertAxes(this.opticalInvertAxes);
       this.accelTracker.setPaused(this.opticalPaused);
-      try {
-        const dispRot: number = display.getDefaultDisplaySync().rotation * 90;
-        this.accelTracker.setDisplayRotation(dispRot);
-      } catch (_rotErrA) {}
-      if (this.displayChangeCb === null) {
-        this.displayChangeCb = (_id: number) => {
-          try {
-            const rotDeg: number = display.getDefaultDisplaySync().rotation * 90;
-            this.gyroTracker.setDisplayRotation(rotDeg);
-            this.accelTracker.setDisplayRotation(rotDeg);
-          } catch (_rotCbErrA) {}
-        };
-        try {
-          display.on('change', this.displayChangeCb);
-        } catch (_onErrA) {
-          this.displayChangeCb = null;
-        }
-      }
+      this.attachDisplayChangeListener();
       const err: string = this.accelTracker.start();
       if (err.length > 0) {
-        if (this.displayChangeCb !== null) {
-          try {
-            display.off('change', this.displayChangeCb);
-          } catch (_offErrA) {}
-          this.displayChangeCb = null;
-        }
+        this.detachDisplayChangeListener();
         this.opticalErrorText = err;
         this.opticalStatusText = '启动失败';
       } else {
@@ -2513,32 +2522,10 @@ struct Index {
     this.gyroTracker.setDpiScale(this.opticalDpi);
     this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
     this.gyroTracker.setPaused(this.opticalPaused);
-    try {
-      const dispRot: number = display.getDefaultDisplaySync().rotation * 90;
-      this.gyroTracker.setDisplayRotation(dispRot);
-    } catch (_rotErr) {}
-    if (this.displayChangeCb === null) {
-      this.displayChangeCb = (_id: number) => {
-        try {
-          const rotDeg: number = display.getDefaultDisplaySync().rotation * 90;
-          this.gyroTracker.setDisplayRotation(rotDeg);
-          this.accelTracker.setDisplayRotation(rotDeg);
-        } catch (_rotCbErr) {}
-      };
-      try {
-        display.on('change', this.displayChangeCb);
-      } catch (_onErr) {
-        this.displayChangeCb = null;
-      }
-    }
+    this.attachDisplayChangeListener();
     const err: string = this.gyroTracker.start();
     if (err.length > 0) {
-      if (this.displayChangeCb !== null) {
-        try {
-          display.off('change', this.displayChangeCb);
-        } catch (_offErr2) {}
-        this.displayChangeCb = null;
-      }
+      this.detachDisplayChangeListener();
       this.opticalErrorText = err;
       this.opticalStatusText = '启动失败';
     } else {

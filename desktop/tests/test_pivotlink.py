@@ -3319,7 +3319,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # 2. display.off('change') cleanup when gyroTracker.start() returns error
         idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
         self.assertIn("if (err.length > 0) {", idx_ets)
-        self.assertIn("_offErr2", idx_ets)
+        self.assertIn("this.detachDisplayChangeListener();", idx_ets)
 
         # 3. UnicodeEncodeError (surrogate chars) and non-str expected_nonce return (False, False) cleanly
         now_ts = 1700000000
@@ -3533,7 +3533,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertNotIn("const mapped: sensor.GyroscopeResponse =", gyro_cls)
 
         idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
-        self.assertGreaterEqual(idx_ets.count("this.accelTracker.setDisplayRotation("), 3)
+        self.assertGreaterEqual(idx_ets.count("this.accelTracker.setDisplayRotation("), 2)
 
         # F07: Harmony LanDiscovery SHA-256 constants match FIPS 180-4 & HMAC-SHA256 structure is RFC 2104
         lan_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LanDiscovery.ets").read_text(encoding="utf-8")
@@ -3582,6 +3582,125 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertFalse(th.is_alive())
         self.assertEqual(calls, [1, 2])
         self.assertTrue(any("transient socket error" in msg for msg in cm.output))
+
+    def test_round48_audit_fixes(self):
+        import json
+        import socket
+        import threading
+        from pathlib import Path
+        from unittest import mock
+
+        import discovery_beacon
+        import win_net_utils
+
+        root = Path(__file__).resolve().parents[2]
+
+        # H1: MainActivity.setFlyMousePaused(false) never reports fake running when !flyMouseRunIntent
+        main_java = (root / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "MainActivity.java").read_text(encoding="utf-8")
+        pause_m = main_java.index("public void setFlyMousePaused(final boolean paused)")
+        pause_slice = main_java[pause_m:pause_m + 1400]
+        self.assertIn("didResume = false;", pause_slice)
+        self.assertIn("if (!didResume && (restartError == null || restartError.isEmpty()))", pause_slice)
+        self.assertIn("if (!didResume)", pause_slice)
+
+        # M1: LinkServer releases counters on auth timeout, idle timeout, and message exception
+        ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertGreaterEqual(ls_ets.count("releaseCtrlConn();"), 3)
+        self.assertGreaterEqual(ls_ets.count("releaseConn();"), 3)
+        self.assertIn("}, 10000);", ls_ets)
+
+        # L1: win_net_utils has no unused json/socket imports
+        wnu = (root / "desktop" / "win_net_utils.py").read_text(encoding="utf-8")
+        self.assertNotIn("\nimport json\n", wnu)
+        self.assertNotIn("\nimport socket\n", wnu)
+
+        # L2: Index.ets deduplicates display change listener into attach/detach helpers
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("private attachDisplayChangeListener(): void", idx_ets)
+        self.assertIn("private detachDisplayChangeListener(): void", idx_ets)
+        self.assertEqual(idx_ets.count("this.attachDisplayChangeListener();"), 2)
+        self.assertEqual(idx_ets.count("this.detachDisplayChangeListener();"), 2)
+
+        # L3: build_release.ps1 skips WindowsApps python stub and supports python3/py -3
+        br_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("WindowsApps\\\\python", br_ps1)
+        self.assertIn('foreach ($cand in @("python", "python3"))', br_ps1)
+
+        # L4: nonce whitelist & rate limiter behavior
+        self.assertEqual(discovery_beacon._sanitize_nonce(b"abc_123-XYZ"), "abc_123-XYZ")
+        self.assertIsNone(discovery_beacon._sanitize_nonce(b"bad nonce!"))
+        self.assertIsNone(discovery_beacon._sanitize_nonce(b"a" * 33))
+        lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=2)
+        self.assertTrue(lim.allow("10.0.0.1", now=10.0))
+        self.assertTrue(lim.allow("10.0.0.1", now=10.1))
+        self.assertFalse(lim.allow("10.0.0.1", now=10.2))
+        self.assertTrue(lim.allow("10.0.0.1", now=11.1))
+
+        # M2: exponential backoff on consecutive failures
+        stop_ev = threading.Event()
+        wait_delays = []
+        orig_wait = stop_ev.wait
+        calls = []
+
+        def fake_fail(ver, port, sign_fn, stop_event=None):
+            calls.append(1)
+            raise RuntimeError("bind fail")
+
+        def spy_wait(timeout=None):
+            wait_delays.append(round(float(timeout), 3))
+            if len(wait_delays) >= 3:
+                stop_ev.set()
+                return True
+            return False
+
+        with mock.patch.object(discovery_beacon, "_run_beacon_cycle", side_effect=fake_fail):
+            with mock.patch.object(stop_ev, "wait", side_effect=spy_wait):
+                with self.assertLogs("mycomputer.discovery_beacon", level="WARNING"):
+                    th = discovery_beacon.start_pc_discovery_beacon(
+                        "2.2.4", discovery_port=0, sign_fn=lambda *a, **kw: {}, stop_event=stop_ev,
+                        retry_delay_s=0.1, max_backoff_s=0.35,
+                    )
+                    th.join(timeout=2.0)
+        self.assertEqual(wait_delays, [0.1, 0.2, 0.35])
+
+        # M3: Real loopback UDP probe/reply behavioral test (proto=2 HMAC-SHA256)
+        stop_udp = threading.Event()
+        ready_udp = threading.Event()
+        bound_ports = []
+        th_udp = threading.Thread(
+            target=discovery_beacon._run_beacon_cycle,
+            kwargs=dict(
+                app_version="2.2.4",
+                discovery_port=0,
+                sign_fn=win_net_utils.sign_discovery_payload,
+                stop_event=stop_udp,
+                bind_host="127.0.0.1",
+                lan_ip_override="127.0.0.1",
+                tablet_port_override=19801,
+                ready_event=ready_udp,
+                bound_port_out=bound_ports,
+            ),
+            daemon=True,
+        )
+        th_udp.start()
+        self.assertTrue(ready_udp.wait(timeout=2.0))
+        cli = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        cli.settimeout(2.0)
+        try:
+            # Invalid nonce should be ignored (no reply)
+            cli.sendto(b"MYCOMPUTER_DISCOVER_V2 bad!nonce", ("127.0.0.1", bound_ports[0]))
+            # Valid nonce should return signed proto=2 response
+            cli.sendto(b"MYCOMPUTER_DISCOVER_V2 nonce_ok_42", ("127.0.0.1", bound_ports[0]))
+            data, _ = cli.recvfrom(2048)
+            resp = json.loads(data.decode("utf-8"))
+            self.assertEqual(resp.get("service"), "mycomputer_pc")
+            self.assertEqual(resp.get("proto"), 2)
+            self.assertEqual(resp.get("nonce"), "nonce_ok_42")
+            self.assertTrue(win_net_utils.verify_discovery_payload(resp, expected_nonce="nonce_ok_42"))
+        finally:
+            stop_udp.set()
+            cli.close()
+            th_udp.join(timeout=2.0)
 
 
 if __name__ == "__main__":

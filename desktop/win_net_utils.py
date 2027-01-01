@@ -11,10 +11,8 @@ import ctypes
 import ctypes.wintypes as wt
 import hashlib
 import hmac
-import json
 import os
 import secrets
-import socket
 import subprocess
 import sys
 import threading

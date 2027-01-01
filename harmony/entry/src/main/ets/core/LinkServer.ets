@@ -918,6 +918,7 @@ export class LinkServer {
         let boundSess: CtrlSession | null = null;
         const authTimer: number = setTimeout(() => {
           if (!authed) {
+            releaseCtrlConn();
             try {
               client.close().catch(() => {});
             } catch (_te) {
@@ -1271,6 +1272,7 @@ export class LinkServer {
         st.idleTimer = -1;
         if (!st.closed && st.path !== '/api/pc_control/wait') {
           st.closed = true;
+          releaseConn();
           this.cleanupUpload(st, false);
           try {
             client.close().catch(() => {});
@@ -1293,6 +1295,7 @@ export class LinkServer {
         this.cleanupUpload(st, false);
         this.sendJson(client, 400, '{"ok":false,"error":"bad request"}');
         st.closed = true;
+        releaseConn();
       }
     });
 
