@@ -2275,7 +2275,8 @@ async function runVddAction(action, extra) {
             const hasFreshExit = Boolean(
               st && Number.isFinite(ec) && st.lastInstallUpdatedAt && st.lastInstallUpdatedAt !== prevUpdatedAt
             );
-            const done = Boolean(st && (st.extendedActive || hasFreshExit));
+            const hasTerminalError = Boolean(hasFreshExit && ec !== 0);
+            const done = Boolean(st && (st.extendedActive || hasTerminalError));
             if (done || tries >= 10) {
               clearInterval(_vddPollTimer);
               _vddPollTimer = null;

@@ -173,28 +173,26 @@ function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
         }
     }
     $delaysMs = @(150, 300, 500)
-    for ($attempt = 0; $attempt -le $delaysMs.Count; $attempt++) {
-        try {
-            [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
-            $replaced = $true
-            return
-        } catch [System.IO.FileNotFoundException] {
-            [System.IO.File]::Move($tmpPath, $targetPath)
-            $replaced = $true
-            return
-        } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
-            if ($attempt -ge $delaysMs.Count) {
-                if ($clearedReadOnly -and (-not $replaced) -and (Test-Path -LiteralPath $targetPath)) {
-                    try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
+    try {
+        for ($attempt = 0; $attempt -le $delaysMs.Count; $attempt++) {
+            try {
+                [System.IO.File]::Replace($tmpPath, $targetPath, [NullString]::Value, $true)
+                $replaced = $true
+                return
+            } catch [System.IO.FileNotFoundException] {
+                [System.IO.File]::Move($tmpPath, $targetPath)
+                $replaced = $true
+                return
+            } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+                if ($attempt -ge $delaysMs.Count) {
+                    throw
                 }
-                throw
+                Start-Sleep -Milliseconds $delaysMs[$attempt]
             }
-            Start-Sleep -Milliseconds $delaysMs[$attempt]
-        } catch {
-            if ($clearedReadOnly -and (-not $replaced) -and (Test-Path -LiteralPath $targetPath)) {
-                try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
-            }
-            throw
+        }
+    } finally {
+        if ($clearedReadOnly -and (-not $replaced) -and (Test-Path -LiteralPath $targetPath)) {
+            try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
         }
     }
 }

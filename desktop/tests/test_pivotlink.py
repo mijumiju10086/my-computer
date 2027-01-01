@@ -2385,6 +2385,89 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
 
+    def test_round27_real_behavioral_checks(self):
+        import json
+        import os
+        import tempfile
+        import threading
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+
+        # 1. ui/index.html: exitCode=0 does not terminate poll early before extendedActive
+        ui_src = (root / "desktop" / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("const hasTerminalError = Boolean(hasFreshExit && ec !== 0);", ui_src)
+        self.assertIn("const done = Boolean(st && (st.extendedActive || hasTerminalError));", ui_src)
+
+        # 2. vdd_manager.py: clone clears state, UAC exit writeback, topology lock on install, guarded Dispose, abs icacls
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        self.assertNotIn('"icacls",', vdd_src)
+        self.assertIn('System32", "icacls.exe"', vdd_src)
+        self.assertIn("def _install_vdd_uac_locked(", vdd_src)
+        self.assertIn("inst = _install_vdd_uac_locked(silent=True)", vdd_src)
+        self.assertIn("exitCode=1223", vdd_src)
+        self.assertIn("try {{ $vddLock.Dispose() }} catch {{ }}", vdd_src)
+
+        import vdd_manager
+        with tempfile.TemporaryDirectory() as td:
+            old_env = os.environ.get("MYCOMPUTER_DATA_DIR")
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                vdd_manager._write_install_exit_status(1223, "UAC canceled", None)
+                ef = Path(td) / "vdd" / "install_exit.json"
+                raw = ef.read_bytes()
+                self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+                parsed = json.loads(raw.decode("utf-8"))
+                self.assertEqual(parsed["exitCode"], 1223)
+                self.assertEqual(parsed["message"], "UAC canceled")
+                self.assertIn("updatedAt", parsed)
+            finally:
+                if old_env is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_env
+
+        if vdd_manager.IS_WINDOWS:
+            # Verify set_clone_display clears _EXTENDED_BY_APP & cancels timer on success, preserves on failure
+            fake_timer = mock.Mock(spec=threading.Timer)
+            with vdd_manager._STATE_LOCK:
+                old_ext = vdd_manager._EXTENDED_BY_APP
+                old_timer = vdd_manager._DISCONNECT_TIMER
+                vdd_manager._EXTENDED_BY_APP = True
+                vdd_manager._DISCONNECT_TIMER = fake_timer
+            try:
+                with mock.patch.object(vdd_manager, "run_display_switch", return_value=2):
+                    r_fail = vdd_manager.set_clone_display()
+                    self.assertFalse(r_fail.get("ok"))
+                    self.assertTrue(vdd_manager._EXTENDED_BY_APP)
+                with mock.patch.object(vdd_manager, "run_display_switch", return_value=0):
+                    r_ok = vdd_manager.set_clone_display()
+                    self.assertTrue(r_ok.get("ok"))
+                    self.assertFalse(vdd_manager._EXTENDED_BY_APP)
+                    self.assertIsNone(vdd_manager._DISCONNECT_TIMER)
+                    fake_timer.cancel.assert_called_once()
+            finally:
+                with vdd_manager._STATE_LOCK:
+                    vdd_manager._EXTENDED_BY_APP = old_ext
+                    vdd_manager._DISCONNECT_TIMER = old_timer
+
+        # 3. scripts/build_release.ps1: ReadOnly restoration inside finally block
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        lines = rel_ps.splitlines()
+        start_idx = next(i for i, ln in enumerate(lines) if ln.startswith("function Replace-FileAtomic("))
+        depth = 0
+        end_idx = start_idx
+        for i in range(start_idx, len(lines)):
+            depth += lines[i].count("{") - lines[i].count("}")
+            if i > start_idx and depth == 0:
+                end_idx = i
+                break
+        fn_src = "\n".join(lines[start_idx:end_idx + 1])
+        self.assertIn("} finally {", fn_src)
+        self.assertIn("$clearedReadOnly -and (-not $replaced)", fn_src)
+        self.assertGreater(fn_src.index("$clearedReadOnly -and (-not $replaced)"), fn_src.index("} finally {"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

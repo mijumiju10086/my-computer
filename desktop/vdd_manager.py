@@ -52,9 +52,12 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
         principal = f"{domain}\\{user}" if (domain and user) else user
         if not principal:
             return
+        icacls_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "icacls.exe")
+        if not os.path.isfile(icacls_exe):
+            icacls_exe = "icacls.exe"
         subprocess.run(
             [
-                "icacls",
+                icacls_exe,
                 str(path),
                 "/inheritance:r",
                 "/grant:r",
@@ -730,7 +733,9 @@ Write-ExitStatus 0 $finalMsg $null $false $oemInf $dsCode
     if ($vddLockAcquired) {{
         try {{ $vddLock.ReleaseMutex() }} catch {{ }}
     }}
-    if ($vddLock) {{ $vddLock.Dispose() }}
+    if ($vddLock) {{
+        try {{ $vddLock.Dispose() }} catch {{ }}
+    }}
 }}
 '''
     script_path.write_text(ps_code.strip() + "\n", encoding="utf-8-sig")
@@ -738,8 +743,35 @@ Write-ExitStatus 0 $finalMsg $null $false $oemInf $dsCode
     return script_path
 
 
-def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
-    """Launch UAC-elevated offline bundled MIT Virtual Display Driver installer."""
+def _write_install_exit_status(code: int, message: str, display_switch_exit_code: Optional[int] = None) -> None:
+    """Write structured install_exit.json atomically (UTF-8 no BOM)."""
+    try:
+        custom_dir = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
+        vdd_dir = (
+            (pathlib.Path(custom_dir) / "vdd")
+            if custom_dir
+            else (pathlib.Path(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")) / "MyComputer" / "vdd")
+        )
+        vdd_dir.mkdir(parents=True, exist_ok=True)
+        ef = vdd_dir / "install_exit.json"
+        payload = {
+            "exitCode": int(code),
+            "message": str(message),
+            "certRollbackOk": None,
+            "driverStoreDeleted": False,
+            "oemInf": None,
+            "displaySwitchExitCode": display_switch_exit_code,
+            "updatedAt": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        }
+        tmp = ef.with_suffix(ef.suffix + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(tmp), str(ef))
+    except Exception:
+        pass
+
+
+def _install_vdd_uac_locked(silent: bool = True) -> Dict[str, Any]:
+    """Launch UAC-elevated offline bundled MIT Virtual Display Driver installer (caller holds _TOPOLOGY_LOCK)."""
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
     bundled = _bundled_vdd_zip()
@@ -753,6 +785,7 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
         _clear_install_exit_status()
         script_sha = hashlib.sha256(script.read_bytes()).hexdigest().upper()
         script_ps = str(script).replace("'", "''")
+        exit_ps = str(exit_file).replace("'", "''")
         # Verify script SHA-256 inside the elevated process right before execution to close TOCTOU window
         elevated_guard = (
             f"$p='{script_ps}';"
@@ -765,8 +798,12 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
         ps_exe = _powershell_exe()
         ps_exe_sq = ps_exe.replace("'", "''")
         ps_cmd = (
-            f"Start-Process -FilePath '{ps_exe_sq}' -Verb RunAs {win_style} -ArgumentList "
-            f"'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {encoded}'"
+            f"try {{ Start-Process -FilePath '{ps_exe_sq}' -Verb RunAs {win_style} -ArgumentList "
+            f"'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand {encoded}' }} "
+            f"catch {{ "
+            f"$o=[ordered]@{{exitCode=1223;message=\"UAC canceled or failed: $($_.Exception.Message)\";updatedAt=(Get-Date).ToString('o')}}; "
+            f"[System.IO.File]::WriteAllText('{exit_ps}',($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false))) "
+            f"}}"
         )
         subprocess.Popen(
             [ps_exe, "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
@@ -782,7 +819,20 @@ def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
             "message": "首次开启拓展屏：已在电脑端弹出一次管理员授权，点「是」后将自动静默完成并亮屏。",
         }
     except Exception as exc:
+        _write_install_exit_status(1, f"install_vdd_uac failed: {exc}")
         return {"ok": False, "error": str(exc)}
+
+
+def install_vdd_uac(silent: bool = True) -> Dict[str, Any]:
+    """Thread-safe wrapper acquiring _TOPOLOGY_LOCK before launching UAC VDD installer."""
+    if not IS_WINDOWS:
+        return {"ok": False, "error": "仅支持 Windows 系统"}
+    if not _TOPOLOGY_LOCK.acquire(timeout=10.0):
+        return {"ok": False, "error": "显示拓扑切换忙，请稍候重试"}
+    try:
+        return _install_vdd_uac_locked(silent=silent)
+    finally:
+        _TOPOLOGY_LOCK.release()
 
 
 def _get_active_display_adapters() -> Optional[List[Dict[str, Any]]]:
@@ -867,6 +917,7 @@ def _run_display_switch_extend(timeout: float = 8.0) -> Optional[int]:
 
 def set_clone_display() -> Dict[str, Any]:
     """Switch Windows to clone/duplicate display mode (/clone) under topology lock."""
+    global _EXTENDED_BY_APP, _DISCONNECT_TIMER
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
     if not _TOPOLOGY_LOCK.acquire(timeout=10.0):
@@ -875,6 +926,11 @@ def set_clone_display() -> Dict[str, Any]:
         rc = run_display_switch("clone", timeout=8.0)
         if rc is None or rc != 0:
             return {"ok": False, "error": f"切换复制/镜像模式失败（DisplaySwitch 退出码 {rc}）"}
+        with _STATE_LOCK:
+            _EXTENDED_BY_APP = False
+            if _DISCONNECT_TIMER is not None:
+                _DISCONNECT_TIMER.cancel()
+                _DISCONNECT_TIMER = None
         return {"ok": True, "message": "已切换为 Windows 复制/镜像显示模式"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
@@ -948,18 +1004,39 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
             ]
             if ids:
                 _clear_install_exit_status()
+                custom_dir = os.environ.get("MYCOMPUTER_DATA_DIR", "").strip()
+                vdd_dir = (
+                    (pathlib.Path(custom_dir) / "vdd")
+                    if custom_dir
+                    else (pathlib.Path(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")) / "MyComputer" / "vdd")
+                )
+                vdd_dir.mkdir(parents=True, exist_ok=True)
+                exit_ps = str(vdd_dir / "install_exit.json").replace("'", "''")
                 ps_exe = _powershell_exe()
                 ps_exe_sq = ps_exe.replace("'", "''")
-                ps_enable = "; ".join(
-                    f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false -ErrorAction SilentlyContinue"
-                    for i in ids
-                ) + "; Start-Sleep -Milliseconds 800; & (Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe') /extend"
+                ps_enable = (
+                    "; ".join(
+                        f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false -ErrorAction SilentlyContinue"
+                        for i in ids
+                    )
+                    + "; Start-Sleep -Milliseconds 800"
+                    + "; & (Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe') /extend"
+                    + "; $dsRc = $LASTEXITCODE"
+                    + "; $exitCode = if ($dsRc -eq 0) { 0 } else { 10 }"
+                    + "; $msg = if ($dsRc -eq 0) { 'Existing open VDD enabled' } else { \"Existing open VDD enabled but DisplaySwitch /extend exited $dsRc\" }"
+                    + f"; $o=[ordered]@{{exitCode=$exitCode;message=$msg;displaySwitchExitCode=$dsRc;updatedAt=(Get-Date).ToString('o')}}"
+                    + f"; [System.IO.File]::WriteAllText('{exit_ps}',($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false)))"
+                )
                 encoded_enable = _encode_ps_command(ps_enable)
+                ps_launch = (
+                    f"try {{ Start-Process -FilePath '{ps_exe_sq}' -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_enable}' }} "
+                    f"catch {{ "
+                    f"$o=[ordered]@{{exitCode=1223;message=\"UAC canceled or failed: $($_.Exception.Message)\";updatedAt=(Get-Date).ToString('o')}}; "
+                    f"[System.IO.File]::WriteAllText('{exit_ps}',($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false))) "
+                    f"}}"
+                )
                 subprocess.Popen(
-                    [
-                        ps_exe, "-NoProfile", "-WindowStyle", "Hidden", "-Command",
-                        f"Start-Process -FilePath '{ps_exe_sq}' -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile -WindowStyle Hidden -EncodedCommand {encoded_enable}'",
-                    ],
+                    [ps_exe, "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_launch],
                     creationflags=CREATE_NO_WINDOW,
                 )
                 return {
@@ -972,7 +1049,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                 }
         # Plan B: automatically run bundled silent UAC installer on first Extend click!
         if st.get("bundledDriverReady"):
-            inst = install_vdd_uac(silent=True)
+            inst = _install_vdd_uac_locked(silent=True)
             if inst.get("ok"):
                 return {
                     "ok": True,
