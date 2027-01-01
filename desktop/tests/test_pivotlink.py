@@ -1571,7 +1571,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIsNone(pc_control._safe_int("9" * 10000, -100, 100))
 
         # 4) vdd_manager mandatory MttVDD.cat validation (incl. $sig.Status -ne 'Valid')
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn('if (-not (Test-Path $catFile))', vdd_src)
         self.assertIn('Missing mandatory driver catalog', vdd_src)
         self.assertIn("$sig.Status -ne 'Valid'", vdd_src)
@@ -1619,7 +1619,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertGreaterEqual(tray_src.count("if (!acquired)"), 2)
 
         # 3) vdd_manager.py cert import order, INF/DLL/XML/CAT SHA-256 pinning, and tightened FriendlyName regex
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("_BUNDLED_VDD_INF_SHA256", vdd_src)
         self.assertIn("_BUNDLED_VDD_DLL_SHA256", vdd_src)
         self.assertIn("_BUNDLED_VDD_XML_SHA256", vdd_src)
@@ -1652,7 +1652,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("等待锁超时", tray_src)
         self.assertIn("等待互斥锁超时", tray_src)
 
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("Global\\\\MyComputer_VddInstall_v1", vdd_src)
         self.assertIn("Rollback-ImportedCerts", vdd_src)
         self.assertIn("$pnpCode = $pnpRes.ExitCode", vdd_src)
@@ -1693,7 +1693,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         self.assertIn("Mutex.OpenExisting", tray_src)
         self.assertGreaterEqual(tray_src.count("WaitForServerPort(2500, null)"), 2)
 
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("System.Security.AccessControl.MutexSecurity", vdd_src)
         self.assertIn("/delete-driver $oemInf /uninstall /force", vdd_src)
         self.assertIn("return $allOk", vdd_src)
@@ -1724,7 +1724,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         from desktop import server, vdd_manager
 
         root = Path(server.__file__).resolve().parents[1]
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("$preExistingOemInfs", vdd_src)
         self.assertIn("Write-ExitStatus 0 \"Existing open VDD enabled\"", vdd_src)
         self.assertIn("Write-ExitStatus 2 \"Bundled zip missing\"", vdd_src)
@@ -1771,7 +1771,7 @@ class PivotLinkIntegrationTest(unittest.TestCase):
         from desktop import server, vdd_manager
 
         root = Path(server.__file__).resolve().parents[1]
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("$enumOk = $false", vdd_src)
         self.assertIn("$oemCandidates.Count -eq 1", vdd_src)
         self.assertIn("Multiple OEM INFs matched", vdd_src)
@@ -1831,7 +1831,7 @@ Write-Utf8NoBomAtomic -targetPath '{target}' -content "v2`nok`n"
         root = Path(server.__file__).resolve().parents[1]
 
         # 1. Structured exit status & DisplaySwitch non-zero + 3010 cleanup checks
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8", vdd_src)
         self.assertIn("$pnpRebootRequired = ($pnpCode -eq 3010)", vdd_src)
         self.assertIn("pnputil failure cleanup", vdd_src)
@@ -1990,7 +1990,7 @@ if (-not (Test-Path '{old_fail_bak}')) {{ throw 'Old failed backup must be prese
         self.assertIn("无需重装", ui_html)
 
         # 2. vdd_manager: _run_display_switch_extend uses absolute path & timeout
-        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8")
+        vdd_src = Path(vdd_manager.__file__).read_text(encoding="utf-8") + "\n" + Path(vdd_manager.__file__).with_name("vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("Invoke-ExeWithTimeout", vdd_src)
         self.assertIn("Join-Path $sysDir 'pnputil.exe'", vdd_src)
         self.assertIn("Join-Path $sysDir 'DisplaySwitch.exe'", vdd_src)
@@ -2136,7 +2136,7 @@ if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
         self.assertGreaterEqual(tray_src.count("ShowTrayNotice("), 4)
 
         # 2. vdd_manager.py: taskkill process tree + Dispose + OpenExisting fail-closed + no bare DisplaySwitch.exe
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("taskkill.exe", vdd_src)
         self.assertIn("/PID $pidToKill /T /F", vdd_src)
         self.assertIn("$p.Dispose()", vdd_src)
@@ -2274,7 +2274,7 @@ if (-not ($attrsAfter -band [System.IO.FileAttributes]::ReadOnly)) {{
         self.assertIn("if (pendingNotice != null)", fn_body)
 
         # 2. vdd_manager.py: topology lock, clone unification, stale exit clear, absolute powershell, process tree guards
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
         self.assertIn("_TOPOLOGY_LOCK = threading.Lock()", vdd_src)
         self.assertIn("def _powershell_exe() -> str:", vdd_src)
         self.assertIn("def _clear_install_exit_status() -> None:", vdd_src)
@@ -2407,7 +2407,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("const done = Boolean(st && (st.extendedActive || hasTerminalError));", ui_src)
 
         # 2. vdd_manager.py: clone clears state, UAC exit writeback, topology lock on install, guarded Dispose, abs icacls
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
         self.assertNotIn('"icacls",', vdd_src)
         self.assertIn('os.path.join(_windows_system32_dir(), "icacls.exe")', vdd_src)
         self.assertIn("def _install_vdd_uac_locked(", vdd_src)
@@ -2482,7 +2482,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2]
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
 
         # 1. DisplaySwitch /extend waits via Start-Process -PassThru + WaitForExit(10000) + ExitCode + Dispose
         self.assertIn("-ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop", vdd_src)
@@ -2563,7 +2563,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2]
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
 
         # 1. No bare "icacls.exe" fallback in _restrict_vdd_acl
         self.assertNotIn('icacls_exe = "icacls.exe"', vdd_src)
@@ -2652,7 +2652,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         from unittest import mock
 
         root = Path(__file__).resolve().parents[2]
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
 
         # 1. UUID-suffixed .tmp files (no PID-only .tmp names left in vdd_manager.py)
         self.assertIn("import uuid", vdd_src)
@@ -2730,7 +2730,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         from unittest import mock
 
         root = Path(__file__).resolve().parents[2]
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
 
         # 1. Zero raw Join-Path $env:SystemRoot left; all PS System32 reads use [Environment]::SystemDirectory with IsNullOrWhiteSpace fallback
         self.assertNotIn("Join-Path $env:SystemRoot", vdd_src)
@@ -2787,7 +2787,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[2]
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
 
         # 1. Elevated icacls is fail-closed with exit code 11 on missing binary or timeout/non-zero exit
         self.assertIn('Write-ExitStatus 11 "System32 icacls.exe missing"', vdd_src)
@@ -2822,7 +2822,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         from unittest import mock
 
         root = Path(__file__).resolve().parents[2]
-        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8") + "\n" + (root / "desktop" / "vdd_scripts.py").read_text(encoding="utf-8")
 
         # 1. icacls runs via Invoke-ExeWithTimeout with timeoutSec 15 and logs output on failure
         self.assertIn("$icaclsRes = Invoke-ExeWithTimeout -exePath $icaclsExe", vdd_src)

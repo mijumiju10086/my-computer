@@ -1,4 +1,5 @@
 import { socket } from '@kit.NetworkKit';
+import { util } from '@kit.ArkTS';
 import { hmacSha256Hex } from './CryptoUtil';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 

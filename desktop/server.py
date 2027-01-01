@@ -7,6 +7,8 @@ Serves the modern desktop UI and bridges:
 - LAN discovery, 6-digit PIN pairing, Find-My-Phone ring, and live latency telemetry
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import base64
 import ctypes
@@ -99,8 +101,8 @@ def _load_or_create_local_token() -> str:
                 existing = f.read().strip()
             if len(existing) == 48 and all(c in "0123456789abcdef" for c in existing.lower()):
                 return existing
-    except Exception:
-        pass
+    except Exception as _exc:
+        _mc_logger.debug("suppressed %s at server.py:102: %s", type(_exc).__name__, _exc)
     return secrets.token_hex(24)
 
 
@@ -191,16 +193,16 @@ def _write_local_token_file() -> None:
         if os.name != "nt":
             try:
                 os.chmod(LOCAL_TOKEN_FILE, 0o600)
-            except OSError:
-                pass
+            except OSError as _exc:
+                _mc_logger.debug("suppressed %s at server.py:194: %s", type(_exc).__name__, _exc)
     except Exception as exc:
         print(f"[server] error: _write_local_token_file failed (fail-closed): {exc}", flush=True)
     finally:
         if tmp and os.path.exists(tmp):
             try:
                 os.unlink(tmp)
-            except OSError:
-                pass
+            except OSError as _exc:
+                _mc_logger.debug("suppressed %s at server.py:202: %s", type(_exc).__name__, _exc)
 
 
 def _is_private_or_loopback_host(host: str) -> bool:
@@ -331,8 +333,8 @@ def _dpapi_unprotect(stored: str) -> str:
             finally:
                 if blob_out.pbData:
                     _kernel32_win.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
-    except Exception:
-        pass
+    except Exception as _exc:
+        _mc_logger.debug("suppressed %s at server.py:334: %s", type(_exc).__name__, _exc)
     return ""
 def _get_windows_desktop_dir() -> str:
     if os.name == "nt":
@@ -346,8 +348,8 @@ def _get_windows_desktop_dir() -> str:
                 expanded = os.path.expandvars(str(val))
                 if expanded and os.path.isdir(expanded):
                     return expanded
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at server.py:349: %s", type(_exc).__name__, _exc)
     fallback = os.path.join(os.path.expanduser("~"), "Desktop")
     return fallback if os.path.isdir(fallback) else RECEIVED_DIR
 
@@ -556,10 +558,10 @@ class AppState:
                             with open(tmp_legacy, "w", encoding="utf-8") as lf:
                                 json.dump(lcfg, lf, ensure_ascii=False, indent=2)
                             os.replace(tmp_legacy, LEGACY_CONFIG_FILE)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:559: %s", type(_exc).__name__, _exc)
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at server.py:561: %s", type(_exc).__name__, _exc)
 
     def save_config(self) -> None:
         tok_enc = _dpapi_protect(self.token) if self.token else ""
@@ -590,8 +592,8 @@ class AppState:
                     clean = [str(x) for x in data if isinstance(x, str)][-500:]
                     self._known_phone_files_order = clean
                     self.known_phone_files = set(clean)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at server.py:593: %s", type(_exc).__name__, _exc)
 
     def _clear_known_phone_files_locked(self) -> None:
         self.known_phone_files.clear()
@@ -616,8 +618,8 @@ class AppState:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(snapshot, f, ensure_ascii=False)
             os.replace(tmp, SYNCED_FILES_STATE)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at server.py:619: %s", type(_exc).__name__, _exc)
 
     def client(self) -> Optional[PivotLinkClient]:
         with self.lock:
@@ -682,8 +684,8 @@ class AppState:
                     if res.get("ok"):
                         self.add_clip_history("pc_to_phone", cur)
                         self.log(f"电脑 Ctrl+C 已自动同步到手机 ({len(cur)} 字)")
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at server.py:685: %s", type(_exc).__name__, _exc)
 
         threading.Thread(target=_drain_clip, name="ClipPushWorker", daemon=True).start()
 
@@ -802,8 +804,8 @@ class AppState:
                                     self.save_config()
                                 self.log(f"检测到手机切换网络，已自动重连至 {new_ip}:{new_port}")
                                 break
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:805: %s", type(_exc).__name__, _exc)
 
     def _sync_phone_files_now(self, cli: Optional[PivotLinkClient] = None, fseq: int = 0) -> None:
         cli = cli or self.client()
@@ -854,8 +856,8 @@ class AppState:
                                 if os.name == "nt":
                                     try:
                                         _shell32_win.SHChangeNotify(0x00001000, 0x0005, target_dir, None)
-                                    except Exception:
-                                        pass
+                                    except Exception as _exc:
+                                        _mc_logger.debug("suppressed %s at server.py:857: %s", type(_exc).__name__, _exc)
                                 self.log(f"已直达电脑桌面: {os.path.basename(dest)}")
                             else:
                                 self.log(f"自动接收手机文件: {os.path.basename(dest)}")
@@ -869,14 +871,14 @@ class AppState:
                             try:
                                 if os.path.exists(tmp_dest):
                                     os.unlink(tmp_dest)
-                            except OSError:
-                                pass
+                            except OSError as _exc:
+                                _mc_logger.debug("suppressed %s at server.py:872: %s", type(_exc).__name__, _exc)
                     finally:
                         _release_unique_dest(dest)
                 if all_ok and fseq > 0:
                     self.last_files_seq = fseq
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at server.py:878: %s", type(_exc).__name__, _exc)
         finally:
             self._sync_files_lock.release()
 
@@ -892,12 +894,12 @@ class AppState:
         if sock is not None:
             try:
                 sock.shutdown(socket.SHUT_RDWR)
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at server.py:895: %s", type(_exc).__name__, _exc)
             try:
                 sock.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at server.py:899: %s", type(_exc).__name__, _exc)
         release_all_inputs()
 
     def set_ctrl_mode(self, mode: str) -> None:
@@ -949,8 +951,8 @@ class AppState:
                 usock.settimeout(1.0)
                 try:
                     usock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at server.py:952: %s", type(_exc).__name__, _exc)
                 usock.bind(("0.0.0.0", CTRL_UDP_PORT))
                 while not self._udp_stop_event.is_set():
                     try:
@@ -995,8 +997,8 @@ class AppState:
                                         with self._ctrl_state_lock:
                                             if self._udp_nonce == nonce and self._ctrl_sock is cs:
                                                 self.ctrl_transport = "wifi_udp"
-                                    except Exception:
-                                        pass
+                                    except Exception as _exc:
+                                        _mc_logger.debug("suppressed %s at server.py:998: %s", type(_exc).__name__, _exc)
                         else:
                             with self._ctrl_state_lock:
                                 if self._udp_nonce != nonce or seq <= self._udp_last_seq:
@@ -1022,8 +1024,8 @@ class AppState:
                 if usock is not None:
                     try:
                         usock.close()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:1025: %s", type(_exc).__name__, _exc)
 
     def _pc_control_loop(self) -> None:
         """Ultra-low-latency persistent TCP_NODELAY NDJSON stream (port 19813) + Wi-Fi UDP 19814 fast-path."""
@@ -1053,8 +1055,8 @@ class AppState:
                             )
                             _fport_last = now
                         targets_to_try.append(("127.0.0.1", True))
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at server.py:1056: %s", type(_exc).__name__, _exc)
             targets_to_try.append((cli.host, False))
 
             sock: Optional[socket.socket] = None
@@ -1096,13 +1098,13 @@ class AppState:
                         if rf is not None:
                             try:
                                 rf.close()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                _mc_logger.debug("suppressed %s at server.py:1099: %s", type(_exc).__name__, _exc)
                         if s is not None:
                             try:
                                 s.close()
-                            except Exception:
-                                pass
+                            except Exception as _exc:
+                                _mc_logger.debug("suppressed %s at server.py:1104: %s", type(_exc).__name__, _exc)
                         if is_usb:
                             _fport_last = 0.0
                 if sock is None or rfile is None:
@@ -1150,8 +1152,8 @@ class AppState:
                             threading.Thread(target=self._sync_phone_files_now, daemon=True).start()
                         else:
                             execute_pc_command(cmd)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:1153: %s", type(_exc).__name__, _exc)
             except Exception:
                 time.sleep(0.3)
             finally:
@@ -1167,13 +1169,13 @@ class AppState:
                 if rfile is not None:
                     try:
                         rfile.close()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:1170: %s", type(_exc).__name__, _exc)
                 if sock is not None:
                     try:
                         sock.close()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:1175: %s", type(_exc).__name__, _exc)
 
 
 STATE = AppState()
@@ -1217,8 +1219,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
         super().setup()
         try:
             self.connection.settimeout(30.0)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at server.py:1220: %s", type(_exc).__name__, _exc)
 
     def log_message(self, format: str, *args: Any) -> None:
         return
@@ -1388,8 +1390,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                 if tls_enabled:
                     tablet_https_url = f"https://{lan_ip}:{tablet_https_port}"
                 tablet_peers = _ts.TABLET_PEERS.list_public()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at server.py:1391: %s", type(_exc).__name__, _exc)
             net_prof = _detect_network_profile()
             with STATE.lock:
                 clip_previews = [
@@ -1529,8 +1531,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                             "sourceDevice": s_dev,
                             "location": "pc_received",
                         })
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at server.py:1532: %s", type(_exc).__name__, _exc)
             merged.sort(key=lambda x: int(x.get("mtime") or 0), reverse=True)
             self._send_json(200, {"ok": True, "files": merged, "phoneError": phone_err})
             return
@@ -1555,15 +1557,15 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     try:
                         if os.path.exists(tmp_dest):
                             os.unlink(tmp_dest)
-                    except OSError:
-                        pass
+                    except OSError as _exc:
+                        _mc_logger.debug("suppressed %s at server.py:1558: %s", type(_exc).__name__, _exc)
                 self._send_json(200 if res.get("ok") else 502, res)
             except Exception as e:
                 try:
                     if os.path.exists(tmp_dest):
                         os.unlink(tmp_dest)
-                except OSError:
-                    pass
+                except OSError as _exc:
+                    _mc_logger.debug("suppressed %s at server.py:1565: %s", type(_exc).__name__, _exc)
                 STATE.log(f"upload_failed: {e}")
                 self._send_json(502, {"ok": False, "error": "upload_failed"})
             finally:
@@ -1666,8 +1668,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     self.wfile.write(data)
                     self.wfile.write(b"\r\n")
                     self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
-                pass
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError) as _exc:
+                _mc_logger.debug("suppressed %s at server.py:1669: %s", type(_exc).__name__, _exc)
             return
 
         self._send_json(404, {"ok": False, "error": "not found"})
@@ -2051,8 +2053,8 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             finally:
                 try:
                     os.unlink(tmp_path)
-                except OSError:
-                    pass
+                except OSError as _exc:
+                    _mc_logger.debug("suppressed %s at server.py:2054: %s", type(_exc).__name__, _exc)
             return
 
         if path == "/api/geek/sync_photos":
@@ -2248,8 +2250,8 @@ class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
             except Exception:
                 try:
                     request.close()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at server.py:2251: %s", type(_exc).__name__, _exc)
             return
         try:
             super().process_request(request, client_address)

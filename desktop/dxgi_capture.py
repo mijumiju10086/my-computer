@@ -12,6 +12,8 @@ Designed as a drop-in high-speed capture engine for desktop/screen_stream.py:
 """
 
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import atexit
 import ctypes
@@ -196,8 +198,8 @@ def _com_release(obj: Optional[ctypes.c_void_p]) -> None:
     if obj and getattr(obj, "value", None):
         try:
             _com_vcall(obj, 2, ctypes.c_uint32)(obj)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at dxgi_capture.py:199: %s", type(_exc).__name__, _exc)
 
 
 def _hr_u32(hr: int) -> int:
@@ -406,8 +408,8 @@ class DxgiDuplicator:
             self._has_clean_frame = False
             if hasattr(self, "_clean_sizes"):
                 self._clean_sizes.clear()
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at dxgi_capture.py:409: %s", type(_exc).__name__, _exc)
 
     def close(self) -> None:
         with self._lock:
@@ -630,8 +632,8 @@ class DxgiDuplicator:
                     int(ci.ptScreenPos.x),
                     int(ci.ptScreenPos.y),
                 )
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at dxgi_capture.py:633: %s", type(_exc).__name__, _exc)
         return None
 
     def _encode_from_staging_unlocked(
@@ -729,8 +731,8 @@ class DxgiDuplicator:
                     if mw <= 0 or mh <= 0:
                         ml, mt, mw, mh = 0, 0, self._src_w, self._src_h
                     cursor_drawer(self._hdc_mem, ml, mt, mw, mh, dst_w, dst_h)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at dxgi_capture.py:732: %s", type(_exc).__name__, _exc)
         finally:
             if old_src:
                 self._gdi32.SelectObject(self._hdc_clean, old_src)
@@ -957,8 +959,8 @@ class DxgiDuplicator:
                 _com_release(res)
                 try:
                     _com_vcall(self._dupl, 14, ctypes.c_long)(self._dupl)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at dxgi_capture.py:960: %s", type(_exc).__name__, _exc)
                 reused = _reuse_static_frame()
                 if reused is not None:
                     return reused
@@ -995,8 +997,8 @@ class DxgiDuplicator:
                 _com_release(res)
                 try:
                     _com_vcall(self._dupl, 14, ctypes.c_long)(self._dupl)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at dxgi_capture.py:998: %s", type(_exc).__name__, _exc)
 
     def warmup(
         self,

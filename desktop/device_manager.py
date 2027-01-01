@@ -6,6 +6,8 @@ Tracks paired tablets/phones, custom user aliases, active transport channel
 """
 
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import ipaddress
 import threading
@@ -26,8 +28,8 @@ def infer_transport_from_ip(remote_ip: str, hint: str = "") -> str:
         addr = ipaddress.ip_address(ip)
         if addr.is_private:
             return "wifi"
-    except ValueError:
-        pass
+    except ValueError as _exc:
+        _mc_logger.debug("suppressed %s at device_manager.py:29: %s", type(_exc).__name__, _exc)
     return "unknown"
 
 
@@ -101,8 +103,8 @@ class DeviceManager:
         if self._on_revoke is not None:
             try:
                 self._on_revoke(did)
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at device_manager.py:104: %s", type(_exc).__name__, _exc)
         if not rec:
             return {"ok": False, "error": "设备不存在或已解绑"}
         return {"ok": True, "revokedDeviceId": did}

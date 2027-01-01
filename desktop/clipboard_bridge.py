@@ -6,6 +6,8 @@ Native high-speed cross-platform clipboard bridge for PivotLink.
 - On macOS / Linux: falls back to pbcopy/pbpaste or wl-copy/xclip with explicit UTF-8.
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import ctypes
 import ctypes.wintypes as wt
@@ -104,8 +106,8 @@ def get_clipboard_text() -> str:
                     return p.stdout
             except FileNotFoundError:
                 continue
-    except Exception:
-        pass
+    except Exception as _exc:
+        _mc_logger.debug("suppressed %s at clipboard_bridge.py:107: %s", type(_exc).__name__, _exc)
     return ""
 
 
@@ -174,8 +176,8 @@ def set_clipboard_text(text: str) -> bool:
                     return True
             except FileNotFoundError:
                 continue
-    except Exception:
-        pass
+    except Exception as _exc:
+        _mc_logger.debug("suppressed %s at clipboard_bridge.py:177: %s", type(_exc).__name__, _exc)
     return False
 
 
@@ -294,8 +296,8 @@ def _png_to_dib(png: bytes) -> bytes:
                 stride = ((bw * bbpp + 31) // 32) * 4
                 if bf_off + stride * abs(bh) <= len(png):
                     return png[14:]
-        except struct.error:
-            pass
+        except struct.error as _exc:
+            _mc_logger.debug("suppressed %s at clipboard_bridge.py:297: %s", type(_exc).__name__, _exc)
         return b""
     if not png.startswith(b"\x89PNG\r\n\x1a\n"):
         return b""
@@ -572,5 +574,5 @@ class ClipboardWatcher:
                         self._last_files = ()
                 if text_changed:
                     self.on_local_text(cur)
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at clipboard_bridge.py:575: %s", type(_exc).__name__, _exc)

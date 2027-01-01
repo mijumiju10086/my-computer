@@ -5,6 +5,8 @@ and versioned UDP discovery beacon (proto=2 HMAC-SHA256 with v1 backwards compat
 Extracted from server.py (L3 modularization) so server.py focuses on HTTP API routing.
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import base64
 import ctypes
@@ -163,8 +165,8 @@ def _windows_system32_dir() -> str:
                 val = buf.value.strip()
                 if val:
                     return val
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at win_net_utils.py:166: %s", type(_exc).__name__, _exc)
     return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
 
 
@@ -224,8 +226,8 @@ def _probe_network_profile_sync() -> str:
                 low = txt.lower()
                 return any(k in low for k in ("public", "any", "公用", "任何"))
             both_rules_cover_public = _covers_public(out1) and _covers_public(out2)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _mc_logger.debug("suppressed %s at win_net_utils.py:227: %s", type(_exc).__name__, _exc)
 
     if has_public_adapter is True:
         prof = "Allowed" if both_rules_cover_public else "Public"
@@ -250,8 +252,8 @@ def _start_net_profile_monitor() -> None:
         while True:
             try:
                 _probe_network_profile_sync()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at win_net_utils.py:253: %s", type(_exc).__name__, _exc)
             _net_profile_wake.wait(45.0)
             _net_profile_wake.clear()
 

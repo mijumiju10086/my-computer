@@ -8,6 +8,8 @@ SAFETY FIRST:
 - Includes an automatic watchdog that releases control if HDC disconnects.
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import atexit
 import ctypes
@@ -101,8 +103,8 @@ if IS_WINDOWS:
         except Exception:
             try:
                 user32.SetProcessDPIAware()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at pc_to_phone_input.py:104: %s", type(_exc).__name__, _exc)
 
     WH_KEYBOARD_LL = 13
     WH_MOUSE_LL = 14
@@ -263,15 +265,15 @@ class PcToPhoneInputShare:
                 self._virt_y = 0
                 self._virt_w = self._screen_w
                 self._virt_h = self._screen_h
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at pc_to_phone_input.py:266: %s", type(_exc).__name__, _exc)
 
     def _sync_hooks(self) -> None:
         if IS_WINDOWS and self._hook_tid:
             try:
                 user32.PostThreadMessageW(self._hook_tid, WM_APP_SYNC_HOOKS, 0, 0)
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at pc_to_phone_input.py:273: %s", type(_exc).__name__, _exc)
 
     def _is_any_target_ready(self) -> bool:
         if self.target_mode == "harmony":
@@ -343,8 +345,8 @@ class PcToPhoneInputShare:
                     w, h = h, w
                 self._android_w = max(320, w)
                 self._android_h = max(320, h)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at pc_to_phone_input.py:346: %s", type(_exc).__name__, _exc)
 
     def _hdc_probe_loop(self) -> None:
         while True:
@@ -447,8 +449,8 @@ class PcToPhoneInputShare:
             try:
                 if proc.stdin:
                     proc.stdin.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at pc_to_phone_input.py:450: %s", type(_exc).__name__, _exc)
             try:
                 proc.terminate()
                 proc.wait(timeout=1.5)
@@ -456,8 +458,8 @@ class PcToPhoneInputShare:
                 try:
                     proc.kill()
                     proc.wait(timeout=1.0)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _mc_logger.debug("suppressed %s at pc_to_phone_input.py:459: %s", type(_exc).__name__, _exc)
 
     @staticmethod
     def _is_release_uinput(cmd: str) -> bool:
@@ -494,8 +496,8 @@ class PcToPhoneInputShare:
             try:
                 self._cmd_q.put_nowait(cmd)
                 self._wakeup.set()
-            except queue.Full:
-                pass
+            except queue.Full as _exc:
+                _mc_logger.debug("suppressed %s at pc_to_phone_input.py:497: %s", type(_exc).__name__, _exc)
 
     def _set_latest_move(self, x: int, y: int) -> None:
         with self._move_lock:

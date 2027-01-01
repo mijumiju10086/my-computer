@@ -7,6 +7,8 @@ detects virtual display adapters for true extended-screen usage on Android table
 """
 
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import os
 import pathlib
@@ -239,8 +241,8 @@ def detect_virtual_displays(adapter_names: Optional[Sequence[str]] = None) -> Di
                 n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
                 if 0 < n < len(buf) and buf.value.strip():
                     sys32 = buf.value.strip()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at usb_tunnel.py:242: %s", type(_exc).__name__, _exc)
             ps_exe = os.path.join(sys32, "WindowsPowerShell", "v1.0", "powershell.exe")
             res = subprocess.run(
                 [

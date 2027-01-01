@@ -6,6 +6,8 @@ exception-resilient exponential backoff retry loop (R01/M2), strict v2 nonce
 whitelist, and per-IP probe rate limiting (L4).
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import json
 import logging
@@ -201,8 +203,8 @@ def _run_beacon_cycle(
     finally:
         try:
             sock.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s at discovery_beacon.py:204: %s", type(_exc).__name__, _exc)
 
 
 def start_pc_discovery_beacon(

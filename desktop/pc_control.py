@@ -4,6 +4,8 @@ Uses native Win32 SendInput with real hardware scan codes (MapVirtualKeyW) + ViG
 v1.6.1: Accurate SendInput return-value & UIPI block detection, key_down/key_up held-key tracking.
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import ctypes
 import ctypes.wintypes as wt
@@ -132,8 +134,8 @@ def _ensure_watchdog() -> None:
                 if _has_active_held_inputs() and _last_input_ts > 0.0:
                     if (time.monotonic() - _last_input_ts) > _WATCHDOG_TIMEOUT_SEC:
                         release_all_inputs()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at pc_control.py:135: %s", type(_exc).__name__, _exc)
 
     threading.Thread(target=_loop, daemon=True, name="pc-input-watchdog").start()
 
@@ -271,8 +273,8 @@ def _reset_gamepad_state() -> None:
             try:
                 _GAMEPAD.reset()
                 _GAMEPAD.update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at pc_control.py:274: %s", type(_exc).__name__, _exc)
 
 
 def release_all_inputs() -> bool:
@@ -460,8 +462,8 @@ def _disconnect_gamepad() -> None:
             try:
                 _GAMEPAD.reset()
                 _GAMEPAD.update()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s at pc_control.py:463: %s", type(_exc).__name__, _exc)
             _GAMEPAD = None
         _GAMEPAD_STATE.update({"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0})
         _GAMEPAD_ACTIVE = False

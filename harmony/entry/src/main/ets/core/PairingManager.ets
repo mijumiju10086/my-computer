@@ -20,11 +20,22 @@ export interface PairedPeer {
 
 export { sha256Hex, hmacSha256Hex } from './CryptoUtil';
 
+export interface PinAttemptEntry {
+  fails: number;
+  lockedUntil: number;
+}
+
+export interface PairPinResult {
+  peer: PairedPeer | null;
+  locked: boolean;
+  retryAfter: number;
+}
+
 export class PairingManager {
   private pin: string = '';
   private peers: PairedPeer[] = [];
   private storagePath: string = '';
-  private pinAttemptsByIp: Map<string, { fails: number; lockedUntil: number }> = new Map();
+  private pinAttemptsByIp: Map<string, PinAttemptEntry> = new Map();
   private static readonly MAX_PIN_IPS: number = 64;
   private onRevoke?: (revokedHash?: string) => void;
   private onPinChange?: (pin: string) => void;
@@ -219,12 +230,13 @@ export class PairingManager {
     inputPin: string,
     peerName: string,
     remoteIp: string = 'global'
-  ): { peer: PairedPeer | null; locked: boolean; retryAfter: number } {
+  ): PairPinResult {
     const now: number = Date.now();
     const key: string = (typeof remoteIp === 'string' && remoteIp.trim().length > 0) ? remoteIp.trim() : 'global';
-    let entry: { fails: number; lockedUntil: number } | undefined = this.pinAttemptsByIp.get(key);
+    let entry: PinAttemptEntry | undefined = this.pinAttemptsByIp.get(key);
     if (entry && now < entry.lockedUntil) {
-      return { peer: null, locked: true, retryAfter: Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000)) };
+      const lockedRes: PairPinResult = { peer: null, locked: true, retryAfter: Math.max(1, Math.ceil((entry.lockedUntil - now) / 1000)) };
+      return lockedRes;
     }
     const candidate: string = (typeof inputPin === 'string') ? inputPin.trim() : '';
     if (candidate.length === 0 || !this.constantTimeEqual(candidate, this.pin)) {
@@ -235,16 +247,19 @@ export class PairingManager {
             this.pinAttemptsByIp.delete(oldestKey);
           }
         }
-        entry = { fails: 0, lockedUntil: 0 };
+        const newEntry: PinAttemptEntry = { fails: 0, lockedUntil: 0 };
+        entry = newEntry;
         this.pinAttemptsByIp.set(key, entry);
       }
       entry.fails += 1;
       if (entry.fails >= 5) {
         entry.fails = 0;
         entry.lockedUntil = now + 60000;
-        return { peer: null, locked: true, retryAfter: 60 };
+        const lockedNow: PairPinResult = { peer: null, locked: true, retryAfter: 60 };
+        return lockedNow;
       }
-      return { peer: null, locked: false, retryAfter: 0 };
+      const failRes: PairPinResult = { peer: null, locked: false, retryAfter: 0 };
+      return failRes;
     }
     this.pinAttemptsByIp.delete(key);
     const token: string = this.generateToken(32);
@@ -273,7 +288,7 @@ export class PairingManager {
       }
     }
     this.rotatePin();
-    return {
+    const okRes: PairPinResult = {
       peer: {
         id: storedPeer.id,
         name: storedPeer.name,
@@ -284,6 +299,7 @@ export class PairingManager {
       locked: false,
       retryAfter: 0
     };
+    return okRes;
   }
 
   public createPendingPcPeer(peerName: string): PairedPeer {

@@ -11,6 +11,8 @@ const DOMAIN: number = 0x0001;
 const TAG: string = 'PivotLinkHTTP';
 export const DEFAULT_HTTP_PORT: number = 19810;
 export const DEFAULT_CTRL_PORT: number = 19813;
+export const DEFAULT_TLS_HTTP_PORT: number = 19815;
+export const DEFAULT_TLS_CTRL_PORT: number = 19816;
 
 export interface SharedFileItem {
   name: string;
@@ -136,6 +138,27 @@ export class LinkServer {
   private pcWaitPeerId: string = '';
   private pcWaitTimer: number = -1;
   private events?: ServerEvents;
+  private tlsPort: number = 0;
+  private tlsCertSha256: string = '';
+
+  public configureTls(port: number, certSha256: string): void {
+    const cleanFp: string = (certSha256 || '').replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+    if (port > 0 && port <= 65535 && cleanFp.length === 64) {
+      this.tlsPort = Math.floor(port);
+      this.tlsCertSha256 = cleanFp;
+    } else {
+      this.tlsPort = 0;
+      this.tlsCertSha256 = '';
+    }
+  }
+
+  public getTlsPort(): number {
+    return this.tlsPort;
+  }
+
+  public getTlsCertSha256(): string {
+    return this.tlsCertSha256;
+  }
 
   public setUinputInjector(injector: UinputInjector): void {
     this.uinput = injector;
@@ -1514,27 +1537,39 @@ export class LinkServer {
 
     if (st.method === 'GET' && st.path === '/api/info') {
       if (!this.isAuthorized(st)) {
-        this.sendJson(client, 200, JSON.stringify({
-          ok: true,
-          service: 'pivotlink',
-          version: '2.2.4'
-        }));
+        const unauthInfo: Record<string, Object> = {
+          'ok': true,
+          'service': 'pivotlink',
+          'version': '2.2.4'
+        };
+        if (this.tlsPort > 0 && this.tlsCertSha256.length === 64) {
+          unauthInfo['tlsPort'] = this.tlsPort;
+          unauthInfo['tlsCertSha256'] = this.tlsCertSha256;
+          unauthInfo['tlsRequired'] = true;
+        }
+        this.sendJson(client, 200, JSON.stringify(unauthInfo));
         st.closed = true;
         return;
       }
-      this.sendJson(client, 200, JSON.stringify({
-        ok: true,
-        service: 'pivotlink',
-        version: '2.2.4',
-        device: this.deviceName,
-        battery: this.getBatteryLevel(),
-        charging: this.isCharging(),
-        geekMode: this.geekMode,
-        pairedCount: this.pairing.getPeers().length,
-        ringing: this.ring.isRinging(),
-        ringSilentDefault: this.ring.getDefaultSilent(),
-        uinputReady: this.uinput !== null ? this.uinput.isConnected() : false
-      }));
+      const authInfo: Record<string, Object> = {
+        'ok': true,
+        'service': 'pivotlink',
+        'version': '2.2.4',
+        'device': this.deviceName,
+        'battery': this.getBatteryLevel(),
+        'charging': this.isCharging(),
+        'geekMode': this.geekMode,
+        'pairedCount': this.pairing.getPeers().length,
+        'ringing': this.ring.isRinging(),
+        'ringSilentDefault': this.ring.getDefaultSilent(),
+        'uinputReady': this.uinput !== null ? this.uinput.isConnected() : false
+      };
+      if (this.tlsPort > 0 && this.tlsCertSha256.length === 64) {
+        authInfo['tlsPort'] = this.tlsPort;
+        authInfo['tlsCertSha256'] = this.tlsCertSha256;
+        authInfo['tlsRequired'] = true;
+      }
+      this.sendJson(client, 200, JSON.stringify(authInfo));
       st.closed = true;
       return;
     }
@@ -1733,9 +1768,13 @@ export class LinkServer {
       }
       if (batchCmds.length > 0) {
         const runBatch = async (): Promise<boolean> => {
+          const injector = this.uinput;
+          if (!injector) {
+            return false;
+          }
           let allOk: boolean = true;
           for (let i = 0; i < batchCmds.length; i++) {
-            const ok = await this.uinput.dispatchCommand(batchCmds[i]);
+            const ok = await injector.dispatchCommand(batchCmds[i]);
             if (!ok) {
               allOk = false;
             }

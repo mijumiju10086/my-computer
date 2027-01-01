@@ -8,18 +8,47 @@ Supports:
 - Find-My-Phone ring trigger
 """
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
+import hashlib
+import hmac
 import http.client
 import json
 import os
 import secrets
 import socket
+import ssl
 import time
 import urllib.parse
 from typing import Any, Callable, Dict, List, Optional
 
 DISCOVERY_PORT = 19811
 DEFAULT_HTTP_PORT = 19810
+DEFAULT_TLS_PORT = 19815
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinning peer leaf certificate SHA-256 hex digest."""
+
+    def __init__(self, host: str, port: int, expected_sha256: str, timeout: float = 8.0) -> None:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        super().__init__(host, port, timeout=timeout, context=ctx)
+        self._expected_sha256 = expected_sha256.strip().upper().replace(":", "")
+
+    def connect(self) -> None:
+        super().connect()
+        der = self.sock.getpeercert(binary_form=True)  # type: ignore[union-attr]
+        if not der:
+            self.close()
+            raise ssl.SSLError("peer certificate missing")
+        actual = hashlib.sha256(der).hexdigest().upper()
+        if not hmac.compare_digest(actual, self._expected_sha256):
+            self.close()
+            raise ssl.SSLError(f"peer certificate fingerprint mismatch ({actual[:12]} != {self._expected_sha256[:12]})")
 
 
 def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
@@ -44,13 +73,13 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
                     targets.append(f"{parts[0]}.{parts[1]}.{parts[2]}.255")
             finally:
                 probe.close()
-        except OSError:
-            pass
+        except OSError as _exc:
+            _mc_logger.debug("suppressed %s at lan_client.py:74: %s", type(_exc).__name__, _exc)
         for host in targets:
             try:
                 sock.sendto(probe_bytes, (host, DISCOVERY_PORT))
-            except OSError:
-                pass
+            except OSError as _exc:
+                _mc_logger.debug("suppressed %s at lan_client.py:79: %s", type(_exc).__name__, _exc)
 
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -87,11 +116,46 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
 class PivotLinkClient:
     """Direct-socket HTTP/1.1 client (bypasses Windows/macOS/Linux system proxies)."""
 
-    def __init__(self, host: str, port: int = DEFAULT_HTTP_PORT, token: str = "", timeout: float = 8.0) -> None:
+    def __init__(
+        self,
+        host: str,
+        port: int = DEFAULT_HTTP_PORT,
+        token: str = "",
+        timeout: float = 8.0,
+        tls_port: int = 0,
+        tls_cert_sha256: str = "",
+        require_tls: bool = False,
+    ) -> None:
         self.host = host.strip()
         self.port = int(port)
         self.token = token.strip()
         self.timeout = timeout
+        self.tls_port = int(tls_port or 0)
+        self.tls_cert_sha256 = (tls_cert_sha256 or "").strip().upper().replace(":", "")
+        self.require_tls = bool(require_tls)
+        self.tls_locked = bool(self.tls_port > 0 and len(self.tls_cert_sha256) == 64)
+
+    def _open_conn(self, timeout: float) -> http.client.HTTPConnection:
+        if self.tls_port > 0 and len(self.tls_cert_sha256) == 64:
+            return _PinnedHTTPSConnection(self.host, self.tls_port, self.tls_cert_sha256, timeout=timeout)
+        if self.require_tls or self.tls_locked:
+            raise ssl.SSLError("TLS required or locked for peer, refusing plaintext downgrade")
+        return http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+
+    def _record_tls_info(self, info: Dict[str, Any]) -> None:
+        try:
+            adv_port = int(info.get("tlsPort") or 0)
+        except (ValueError, TypeError):
+            adv_port = 0
+        adv_fp = str(info.get("tlsCertSha256") or "").strip().upper().replace(":", "")
+        if adv_port > 0 and len(adv_fp) == 64:
+            if self.tls_locked and self.tls_cert_sha256 and not hmac.compare_digest(self.tls_cert_sha256, adv_fp):
+                raise ssl.SSLError("peer advertised unexpected TLS fingerprint change")
+            self.tls_port = adv_port
+            self.tls_cert_sha256 = adv_fp
+            self.tls_locked = True
+        elif self.tls_locked:
+            raise ssl.SSLError("peer dropped TLS advertisement after lock (downgrade blocked)")
 
     def _headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         h: Dict[str, str] = {"Connection": "close"}
@@ -108,7 +172,7 @@ class PivotLinkClient:
         payload: Optional[Dict[str, Any]] = None,
         timeout: Optional[float] = None,
     ) -> Dict[str, Any]:
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout or self.timeout)
+        conn = self._open_conn(timeout=timeout or self.timeout)
         try:
             body_bytes = b""
             headers = self._headers()
@@ -129,7 +193,10 @@ class PivotLinkClient:
             conn.close()
 
     def get_info(self) -> Dict[str, Any]:
-        return self._request_json("GET", "/api/info")
+        res = self._request_json("GET", "/api/info")
+        if res.get("ok"):
+            self._record_tls_info(res)
+        return res
 
     def pair(self, pin: str, desktop_name: Optional[str] = None) -> Dict[str, Any]:
         name = desktop_name or socket.gethostname()
@@ -168,10 +235,10 @@ class PivotLinkClient:
         encoded_name = urllib.parse.quote(filename)
         # Scale timeout for large files over slower Wi-Fi/hotspot links (60s–600s)
         upload_timeout = max(60.0, min(600.0, size / (256 * 1024) + 30.0))
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=upload_timeout)
+        conn = self._open_conn(timeout=upload_timeout)
         try:
             conn.putrequest("POST", "/api/files/upload")
-            conn.putheader("Host", f"{self.host}:{self.port}")
+            conn.putheader("Host", f"{self.host}:{self.tls_port if self.tls_locked else self.port}")
             conn.putheader("Connection", "close")
             conn.putheader("Content-Type", "application/octet-stream")
             conn.putheader("Content-Length", str(size))
@@ -212,7 +279,7 @@ class PivotLinkClient:
     ) -> Dict[str, Any]:
         """Stream a file from /api/files/download?name=... directly to local disk."""
         encoded_name = urllib.parse.quote(remote_name, safe="")
-        conn = http.client.HTTPConnection(self.host, self.port, timeout=60.0)
+        conn = self._open_conn(timeout=60.0)
         try:
             conn.request("GET", f"/api/files/download?name={encoded_name}", headers=self._headers())
             resp = conn.getresponse()
@@ -239,8 +306,8 @@ class PivotLinkClient:
                 try:
                     if os.path.exists(dest_path):
                         os.unlink(dest_path)
-                except OSError:
-                    pass
+                except OSError as _exc:
+                    _mc_logger.debug("suppressed %s at lan_client.py:307: %s", type(_exc).__name__, _exc)
                 return {
                     "ok": False,
                     "error": f"incomplete download ({got}/{total} bytes)",

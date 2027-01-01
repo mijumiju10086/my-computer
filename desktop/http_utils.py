@@ -7,6 +7,8 @@ Provides:
 """
 
 from __future__ import annotations
+import logging as _mc_logging
+_mc_logger = _mc_logging.getLogger(__name__)
 
 import gzip
 import os
@@ -115,8 +117,8 @@ def read_app_version(desktop_dir: str, default: str = "2.2.4") -> str:
         m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', head)
         if m:
             return m.group(1)
-    except OSError:
-        pass
+    except OSError as _exc:
+        _mc_logger.debug("suppressed %s at http_utils.py:118: %s", type(_exc).__name__, _exc)
     return default
 
 

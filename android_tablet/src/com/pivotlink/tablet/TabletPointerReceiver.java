@@ -41,9 +41,14 @@ public class TabletPointerReceiver {
     private static final String KEY_NAME = "phone_name";
     private static final String KEY_NATURAL_SCROLL = "natural_scroll";
     private static final String KEY_CURSOR_SPEED = "cursor_speed";
+    private static final String KEY_TLS_PORT = "phone_tls_port";
+    private static final String KEY_TLS_SHA256 = "phone_tls_sha256";
+    private static final String KEY_TLS_LOCKED = "phone_tls_locked";
 
     private static final int PHONE_HTTP_PORT = 19810;
     private static final int PHONE_CTRL_PORT = 19813;
+    private static final int PHONE_TLS_HTTP_PORT = 19815;
+    private static final int PHONE_TLS_CTRL_PORT = 19816;
 
     private static volatile TabletPointerReceiver sInstance = null;
 
@@ -136,6 +141,89 @@ public class TabletPointerReceiver {
         return getStatusJson();
     }
 
+    private HttpURLConnection openPhoneHttpConnection(String host, String path) throws Exception {
+        int tlsPort = prefs.getInt(KEY_TLS_PORT, 0);
+        String pinnedSha = prefs.getString(KEY_TLS_SHA256, "").trim().toLowerCase(Locale.US);
+        boolean tlsLocked = prefs.getBoolean(KEY_TLS_LOCKED, false);
+        if (tlsPort > 0 && pinnedSha.length() == 64) {
+            URL tlsUrl = new URL("https://" + host + ":" + tlsPort + path);
+            javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) tlsUrl.openConnection(Proxy.NO_PROXY);
+            https.setSSLSocketFactory(buildPinnedSocketFactory(pinnedSha));
+            https.setHostnameVerifier((h, s) -> host.equals(h));
+            return https;
+        }
+        if (tlsLocked) {
+            throw new SecurityException("TLS downgraded or fingerprint missing");
+        }
+        URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + path);
+        return (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+    }
+
+    private void recordPhoneTlsInfo(JSONObject info) {
+        if (info == null) return;
+        int advPort = info.optInt("tlsPort", 0);
+        String advFp = info.optString("tlsCertSha256", "").replaceAll("[^a-fA-F0-9]", "").toLowerCase(Locale.US);
+        boolean tlsLocked = prefs.getBoolean(KEY_TLS_LOCKED, false);
+        String existingFp = prefs.getString(KEY_TLS_SHA256, "").trim().toLowerCase(Locale.US);
+        if (advPort > 0 && advPort <= 65535 && advFp.length() == 64) {
+            if (!existingFp.isEmpty() && !MessageDigest.isEqual(
+                    existingFp.getBytes(StandardCharsets.US_ASCII),
+                    advFp.getBytes(StandardCharsets.US_ASCII))) {
+                throw new SecurityException("Phone TLS certificate fingerprint changed");
+            }
+            prefs.edit()
+                    .putInt(KEY_TLS_PORT, advPort)
+                    .putString(KEY_TLS_SHA256, advFp)
+                    .putBoolean(KEY_TLS_LOCKED, true)
+                    .apply();
+        } else if (tlsLocked) {
+            throw new SecurityException("Phone stopped advertising TLS (anti-downgrade)");
+        }
+    }
+
+    private javax.net.ssl.SSLSocketFactory buildPinnedSocketFactory(final String expectedSha256Hex) throws Exception {
+        final javax.net.ssl.TrustManager[] trustManagers = new javax.net.ssl.TrustManager[]{
+                new javax.net.ssl.X509TrustManager() {
+                    @Override
+                    public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                        return new java.security.cert.X509Certificate[0];
+                    }
+
+                    @Override
+                    public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {
+                    }
+
+                    @Override
+                    public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType)
+                            throws java.security.cert.CertificateException {
+                        if (chain == null || chain.length == 0) {
+                            throw new java.security.cert.CertificateException("Empty certificate chain");
+                        }
+                        try {
+                            MessageDigest md = MessageDigest.getInstance("SHA-256");
+                            byte[] digest = md.digest(chain[0].getEncoded());
+                            StringBuilder sb = new StringBuilder(digest.length * 2);
+                            for (byte b : digest) {
+                                sb.append(String.format(Locale.US, "%02x", b));
+                            }
+                            if (!MessageDigest.isEqual(
+                                    sb.toString().getBytes(StandardCharsets.US_ASCII),
+                                    expectedSha256Hex.getBytes(StandardCharsets.US_ASCII))) {
+                                throw new java.security.cert.CertificateException("TLS fingerprint mismatch");
+                            }
+                        } catch (java.security.cert.CertificateException ce) {
+                            throw ce;
+                        } catch (Exception e) {
+                            throw new java.security.cert.CertificateException("Fingerprint check failed", e);
+                        }
+                    }
+                }
+        };
+        javax.net.ssl.SSLContext ctx = javax.net.ssl.SSLContext.getInstance("TLS");
+        ctx.init(null, trustManagers, new SecureRandom());
+        return ctx.getSocketFactory();
+    }
+
     public String pullPhoneClipboard() {
         JSONObject res = new JSONObject();
         try {
@@ -153,8 +241,7 @@ public class TabletPointerReceiver {
             }
             HttpURLConnection conn = null;
             try {
-                URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + "/api/clipboard/latest");
-                conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+                conn = openPhoneHttpConnection(host, "/api/clipboard/latest");
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(4000);
