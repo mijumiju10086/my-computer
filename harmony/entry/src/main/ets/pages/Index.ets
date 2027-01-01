@@ -1319,6 +1319,7 @@ struct Index {
         method: http.RequestMethod.POST,
         header: { 'Content-Type': 'application/json' },
         extraData: payload,
+        caPath: this.pcTlsCaPath.length > 0 ? this.pcTlsCaPath : undefined,
         usingProxy: false,
         connectTimeout: 2500,
         readTimeout: 3500

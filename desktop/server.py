@@ -548,10 +548,13 @@ class AppState:
             self.auto_clipboard = bool(cfg.get("auto_clipboard", True))
             self.auto_send_copied_files = bool(cfg.get("auto_send_copied_files", False))
             self.auto_receive_phone_files = bool(cfg.get("auto_receive_phone_files", True))
-            self.phone_tls_port = int(cfg.get("phone_tls_port", 0) or 0)
-            self.phone_tls_cert_sha256 = str(cfg.get("phone_tls_cert_sha256", "") or "")
-            self.phone_tls_locked = bool(cfg.get("phone_tls_locked", False))
-            self._phone_tls_host = str(cfg.get("phone_tls_host", "") or "")
+            from phone_tls_state import load_phone_tls_fields
+            (
+                self.phone_tls_port,
+                self.phone_tls_cert_sha256,
+                self.phone_tls_locked,
+                self._phone_tls_host,
+            ) = load_phone_tls_fields(cfg)
             cm = str(cfg.get("ctrl_mode", "usb")).lower()
             self.ctrl_mode = cm if cm in ("usb", "wifi") else "usb"
             # Seamless migration: encrypt legacy plaintext token into %LOCALAPPDATA%\MyComputer\config.json
@@ -583,11 +586,16 @@ class AppState:
             "auto_send_copied_files": self.auto_send_copied_files,
             "auto_receive_phone_files": self.auto_receive_phone_files,
             "ctrl_mode": self.ctrl_mode,
-            "phone_tls_port": self.phone_tls_port,
-            "phone_tls_cert_sha256": self.phone_tls_cert_sha256,
-            "phone_tls_locked": self.phone_tls_locked,
-            "phone_tls_host": self._phone_tls_host,
         }
+        from phone_tls_state import dump_phone_tls_fields
+        cfg.update(
+            dump_phone_tls_fields(
+                self.phone_tls_port,
+                self.phone_tls_cert_sha256,
+                self.phone_tls_locked,
+                self._phone_tls_host,
+            )
+        )
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp_path = f"{CONFIG_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
@@ -635,27 +643,44 @@ class AppState:
             _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _update_phone_tls(self, host: str, tls_port: int, cert_sha256: str) -> None:
+        from phone_tls_state import check_or_lock_phone_tls
         with self.lock:
             if self.host != host:
                 return
-            if self.phone_tls_locked and self._phone_tls_host == host and self.phone_tls_cert_sha256:
-                if not hmac.compare_digest(self.phone_tls_cert_sha256, cert_sha256):
-                    raise ValueError("phone TLS certificate fingerprint changed after lock")
-            self.phone_tls_port = int(tls_port)
-            self.phone_tls_cert_sha256 = cert_sha256
-            self.phone_tls_locked = True
-            self._phone_tls_host = host
+            (
+                self.phone_tls_port,
+                self.phone_tls_cert_sha256,
+                self.phone_tls_locked,
+                self._phone_tls_host,
+            ) = check_or_lock_phone_tls(
+                self._phone_tls_host,
+                self.phone_tls_port,
+                self.phone_tls_cert_sha256,
+                self.phone_tls_locked,
+                host,
+                tls_port,
+                cert_sha256,
+            )
             try:
                 self.save_config()
             except Exception as _exc:
                 _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
-    def reset_phone_tls(self) -> None:
+    def _reset_phone_tls_locked(self) -> bool:
+        had_tls = bool(
+            self.phone_tls_locked or self.phone_tls_port or self.phone_tls_cert_sha256 or self._phone_tls_host
+        )
+        self.phone_tls_port = 0
+        self.phone_tls_cert_sha256 = ""
+        self.phone_tls_locked = False
+        self._phone_tls_host = ""
+        return had_tls
+
+    def reset_phone_tls(self, save: bool = False) -> None:
         with self.lock:
-            self.phone_tls_port = 0
-            self.phone_tls_cert_sha256 = ""
-            self.phone_tls_locked = False
-            self._phone_tls_host = ""
+            had_tls = self._reset_phone_tls_locked()
+            if save and had_tls:
+                self.save_config()
 
     def shutdown(self) -> None:
         self._udp_stop_event.set()
@@ -849,28 +874,46 @@ class AppState:
                             dev_name = str(dev.get("device", ""))
                             if not new_ip or not _is_private_or_loopback_host(new_ip):
                                 continue
-                            if new_ip == self.host and new_port == self.port:
+                            with self.lock:
+                                cur_host = self.host
+                                cur_port = self.port
+                                cur_dev = self.device_name
+                                cur_tok = self.token
+                                cur_gen = self._pair_gen
+                                snap_tls_port = self.phone_tls_port if self.phone_tls_locked else 0
+                                snap_tls_fp = self.phone_tls_cert_sha256 if self.phone_tls_locked else ""
+                                snap_tls_locked = self.phone_tls_locked
+                            if new_ip == cur_host and new_port == cur_port:
                                 continue
-                            if not self.device_name or not dev_name or dev_name != self.device_name:
+                            if not cur_dev or not dev_name or dev_name != cur_dev or not cur_tok:
                                 continue
                             # Roam safely: probe unauth /api/info first; never send token over raw HTTP when TLS is locked
                             roam_cli = PivotLinkClient(
                                 new_ip,
                                 new_port,
                                 "",
-                                tls_port=self.phone_tls_port if self.phone_tls_locked else 0,
-                                tls_cert_sha256=self.phone_tls_cert_sha256 if self.phone_tls_locked else "",
-                                require_tls=self.phone_tls_locked,
+                                tls_port=snap_tls_port,
+                                tls_cert_sha256=snap_tls_fp,
+                                require_tls=snap_tls_locked,
                             )
                             info_probe = roam_cli.get_info()
                             if not info_probe.get("ok"):
                                 continue
-                            roam_cli.token = self.token
+                            roam_cli.token = cur_tok
                             probe = roam_cli.pull_clipboard()
                             if probe.get("ok"):
                                 with self.lock:
+                                    if self._pair_gen != cur_gen:
+                                        continue
                                     self.host = new_ip
                                     self.port = new_port
+                                    if roam_cli.tls_locked:
+                                        self.phone_tls_port = roam_cli.tls_port
+                                        self.phone_tls_cert_sha256 = roam_cli.tls_cert_sha256
+                                        self.phone_tls_locked = True
+                                        self._phone_tls_host = new_ip
+                                    elif snap_tls_locked:
+                                        self._phone_tls_host = new_ip
                                     self.online = True
                                     self.auth_expired = False
                                     self.save_config()
@@ -1281,11 +1324,8 @@ def _revoke_harmony_session(did: str = "") -> bool:
         STATE.battery = None
         STATE.charging = False
         STATE.close_ctrl_connection()
-        STATE.phone_tls_port = 0
-        STATE.phone_tls_cert_sha256 = ""
-        STATE.phone_tls_locked = False
-        STATE._phone_tls_host = ""
-        if had_session:
+        had_tls = STATE._reset_phone_tls_locked()
+        if had_session or had_tls:
             STATE.save_config()
     return had_session
 
@@ -1790,10 +1830,15 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             try:
                 res = cli.pair(pin)
                 if res.get("ok"):
-                    STATE.reset_phone_tls()
+                    if not cli.tls_locked:
+                        try:
+                            cli.get_info()
+                        except Exception as _exc:
+                            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     with STATE.lock:
                         STATE._pair_gen += 1
                         STATE.close_ctrl_connection()
+                        STATE._reset_phone_tls_locked()
                         STATE.host = host
                         STATE.port = port
                         STATE.token = cli.token
@@ -1821,9 +1866,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/unpair":
-            STATE.reset_phone_tls()
             with STATE.lock:
                 STATE._pair_gen += 1
+                STATE._reset_phone_tls_locked()
                 STATE.token = ""
                 STATE.online = False
                 STATE.auth_expired = False

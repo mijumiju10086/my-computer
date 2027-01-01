@@ -1601,11 +1601,22 @@ export class LinkServer {
           if (this.events) {
             this.events.onPeerCountChange(this.pairing.getPeers().length);
           }
-          this.sendJson(client, 200, JSON.stringify({
-            ok: true,
-            token: peer.token,
-            device: this.deviceName
-          }));
+          if (this.tlsPort > 0 && this.tlsCertSha256.length === 64) {
+            this.sendJson(client, 200, JSON.stringify({
+              ok: true,
+              token: peer.token,
+              device: this.deviceName,
+              tlsPort: this.tlsPort,
+              tlsCertSha256: this.tlsCertSha256,
+              tlsRequired: true
+            }));
+          } else {
+            this.sendJson(client, 200, JSON.stringify({
+              ok: true,
+              token: peer.token,
+              device: this.deviceName
+            }));
+          }
         }
       };
       client.getRemoteAddress().then((addr) => {

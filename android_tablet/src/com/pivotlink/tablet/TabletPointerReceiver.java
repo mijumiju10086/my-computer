@@ -159,6 +159,12 @@ public class TabletPointerReceiver {
         return (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
     }
 
+    private HttpURLConnection openPairHttpConnection(String host, String path) throws Exception {
+        // Explicit 6-digit PIN pairing must not rely on or erase existing session TLS pin before success.
+        URL url = new URL("http://" + host + ":" + PHONE_HTTP_PORT + path);
+        return (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+    }
+
     private void recordPhoneTlsInfo(JSONObject info) {
         if (info == null) return;
         int advPort = info.optInt("tlsPort", 0);
@@ -541,12 +547,7 @@ public class TabletPointerReceiver {
             public void run() {
                 HttpURLConnection conn = null;
                 try {
-                    prefs.edit()
-                            .remove(KEY_TLS_PORT)
-                            .remove(KEY_TLS_SHA256)
-                            .remove(KEY_TLS_LOCKED)
-                            .apply();
-                    conn = openPhoneHttpConnection(host, "/api/pair");
+                    conn = openPairHttpConnection(host, "/api/pair");
                     conn.setInstanceFollowRedirects(false);
                     conn.setRequestMethod("POST");
                     conn.setConnectTimeout(3500);
@@ -585,12 +586,22 @@ public class TabletPointerReceiver {
                             emitStatus();
                             return;
                         }
-                        recordPhoneTlsInfo(res);
-                        prefs.edit()
+                        SharedPreferences.Editor ed = prefs.edit()
                                 .putString(KEY_HOST, host)
                                 .putString(KEY_TOKEN, tok)
-                                .putString(KEY_NAME, devName)
-                                .apply();
+                                .putString(KEY_NAME, devName);
+                        int advTlsPort = res.optInt("tlsPort", 0);
+                        String advTlsFp = res.optString("tlsCertSha256", "").replaceAll("[^a-fA-F0-9]", "").toLowerCase(Locale.US);
+                        if (advTlsPort > 0 && advTlsPort <= 65535 && advTlsFp.length() == 64) {
+                            ed.putInt(KEY_TLS_PORT, advTlsPort)
+                                    .putString(KEY_TLS_SHA256, advTlsFp)
+                                    .putBoolean(KEY_TLS_LOCKED, true);
+                        } else {
+                            ed.remove(KEY_TLS_PORT)
+                                    .remove(KEY_TLS_SHA256)
+                                    .remove(KEY_TLS_LOCKED);
+                        }
+                        ed.apply();
                         activeHost = host;
                         activeName = devName;
                         lastError = "";

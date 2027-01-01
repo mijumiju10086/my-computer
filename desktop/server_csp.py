@@ -26,88 +26,88 @@ def build_console_csp(nonce: str) -> str:
     )
 
 
+def _find_open_tag_end(html: str, start: int) -> int:
+    """Return index of closing `>` for an HTML opening tag, ignoring quoted attributes."""
+    n = len(html)
+    quote: str | None = None
+    pos = start
+    while pos < n:
+        ch = html[pos]
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ("'", '"'):
+            quote = ch
+        elif ch == ">":
+            return pos
+        pos += 1
+    return -1
+
+
+def _find_script_close_end(lower: str, start: int) -> int:
+    """Locate end index (past `>`) of HTML5 closing `</script...>` tag."""
+    n = len(lower)
+    pos = start
+    while pos < n:
+        idx = lower.find("</script", pos)
+        if idx == -1:
+            return -1
+        after = idx + 8
+        if after < n and lower[after] not in " \t\r\n\f/>":
+            pos = after
+            continue
+        gt = lower.find(">", after)
+        if gt == -1:
+            return -1
+        return gt + 1
+    return -1
+
+
 def inject_script_nonces(html: str, nonce: str) -> str:
     """Inject CSP nonce only into real HTML <script> opening tags.
 
-    Uses a lightweight JS-aware state scan so `<script>` or `</script><script>`
-    sequences inside string literals or comments within an inline script body
-    are never misclassified as HTML script tags.
+    Aligns with HTML5 tokenization: skips `<!-- ... -->` comments outside
+    scripts, respects quoted attributes in opening tags, and locates closing
+    script tags using the `</script[\\t\\n\\f\\r />]` boundary rule.
     """
     out: list[str] = []
     pos = 0
     n = len(html)
     lower = html.lower()
     while pos < n:
-        start = lower.find("<script", pos)
-        if start == -1:
+        next_comment = lower.find("<!--", pos)
+        next_script = lower.find("<script", pos)
+        if next_script == -1:
             out.append(html[pos:])
             break
-        # Ensure tag boundary after `<script`
-        after = start + 7
-        if after < n and html[after] not in " \t\r\n>/":
+        if next_comment != -1 and next_comment < next_script:
+            comment_end = lower.find("-->", next_comment + 4)
+            if comment_end == -1:
+                out.append(html[pos:])
+                break
+            out.append(html[pos : comment_end + 3])
+            pos = comment_end + 3
+            continue
+        after = next_script + 7
+        if after < n and html[after] not in " \t\r\n\f>/":
             out.append(html[pos:after])
             pos = after
             continue
-        gt = html.find(">", after)
+        gt = _find_open_tag_end(html, after)
         if gt == -1:
             out.append(html[pos:])
             break
-        open_tag = html[start : gt + 1]
-        out.append(html[pos:start])
+        open_tag = html[next_script : gt + 1]
+        out.append(html[pos:next_script])
         out.append(_SCRIPT_TAG_RE.sub(lambda m: f'<script nonce="{nonce}"{m.group(1)}>', open_tag, count=1))
         pos = gt + 1
 
-        # Scan inside script body skipping single/double/template strings and JS comments
-        body_start = pos
-        in_str: str | None = None
-        in_line_comment = False
-        in_block_comment = False
-        while pos < n:
-            ch = html[pos]
-            if in_line_comment:
-                if ch == "\n":
-                    in_line_comment = False
-                pos += 1
-                continue
-            if in_block_comment:
-                if ch == "*" and pos + 1 < n and html[pos + 1] == "/":
-                    in_block_comment = False
-                    pos += 2
-                else:
-                    pos += 1
-                continue
-            if in_str is not None:
-                if ch == "\\" and pos + 1 < n:
-                    pos += 2
-                    continue
-                if ch == in_str:
-                    in_str = None
-                pos += 1
-                continue
-            if ch == "/" and pos + 1 < n:
-                nxt = html[pos + 1]
-                if nxt == "/":
-                    in_line_comment = True
-                    pos += 2
-                    continue
-                if nxt == "*":
-                    in_block_comment = True
-                    pos += 2
-                    continue
-            if ch in ("'", '"', "`"):
-                in_str = ch
-                pos += 1
-                continue
-            if lower.startswith("</script", pos):
-                end_gt = html.find(">", pos + 8)
-                if end_gt != -1:
-                    out.append(html[body_start : end_gt + 1])
-                    pos = end_gt + 1
-                    break
-            pos += 1
-        else:
-            out.append(html[body_start:])
+        close_end = _find_script_close_end(lower, pos)
+        if close_end == -1:
+            out.append(html[pos:])
             break
+        out.append(html[pos:close_end])
+        pos = close_end
     return "".join(out)
 
 

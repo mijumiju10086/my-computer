@@ -44,13 +44,24 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         missing = sorted(required - tokens)
         self.assertEqual(missing, [], f"missing obfuscation keep names: {missing}")
 
-        # Dynamic scan of JSON.stringify({...}) literal keys across HarmonyOS .ets sources
+        # Dynamic brace-balanced scan of JSON.stringify({...}) literal keys across HarmonyOS .ets sources
         ets_root = REPO_ROOT / "harmony/entry/src/main/ets"
         scanned_keys: set[str] = set()
         for ets_file in sorted(ets_root.rglob("*.ets")):
             src = ets_file.read_text(encoding="utf-8")
-            for m in re.finditer(r"JSON\.stringify\(\s*\{([^}]*)\}\s*\)", src, re.DOTALL):
-                body = m.group(1)
+            for m in re.finditer(r"JSON\.stringify\(\s*\{", src):
+                start = m.end() - 1
+                depth = 0
+                end = start
+                while end < len(src):
+                    if src[end] == "{":
+                        depth += 1
+                    elif src[end] == "}":
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    end += 1
+                body = src[start + 1 : end]
                 for km in re.finditer(r"(?:^|,|\n)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", body):
                     scanned_keys.add(km.group(1))
         dyn_missing = sorted(scanned_keys - tokens)
@@ -61,38 +72,51 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = pathlib.Path(tmp) / "config.json"
-            with mock.patch.object(server, "CONFIG_DIR", tmp), mock.patch.object(server, "CONFIG_FILE", str(cfg_path)):
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
                 st = server.AppState()
-                st.host = "192.168.1.50"
-                st.port = 19810
-                st.token = "tok"
-                fp = "c" * 64
-                c1 = st.client()
-                self.assertIsNotNone(c1)
-                self.assertFalse(c1.tls_locked)
-                c1._record_tls_info({"tlsPort": 19815, "tlsCertSha256": fp})
+                try:
+                    st.host = "192.168.1.50"
+                    st.port = 19810
+                    st.token = "tok"
+                    fp = "c" * 64
+                    c1 = st.client()
+                    self.assertIsNotNone(c1)
+                    self.assertFalse(c1.tls_locked)
+                    c1._record_tls_info({"tlsPort": 19815, "tlsCertSha256": fp})
 
-                c2 = st.client()
-                self.assertIsNotNone(c2)
-                self.assertTrue(c2.tls_locked)
-                self.assertEqual(c2.tls_port, 19815)
-                self.assertEqual(c2.tls_cert_sha256, fp.upper())
-                with self.assertRaises(Exception):
-                    c2._record_tls_info({"ok": True})
+                    c2 = st.client()
+                    self.assertIsNotNone(c2)
+                    self.assertTrue(c2.tls_locked)
+                    self.assertEqual(c2.tls_port, 19815)
+                    self.assertEqual(c2.tls_cert_sha256, fp.upper())
+                    with self.assertRaises(Exception):
+                        c2._record_tls_info({"ok": True})
 
-                # Host change resets TLS lock
-                st.host = "192.168.1.51"
-                c3 = st.client()
-                self.assertFalse(c3.tls_locked)
-                self.assertEqual(c3.tls_port, 0)
+                    # Host change resets TLS lock
+                    st.host = "192.168.1.51"
+                    c3 = st.client()
+                    self.assertFalse(c3.tls_locked)
+                    self.assertEqual(c3.tls_port, 0)
+                finally:
+                    st.shutdown()
 
     def test_h03_android_all_requests_routed_through_open_conn(self) -> None:
         java = (REPO_ROOT / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(
             encoding="utf-8"
         )
         raw_http_urls = re.findall(r'new URL\("http://" \+ host \+ ":" \+ PHONE_HTTP_PORT', java)
-        self.assertEqual(len(raw_http_urls), 1, f"only openPhoneHttpConnection should build raw http URL, got {raw_http_urls}")
-        self.assertIn("recordPhoneTlsInfo(res);", java)
+        self.assertEqual(
+            len(raw_http_urls),
+            2,
+            f"only openPhoneHttpConnection and openPairHttpConnection should build raw http URL, got {raw_http_urls}",
+        )
+        self.assertIn("openPairHttpConnection", java)
+        self.assertIn("putBoolean(KEY_TLS_LOCKED, true)", java)
         self.assertIn(".remove(KEY_TLS_LOCKED)", java)
 
     def test_m01_upload_file_no_duplicate_host_header(self) -> None:
@@ -154,12 +178,23 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("atexit.register(STATE.shutdown)", src)
         self.assertIn("STATE.shutdown()", src)
 
-        st = server.AppState()
-        self.assertFalse(st._udp_stop_event.is_set())
-        with mock.patch.object(st, "close_ctrl_connection") as mock_close:
-            st.shutdown()
-        self.assertTrue(st._udp_stop_event.is_set())
-        mock_close.assert_called_once()
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    self.assertFalse(st._udp_stop_event.is_set())
+                    with mock.patch.object(st, "close_ctrl_connection") as mock_close:
+                        st.shutdown()
+                    self.assertTrue(st._udp_stop_event.is_set())
+                    mock_close.assert_called_once()
+                finally:
+                    st.shutdown()
 
     def test_l01_third_party_notices_no_local_paths(self) -> None:
         notices = (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
@@ -170,10 +205,10 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
     def test_l02_server_csp_ignores_script_inside_js_body(self) -> None:
         import server_csp
 
-        sample = '<html><script>const s = "<script>alert(1)</script>";</script></html>'
+        sample = '<html><script>const s = "<script>alert(1)<\\/script>";</script></html>'
         out = server_csp.inject_script_nonces(sample, "NONCE123")
         self.assertIn('<script nonce="NONCE123">', out)
-        self.assertIn('const s = "<script>alert(1)</script>";', out)
+        self.assertIn('const s = "<script>alert(1)<\\/script>";', out)
         self.assertEqual(out.count('nonce="NONCE123"'), 1)
 
         src = (DESKTOP_DIR / "server_csp.py").read_text(encoding="utf-8")
@@ -195,19 +230,21 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
     def test_20af61e_m04_server_csp_js_aware_scanner(self) -> None:
         import server_csp
 
+        # HTML5-aligned script nonce injection: skip HTML comments, handle regex/template literals & tag boundaries
         cases = [
-            '<html><script>const a = "</script><script>alert(1)</script>";</script></html>',
-            "<html><script>const a = '</script><script>alert(1)</script>';</script></html>",
-            "<html><script>const a = `</script><script>alert(1)</script>`;</script></html>",
-            "<html><script>// </script><script>alert(1)</script>\nconst ok = 1;</script></html>",
-            "<html><script>/* </script><script>alert(1)</script> */ const ok = 1;</script></html>",
+            ('<html><script>const r = /\x27/g;</script><script>alert(2)</script></html>', 2),
+            ('<html><script>const r = /http:\\/\\/ /;</script><script>alert(2)</script></html>', 2),
+            ('<html><script>const t = `a ${fn("`")} b`;</script><script>alert(2)</script></html>', 2),
+            ('<html><!-- <script> --><script>alert(2)</script></html>', 1),
+            ('<html><script>const x = "</scriptfoo>";</script><script>alert(2)</script></html>', 2),
+            ('<html><script data-x=">">ok()</script></html>', 1),
         ]
-        for idx, sample in enumerate(cases):
+        for idx, (sample, expected) in enumerate(cases):
             out = server_csp.inject_script_nonces(sample, "NONCE999")
             self.assertEqual(
                 out.count('nonce="NONCE999"'),
-                1,
-                f"case {idx} mis-injected nonce: {out}",
+                expected,
+                f"case {idx} mis-injected nonce (got {out.count('NONCE999')}, want {expected}): {out}",
             )
 
     def test_20af61e_h03_phone_tls_config_persistence_and_mismatch(self) -> None:
@@ -217,32 +254,89 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         fp2 = "e" * 64
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = pathlib.Path(tmp) / "config.json"
-            with mock.patch.object(server, "CONFIG_DIR", tmp), mock.patch.object(server, "CONFIG_FILE", str(cfg_path)):
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
                 st = server.AppState()
-                st.host = "192.168.1.88"
-                st.port = 19810
-                st.token = "tok88"
-                st._update_phone_tls("192.168.1.88", 19815, fp1)
-                self.assertEqual(st.phone_tls_cert_sha256.upper(), fp1.upper())
-                self.assertTrue(st.phone_tls_locked)
+                st2 = None
+                try:
+                    st.host = "192.168.1.88"
+                    st.port = 19810
+                    st.token = "tok88"
+                    st._update_phone_tls("192.168.1.88", 19815, fp1)
+                    self.assertEqual(st.phone_tls_cert_sha256, fp1.upper())
+                    self.assertTrue(st.phone_tls_locked)
 
-                # Fingerprint mismatch must be rejected
-                with self.assertRaises(ValueError):
-                    st._update_phone_tls("192.168.1.88", 19815, fp2)
+                    # Fingerprint normalization: colon-separated lowercase matches uppercase lock
+                    colon_fp = ":".join(fp1[i : i + 2] for i in range(0, 64, 2))
+                    st._update_phone_tls("192.168.1.88", 19815, colon_fp)
 
-                # Reload from disk preserves TLS lock fields
-                st2 = server.AppState()
-                st2.load_config()
-                self.assertEqual(st2.phone_tls_port, 19815)
-                self.assertEqual(st2.phone_tls_cert_sha256.upper(), fp1.upper())
-                self.assertTrue(st2.phone_tls_locked)
-                self.assertEqual(st2._phone_tls_host, "192.168.1.88")
+                    # Fingerprint mismatch must be rejected
+                    with self.assertRaises(ValueError):
+                        st._update_phone_tls("192.168.1.88", 19815, fp2)
 
-                # Reset clears all TLS lock fields
-                st2.reset_phone_tls()
-                self.assertEqual(st2.phone_tls_port, 0)
-                self.assertEqual(st2.phone_tls_cert_sha256, "")
-                self.assertFalse(st2.phone_tls_locked)
+                    # Reload from disk preserves TLS lock fields
+                    st2 = server.AppState()
+                    st2.load_config()
+                    self.assertEqual(st2.phone_tls_port, 19815)
+                    self.assertEqual(st2.phone_tls_cert_sha256, fp1.upper())
+                    self.assertTrue(st2.phone_tls_locked)
+                    self.assertEqual(st2._phone_tls_host, "192.168.1.88")
+
+                    # Reset clears all TLS lock fields
+                    st2.reset_phone_tls(save=True)
+                    self.assertEqual(st2.phone_tls_port, 0)
+                    self.assertEqual(st2.phone_tls_cert_sha256, "")
+                    self.assertFalse(st2.phone_tls_locked)
+                finally:
+                    st.shutdown()
+                    if st2 is not None:
+                        st2.shutdown()
+
+    def test_f9c0aa9_h02_android_pair_preserves_pin_on_failure(self) -> None:
+        java = (REPO_ROOT / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(
+            encoding="utf-8"
+        )
+        m_pair = re.search(r"public void pairAndConnect\(.*?\n    \}", java, re.DOTALL)
+        self.assertIsNotNone(m_pair)
+        pair_body = m_pair.group(0)
+        self.assertIn("openPairHttpConnection(host, \"/api/pair\")", pair_body)
+        before_call = pair_body.split("openPairHttpConnection")[0]
+        self.assertNotIn("remove(KEY_TLS_LOCKED)", before_call, "must not erase TLS pin before pair succeeds")
+
+    def test_f9c0aa9_h03_harmony_pair_returns_tls_fields(self) -> None:
+        ets = (REPO_ROOT / "harmony/entry/src/main/ets/core/LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("tlsPort: this.tlsPort,", ets)
+        self.assertIn("tlsCertSha256: this.tlsCertSha256,", ets)
+        self.assertIn("tlsRequired: true", ets)
+
+    def test_f9c0aa9_m02_phone_tls_state_normalization(self) -> None:
+        import phone_tls_state
+
+        fp = "ab" * 32
+        colon = ":".join(fp[i : i + 2] for i in range(0, 64, 2))
+        self.assertEqual(phone_tls_state.normalize_tls_fingerprint(colon), fp.upper())
+        self.assertEqual(phone_tls_state.normalize_tls_fingerprint("not-hex"), "")
+        self.assertEqual(phone_tls_state.normalize_tls_port(70000), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port(-1), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port(19815), 19815)
+
+    def test_f9c0aa9_m03_harmony_post_pair_passes_ca_path(self) -> None:
+        ets = (REPO_ROOT / "harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
+        m_fn = re.search(r"private async postPairHarmony\(.*?\n  \}", ets, re.DOTALL)
+        self.assertIsNotNone(m_fn)
+        self.assertIn("caPath: this.pcTlsCaPath.length > 0 ? this.pcTlsCaPath : undefined", m_fn.group(0))
+
+    def test_f9c0aa9_l02_revoke_saves_when_only_tls_present(self) -> None:
+        import server
+
+        src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn("if had_session or had_tls:", src)
+        self.assertIn("self._phone_tls_host = new_ip", src)
+        self.assertIn("if self._pair_gen != cur_gen:", src)
 
     def test_20af61e_h02_android_tls_pin_lifecycle(self) -> None:
         java = (REPO_ROOT / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(
