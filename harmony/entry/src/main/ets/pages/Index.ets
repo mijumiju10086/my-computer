@@ -2409,12 +2409,7 @@ struct Index {
     this.stopVolumeMouseKeys();
     this.accelTracker.stop();
     this.gyroTracker.stop();
-    if (this.displayChangeCb !== null) {
-      try {
-        display.off('change', this.displayChangeCb);
-      } catch (_offErr) {}
-      this.displayChangeCb = null;
-    }
+    this.detachDisplayChangeListener();
     this.opticalRunning = false;
   }
 

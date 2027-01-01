@@ -3619,7 +3619,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("private attachDisplayChangeListener(): void", idx_ets)
         self.assertIn("private detachDisplayChangeListener(): void", idx_ets)
         self.assertEqual(idx_ets.count("this.attachDisplayChangeListener();"), 2)
-        self.assertEqual(idx_ets.count("this.detachDisplayChangeListener();"), 2)
+        self.assertEqual(idx_ets.count("this.detachDisplayChangeListener();"), 3)
 
         # L3: build_release.ps1 skips WindowsApps python stub and supports python3/py -3
         br_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
@@ -3697,6 +3697,84 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertEqual(resp.get("proto"), 2)
             self.assertEqual(resp.get("nonce"), "nonce_ok_42")
             self.assertTrue(win_net_utils.verify_discovery_payload(resp, expected_nonce="nonce_ok_42"))
+        finally:
+            stop_udp.set()
+            cli.close()
+            th_udp.join(timeout=2.0)
+
+    def test_round49_audit_fixes(self):
+        import json
+        import socket
+        import threading
+        from pathlib import Path
+
+        import discovery_beacon
+        import win_net_utils
+
+        root = Path(__file__).resolve().parents[2]
+
+        # 1. Strict ASCII nonce decoding rejects embedded non-ASCII bytes
+        self.assertIsNone(discovery_beacon._sanitize_nonce(b"abc\xff123"))
+        self.assertIsNone(discovery_beacon._sanitize_nonce(b"\xc2\xa0nonce"))
+        self.assertEqual(discovery_beacon._sanitize_nonce(b"valid-Nonce_99"), "valid-Nonce_99")
+
+        # 2. _ProbeRateLimiter enforces hard cap when all tracked IPs are still fresh
+        lim = discovery_beacon._ProbeRateLimiter(window_s=10.0, max_per_ip=2, max_tracked_ips=3)
+        self.assertTrue(lim.allow("10.0.0.1", now=1.0))
+        self.assertTrue(lim.allow("10.0.0.2", now=1.1))
+        self.assertTrue(lim.allow("10.0.0.3", now=1.2))
+        self.assertFalse(lim.allow("10.0.0.4", now=1.3))
+        self.assertEqual(len(lim._hits), 3)
+        # Existing tracked IP still allowed within per-IP quota
+        self.assertTrue(lim.allow("10.0.0.1", now=1.4))
+        # After window expires, new IP is allowed again
+        self.assertTrue(lim.allow("10.0.0.4", now=12.0))
+
+        # 3. LinkServer releases ctrl counter on auth buffer overflow and auth failure
+        ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertGreaterEqual(ls_ets.count("releaseCtrlConn();"), 5)
+
+        # 4. build_release.ps1 uses Get-Command -All -CommandType Application
+        br_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("Get-Command $cand -All -CommandType Application", br_ps1)
+
+        # 5. Index.ets has only one display.off('change', ...) (inside detachDisplayChangeListener)
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertEqual(idx_ets.count("display.off('change', this.displayChangeCb);"), 1)
+        self.assertEqual(idx_ets.count("this.detachDisplayChangeListener();"), 3)
+
+        # 6. Non-ASCII v2 nonce gets NO UDP reply (strictly dropped)
+        stop_udp = threading.Event()
+        ready_udp = threading.Event()
+        bound_ports = []
+        th_udp = threading.Thread(
+            target=discovery_beacon._run_beacon_cycle,
+            kwargs=dict(
+                app_version="2.2.4",
+                discovery_port=0,
+                sign_fn=win_net_utils.sign_discovery_payload,
+                stop_event=stop_udp,
+                bind_host="127.0.0.1",
+                lan_ip_override="127.0.0.1",
+                tablet_port_override=19801,
+                ready_event=ready_udp,
+                bound_port_out=bound_ports,
+            ),
+            daemon=True,
+        )
+        th_udp.start()
+        self.assertTrue(ready_udp.wait(timeout=2.0))
+        cli = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        cli.settimeout(0.35)
+        try:
+            cli.sendto(b"MYCOMPUTER_DISCOVER_V2 abc\xff123", ("127.0.0.1", bound_ports[0]))
+            with self.assertRaises(socket.timeout):
+                cli.recvfrom(2048)
+            cli.sendto(b"MYCOMPUTER_DISCOVER_V2 strict_ok_7", ("127.0.0.1", bound_ports[0]))
+            data, _ = cli.recvfrom(2048)
+            resp = json.loads(data.decode("utf-8"))
+            self.assertEqual(resp.get("nonce"), "strict_ok_7")
+            self.assertTrue(win_net_utils.verify_discovery_payload(resp, expected_nonce="strict_ok_7"))
         finally:
             stop_udp.set()
             cli.close()

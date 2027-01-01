@@ -60,11 +60,14 @@ Write-Host "  Built: $OutExe ($((Get-Item $OutExe).Length) bytes)"
 Write-Host "[3/5] Running full unit tests and AST static gates..."
 $PyExe = $null
 foreach ($cand in @("python", "python3")) {
-    $cmd = Get-Command $cand -ErrorAction SilentlyContinue
-    if ($cmd -and $cmd.Source -and ($cmd.Source -notmatch "WindowsApps\\python")) {
-        $PyExe = $cmd.Source
-        break
+    $cmds = Get-Command $cand -All -CommandType Application -ErrorAction SilentlyContinue
+    foreach ($cmd in $cmds) {
+        if ($cmd.Source -and ($cmd.Source -notmatch "WindowsApps\\python")) {
+            $PyExe = $cmd.Source
+            break
+        }
     }
+    if ($PyExe) { break }
 }
 if (-not $PyExe) {
     $pyLauncher = Get-Command py -ErrorAction SilentlyContinue

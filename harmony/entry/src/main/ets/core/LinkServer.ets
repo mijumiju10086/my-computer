@@ -947,6 +947,7 @@ export class LinkServer {
           authBuf += chunk;
           if (authBuf.length > 4096) {
             clearTimeout(authTimer);
+            releaseCtrlConn();
             client.close().catch(() => {});
             return;
           }
@@ -1027,6 +1028,7 @@ export class LinkServer {
               }
             });
           } else {
+            releaseCtrlConn();
             client.send({ data: 'ERR\n' }).finally(() => {
               client.close().catch(() => {});
             });

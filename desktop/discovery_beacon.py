@@ -24,16 +24,24 @@ _RATE_MAX_TRACKED_IPS: int = 256
 
 
 class _ProbeRateLimiter:
-    def __init__(self, window_s: float = _RATE_WINDOW_S, max_per_ip: int = _RATE_MAX_PER_IP) -> None:
+    def __init__(
+        self,
+        window_s: float = _RATE_WINDOW_S,
+        max_per_ip: int = _RATE_MAX_PER_IP,
+        max_tracked_ips: int = _RATE_MAX_TRACKED_IPS,
+    ) -> None:
         self.window_s = window_s
         self.max_per_ip = max_per_ip
+        self.max_tracked_ips = max_tracked_ips
         self._hits: Dict[str, Tuple[float, int]] = {}
 
     def allow(self, ip: str, now: Optional[float] = None) -> bool:
         ts = time.monotonic() if now is None else now
-        if len(self._hits) > _RATE_MAX_TRACKED_IPS:
+        if ip not in self._hits and len(self._hits) >= self.max_tracked_ips:
             cutoff = ts - self.window_s
             self._hits = {k: v for k, v in self._hits.items() if v[0] >= cutoff}
+            if len(self._hits) >= self.max_tracked_ips:
+                return False
         rec = self._hits.get(ip)
         if rec is None or (ts - rec[0]) >= self.window_s:
             self._hits[ip] = (ts, 1)
@@ -46,7 +54,10 @@ class _ProbeRateLimiter:
 
 
 def _sanitize_nonce(raw: bytes) -> Optional[str]:
-    text = raw.decode("ascii", errors="ignore").strip()
+    try:
+        text = raw.decode("ascii").strip()
+    except UnicodeDecodeError:
+        return None
     if _NONCE_RE.fullmatch(text):
         return text
     return None
