@@ -2116,6 +2116,138 @@ if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
                 subprocess.run(["cmd", "/c", f'rmdir "{junc_parent}"'], capture_output=True)
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
 
+    def test_round25_real_behavioral_checks(self):
+        import os
+        import re
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+
+        # 1. MyComputerTray.cs: MessageBox.Show must appear only once (inside ShowTrayNotice)
+        tray_src = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertEqual(tray_src.count("MessageBox.Show("), 1)
+        self.assertGreaterEqual(tray_src.count("ShowTrayNotice("), 4)
+
+        # 2. vdd_manager.py: taskkill process tree + Dispose + OpenExisting fail-closed + no bare DisplaySwitch.exe
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+        self.assertIn("taskkill.exe", vdd_src)
+        self.assertIn("/PID $($p.Id) /T /F", vdd_src)
+        self.assertIn("$p.Dispose()", vdd_src)
+        self.assertIn("Mutex]::OpenExisting('Global\\\\MyComputer_VddInstall_v1'", vdd_src)
+        self.assertIn("catch [System.Threading.WaitHandleCannotBeOpenedException]", vdd_src)
+        self.assertIn("Write-ExitStatus 7", vdd_src)
+        # Ensure no bare DisplaySwitch.exe invocation remains (only System32\\DisplaySwitch.exe or comments/docstrings)
+        bare_ds = [
+            ln.strip()
+            for ln in vdd_src.splitlines()
+            if "DisplaySwitch.exe" in ln
+            and "System32" not in ln
+            and not ln.strip().startswith("#")
+            and not ln.strip().startswith('"""')
+        ]
+        self.assertEqual(bare_ds, [], msg=f"Found bare DisplaySwitch.exe references: {bare_ds}")
+
+        # Mock behavioral check for _run_display_switch_internal & restore_single_display
+        import vdd_manager
+        if vdd_manager.IS_WINDOWS:
+            with mock.patch.object(vdd_manager.subprocess, "run") as mrun:
+                mrun.return_value = mock.Mock(returncode=2)
+                r_nz = vdd_manager.restore_single_display()
+                self.assertFalse(r_nz.get("ok"))
+                self.assertIn("2", r_nz.get("error", ""))
+                called_cmd = mrun.call_args[0][0]
+                self.assertTrue(called_cmd[0].lower().endswith(r"\system32\displayswitch.exe"))
+                self.assertEqual(called_cmd[1], "/internal")
+
+                mrun.side_effect = subprocess.TimeoutExpired(cmd=called_cmd, timeout=8.0)
+                r_to = vdd_manager.restore_single_display()
+                self.assertFalse(r_to.get("ok"))
+                self.assertIn("None", r_to.get("error", ""))
+
+        # 3. ui/index.html: loadVddStatus returns d/null and runVddAction stops on non-zero lastInstallExitCode
+        ui_src = (root / "desktop" / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("return d;", ui_src)
+        self.assertIn("const st = await loadVddStatus();", ui_src)
+        self.assertIn("st.lastInstallExitCode", ui_src)
+        self.assertIn("ec !== null && ec !== undefined && ec !== 0", ui_src)
+
+        # 4. build_release.ps1: backup destination reparse check & real ReadOnly attribute restoration on locked target
+        rel_ps = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("Assert-NoReparsePointInPath -targetPath $bakPath -rootBoundary $BackupSyncDir", rel_ps)
+        self.assertIn("Assert-NoReparsePointInPath -targetPath $manifestBak -rootBoundary $BackupSyncDir", rel_ps)
+        self.assertIn("$clearedReadOnly", rel_ps)
+        self.assertIn("$origAttrs", rel_ps)
+
+        if os.name == "nt":
+            # Extract real functions directly from scripts/build_release.ps1
+            m_reparse = re.search(
+                r"(function Assert-NoReparsePointInPath\([^\n]+\n(?:    .*\n|\s*\n)*\})",
+                rel_ps,
+            )
+            m_replace = re.search(
+                r"(function Replace-FileAtomic\([^\n]+\n(?:    .*\n|\s*\n)*\})",
+                rel_ps,
+            )
+            self.assertIsNotNone(m_reparse, "Could not extract Assert-NoReparsePointInPath")
+            self.assertIsNotNone(m_replace, "Could not extract Replace-FileAtomic")
+            fn_reparse = m_reparse.group(1)
+            fn_replace = m_replace.group(1)
+
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                real_dir = td_p / "real_bak"
+                real_dir.mkdir()
+                junc_bak = td_p / "junc_bak"
+                bak_file = junc_bak / "sub" / "a.bin"
+                locked_target = td_p / "locked_ro.txt"
+                locked_tmp = td_p / "locked_ro.txt.tmp"
+                locked_target.write_text("old", encoding="utf-8")
+                locked_tmp.write_text("new", encoding="utf-8")
+
+                ps_test = f"""
+$ErrorActionPreference = 'Stop'
+{fn_reparse}
+{fn_replace}
+
+# A. Backup destination inside junction must be blocked
+cmd /c "mklink /J `"$('{junc_bak}')`" `"$('{real_dir}')`"" | Out-Null
+$juncBlocked = $false
+try {{
+    Assert-NoReparsePointInPath -targetPath '{bak_file}' -rootBoundary '{junc_bak}'
+}} catch {{
+    $juncBlocked = $true
+}}
+if (-not $juncBlocked) {{ throw 'Expected backup junction destination to be blocked' }}
+
+# B. ReadOnly attribute must be restored when Replace-FileAtomic fails on a locked file
+[System.IO.File]::SetAttributes('{locked_target}', [System.IO.FileAttributes]::ReadOnly)
+$fs = [System.IO.File]::Open('{locked_target}', [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+$failed = $false
+try {{
+    Replace-FileAtomic -tmpPath '{locked_tmp}' -targetPath '{locked_target}'
+}} catch {{
+    $failed = $true
+}} finally {{
+    $fs.Dispose()
+}}
+if (-not $failed) {{ throw 'Expected Replace-FileAtomic to fail on locked file' }}
+$attrsAfter = [System.IO.File]::GetAttributes('{locked_target}')
+if (-not ($attrsAfter -band [System.IO.FileAttributes]::ReadOnly)) {{
+    throw "ReadOnly attribute was NOT restored after failed replace: $attrsAfter"
+}}
+# Clear ReadOnly so TemporaryDirectory cleanup succeeds
+[System.IO.File]::SetAttributes('{locked_target}', [System.IO.FileAttributes]::Normal)
+"""
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps_test],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                subprocess.run(["cmd", "/c", f'rmdir "{junc_bak}"'], capture_output=True)
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

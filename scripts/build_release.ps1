@@ -158,13 +158,17 @@ function Assert-NoReparsePointInPath([string]$targetPath, [string]$rootBoundary)
     }
 }
 function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
+    $clearedReadOnly = $false
+    $origAttrs = $null
     if ((Test-Path -LiteralPath $targetPath)) {
         $existingItem = Get-Item -LiteralPath $targetPath -Force
         if ($existingItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
             throw "Refusing to replace symlink/reparse point: $targetPath"
         }
         if ($existingItem.Attributes -band [System.IO.FileAttributes]::ReadOnly) {
-            [System.IO.File]::SetAttributes($targetPath, ($existingItem.Attributes -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+            $origAttrs = $existingItem.Attributes
+            [System.IO.File]::SetAttributes($targetPath, ($origAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+            $clearedReadOnly = $true
         }
     }
     $delaysMs = @(150, 300, 500)
@@ -177,9 +181,17 @@ function Replace-FileAtomic([string]$tmpPath, [string]$targetPath) {
             return
         } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
             if ($attempt -ge $delaysMs.Count) {
+                if ($clearedReadOnly -and (Test-Path -LiteralPath $targetPath)) {
+                    try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
+                }
                 throw
             }
             Start-Sleep -Milliseconds $delaysMs[$attempt]
+        } catch {
+            if ($clearedReadOnly -and (Test-Path -LiteralPath $targetPath)) {
+                try { [System.IO.File]::SetAttributes($targetPath, $origAttrs) } catch { }
+            }
+            throw
         }
     }
 }
@@ -272,11 +284,13 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     $createdNewRels = @()
     foreach ($item in $syncMap) {
         $dstPath = Join-Path $InstalledDir $item.Rel
-        if (Test-Path $dstPath) {
+        if (Test-Path -LiteralPath $dstPath) {
+            Assert-NoReparsePointInPath -targetPath $dstPath -rootBoundary $InstalledDir
             $bakPath = Join-Path $BackupSyncDir $item.Rel
+            Assert-NoReparsePointInPath -targetPath $bakPath -rootBoundary $BackupSyncDir
             New-Item -ItemType Directory -Path (Split-Path -Parent $bakPath) -Force | Out-Null
-            Copy-Item -Path $dstPath -Destination $bakPath -Force
-            $backedUpHashes[$item.Rel] = (Get-FileHash -Path $bakPath -Algorithm SHA256).Hash
+            Copy-Item -LiteralPath $dstPath -Destination $bakPath -Force
+            $backedUpHashes[$item.Rel] = (Get-FileHash -LiteralPath $bakPath -Algorithm SHA256).Hash
             $backedUpRels += $item.Rel
         } else {
             $createdNewRels += $item.Rel
@@ -284,11 +298,13 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     }
     $manifestPath = Join-Path $InstalledDir "install-manifest.json"
     $manifestBak = Join-Path $BackupSyncDir "install-manifest.json"
-    $manifestExisted = Test-Path $manifestPath
+    $manifestExisted = Test-Path -LiteralPath $manifestPath
     $manifestBakHash = $null
     if ($manifestExisted) {
-        Copy-Item -Path $manifestPath -Destination $manifestBak -Force
-        $manifestBakHash = (Get-FileHash -Path $manifestBak -Algorithm SHA256).Hash
+        Assert-NoReparsePointInPath -targetPath $manifestPath -rootBoundary $InstalledDir
+        Assert-NoReparsePointInPath -targetPath $manifestBak -rootBoundary $BackupSyncDir
+        Copy-Item -LiteralPath $manifestPath -Destination $manifestBak -Force
+        $manifestBakHash = (Get-FileHash -LiteralPath $manifestBak -Algorithm SHA256).Hash
     }
 
     $runningTray = Get-Process -Name "My Computer" -ErrorAction SilentlyContinue

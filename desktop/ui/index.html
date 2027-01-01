@@ -2236,8 +2236,10 @@ async function loadVddStatus() {
       if (chk && typeof d.autoRestoreOnDisconnect === 'boolean') {
         chk.checked = d.autoRestoreOnDisconnect;
       }
+      return d;
     }
   } catch (_) {}
+  return null;
 }
 setTimeout(loadVddStatus, 1200);
 
@@ -2258,9 +2260,10 @@ async function runVddAction(action, extra) {
         let tries = 0;
         _vddPollTimer = setInterval(async () => {
           tries += 1;
-          await loadVddStatus();
-          const b = document.getElementById('vddStatusBadge');
-          if ((b && b.textContent && b.textContent.includes('已开启拓展屏')) || tries >= 10) {
+          const st = await loadVddStatus();
+          const ec = st ? st.lastInstallExitCode : null;
+          const done = st && (st.extendedActive || (ec !== null && ec !== undefined && ec !== 0));
+          if (done || tries >= 10) {
             clearInterval(_vddPollTimer);
             _vddPollTimer = null;
           }

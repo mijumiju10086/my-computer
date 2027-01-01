@@ -822,12 +822,7 @@ namespace MyComputerApp
                         }
                         else if (!errorShown)
                         {
-                            MessageBox.Show(
-                                "My Computer 后台服务启动超时（127.0.0.1:19800 未监听），请右键托盘图标点击「重启后台服务」后重试。",
-                                "My Computer",
-                                MessageBoxButtons.OK,
-                                MessageBoxIcon.Warning
-                            );
+                            ShowTrayNotice("My Computer 后台服务启动超时（127.0.0.1:19800 未监听），请右键托盘图标点击「重启后台服务」后重试。", MessageBoxIcon.Warning);
                         }
                     }
                     finally
@@ -887,12 +882,7 @@ namespace MyComputerApp
                             if (!WaitForServerPort(2500, null) && !IsServerHttpReady() && showErrorDialog)
                             {
                                 errorShown = true;
-                                MessageBox.Show(
-                                    "My Computer 后台服务正在启动或等待互斥锁超时，请稍候重试。",
-                                    "My Computer",
-                                    MessageBoxButtons.OK,
-                                    MessageBoxIcon.Information
-                                );
+                                ShowTrayNotice("My Computer 后台服务正在启动或等待互斥锁超时，请稍候重试。", MessageBoxIcon.Information);
                             }
                             return;
                         }
@@ -910,12 +900,7 @@ namespace MyComputerApp
                                 if (showErrorDialog && !string.IsNullOrEmpty(errMsg))
                                 {
                                     errorShown = true;
-                                    MessageBox.Show(
-                                        errMsg,
-                                        "My Computer",
-                                        MessageBoxButtons.OK,
-                                        MessageBoxIcon.Warning
-                                    );
+                                    ShowTrayNotice(errMsg, MessageBoxIcon.Warning);
                                 }
                                 return;
                             }

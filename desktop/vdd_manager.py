@@ -331,17 +331,29 @@ function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeo
     $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
     $p = New-Object System.Diagnostics.Process
     $p.StartInfo = $psi
-    [void]$p.Start()
-    $outTask = $p.StandardOutput.ReadToEndAsync()
-    $errTask = $p.StandardError.ReadToEndAsync()
-    if (-not $p.WaitForExit($timeoutSec * 1000)) {{
-        try {{ $p.Kill() }} catch {{ }}
-        return @{{ ExitCode = -1; Output = "TIMEOUT after ${{timeoutSec}}s"; StdErr = "" }}
+    try {{
+        [void]$p.Start()
+        $outTask = $p.StandardOutput.ReadToEndAsync()
+        $errTask = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit($timeoutSec * 1000)) {{
+            try {{
+                $tk = Join-Path $env:SystemRoot 'System32\\taskkill.exe'
+                $tkPsi = New-Object System.Diagnostics.ProcessStartInfo($tk, "/PID $($p.Id) /T /F")
+                $tkPsi.CreateNoWindow = $true
+                $tkPsi.UseShellExecute = $false
+                $tkP = [System.Diagnostics.Process]::Start($tkPsi)
+                if ($tkP) {{ try {{ [void]$tkP.WaitForExit(3000) }} finally {{ $tkP.Dispose() }} }}
+            }} catch {{ }}
+            try {{ if (-not $p.HasExited) {{ $p.Kill() }} }} catch {{ }}
+            return @{{ ExitCode = -1; Output = "TIMEOUT after ${{timeoutSec}}s"; StdErr = "" }}
+        }}
+        $p.WaitForExit()
+        $stdout = try {{ $outTask.Result }} catch {{ "" }}
+        $stderr = try {{ $errTask.Result }} catch {{ "" }}
+        return @{{ ExitCode = $p.ExitCode; Output = ($stdout + "`n" + $stderr).Trim(); StdErr = $stderr }}
+    }} finally {{
+        $p.Dispose()
     }}
-    $p.WaitForExit()
-    $stdout = try {{ $outTask.Result }} catch {{ "" }}
-    $stderr = try {{ $errTask.Result }} catch {{ "" }}
-    return @{{ ExitCode = $p.ExitCode; Output = ($stdout + "`n" + $stderr).Trim(); StdErr = $stderr }}
 }}
 $pnputilExe = Join-Path $env:SystemRoot 'System32\\pnputil.exe'
 $displaySwitchExe = Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe'
@@ -356,8 +368,17 @@ $vddLockSec.AddAccessRule((New-Object System.Security.AccessControl.MutexAccessR
 try {{
     $vddLock = New-Object System.Threading.Mutex($false, 'Global\\MyComputer_VddInstall_v1', [ref]$vddLockCreated, $vddLockSec)
 }} catch [System.UnauthorizedAccessException] {{
-    Log "Global VDD lock access denied; falling back to Local mutex"
-    $vddLock = New-Object System.Threading.Mutex($false, 'Local\\MyComputer_VddInstall_v1', [ref]$vddLockCreated)
+    Log "Global VDD lock access denied; trying OpenExisting..."
+    try {{
+        $vddLock = [System.Threading.Mutex]::OpenExisting('Global\\MyComputer_VddInstall_v1', [System.Security.AccessControl.MutexRights]::Modify -bor [System.Security.AccessControl.MutexRights]::Synchronize)
+    }} catch [System.Threading.WaitHandleCannotBeOpenedException] {{
+        Log "Global VDD lock does not exist; falling back to Local mutex"
+        $vddLock = New-Object System.Threading.Mutex($false, 'Local\\MyComputer_VddInstall_v1', [ref]$vddLockCreated)
+    }} catch {{
+        Log "Global VDD lock OpenExisting failed (fail-closed): $($_.Exception.Message)"
+        Write-ExitStatus 7 "VDD mutex access error: $($_.Exception.Message)" $null $false $null $null
+        exit 7
+    }}
 }}
 $vddLockAcquired = $false
 try {{
@@ -867,7 +888,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                 ps_enable = "; ".join(
                     f"Enable-PnpDevice -InstanceId '{i}' -Confirm:$false -ErrorAction SilentlyContinue"
                     for i in ids
-                ) + "; Start-Sleep -Milliseconds 800; DisplaySwitch.exe /extend"
+                ) + "; Start-Sleep -Milliseconds 800; & (Join-Path $env:SystemRoot 'System32\\DisplaySwitch.exe') /extend"
                 encoded_enable = _encode_ps_command(ps_enable)
                 subprocess.Popen(
                     [
@@ -906,13 +927,32 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
         return {"ok": False, "extended": False, "error": str(exc)}
 
 
+def _run_display_switch_internal(timeout: float = 8.0) -> Optional[int]:
+    """Run System32 DisplaySwitch.exe /internal with absolute path and timeout."""
+    if not IS_WINDOWS:
+        return None
+    ds_exe = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "DisplaySwitch.exe")
+    try:
+        res = subprocess.run(
+            [ds_exe, "/internal"],
+            capture_output=True,
+            timeout=timeout,
+            creationflags=CREATE_NO_WINDOW,
+        )
+        return int(res.returncode)
+    except Exception:
+        return None
+
+
 def restore_single_display() -> Dict[str, Any]:
     """Restore Windows to single primary display (/internal) so cursor is never lost."""
     global _EXTENDED_BY_APP, _DISCONNECT_TIMER
     if not IS_WINDOWS:
         return {"ok": False, "error": "仅支持 Windows 系统"}
     try:
-        subprocess.Popen(["DisplaySwitch.exe", "/internal"], creationflags=CREATE_NO_WINDOW)
+        rc = _run_display_switch_internal(timeout=8.0)
+        if rc is None or rc != 0:
+            return {"ok": False, "error": f"恢复单屏失败（DisplaySwitch 退出码 {rc}）"}
         with _STATE_LOCK:
             _EXTENDED_BY_APP = False
             if _DISCONNECT_TIMER is not None:
