@@ -541,14 +541,11 @@ public class TabletPointerReceiver {
             public void run() {
                 HttpURLConnection conn = null;
                 try {
-                    String prevHost = sanitizeHost(prefs.getString(KEY_HOST, ""));
-                    if (!prevHost.isEmpty() && !prevHost.equals(host)) {
-                        prefs.edit()
-                                .remove(KEY_TLS_PORT)
-                                .remove(KEY_TLS_SHA256)
-                                .remove(KEY_TLS_LOCKED)
-                                .apply();
-                    }
+                    prefs.edit()
+                            .remove(KEY_TLS_PORT)
+                            .remove(KEY_TLS_SHA256)
+                            .remove(KEY_TLS_LOCKED)
+                            .apply();
                     conn = openPhoneHttpConnection(host, "/api/pair");
                     conn.setInstanceFollowRedirects(false);
                     conn.setRequestMethod("POST");
@@ -633,6 +630,14 @@ public class TabletPointerReceiver {
             emitStatus();
             return;
         }
+        String prevHost = sanitizeHost(prefs.getString(KEY_HOST, ""));
+        if (!prevHost.isEmpty() && !prevHost.equals(host)) {
+            prefs.edit()
+                    .remove(KEY_TLS_PORT)
+                    .remove(KEY_TLS_SHA256)
+                    .remove(KEY_TLS_LOCKED)
+                    .apply();
+        }
         prefs.edit().putString(KEY_HOST, host).apply();
         activeHost = host;
         lastError = "";
@@ -645,11 +650,6 @@ public class TabletPointerReceiver {
         closeActiveSockets();
         connected = false;
         transport = "offline";
-        prefs.edit()
-                .remove(KEY_TLS_PORT)
-                .remove(KEY_TLS_SHA256)
-                .remove(KEY_TLS_LOCKED)
-                .apply();
         TabletCursorService svc = TabletCursorService.getInstance();
         if (svc != null) {
             svc.handleReleaseAll();

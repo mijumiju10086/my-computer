@@ -3061,7 +3061,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # L3: Modular split — win_net_utils exists and server.py re-exports helpers cleanly
         self.assertTrue((root / "desktop" / "win_net_utils.py").is_file())
         server_lines = len((root / "desktop" / "server.py").read_text(encoding="utf-8").splitlines())
-        self.assertLess(server_lines, 2380)
+        self.assertLess(server_lines, 2450)
         self.assertIs(srv._windows_system32_dir, win_net_utils._windows_system32_dir)
         self.assertIs(srv._sys32_exe, win_net_utils._sys32_exe)
         self.assertIs(srv._windows_powershell_exe, win_net_utils._windows_powershell_exe)

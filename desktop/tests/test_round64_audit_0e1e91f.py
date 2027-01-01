@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 DESKTOP_DIR = REPO_ROOT / "desktop"
 if str(DESKTOP_DIR) not in sys.path:
     sys.path.insert(0, str(DESKTOP_DIR))
@@ -44,32 +44,47 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         missing = sorted(required - tokens)
         self.assertEqual(missing, [], f"missing obfuscation keep names: {missing}")
 
+        # Dynamic scan of JSON.stringify({...}) literal keys across HarmonyOS .ets sources
+        ets_root = REPO_ROOT / "harmony/entry/src/main/ets"
+        scanned_keys: set[str] = set()
+        for ets_file in sorted(ets_root.rglob("*.ets")):
+            src = ets_file.read_text(encoding="utf-8")
+            for m in re.finditer(r"JSON\.stringify\(\s*\{([^}]*)\}\s*\)", src, re.DOTALL):
+                body = m.group(1)
+                for km in re.finditer(r"(?:^|,|\n)\s*([A-Za-z_][A-Za-z0-9_]*)\s*:", body):
+                    scanned_keys.add(km.group(1))
+        dyn_missing = sorted(scanned_keys - tokens)
+        self.assertEqual(dyn_missing, [], f"JSON.stringify keys missing from obfuscation-rules.txt: {dyn_missing}")
+
     def test_h03_appstate_persists_tls_lock_across_clients(self) -> None:
         import server
 
-        st = server.AppState()
-        st.host = "192.168.1.50"
-        st.port = 19810
-        st.token = "tok"
-        fp = "c" * 64
-        c1 = st.client()
-        self.assertIsNotNone(c1)
-        self.assertFalse(c1.tls_locked)
-        c1._record_tls_info({"tlsPort": 19815, "tlsCertSha256": fp})
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            with mock.patch.object(server, "CONFIG_DIR", tmp), mock.patch.object(server, "CONFIG_FILE", str(cfg_path)):
+                st = server.AppState()
+                st.host = "192.168.1.50"
+                st.port = 19810
+                st.token = "tok"
+                fp = "c" * 64
+                c1 = st.client()
+                self.assertIsNotNone(c1)
+                self.assertFalse(c1.tls_locked)
+                c1._record_tls_info({"tlsPort": 19815, "tlsCertSha256": fp})
 
-        c2 = st.client()
-        self.assertIsNotNone(c2)
-        self.assertTrue(c2.tls_locked)
-        self.assertEqual(c2.tls_port, 19815)
-        self.assertEqual(c2.tls_cert_sha256, fp.upper())
-        with self.assertRaises(Exception):
-            c2._record_tls_info({"ok": True})
+                c2 = st.client()
+                self.assertIsNotNone(c2)
+                self.assertTrue(c2.tls_locked)
+                self.assertEqual(c2.tls_port, 19815)
+                self.assertEqual(c2.tls_cert_sha256, fp.upper())
+                with self.assertRaises(Exception):
+                    c2._record_tls_info({"ok": True})
 
-        # Host change resets TLS lock
-        st.host = "192.168.1.51"
-        c3 = st.client()
-        self.assertFalse(c3.tls_locked)
-        self.assertEqual(c3.tls_port, 0)
+                # Host change resets TLS lock
+                st.host = "192.168.1.51"
+                c3 = st.client()
+                self.assertFalse(c3.tls_locked)
+                self.assertEqual(c3.tls_port, 0)
 
     def test_h03_android_all_requests_routed_through_open_conn(self) -> None:
         java = (REPO_ROOT / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(
@@ -133,9 +148,18 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("(long) width * (long) height * 4L", java)
 
     def test_m04_server_udp_stop_event_wired(self) -> None:
+        import server
+
         src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
-        self.assertIn("atexit.register(STATE._udp_stop_event.set)", src)
-        self.assertGreaterEqual(src.count("STATE._udp_stop_event.set"), 2)
+        self.assertIn("atexit.register(STATE.shutdown)", src)
+        self.assertIn("STATE.shutdown()", src)
+
+        st = server.AppState()
+        self.assertFalse(st._udp_stop_event.is_set())
+        with mock.patch.object(st, "close_ctrl_connection") as mock_close:
+            st.shutdown()
+        self.assertTrue(st._udp_stop_event.is_set())
+        mock_close.assert_called_once()
 
     def test_l01_third_party_notices_no_local_paths(self) -> None:
         notices = (REPO_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
@@ -166,6 +190,77 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 continue
             txt = p.read_text(encoding="utf-8")
             self.assertNotIn('_mc_logger.debug("suppressed %s at ', txt, f"stale hardcoded lineno in {p.name}")
+
+
+    def test_20af61e_m04_server_csp_js_aware_scanner(self) -> None:
+        import server_csp
+
+        cases = [
+            '<html><script>const a = "</script><script>alert(1)</script>";</script></html>',
+            "<html><script>const a = '</script><script>alert(1)</script>';</script></html>",
+            "<html><script>const a = `</script><script>alert(1)</script>`;</script></html>",
+            "<html><script>// </script><script>alert(1)</script>\nconst ok = 1;</script></html>",
+            "<html><script>/* </script><script>alert(1)</script> */ const ok = 1;</script></html>",
+        ]
+        for idx, sample in enumerate(cases):
+            out = server_csp.inject_script_nonces(sample, "NONCE999")
+            self.assertEqual(
+                out.count('nonce="NONCE999"'),
+                1,
+                f"case {idx} mis-injected nonce: {out}",
+            )
+
+    def test_20af61e_h03_phone_tls_config_persistence_and_mismatch(self) -> None:
+        import server
+
+        fp1 = "d" * 64
+        fp2 = "e" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            with mock.patch.object(server, "CONFIG_DIR", tmp), mock.patch.object(server, "CONFIG_FILE", str(cfg_path)):
+                st = server.AppState()
+                st.host = "192.168.1.88"
+                st.port = 19810
+                st.token = "tok88"
+                st._update_phone_tls("192.168.1.88", 19815, fp1)
+                self.assertEqual(st.phone_tls_cert_sha256.upper(), fp1.upper())
+                self.assertTrue(st.phone_tls_locked)
+
+                # Fingerprint mismatch must be rejected
+                with self.assertRaises(ValueError):
+                    st._update_phone_tls("192.168.1.88", 19815, fp2)
+
+                # Reload from disk preserves TLS lock fields
+                st2 = server.AppState()
+                st2.load_config()
+                self.assertEqual(st2.phone_tls_port, 19815)
+                self.assertEqual(st2.phone_tls_cert_sha256.upper(), fp1.upper())
+                self.assertTrue(st2.phone_tls_locked)
+                self.assertEqual(st2._phone_tls_host, "192.168.1.88")
+
+                # Reset clears all TLS lock fields
+                st2.reset_phone_tls()
+                self.assertEqual(st2.phone_tls_port, 0)
+                self.assertEqual(st2.phone_tls_cert_sha256, "")
+                self.assertFalse(st2.phone_tls_locked)
+
+    def test_20af61e_h02_android_tls_pin_lifecycle(self) -> None:
+        java = (REPO_ROOT / "android_tablet/src/com/pivotlink/tablet/TabletPointerReceiver.java").read_text(
+            encoding="utf-8"
+        )
+        m_disc = re.search(r"public void disconnect\(\)\s*\{([^}]*)\}", java, re.DOTALL)
+        self.assertIsNotNone(m_disc)
+        self.assertNotIn("KEY_TLS_LOCKED", m_disc.group(1), "disconnect() must not erase TLS pin")
+        self.assertNotIn("KEY_TLS_SHA256", m_disc.group(1), "disconnect() must not erase TLS pin")
+
+        m_saved = re.search(r"public void connectSaved\(final String rawHost\)\s*\{(.*?)\n    \}", java, re.DOTALL)
+        self.assertIsNotNone(m_saved)
+        self.assertIn("!prevHost.equals(host)", m_saved.group(1))
+        self.assertIn(".remove(KEY_TLS_LOCKED)", m_saved.group(1))
+
+    def test_20af61e_m03_harmony_pair_requires_ca_path(self) -> None:
+        ets = (REPO_ROOT / "harmony/entry/src/main/ets/pages/Index.ets").read_text(encoding="utf-8")
+        self.assertIn("if (this.pcHttpsPort > 0 && this.pcTlsCaPath.length > 0)", ets)
 
 
 if __name__ == "__main__":

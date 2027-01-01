@@ -7,7 +7,7 @@ import subprocess
 import sys
 import unittest
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 DESKTOP_DIR = REPO_ROOT / "desktop"
 if str(DESKTOP_DIR) not in sys.path:
     sys.path.insert(0, str(DESKTOP_DIR))

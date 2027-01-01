@@ -548,6 +548,10 @@ class AppState:
             self.auto_clipboard = bool(cfg.get("auto_clipboard", True))
             self.auto_send_copied_files = bool(cfg.get("auto_send_copied_files", False))
             self.auto_receive_phone_files = bool(cfg.get("auto_receive_phone_files", True))
+            self.phone_tls_port = int(cfg.get("phone_tls_port", 0) or 0)
+            self.phone_tls_cert_sha256 = str(cfg.get("phone_tls_cert_sha256", "") or "")
+            self.phone_tls_locked = bool(cfg.get("phone_tls_locked", False))
+            self._phone_tls_host = str(cfg.get("phone_tls_host", "") or "")
             cm = str(cfg.get("ctrl_mode", "usb")).lower()
             self.ctrl_mode = cm if cm in ("usb", "wifi") else "usb"
             # Seamless migration: encrypt legacy plaintext token into %LOCALAPPDATA%\MyComputer\config.json
@@ -579,6 +583,10 @@ class AppState:
             "auto_send_copied_files": self.auto_send_copied_files,
             "auto_receive_phone_files": self.auto_receive_phone_files,
             "ctrl_mode": self.ctrl_mode,
+            "phone_tls_port": self.phone_tls_port,
+            "phone_tls_cert_sha256": self.phone_tls_cert_sha256,
+            "phone_tls_locked": self.phone_tls_locked,
+            "phone_tls_host": self._phone_tls_host,
         }
         os.makedirs(CONFIG_DIR, exist_ok=True)
         tmp_path = f"{CONFIG_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -630,10 +638,17 @@ class AppState:
         with self.lock:
             if self.host != host:
                 return
+            if self.phone_tls_locked and self._phone_tls_host == host and self.phone_tls_cert_sha256:
+                if not hmac.compare_digest(self.phone_tls_cert_sha256, cert_sha256):
+                    raise ValueError("phone TLS certificate fingerprint changed after lock")
             self.phone_tls_port = int(tls_port)
             self.phone_tls_cert_sha256 = cert_sha256
             self.phone_tls_locked = True
             self._phone_tls_host = host
+            try:
+                self.save_config()
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def reset_phone_tls(self) -> None:
         with self.lock:
@@ -641,6 +656,10 @@ class AppState:
             self.phone_tls_cert_sha256 = ""
             self.phone_tls_locked = False
             self._phone_tls_host = ""
+
+    def shutdown(self) -> None:
+        self._udp_stop_event.set()
+        self.close_ctrl_connection()
 
     def client(self) -> Optional[PivotLinkClient]:
         with self.lock:
@@ -834,7 +853,20 @@ class AppState:
                                 continue
                             if not self.device_name or not dev_name or dev_name != self.device_name:
                                 continue
-                            probe = PivotLinkClient(new_ip, new_port, self.token).pull_clipboard()
+                            # Roam safely: probe unauth /api/info first; never send token over raw HTTP when TLS is locked
+                            roam_cli = PivotLinkClient(
+                                new_ip,
+                                new_port,
+                                "",
+                                tls_port=self.phone_tls_port if self.phone_tls_locked else 0,
+                                tls_cert_sha256=self.phone_tls_cert_sha256 if self.phone_tls_locked else "",
+                                require_tls=self.phone_tls_locked,
+                            )
+                            info_probe = roam_cli.get_info()
+                            if not info_probe.get("ok"):
+                                continue
+                            roam_cli.token = self.token
+                            probe = roam_cli.pull_clipboard()
                             if probe.get("ok"):
                                 with self.lock:
                                     self.host = new_ip
@@ -1249,6 +1281,10 @@ def _revoke_harmony_session(did: str = "") -> bool:
         STATE.battery = None
         STATE.charging = False
         STATE.close_ctrl_connection()
+        STATE.phone_tls_port = 0
+        STATE.phone_tls_cert_sha256 = ""
+        STATE.phone_tls_locked = False
+        STATE._phone_tls_host = ""
         if had_session:
             STATE.save_config()
     return had_session
@@ -1754,12 +1790,18 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             try:
                 res = cli.pair(pin)
                 if res.get("ok"):
+                    STATE.reset_phone_tls()
                     with STATE.lock:
                         STATE._pair_gen += 1
                         STATE.close_ctrl_connection()
                         STATE.host = host
                         STATE.port = port
                         STATE.token = cli.token
+                        if cli.tls_locked:
+                            STATE.phone_tls_port = cli.tls_port
+                            STATE.phone_tls_cert_sha256 = cli.tls_cert_sha256
+                            STATE.phone_tls_locked = True
+                            STATE._phone_tls_host = host
                         STATE.device_name = str(res.get("device", host))
                         STATE.online = True
                         STATE.auth_expired = False
@@ -1779,6 +1821,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/unpair":
+            STATE.reset_phone_tls()
             with STATE.lock:
                 STATE._pair_gen += 1
                 STATE.token = ""
@@ -2363,14 +2406,14 @@ def main() -> None:
         print(f"Unified Companion Server skipped: {e}", flush=True)
     port = int(os.environ.get("PIVOTLINK_UI_PORT", "19800"))
     srv = ThreadedHTTPServer(("127.0.0.1", port), PivotLinkHandler)
-    atexit.register(STATE._udp_stop_event.set)
+    atexit.register(STATE.shutdown)
     print(f"PivotLink Desktop running at http://127.0.0.1:{port}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        STATE._udp_stop_event.set()
+        STATE.shutdown()
         srv.server_close()
 
 

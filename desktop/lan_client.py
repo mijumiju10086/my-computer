@@ -207,6 +207,7 @@ class PivotLinkClient:
         res = self._request_json("POST", "/api/pair", {"pin": pin.strip(), "name": name})
         if res.get("ok") and res.get("token"):
             self.token = str(res["token"])
+            self._record_tls_info(res)
         return res
 
     def push_clipboard(self, text: str) -> Dict[str, Any]:

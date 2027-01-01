@@ -35,16 +35,29 @@ class TestUiGeometryRegression(unittest.TestCase):
             raw_gz = resp.read()
             self.assertLess(len(raw_gz), 100_000)
             decompressed = gzip.decompress(raw_gz)
+            csp_hdr = resp.headers.get("Content-Security-Policy", "")
 
         repo_tablet_path = os.path.join(REPO_ROOT, "desktop", "ui", "tablet.html")
         with open(repo_tablet_path, "rb") as f:
             repo_tablet = f.read()
+        tablet_text = decompressed.decode("utf-8")
+        # Live server injects a per-response CSP nonce into <script> tags
+        import re as _re
+        m_nonce = _re.search(r"'nonce-([^']+)'", csp_hdr)
+        if m_nonce:
+            nonce_val = m_nonce.group(1)
+            self.assertIn(f'<script nonce="{nonce_val}">', tablet_text)
+            normalized = _re.sub(
+                rf'<script nonce="{_re.escape(nonce_val)}">',
+                "<script>",
+                tablet_text,
+            ).encode("utf-8")
+        else:
+            normalized = decompressed
         self.assertEqual(
-            hashlib.sha256(decompressed).hexdigest(),
+            hashlib.sha256(normalized).hexdigest(),
             hashlib.sha256(repo_tablet).hexdigest(),
         )
-
-        tablet_text = decompressed.decode("utf-8")
         for marker in (
             "connDiagCard",
             "connDiagLine",

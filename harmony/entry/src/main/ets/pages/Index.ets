@@ -1469,7 +1469,7 @@ struct Index {
       }
       const hostOnly: string = rawHost.includes(':') ? rawHost.split(':')[0] : rawHost;
       const candidates: string[] = [];
-      if (this.pcHttpsPort > 0) {
+      if (this.pcHttpsPort > 0 && this.pcTlsCaPath.length > 0) {
         candidates.push(`https://${hostOnly}:${this.pcHttpsPort}`);
       }
       candidates.push(rawHost.includes(':') ? `http://${rawHost}` : `http://${rawHost}:19801`);

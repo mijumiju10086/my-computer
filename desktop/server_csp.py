@@ -12,10 +12,6 @@ from typing import Any, Dict, Tuple
 from http_utils import GzipFileCache
 
 _SCRIPT_TAG_RE = re.compile(r"<script(?![^>]*\bsrc=)(?![^>]*\bnonce=)([^>]*)>", re.IGNORECASE)
-_SCRIPT_BLOCK_RE = re.compile(
-    r"(<script(?P<attrs>[^>]*)>)(?P<body>.*?)(</script\s*>)",
-    re.IGNORECASE | re.DOTALL,
-)
 
 _INDEX_CACHE_LOCK = threading.Lock()
 _INDEX_CACHE: Dict[str, Any] = {"key": None, "template": ""}
@@ -31,15 +27,88 @@ def build_console_csp(nonce: str) -> str:
 
 
 def inject_script_nonces(html: str, nonce: str) -> str:
-    """Inject CSP nonce only into real HTML <script> opening tags, never inside JS strings/comments."""
-    def _repl(match: re.Match[str]) -> str:
-        open_tag = match.group(1)
-        body = match.group("body")
-        close_tag = match.group(4)
-        new_open = _SCRIPT_TAG_RE.sub(lambda m: f'<script nonce="{nonce}"{m.group(1)}>', open_tag, count=1)
-        return new_open + body + close_tag
+    """Inject CSP nonce only into real HTML <script> opening tags.
 
-    return _SCRIPT_BLOCK_RE.sub(_repl, html)
+    Uses a lightweight JS-aware state scan so `<script>` or `</script><script>`
+    sequences inside string literals or comments within an inline script body
+    are never misclassified as HTML script tags.
+    """
+    out: list[str] = []
+    pos = 0
+    n = len(html)
+    lower = html.lower()
+    while pos < n:
+        start = lower.find("<script", pos)
+        if start == -1:
+            out.append(html[pos:])
+            break
+        # Ensure tag boundary after `<script`
+        after = start + 7
+        if after < n and html[after] not in " \t\r\n>/":
+            out.append(html[pos:after])
+            pos = after
+            continue
+        gt = html.find(">", after)
+        if gt == -1:
+            out.append(html[pos:])
+            break
+        open_tag = html[start : gt + 1]
+        out.append(html[pos:start])
+        out.append(_SCRIPT_TAG_RE.sub(lambda m: f'<script nonce="{nonce}"{m.group(1)}>', open_tag, count=1))
+        pos = gt + 1
+
+        # Scan inside script body skipping single/double/template strings and JS comments
+        body_start = pos
+        in_str: str | None = None
+        in_line_comment = False
+        in_block_comment = False
+        while pos < n:
+            ch = html[pos]
+            if in_line_comment:
+                if ch == "\n":
+                    in_line_comment = False
+                pos += 1
+                continue
+            if in_block_comment:
+                if ch == "*" and pos + 1 < n and html[pos + 1] == "/":
+                    in_block_comment = False
+                    pos += 2
+                else:
+                    pos += 1
+                continue
+            if in_str is not None:
+                if ch == "\\" and pos + 1 < n:
+                    pos += 2
+                    continue
+                if ch == in_str:
+                    in_str = None
+                pos += 1
+                continue
+            if ch == "/" and pos + 1 < n:
+                nxt = html[pos + 1]
+                if nxt == "/":
+                    in_line_comment = True
+                    pos += 2
+                    continue
+                if nxt == "*":
+                    in_block_comment = True
+                    pos += 2
+                    continue
+            if ch in ("'", '"', "`"):
+                in_str = ch
+                pos += 1
+                continue
+            if lower.startswith("</script", pos):
+                end_gt = html.find(">", pos + 8)
+                if end_gt != -1:
+                    out.append(html[body_start : end_gt + 1])
+                    pos = end_gt + 1
+                    break
+            pos += 1
+        else:
+            out.append(html[body_start:])
+            break
+    return "".join(out)
 
 
 def _load_index_template(ui_file: str, local_token: str) -> str:
