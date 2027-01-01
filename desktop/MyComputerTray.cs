@@ -273,11 +273,7 @@ namespace MyComputerApp
                             if (!IsWindowVisible(hWnd)) return true;
                             uint wndPid = 0;
                             GetWindowThreadProcessId(hWnd, out wndPid);
-                            StringBuilder sb = new StringBuilder(128);
-                            GetWindowText(hWnd, sb, sb.Capacity);
-                            string title = sb.ToString();
-                            bool exactTitle = string.Equals(title, "My Computer", StringComparison.OrdinalIgnoreCase);
-                            if (wndPid == (uint)selfPid || (exactTitle && title.Length > 0))
+                            if (wndPid == (uint)selfPid)
                             {
                                 SendMessage(hWnd, WM_SETICON, new IntPtr(1), _cachedBigIcon.Handle);
                                 SendMessage(hWnd, WM_SETICON, new IntPtr(0), _cachedSmallIcon.Handle);

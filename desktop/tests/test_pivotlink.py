@@ -3114,6 +3114,94 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("this.remapAxes(d.x, d.y, d.z)", ets_imu)
         self.assertIn("this.remapAxes(data.x, data.y, data.z)", ets_imu)
 
+    def test_round41_audit_fixes(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from unittest import mock
+        import tls_cert
+        import win_net_utils
+
+        root = Path(__file__).resolve().parents[2]
+
+        # H1: HarmonyOS-style payload with empty host verifies verbatim even when sender_ip differs
+        now_ts = 1700000000
+        probe_nonce = "1122334455667788"
+        hm_base = {
+            "service": "mycomputer_pc",
+            "version": "2.2.4",
+            "host": "",
+            "port": 19801,
+        }
+        hm_sig = win_net_utils.sign_discovery_payload(
+            hm_base["service"], hm_base["version"], hm_base["host"], hm_base["port"], ts=now_ts, nonce=probe_nonce
+        )
+        hm_pkt = dict(hm_base, **hm_sig)
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(
+                hm_pkt, now_ts=now_ts, expected_nonce=probe_nonce
+            ),
+            (True, True),
+        )
+        lan_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LanDiscovery.ets").read_text(encoding="utf-8")
+        self.assertIn("host: host", lan_ets)
+
+        # M3: nonce replay mismatch rejected, exact match accepted, legacy v1 rejected when disallowed
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(
+                hm_pkt, now_ts=now_ts, expected_nonce="deadbeefdeadbeef"
+            ),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(
+                hm_base, now_ts=now_ts, allow_legacy_v1=False
+            ),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(
+                hm_base, now_ts=now_ts, allow_legacy_v1=True
+            ),
+            (True, False),
+        )
+        lan_py = (root / "desktop" / "lan_client.py").read_text(encoding="utf-8")
+        self.assertIn("expected_nonce=probe_nonce", lan_py)
+
+        # M2: openssl path fails closed and deletes generated cert/key when ACL restriction fails
+        with tempfile.TemporaryDirectory() as td:
+            cert_p = str(Path(td) / "lan_server.crt")
+            key_p = str(Path(td) / "lan_server.key")
+
+            def _fake_openssl_run(*args, **kwargs):
+                Path(cert_p).write_text("fake-cert", encoding="utf-8")
+                Path(key_p).write_text("fake-key", encoding="utf-8")
+                return subprocess.CompletedProcess(args[0], 0, stdout="", stderr="")
+
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_openssl_run), \
+                 mock.patch.object(tls_cert, "_restrict_private_key_permissions", return_value=False):
+                with self.assertRaises(PermissionError):
+                    tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertFalse(Path(cert_p).exists())
+            self.assertFalse(Path(key_p).exists())
+
+        # H2: MyComputerInstaller.cs wraps both cmd.exe /c batch invocations in outer quotes
+        inst_cs = (root / "desktop" / "MyComputerInstaller.cs").read_text(encoding="utf-8")
+        self.assertIn('Arguments = "/c \\"" + batch.ToString() + "\\""', inst_cs)
+        self.assertIn('Arguments = "/c \\"" + certCmd.ToString() + "\\""', inst_cs)
+
+        # L1: MyComputerTray.cs strictly checks wndPid == (uint)selfPid without cross-process title fallback
+        tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("wndPid == (uint)selfPid", tray_cs)
+        self.assertNotIn("exactTitle", tray_cs)
+
+        # L2 & M1: HarmonyOS setDisplayRotation NaN guard + Index.ets rotation wiring
+        ets_imu = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "ImuMouseTracker.ets").read_text(encoding="utf-8")
+        self.assertIn("if (!Number.isFinite(rotationDeg))", ets_imu)
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("this.gyroTracker.setDisplayRotation(dispRot)", idx_ets)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

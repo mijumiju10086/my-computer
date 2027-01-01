@@ -2474,6 +2474,10 @@ struct Index {
     this.gyroTracker.setDpiScale(this.opticalDpi);
     this.gyroTracker.setInvertAxes(this.opticalInvertAxes);
     this.gyroTracker.setPaused(this.opticalPaused);
+    try {
+      const dispRot: number = display.getDefaultDisplaySync().rotation * 90;
+      this.gyroTracker.setDisplayRotation(dispRot);
+    } catch (_rotErr) {}
     const err: string = this.gyroTracker.start();
     if (err.length > 0) {
       this.opticalErrorText = err;

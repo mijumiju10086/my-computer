@@ -85,28 +85,33 @@ def verify_discovery_payload(
     max_skew_s: int = DISCOVERY_MAX_SKEW_S,
     now_ts: Optional[int] = None,
     key: Optional[bytes] = None,
+    expected_nonce: Optional[str] = None,
+    allow_legacy_v1: bool = True,
 ) -> Tuple[bool, bool]:
     """Verify a UDP discovery payload.
 
     Returns (accepted, verified):
-    - Legacy proto < 2 (or missing proto): (True, False) for backward compatibility.
-    - proto >= 2 with hmac-sha256: validates ts skew and HMAC-SHA256 constant-time.
-      Returns (True, True) if valid, (False, False) if forged/expired/malformed.
+    - Legacy proto < 2 (or missing proto): (True, False) when allow_legacy_v1=True, else (False, False).
+    - proto >= 2 with hmac-sha256: validates ts skew, optional expected_nonce, and HMAC-SHA256
+      over the exact signed `host` field verbatim (no sender_ip substitution mismatch).
+      Returns (True, True) if valid, (False, False) if forged/expired/replayed/malformed.
     """
     proto_raw = payload.get("proto")
     if proto_raw is None:
-        return True, False
+        return (True, False) if allow_legacy_v1 else (False, False)
     try:
         proto = int(proto_raw)
     except (TypeError, ValueError):
         return False, False
     if proto < 2:
-        return True, False
+        return (True, False) if allow_legacy_v1 else (False, False)
     if str(payload.get("auth", "")).strip().lower() != DISCOVERY_AUTH_ALGO:
         return False, False
     sig = str(payload.get("sig", "")).strip().lower()
     nonce = str(payload.get("nonce", "")).strip()
     if len(sig) != 64 or not nonce:
+        return False, False
+    if expected_nonce is not None and not hmac.compare_digest(nonce, expected_nonce):
         return False, False
     try:
         ts = int(payload.get("ts"))
@@ -118,7 +123,8 @@ def verify_discovery_payload(
         return False, False
     service = str(payload.get("service", ""))
     version = str(payload.get("version", ""))
-    host = str(payload.get("host", "")).strip() or sender_ip
+    # Sign/verify against exact payload `host` field (empty string allowed for HarmonyOS 19811 replies)
+    host = str(payload.get("host", "")).strip()
     canonical = discovery_canonical_string(service, version, host, port, ts, nonce)
     expected = hmac.new(get_discovery_key(key), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
     if hmac.compare_digest(expected, sig):

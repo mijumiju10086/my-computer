@@ -356,6 +356,7 @@ export class LanDiscovery {
         service: 'pivotlink',
         version: '2.2.4',
         device: this.deviceName,
+        host: host,
         port: this.httpPort,
         geekMode: this.geekMode,
         proto: DISCOVERY_PROTO_VERSION,

@@ -260,7 +260,14 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
     )
     if res.returncode != 0:
         raise RuntimeError(f"openssl cert gen failed: {res.stderr.strip()[:200]}")
-    _restrict_private_key_permissions(key_path)
+    if not _restrict_private_key_permissions(key_path):
+        for p_clean in (key_path, cert_path):
+            try:
+                if os.path.exists(p_clean):
+                    os.unlink(p_clean)
+            except OSError:
+                pass
+        raise PermissionError("failed to restrict TLS private key permissions (fail-closed)")
     return _pem_cert_fingerprint(cert_path)
 
 

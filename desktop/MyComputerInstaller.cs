@@ -374,7 +374,7 @@ namespace MyComputerInstallerApp
                 ProcessStartInfo psi = new ProcessStartInfo
                 {
                     FileName = cmdExe,
-                    Arguments = "/c " + batch.ToString(),
+                    Arguments = "/c \"" + batch.ToString() + "\"",
                     Verb = "runas",
                     WindowStyle = ProcessWindowStyle.Hidden,
                     UseShellExecute = true
@@ -635,7 +635,7 @@ namespace MyComputerInstallerApp
                     using (Process p = Process.Start(new ProcessStartInfo
                     {
                         FileName = cmdExe,
-                        Arguments = "/c " + certCmd.ToString(),
+                        Arguments = "/c \"" + certCmd.ToString() + "\"",
                         Verb = "runas",
                         WindowStyle = ProcessWindowStyle.Hidden,
                         UseShellExecute = true

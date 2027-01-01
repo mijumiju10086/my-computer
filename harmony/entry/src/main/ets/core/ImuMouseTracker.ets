@@ -1754,6 +1754,9 @@ export class GyroMouseTracker {
   private displayRotation: number = 0;
 
   public setDisplayRotation(rotationDeg: number): void {
+    if (!Number.isFinite(rotationDeg)) {
+      return;
+    }
     const norm: number = ((Math.round(rotationDeg / 90) * 90) % 360 + 360) % 360;
     if (norm !== this.displayRotation) {
       this.displayRotation = norm;

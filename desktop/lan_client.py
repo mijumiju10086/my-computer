@@ -59,7 +59,9 @@ def discover_devices(timeout: float = 1.2) -> List[Dict[str, Any]]:
                 payload = json.loads(data.decode("utf-8", errors="replace"))
                 if payload.get("service") == "pivotlink":
                     ip = addr[0]
-                    accepted, verified = verify_discovery_payload(payload, sender_ip=ip)
+                    accepted, verified = verify_discovery_payload(
+                        payload, sender_ip=ip, expected_nonce=probe_nonce
+                    )
                     if not accepted:
                         continue
                     port = int(payload.get("port", DEFAULT_HTTP_PORT))
