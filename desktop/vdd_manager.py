@@ -45,6 +45,22 @@ def _verify_bundled_vdd_zip(zip_path: pathlib.Path) -> bool:
         return False
 
 
+def _windows_system32_dir() -> str:
+    """Return authoritative Windows System32 directory via GetSystemDirectoryW with safe fallback."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            buf = ctypes.create_unicode_buffer(32768)
+            n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
+            if n > 0:
+                val = buf.value.strip()
+                if val:
+                    return val
+        except Exception:
+            pass
+    return os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32")
+
+
 def _restrict_vdd_acl(path: pathlib.Path) -> None:
     if os.name != "nt":
         return
@@ -54,7 +70,7 @@ def _restrict_vdd_acl(path: pathlib.Path) -> None:
         principal = f"{domain}\\{user}" if (domain and user) else user
         if not principal:
             return
-        icacls_exe = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32", "icacls.exe")
+        icacls_exe = os.path.join(_windows_system32_dir(), "icacls.exe")
         if not os.path.isfile(icacls_exe):
             return
         subprocess.run(
@@ -157,8 +173,7 @@ def _powershell_exe() -> str:
     """Return absolute path to System32 WindowsPowerShell powershell.exe."""
     if IS_WINDOWS:
         cand = os.path.join(
-            os.environ.get("SystemRoot", "").strip() or r"C:\Windows",
-            "System32",
+            _windows_system32_dir(),
             "WindowsPowerShell",
             "v1.0",
             "powershell.exe",
@@ -389,7 +404,7 @@ function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeo
             $pidToKill = try {{ $p.Id }} catch {{ $null }}
             if ($pidToKill) {{
                 try {{
-                    $tkSysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) {{ [Environment]::SystemDirectory.Trim() }} else {{ Join-Path (if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {{ $env:SystemRoot.Trim() }} else {{ 'C:\\Windows' }}) 'System32' }}
+                    $tkSysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) {{ [Environment]::SystemDirectory.Trim() }} else {{ Join-Path $(if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {{ $env:SystemRoot.Trim() }} else {{ 'C:\\Windows' }}) 'System32' }}
                     $tk = Join-Path $tkSysDir 'taskkill.exe'
                     if (Test-Path -LiteralPath $tk) {{
                         $tkPsi = New-Object System.Diagnostics.ProcessStartInfo($tk, "/PID $pidToKill /T /F")
@@ -411,7 +426,7 @@ function Invoke-ExeWithTimeout([string]$exePath, [string]$arguments, [int]$timeo
         try {{ $p.Dispose() }} catch {{ }}
     }}
 }}
-$sysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) {{ [Environment]::SystemDirectory.Trim() }} else {{ Join-Path (if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {{ $env:SystemRoot.Trim() }} else {{ 'C:\\Windows' }}) 'System32' }}
+$sysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) {{ [Environment]::SystemDirectory.Trim() }} else {{ Join-Path $(if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {{ $env:SystemRoot.Trim() }} else {{ 'C:\\Windows' }}) 'System32' }}
 $pnputilExe = Join-Path $sysDir 'pnputil.exe'
 $displaySwitchExe = Join-Path $sysDir 'DisplaySwitch.exe'
 Log "Start bundled MIT VDD silent setup"
@@ -491,10 +506,10 @@ if (-not (Test-Path -LiteralPath $icaclsExe)) {{
     Write-ExitStatus 11 "System32 icacls.exe missing"
     exit 11
 }}
-& $icaclsExe $targetDir /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-if ($LASTEXITCODE -ne 0) {{
-    $icaclsRc = $LASTEXITCODE
-    Log "icacls ACL restriction failed (exit=$icaclsRc)"
+$icaclsRes = Invoke-ExeWithTimeout -exePath $icaclsExe -arguments "`"$targetDir`" /inheritance:r /grant:r `"*S-1-5-18:(OI)(CI)F`" `"*S-1-5-32-544:(OI)(CI)F`"" -timeoutSec 15
+$icaclsRc = $icaclsRes.ExitCode
+if ($icaclsRc -ne 0) {{
+    Log "icacls ACL restriction failed (exit=$icaclsRc): $($icaclsRes.Output)"
     Write-ExitStatus 11 "icacls failed (exit=$icaclsRc)"
     exit 11
 }}
@@ -937,7 +952,7 @@ def run_display_switch(mode: str, timeout: float = 8.0) -> Optional[int]:
         raise ValueError(f"Unsupported DisplaySwitch mode: {mode}")
     if not IS_WINDOWS:
         return None
-    ds_exe = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\Windows", "System32", "DisplaySwitch.exe")
+    ds_exe = os.path.join(_windows_system32_dir(), "DisplaySwitch.exe")
     try:
         res = subprocess.run(
             [ds_exe, f"/{mode}"],
@@ -1061,7 +1076,7 @@ def enable_extend_display(allow_uac: bool = True) -> Dict[str, Any]:
                     )
                     + "; Start-Sleep -Milliseconds 800"
                     + "; $dsRc = -1; $dsP = $null"
-                    + "; try { $sysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) { [Environment]::SystemDirectory.Trim() } else { Join-Path (if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { $env:SystemRoot.Trim() } else { 'C:\\Windows' }) 'System32' }; $dsP = Start-Process -FilePath (Join-Path $sysDir 'DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
+                    + "; try { $sysDir = if (-not [string]::IsNullOrWhiteSpace([Environment]::SystemDirectory)) { [Environment]::SystemDirectory.Trim() } else { Join-Path $(if (-not [string]::IsNullOrWhiteSpace($env:SystemRoot)) { $env:SystemRoot.Trim() } else { 'C:\\Windows' }) 'System32' }; $dsP = Start-Process -FilePath (Join-Path $sysDir 'DisplaySwitch.exe') -ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop; if ($dsP) { $null = $dsP.Handle; if (-not $dsP.WaitForExit(10000)) { try { if (-not $dsP.HasExited) { $dsP.Kill() } } catch { }; $dsRc = -1 } else { $dsP.Refresh(); $dsRc = if ($null -ne $dsP.ExitCode) { [int]$dsP.ExitCode } else { -1 } } } } catch { $dsRc = -1 } finally { if ($dsP) { try { $dsP.Dispose() } catch { } } }"
                     + "; $exitCode = if ($dsRc -eq 0) { 0 } else { 10 }"
                     + "; $msg = if ($dsRc -eq 0) { 'Existing open VDD enabled' } else { \"Existing open VDD enabled but DisplaySwitch /extend exited $dsRc\" }"
                     + "; $o=[ordered]@{exitCode=$exitCode;message=$msg;displaySwitchExitCode=$dsRc;updatedAt=(Get-Date).ToString('o')}"

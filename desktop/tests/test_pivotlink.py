@@ -2145,6 +2145,7 @@ if ($rTo.ExitCode -ne -1 -or $rTo.Output -notlike 'TIMEOUT*') {{
             for ln in vdd_src.splitlines()
             if "DisplaySwitch.exe" in ln
             and "System32" not in ln
+            and "_windows_system32_dir()" not in ln
             and "$sysDir" not in ln
             and not ln.strip().startswith("#")
             and not ln.strip().startswith('"""')
@@ -2404,7 +2405,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # 2. vdd_manager.py: clone clears state, UAC exit writeback, topology lock on install, guarded Dispose, abs icacls
         vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
         self.assertNotIn('"icacls",', vdd_src)
-        self.assertIn('System32", "icacls.exe"', vdd_src)
+        self.assertIn('os.path.join(_windows_system32_dir(), "icacls.exe")', vdd_src)
         self.assertIn("def _install_vdd_uac_locked(", vdd_src)
         self.assertIn("inst = _install_vdd_uac_locked(silent=True)", vdd_src)
         self.assertIn("exitCode=1223", vdd_src)
@@ -2496,6 +2497,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             and "$icaclsexe" not in ln.lower()
             and "$icaclsprc" not in ln.lower()
             and "$icaclsrc" not in ln.lower()
+            and "$icaclsres" not in ln.lower()
             and not ln.strip().startswith("Log ")
             and not ln.strip().startswith("Write-ExitStatus ")
             and not ln.strip().startswith("#")
@@ -2562,7 +2564,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # 1. No bare "icacls.exe" fallback in _restrict_vdd_acl
         self.assertNotIn('icacls_exe = "icacls.exe"', vdd_src)
         self.assertIn(
-            'icacls_exe = os.path.join(os.environ.get("SystemRoot", "").strip() or r"C:\\Windows", "System32", "icacls.exe")\n'
+            'icacls_exe = os.path.join(_windows_system32_dir(), "icacls.exe")\n'
             "        if not os.path.isfile(icacls_exe):\n"
             "            return",
             vdd_src,
@@ -2656,7 +2658,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # 2. Safe SystemRoot fallback when env var is empty/whitespace
         self.assertNotIn('os.environ.get("SystemRoot", r"C:\\Windows")', vdd_src)
         self.assertGreaterEqual(
-            vdd_src.count('os.environ.get("SystemRoot", "").strip() or r"C:\\Windows"'),
+            vdd_src.count("_windows_system32_dir()"),
             3,
         )
         self.assertIn(
@@ -2682,11 +2684,11 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                 else:
                     os.environ["MYCOMPUTER_DATA_DIR"] = old_data
 
-            # 3b. _restrict_vdd_acl with nonexistent SystemRoot returns safely without calling subprocess.run
+            # 3b. _restrict_vdd_acl with nonexistent _windows_system32_dir returns safely without calling subprocess.run
             if os.name == "nt":
                 target = Path(td) / "dummy.txt"
                 target.write_text("x", encoding="utf-8")
-                with mock.patch.dict(os.environ, {"SystemRoot": str(Path(td) / "no_such_windows")}):
+                with mock.patch.object(vdd_manager, "_windows_system32_dir", return_value=str(Path(td) / "no_such_windows")):
                     with mock.patch.object(vdd_manager.subprocess, "run") as mock_run:
                         vdd_manager._restrict_vdd_acl(target)
                         mock_run.assert_not_called()
@@ -2783,10 +2785,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         root = Path(__file__).resolve().parents[2]
         vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
 
-        # 1. Elevated icacls is fail-closed with exit code 11 on missing binary or non-zero $LASTEXITCODE
+        # 1. Elevated icacls is fail-closed with exit code 11 on missing binary or timeout/non-zero exit
         self.assertIn('Write-ExitStatus 11 "System32 icacls.exe missing"', vdd_src)
         self.assertIn("exit 11", vdd_src)
-        self.assertIn("if ($LASTEXITCODE -ne 0)", vdd_src)
+        self.assertIn("if ($icaclsRc -ne 0)", vdd_src)
         self.assertIn('Write-ExitStatus 11 "icacls failed (exit=$icaclsRc)"', vdd_src)
 
         # 2. Isolated $tkSysDir inside Invoke-ExeWithTimeout vs top-level $sysDir
@@ -2807,6 +2809,58 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             )
             self.assertEqual(r.returncode, 0, msg=r.stderr)
             self.assertEqual(r.stdout.strip(), "True")
+
+    def test_round33_real_behavioral_checks(self):
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        root = Path(__file__).resolve().parents[2]
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+
+        # 1. icacls runs via Invoke-ExeWithTimeout with timeoutSec 15 and logs output on failure
+        self.assertIn("$icaclsRes = Invoke-ExeWithTimeout -exePath $icaclsExe", vdd_src)
+        self.assertIn("-timeoutSec 15", vdd_src)
+        self.assertIn("($icaclsRes.Output)", vdd_src)
+        self.assertNotIn("Join-Path (if ", vdd_src)
+
+        # 2. _windows_system32_dir() resolves authoritative System32 even when SystemRoot is whitespace
+        import vdd_manager
+        if os.name == "nt":
+            with mock.patch.dict(os.environ, {"SystemRoot": "   "}):
+                sys32 = vdd_manager._windows_system32_dir()
+                self.assertTrue(os.path.isdir(sys32), msg=sys32)
+                self.assertTrue(os.path.isfile(os.path.join(sys32, "icacls.exe")), msg=sys32)
+
+        # 3. Real PowerShell AST parse check on generated install_open_vdd.ps1 (0 parse errors!)
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as td:
+                old_data = os.environ.get("MYCOMPUTER_DATA_DIR")
+                os.environ["MYCOMPUTER_DATA_DIR"] = td
+                try:
+                    script_path = vdd_manager._write_vdd_install_script()
+                    sp_ps = str(script_path).replace("'", "''")
+                    ps_parse = (
+                        "$ErrorActionPreference='Stop'; "
+                        f"$code=[System.IO.File]::ReadAllText('{sp_ps}',[System.Text.Encoding]::UTF8); "
+                        "$tokens=$null; $errors=$null; "
+                        "[void][System.Management.Automation.Language.Parser]::ParseInput($code,[ref]$tokens,[ref]$errors); "
+                        "if($errors.Count -gt 0){ $errors | ForEach-Object { Write-Output $_.Message }; exit 2 }; "
+                        "Write-Output 'PARSE_OK'"
+                    )
+                    r = subprocess.run(
+                        ["powershell", "-NoProfile", "-Command", ps_parse],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace",
+                    )
+                    self.assertEqual(r.returncode, 0, msg=f"stdout={r.stdout} stderr={r.stderr}")
+                    self.assertEqual(r.stdout.strip(), "PARSE_OK")
+                finally:
+                    if old_data is None:
+                        os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                    else:
+                        os.environ["MYCOMPUTER_DATA_DIR"] = old_data
 
 
 if __name__ == "__main__":
