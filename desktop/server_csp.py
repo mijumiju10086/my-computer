@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import gzip
 import os
-import re
 import secrets
 import threading
-from typing import Any, Dict, Tuple
+from html.parser import HTMLParser
+from typing import Any, Dict, List, Tuple
 
 from http_utils import GzipFileCache
 
@@ -24,141 +24,59 @@ def build_console_csp(nonce: str) -> str:
     )
 
 
-def _tag_has_attr(open_tag: str, target_names: Tuple[str, ...]) -> bool:
-    """Quote-aware check whether an HTML opening tag declares any attribute in target_names."""
-    n = len(open_tag)
-    pos = 0
-    # Skip `<script`
-    while pos < n and open_tag[pos] not in " \t\r\n\f/>":
-        pos += 1
-    while pos < n:
-        while pos < n and open_tag[pos] in " \t\r\n\f/":
-            pos += 1
-        if pos >= n or open_tag[pos] == ">":
-            break
-        name_start = pos
-        while pos < n and open_tag[pos] not in " \t\r\n\f=/>":
-            pos += 1
-        attr_name = open_tag[name_start:pos].lower()
-        if attr_name in target_names:
-            return True
-        while pos < n and open_tag[pos] in " \t\r\n\f":
-            pos += 1
-        if pos < n and open_tag[pos] == "=":
-            pos += 1
-            while pos < n and open_tag[pos] in " \t\r\n\f":
-                pos += 1
-            if pos < n and open_tag[pos] in ("'", '"'):
-                q = open_tag[pos]
-                pos += 1
-                while pos < n and open_tag[pos] != q:
-                    pos += 1
-                if pos < n:
-                    pos += 1
-            else:
-                while pos < n and open_tag[pos] not in " \t\r\n\f>":
-                    pos += 1
-    return False
+class _ScriptNonceFinder(HTMLParser):
+    """HTML5-aligned parser locating inline <script> opening tags lacking src/nonce."""
 
+    CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea", "title", "xmp")
 
-def _find_open_tag_end(html: str, start: int) -> int:
-    """Return index of closing `>` for an HTML opening tag, ignoring quoted attributes."""
-    n = len(html)
-    quote: str | None = None
-    pos = start
-    while pos < n:
-        ch = html[pos]
-        if quote is not None:
-            if ch == quote:
-                quote = None
-        elif ch in ("'", '"'):
-            quote = ch
-        elif ch == ">":
-            return pos
-        pos += 1
-    return -1
+    def __init__(self, line_offsets: List[int]) -> None:
+        super().__init__(convert_charrefs=False)
+        self._line_offsets = line_offsets
+        self.insert_positions: List[int] = []
 
+    def _record_script_tag(self, tag: str, attrs: List[Tuple[str, str | None]]) -> None:
+        if tag.lower() != "script":
+            return
+        names = {k.lower() for k, _ in attrs}
+        if "src" in names or "nonce" in names:
+            return
+        if not self.get_starttag_text():
+            return
+        lineno, col = self.getpos()
+        start = self._line_offsets[lineno - 1] + col
+        self.insert_positions.append(start + 7)  # right after "<script"
 
-def _find_script_close_end(lower: str, start: int) -> int:
-    """Locate end index (past `>`) of HTML5 closing `</script...>` tag."""
-    n = len(lower)
-    pos = start
-    while pos < n:
-        idx = lower.find("</script", pos)
-        if idx == -1:
-            return -1
-        after = idx + 8
-        if after < n and lower[after] not in " \t\r\n\f/>":
-            pos = after
-            continue
-        gt = lower.find(">", after)
-        if gt == -1:
-            return -1
-        return gt + 1
-    return -1
+    def handle_starttag(self, tag: str, attrs: List[Tuple[str, str | None]]) -> None:
+        self._record_script_tag(tag, attrs)
+
+    def handle_startendtag(self, tag: str, attrs: List[Tuple[str, str | None]]) -> None:
+        self._record_script_tag(tag, attrs)
 
 
 def inject_script_nonces(html: str, nonce: str) -> str:
     """Inject CSP nonce only into real HTML inline <script> opening tags.
 
-    Aligns with HTML5 tokenization: skips `<!-- ... -->` comments and quoted
-    attribute values on non-script tags, parses script tag attributes quote-aware
-    so `>` inside attributes never mis-triggers nonce injection or duplicates it,
-    and locates closing script tags using the `</script[\\t\\n\\f\\r />]` rule.
+    Uses Python's stdlib ``HTMLParser`` with raw-text/RCDATA handling for
+    ``script``, ``style``, ``textarea``, ``title``, and ``xmp``, preserving all
+    original markup byte-for-byte outside the inserted ``nonce="..."`` attribute.
     """
-    out: list[str] = []
-    pos = 0
-    n = len(html)
-    lower = html.lower()
-    while pos < n:
-        lt = html.find("<", pos)
-        if lt == -1:
-            out.append(html[pos:])
-            break
-        if lower.startswith("<!--", lt):
-            comment_end = lower.find("-->", lt + 4)
-            if comment_end == -1:
-                out.append(html[pos:])
-                break
-            out.append(html[pos : comment_end + 3])
-            pos = comment_end + 3
-            continue
-        if lower.startswith("<script", lt):
-            after = lt + 7
-            if after < n and html[after] not in " \t\r\n\f>/":
-                out.append(html[pos:after])
-                pos = after
-                continue
-            gt = _find_open_tag_end(html, after)
-            if gt == -1:
-                out.append(html[pos:])
-                break
-            open_tag = html[lt : gt + 1]
-            out.append(html[pos:lt])
-            if _tag_has_attr(open_tag, ("src", "nonce")):
-                out.append(open_tag)
-            else:
-                out.append(f'{open_tag[:7]} nonce="{nonce}"{open_tag[7:]}')
-            pos = gt + 1
-
-            close_end = _find_script_close_end(lower, pos)
-            if close_end == -1:
-                out.append(html[pos:])
-                break
-            out.append(html[pos:close_end])
-            pos = close_end
-            continue
-        # Non-script tag: skip over its quoted attributes so `<div title="<script>">` stays intact
-        if lt + 1 < n and (html[lt + 1].isalpha() or html[lt + 1] in ("!", "?")):
-            gt = _find_open_tag_end(html, lt + 1)
-            if gt == -1:
-                out.append(html[pos:])
-                break
-            out.append(html[pos : gt + 1])
-            pos = gt + 1
-            continue
-        out.append(html[pos : lt + 1])
-        pos = lt + 1
+    offsets = [0]
+    for idx, ch in enumerate(html):
+        if ch == "\n":
+            offsets.append(idx + 1)
+    parser = _ScriptNonceFinder(offsets)
+    parser.feed(html)
+    parser.close()
+    if not parser.insert_positions:
+        return html
+    attr = f' nonce="{nonce}"'
+    out: List[str] = []
+    prev = 0
+    for pos in parser.insert_positions:
+        out.append(html[prev:pos])
+        out.append(attr)
+        prev = pos
+    out.append(html[prev:])
     return "".join(out)
 
 

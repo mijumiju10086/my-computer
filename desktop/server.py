@@ -647,7 +647,7 @@ class AppState:
     ) -> None:
         from phone_tls_state import check_or_lock_phone_tls
 
-        cur_host = self._phone_tls_host if (not allow_host_change or self._phone_tls_host == host) else ""
+        cur_host = self._phone_tls_host.strip() if (not allow_host_change or self._phone_tls_host.strip() == host.strip()) else ""
         (
             self.phone_tls_port,
             self.phone_tls_cert_sha256,
@@ -1846,7 +1846,9 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                                 cli.tls_cert_sha256 = probe_cli.tls_cert_sha256
                                 cli.tls_locked = True
                         except Exception as _exc:
-                            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+                            _mc_logger.warning(
+                                "pair /api/info TLS probe failed (continuing without initial TLS lock): %s", _exc
+                            )
                     with STATE.lock:
                         STATE._pair_gen += 1
                         STATE.close_ctrl_connection()
@@ -1856,6 +1858,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE.token = cli.token
                         if cli.tls_locked:
                             STATE._apply_phone_tls_locked(host, cli.tls_port, cli.tls_cert_sha256)
+                        tls_locked_now = bool(STATE.phone_tls_locked)
                         STATE.device_name = str(res.get("device", host))
                         STATE.online = True
                         STATE.auth_expired = False
@@ -1866,7 +1869,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE.charging = False
                         STATE.save_config()
                     STATE.log(f"已配对手机: {STATE.device_name} ({host}:{port})")
-                    self._send_json(200, {"ok": True, "device": STATE.device_name})
+                    self._send_json(200, {"ok": True, "device": STATE.device_name, "tlsLocked": tls_locked_now})
                 else:
                     self._send_json(403, res)
             except Exception as e:

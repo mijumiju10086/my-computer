@@ -44,7 +44,7 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         missing = sorted(required - tokens)
         self.assertEqual(missing, [], f"missing obfuscation keep names: {missing}")
 
-        # Dynamic string/comment-aware brace-balanced scan of JSON.stringify({...}) literal keys across HarmonyOS .ets sources
+        # Dynamic string/comment/regex/template-aware brace-balanced scan of JSON.stringify({...}) literal keys
         ets_root = REPO_ROOT / "harmony/entry/src/main/ets"
         scanned_keys: set[str] = set()
         for ets_file in sorted(ets_root.rglob("*.ets")):
@@ -53,16 +53,30 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 start = m.end() - 1
                 depth = 0
                 end = start
-                in_quote = ""
+                state: list[tuple[str, int]] = []  # ("'", 0) / ('"', 0) / ("`", depth) / ("/", 0)
                 while end < len(src):
                     ch = src[end]
                     nxt = src[end + 1] if end + 1 < len(src) else ""
-                    if in_quote:
+                    if state and state[-1][0] in ("'", '"', "`"):
+                        q = state[-1][0]
                         if ch == "\\":
                             end += 2
                             continue
-                        if ch == in_quote:
-                            in_quote = ""
+                        if q == "`" and ch == "$" and nxt == "{":
+                            state.append(("${", depth))
+                            depth += 1
+                            end += 2
+                            continue
+                        if ch == q:
+                            state.pop()
+                        end += 1
+                        continue
+                    if state and state[-1][0] == "/":
+                        if ch == "\\":
+                            end += 2
+                            continue
+                        if ch == "/":
+                            state.pop()
                         end += 1
                         continue
                     if ch == "/" and nxt == "/":
@@ -74,13 +88,25 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                         end = len(src) if close == -1 else close + 2
                         continue
                     if ch in ("'", '"', "`"):
-                        in_quote = ch
+                        state.append((ch, depth))
                         end += 1
                         continue
+                    if ch == "/":
+                        prev_idx = end - 1
+                        while prev_idx >= 0 and src[prev_idx] in " \t\r\n":
+                            prev_idx -= 1
+                        if prev_idx >= 0 and src[prev_idx] in "=(,:[!&|?{};~":
+                            state.append(("/", depth))
+                            end += 1
+                            continue
                     if ch == "{":
                         depth += 1
                     elif ch == "}":
                         depth -= 1
+                        if state and state[-1][0] == "${" and depth == state[-1][1]:
+                            state.pop()
+                            end += 1
+                            continue
                         if depth == 0:
                             break
                     end += 1
@@ -460,6 +486,90 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                     self.assertFalse(st.phone_tls_locked)
                     self.assertEqual(st.phone_tls_port, 0)
                     mock_save.assert_called_once()
+                finally:
+                    st.shutdown()
+
+    def test_6f346a0_m01_htmlparser_csp_edge_cases(self) -> None:
+        import server_csp
+
+        cases = [
+            ('<style>/* <script> */</style><script>real()</script>', 1),
+            ("<textarea><script>x</script></textarea><script>ok()</script>", 1),
+            ("<title><script>x</script></title><script>ok()</script>", 1),
+            ("<div title=it's><script>ok()</script></div>", 1),
+            ("<script data-x=a'b>ok()</script><script>second()</script>", 2),
+            ('<script data-x=a"b src="/a.js"></script><script>second()</script>', 1),
+            ("<!--><script>ok()</script>", 1),
+            ("<!---><script>ok()</script>", 1),
+            ("<p>x<y's value</p><script>ok()</script>", 1),
+        ]
+        for idx, (sample, want) in enumerate(cases):
+            out = server_csp.inject_script_nonces(sample, "NONCE_HP")
+            self.assertEqual(
+                out.count('nonce="NONCE_HP"'),
+                want,
+                f"HTMLParser case {idx} failed (want {want}): {out}",
+            )
+
+    def test_6f346a0_m02_l01_constructor_and_bool_port(self) -> None:
+        import lan_client
+        import phone_tls_state
+
+        self.assertEqual(phone_tls_state.normalize_tls_port(True), 0)
+        self.assertEqual(phone_tls_state.normalize_tls_port(False), 0)
+
+        c_bad_port = lan_client.PivotLinkClient(
+            "192.168.1.50", 19810, "tok", tls_port=70000, tls_cert_sha256="a" * 64
+        )
+        self.assertEqual(c_bad_port.tls_port, 0)
+        self.assertFalse(c_bad_port.tls_locked)
+
+        c_bad_fp = lan_client.PivotLinkClient(
+            "192.168.1.50", 19810, "tok", tls_port=19815, tls_cert_sha256="g" * 64
+        )
+        self.assertEqual(c_bad_fp.tls_cert_sha256, "")
+        self.assertFalse(c_bad_fp.tls_locked)
+
+        c_bool_port = lan_client.PivotLinkClient(
+            "192.168.1.50", 19810, "tok", tls_port=True, tls_cert_sha256="a" * 64
+        )
+        self.assertEqual(c_bool_port.tls_port, 0)
+        self.assertFalse(c_bool_port.tls_locked)
+
+    def test_6f346a0_l02_l04_roaming_and_pair_tls_locked_flag(self) -> None:
+        import server
+
+        src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn("pair /api/info TLS probe failed", src)
+        self.assertIn('"tlsLocked": tls_locked_now', src)
+        self.assertIn("self._phone_tls_host.strip() == host.strip()", src)
+
+        fp1 = "a" * 64
+        fp2 = "b" * 64
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            legacy_path = pathlib.Path(tmp) / "legacy.json"
+            with (
+                mock.patch.object(server, "CONFIG_DIR", tmp),
+                mock.patch.object(server, "CONFIG_FILE", str(cfg_path)),
+                mock.patch.object(server, "LEGACY_CONFIG_FILE", str(legacy_path)),
+            ):
+                st = server.AppState()
+                try:
+                    st.host = "192.168.1.50"
+                    st._apply_phone_tls_locked(" 192.168.1.50 ", 19815, fp1)
+                    self.assertEqual(st._phone_tls_host, "192.168.1.50")
+                    self.assertTrue(st.phone_tls_locked)
+
+                    # Roaming to new IP with same fingerprint succeeds and updates host
+                    st._apply_phone_tls_locked("192.168.1.99", 19815, fp1, allow_host_change=True)
+                    self.assertEqual(st._phone_tls_host, "192.168.1.99")
+                    self.assertEqual(st.phone_tls_cert_sha256, fp1.upper())
+
+                    # Roaming to new IP with mismatched fingerprint is blocked
+                    with self.assertRaises(ValueError):
+                        st._apply_phone_tls_locked("192.168.1.100", 19815, fp2, allow_host_change=True)
+                    self.assertEqual(st._phone_tls_host, "192.168.1.99")
                 finally:
                     st.shutdown()
 

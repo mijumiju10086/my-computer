@@ -18,6 +18,8 @@ def normalize_tls_fingerprint(raw: Any) -> str:
 
 def normalize_tls_port(raw: Any) -> int:
     """Validate and return a TCP port in 1..65535, or 0 when unset/invalid."""
+    if isinstance(raw, bool):
+        return 0
     try:
         port = int(raw or 0)
     except (ValueError, TypeError):

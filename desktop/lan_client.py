@@ -127,18 +127,20 @@ class PivotLinkClient:
         require_tls: bool = False,
         on_tls_info: Optional[Callable[[int, str], None]] = None,
     ) -> None:
+        from phone_tls_state import normalize_tls_fingerprint, normalize_tls_port
+
         self.host = host.strip()
         self.port = int(port)
         self.token = token.strip()
         self.timeout = timeout
-        self.tls_port = int(tls_port or 0)
-        self.tls_cert_sha256 = (tls_cert_sha256 or "").strip().upper().replace(":", "")
+        self.tls_port = normalize_tls_port(tls_port)
+        self.tls_cert_sha256 = normalize_tls_fingerprint(tls_cert_sha256)
         self.require_tls = bool(require_tls)
-        self.tls_locked = bool(self.tls_port > 0 and len(self.tls_cert_sha256) == 64)
+        self.tls_locked = bool(self.tls_port > 0 and self.tls_cert_sha256)
         self._on_tls_info = on_tls_info
 
     def _open_conn(self, timeout: float) -> http.client.HTTPConnection:
-        if self.tls_port > 0 and len(self.tls_cert_sha256) == 64:
+        if self.tls_port > 0 and self.tls_cert_sha256:
             return _PinnedHTTPSConnection(self.host, self.tls_port, self.tls_cert_sha256, timeout=timeout)
         if self.require_tls or self.tls_locked:
             raise ssl.SSLError("TLS required or locked for peer, refusing plaintext downgrade")
