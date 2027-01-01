@@ -52,7 +52,7 @@ def _windows_system32_dir() -> str:
             import ctypes
             buf = ctypes.create_unicode_buffer(32768)
             n = ctypes.windll.kernel32.GetSystemDirectoryW(buf, len(buf))
-            if n > 0:
+            if 0 < n < len(buf):
                 val = buf.value.strip()
                 if val:
                     return val

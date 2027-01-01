@@ -2862,6 +2862,48 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                     else:
                         os.environ["MYCOMPUTER_DATA_DIR"] = old_data
 
+    def test_round34_real_behavioral_checks(self):
+        import ctypes
+        import os
+        from unittest import mock
+
+        import vdd_manager
+
+        if os.name != "nt":
+            self.skipTest("Windows-only GetSystemDirectoryW check")
+
+        # 1. Return value 0 (API failure) with whitespace SystemRoot -> C:\Windows\System32
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", return_value=0):
+            with mock.patch.dict(os.environ, {"SystemRoot": "   "}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\Windows\System32")
+            with mock.patch.dict(os.environ, {"SystemRoot": r"D:\CustomWin"}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), os.path.join(r"D:\CustomWin", "System32"))
+
+        # 2. Return value >= buffer length (truncated / insufficient buffer) -> falls back to SystemRoot
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", return_value=32768):
+            with mock.patch.dict(os.environ, {"SystemRoot": r"D:\FallbackWin"}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), os.path.join(r"D:\FallbackWin", "System32"))
+
+        # 3. Return value > buffer length -> falls back to C:\Windows\System32 when SystemRoot unset/empty
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", return_value=40000):
+            with mock.patch.dict(os.environ, {"SystemRoot": ""}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\Windows\System32")
+
+        # 4. Exception raised by GetSystemDirectoryW -> safe fallback to SystemRoot
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=OSError("boom")):
+            with mock.patch.dict(os.environ, {"SystemRoot": r"E:\WinDir"}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), os.path.join(r"E:\WinDir", "System32"))
+
+        # 5. Valid return value (0 < n < len(buf)) -> returns stripped buffer value
+        def _fake_ok(buf, size):
+            s = r"C:\FakeWin\System32"
+            buf.value = s
+            return len(s)
+
+        with mock.patch.object(ctypes.windll.kernel32, "GetSystemDirectoryW", side_effect=_fake_ok):
+            with mock.patch.dict(os.environ, {"SystemRoot": r"D:\Ignored"}):
+                self.assertEqual(vdd_manager._windows_system32_dir(), r"C:\FakeWin\System32")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
