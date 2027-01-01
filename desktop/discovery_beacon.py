@@ -45,6 +45,8 @@ class _ProbeRateLimiter:
         ):
             return False
         ts = time.monotonic() if now is None else now
+        if not math.isfinite(ts):
+            return False
         if ip not in self._hits and len(self._hits) >= self.max_tracked_ips:
             self._hits = {k: v for k, v in self._hits.items() if (ts - v[0]) < self.window_s}
             if len(self._hits) >= self.max_tracked_ips:
