@@ -2468,6 +2468,81 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("$clearedReadOnly -and (-not $replaced)", fn_src)
         self.assertGreater(fn_src.index("$clearedReadOnly -and (-not $replaced)"), fn_src.index("} finally {"))
 
+    def test_round28_real_behavioral_checks(self):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        vdd_src = (root / "desktop" / "vdd_manager.py").read_text(encoding="utf-8")
+
+        # 1. DisplaySwitch /extend waits via Start-Process -PassThru + WaitForExit(10000) + ExitCode + Dispose
+        self.assertIn("-ArgumentList '/extend' -WindowStyle Hidden -PassThru -ErrorAction Stop", vdd_src)
+        self.assertIn("$dsP.WaitForExit(10000)", vdd_src)
+        self.assertIn("$dsP.HasExited", vdd_src)
+        self.assertIn("[int]$dsP.ExitCode", vdd_src)
+        self.assertIn("try { $dsP.Dispose() } catch { }", vdd_src)
+
+        # 2. Zero bare icacls invocations in vdd_manager.py
+        bare_icacls = [
+            ln.strip()
+            for ln in vdd_src.splitlines()
+            if "icacls" in ln.lower()
+            and "system32" not in ln.lower()
+            and "icacls_exe" not in ln.lower()
+            and "$icaclsexe" not in ln.lower()
+            and not ln.strip().startswith("#")
+        ]
+        self.assertEqual(bare_icacls, [], msg=f"Found bare icacls references: {bare_icacls}")
+
+        # 3. Start-Process -Verb RunAs passes -ErrorAction Stop & writes install_exit.json atomically via .tmp
+        self.assertEqual(vdd_src.count("-Verb RunAs"), 2)
+        self.assertEqual(vdd_src.count("-ErrorAction Stop -ArgumentList"), 2)
+        self.assertGreaterEqual(vdd_src.count("Move-Item -LiteralPath $t -Destination"), 3)
+        self.assertIn("Move-Item -LiteralPath $exitTmp -Destination $exitFile -Force", vdd_src)
+
+        # 4. _write_install_exit_status writes sub-second UTC ISO-8601 timestamp (no BOM)
+        import vdd_manager
+        with tempfile.TemporaryDirectory() as td:
+            old_env = os.environ.get("MYCOMPUTER_DATA_DIR")
+            os.environ["MYCOMPUTER_DATA_DIR"] = td
+            try:
+                vdd_manager._write_install_exit_status(0, "ok1", 0)
+                ef = Path(td) / "vdd" / "install_exit.json"
+                d1 = json.loads(ef.read_text(encoding="utf-8"))
+                self.assertIn(".", d1["updatedAt"])
+                self.assertTrue(d1["updatedAt"].endswith("+00:00") or d1["updatedAt"].endswith("Z"))
+            finally:
+                if old_env is None:
+                    os.environ.pop("MYCOMPUTER_DATA_DIR", None)
+                else:
+                    os.environ["MYCOMPUTER_DATA_DIR"] = old_env
+
+        # 5. Real PowerShell verification of atomic UTF-8 no-BOM write + Move-Item
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory() as td:
+                ef = Path(td) / "install_exit.json"
+                ef_ps = str(ef).replace("'", "''")
+                ps = (
+                    "$ErrorActionPreference='Stop'; "
+                    "$o=[ordered]@{exitCode=10;message='ds fail';displaySwitchExitCode=1;updatedAt=(Get-Date).ToString('o')}; "
+                    f"$t='{ef_ps}.' + [System.Guid]::NewGuid().ToString('N') + '.tmp'; "
+                    "[System.IO.File]::WriteAllText($t,($o|ConvertTo-Json -Compress),(New-Object System.Text.UTF8Encoding($false))); "
+                    f"Move-Item -LiteralPath $t -Destination '{ef_ps}' -Force"
+                )
+                res = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", ps],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace",
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                raw = ef.read_bytes()
+                self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+                parsed = json.loads(raw.decode("utf-8"))
+                self.assertEqual(parsed["exitCode"], 10)
+                self.assertEqual(parsed["displaySwitchExitCode"], 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
