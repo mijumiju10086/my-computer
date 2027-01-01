@@ -3742,11 +3742,19 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("nan")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("inf")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=float("-inf")).allow("10.0.0.1", now=1.0))
-        # Non-finite, huge-int, bool, Decimal, and non-numeric inputs fail closed
-        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_per_ip=True).allow("10.0.0.1", now=1.0))
-        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=True).allow("10.0.0.1", now=1.0))
+        # Non-finite, huge-int, bool, subclass, Decimal, and non-numeric inputs fail closed
+        class _BadInt(int):
+            pass
+
+        class _BadFloat(float):
+            pass
+
+        for bad_limit in (True, 1.5, "2", None, _BadInt(2)):
+            self.assertFalse(discovery_beacon._ProbeRateLimiter(max_per_ip=bad_limit).allow("10.0.0.1", now=1.0))
+            self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=bad_limit).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=True).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s="1.0").allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=_BadFloat(1.0)).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=decimal.Decimal("sNaN")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=decimal.Decimal("1.0")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=10**400).allow("10.0.0.1", now=1.0))
@@ -3760,6 +3768,8 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             False,
             "1.0",
             object(),
+            _BadInt(1),
+            _BadFloat(1.0),
             decimal.Decimal("sNaN"),
             decimal.Decimal("1.0"),
         ):
@@ -3775,6 +3785,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             10**400,
             True,
             "12.0",
+            _BadFloat(12.0),
             decimal.Decimal("sNaN"),
         ):
             self.assertFalse(nf_lim.allow("10.0.0.2", now=bad_now))

@@ -25,12 +25,14 @@ _RATE_MAX_TRACKED_IPS: int = 256
 
 
 def _is_finite_number(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    try:
+    if type(value) is int:
+        try:
+            return math.isfinite(value)
+        except OverflowError:
+            return False
+    if type(value) is float:
         return math.isfinite(value)
-    except OverflowError:
-        return False
+    return False
 
 
 class _ProbeRateLimiter:
@@ -47,10 +49,8 @@ class _ProbeRateLimiter:
 
     def allow(self, ip: str, now: Optional[float] = None) -> bool:
         if (
-            isinstance(self.max_tracked_ips, bool)
-            or isinstance(self.max_per_ip, bool)
-            or not isinstance(self.max_tracked_ips, int)
-            or not isinstance(self.max_per_ip, int)
+            type(self.max_tracked_ips) is not int
+            or type(self.max_per_ip) is not int
             or self.max_tracked_ips <= 0
             or self.max_per_ip <= 0
             or not _is_finite_number(self.window_s)
