@@ -2500,6 +2500,12 @@ struct Index {
     }
     const err: string = this.gyroTracker.start();
     if (err.length > 0) {
+      if (this.displayChangeCb !== null) {
+        try {
+          display.off('change', this.displayChangeCb);
+        } catch (_offErr2) {}
+        this.displayChangeCb = null;
+      }
       this.opticalErrorText = err;
       this.opticalStatusText = '启动失败';
     } else {

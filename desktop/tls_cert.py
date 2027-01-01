@@ -224,12 +224,16 @@ def _atomic_write_text(path: str, content: str, restrict_acl: bool = False) -> N
 
 
 def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
+    import secrets
+
     openssl_bin = shutil.which("openssl")
     if not openssl_bin:
         raise RuntimeError("openssl binary not found")
     san = ",".join([f"IP:{ip}" for ip in ips] + ["DNS:localhost"])
-    key_tmp = key_path + ".tmp"
-    cert_tmp = cert_path + ".tmp"
+    tag = f".{os.getpid()}.{secrets.token_hex(6)}.tmp"
+    key_tmp = key_path + tag
+    cert_tmp = cert_path + tag
+    key_bak = key_path + tag + ".bak"
     run_kwargs: dict = {
         "capture_output": True,
         "text": True,
@@ -266,11 +270,27 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
         if not _restrict_private_key_permissions(key_tmp):
             raise PermissionError("failed to restrict TLS private key permissions (fail-closed)")
         fp = _pem_cert_fingerprint(cert_tmp)
+        had_prev_key = os.path.exists(key_path)
+        if had_prev_key:
+            shutil.copy2(key_path, key_bak)
         os.replace(key_tmp, key_path)
-        os.replace(cert_tmp, cert_path)
+        try:
+            os.replace(cert_tmp, cert_path)
+        except Exception:
+            if had_prev_key and os.path.exists(key_bak):
+                try:
+                    os.replace(key_bak, key_path)
+                except OSError:
+                    pass
+            elif os.path.exists(key_path):
+                try:
+                    os.unlink(key_path)
+                except OSError:
+                    pass
+            raise
         return fp
     finally:
-        for p_clean in (key_tmp, cert_tmp):
+        for p_clean in (key_tmp, cert_tmp, key_bak):
             try:
                 if os.path.exists(p_clean):
                     os.unlink(p_clean)

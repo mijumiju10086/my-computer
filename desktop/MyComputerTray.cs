@@ -541,13 +541,20 @@ namespace MyComputerApp
                 {
                     if (File.Exists(edge))
                     {
-                        Process edgeProc = Process.Start(new ProcessStartInfo
+                        int edgePid = 0;
+                        using (Process edgeProc = Process.Start(new ProcessStartInfo
                         {
                             FileName = edge,
                             Arguments = edgeArgs,
                             UseShellExecute = false
-                        });
-                        ApplyAppWindowIconAsync(edgeProc != null ? edgeProc.Id : 0);
+                        }))
+                        {
+                            if (edgeProc != null)
+                            {
+                                try { edgePid = edgeProc.Id; } catch { }
+                            }
+                        }
+                        ApplyAppWindowIconAsync(edgePid);
                         return;
                     }
                 }

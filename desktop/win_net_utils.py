@@ -120,10 +120,19 @@ def verify_discovery_payload(
     nonce = str(payload.get("nonce", "")).strip()
     if len(sig) != 64 or not nonce or "\x00" in sig or "\x00" in nonce:
         return False, False
+    try:
+        nonce_b = nonce.encode("utf-8")
+        sig_b = sig.encode("utf-8")
+    except UnicodeEncodeError:
+        return False, False
     if expected_nonce is not None:
-        if "\x00" in expected_nonce:
+        if not isinstance(expected_nonce, str) or "\x00" in expected_nonce:
             return False, False
-        if not hmac.compare_digest(nonce.encode("utf-8"), expected_nonce.encode("utf-8")):
+        try:
+            exp_nonce_b = expected_nonce.encode("utf-8")
+        except UnicodeEncodeError:
+            return False, False
+        if not hmac.compare_digest(nonce_b, exp_nonce_b):
             return False, False
     try:
         ts = int(payload.get("ts"))
@@ -137,8 +146,11 @@ def verify_discovery_payload(
     version = str(payload.get("version", ""))
     # Sign/verify against exact payload `host` field (empty string allowed for HarmonyOS 19811 replies)
     canonical = discovery_canonical_string(service, version, host, port, ts, nonce)
-    expected = hmac.new(get_discovery_key(key), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
-    if hmac.compare_digest(expected.encode("utf-8"), sig.encode("utf-8")):
+    try:
+        expected = hmac.new(get_discovery_key(key), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
+    except UnicodeEncodeError:
+        return False, False
+    if hmac.compare_digest(expected.encode("utf-8"), sig_b):
         return True, True
     return False, False
 

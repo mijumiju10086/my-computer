@@ -3220,7 +3220,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # M1: Tray passes launched msedge PID to ApplyAppWindowIconAsync
         tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
         self.assertIn("internal static void ApplyAppWindowIconAsync(int targetPid = 0)", tray_cs)
-        self.assertIn("ApplyAppWindowIconAsync(edgeProc != null ? edgeProc.Id : 0);", tray_cs)
+        self.assertIn("ApplyAppWindowIconAsync(edgePid);", tray_cs)
 
         # M2: Legacy v1 host spoofing rejected when host != sender_ip
         now_ts = 1700000000
@@ -3299,6 +3299,114 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             self.assertFalse(Path(cert_p + ".tmp").exists())
             self.assertFalse(Path(key_p).exists())
             self.assertFalse(Path(cert_p).exists())
+
+    def test_round43_audit_fixes(self):
+        from pathlib import Path
+        import os
+        import subprocess
+        import tempfile
+        from unittest import mock
+        import tls_cert
+        import win_net_utils
+
+        root = Path(__file__).resolve().parents[2]
+
+        # 1. Tray Dispose around Process.Start
+        tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("using (Process edgeProc = Process.Start(", tray_cs)
+        self.assertIn("ApplyAppWindowIconAsync(edgePid);", tray_cs)
+
+        # 2. display.off('change') cleanup when gyroTracker.start() returns error
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("if (err.length > 0) {", idx_ets)
+        self.assertIn("_offErr2", idx_ets)
+
+        # 3. UnicodeEncodeError (surrogate chars) and non-str expected_nonce return (False, False) cleanly
+        now_ts = 1700000000
+        sig_fields = win_net_utils.sign_discovery_payload("pivotlink", "2.2.4", "", 19810, ts=now_ts, nonce="aabbccdd11223344")
+        pkt = {"service": "pivotlink", "version": "2.2.4", "host": "", "port": 19810, **sig_fields}
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(dict(pkt, sig="\ud800" * 64), now_ts=now_ts),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(dict(pkt, nonce="ab\ud800cd"), now_ts=now_ts),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(pkt, now_ts=now_ts, expected_nonce="ab\ud800cd"),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(pkt, now_ts=now_ts, expected_nonce=12345),  # type: ignore[arg-type]
+            (False, False),
+        )
+
+        # 4. Explicit proto=1 host verification
+        p1_spoof = {"proto": 1, "service": "pivotlink", "version": "2.2.4", "host": "10.0.0.88", "port": 19810}
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(p1_spoof, sender_ip="192.168.1.50", now_ts=now_ts),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(dict(p1_spoof, host="192.168.1.50"), sender_ip="192.168.1.50", now_ts=now_ts),
+            (True, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(dict(p1_spoof, host=""), sender_ip="192.168.1.50", now_ts=now_ts),
+            (True, False),
+        )
+
+        # 5. openssl success path with unique tmp filenames + rollback if second os.replace fails
+        with tempfile.TemporaryDirectory() as td:
+            cert_p = str(Path(td) / "lan_server.crt")
+            key_p = str(Path(td) / "lan_server.key")
+            seen_tmps = []
+
+            def _fake_ok_run(*args, **kwargs):
+                cmd = args[0]
+                k_out = cmd[cmd.index("-keyout") + 1]
+                c_out = cmd[cmd.index("-out") + 1]
+                seen_tmps.append((k_out, c_out))
+                Path(k_out).write_text("new-key", encoding="utf-8")
+                Path(c_out).write_text("new-cert", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_ok_run), \
+                 mock.patch.object(tls_cert, "_restrict_private_key_permissions", return_value=True), \
+                 mock.patch.object(tls_cert, "_pem_cert_fingerprint", return_value="AABBCCDD"):
+                fp = tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertEqual(fp, "AABBCCDD")
+            self.assertEqual(Path(key_p).read_text(encoding="utf-8"), "new-key")
+            self.assertEqual(Path(cert_p).read_text(encoding="utf-8"), "new-cert")
+            self.assertNotEqual(seen_tmps[0][0], key_p + ".tmp")
+            self.assertTrue(seen_tmps[0][0].endswith(".tmp"))
+            self.assertEqual(list(Path(td).glob("*.tmp")), [])
+
+            # Rollback old key when replacing cert fails
+            Path(key_p).write_text("old-key", encoding="utf-8")
+            Path(cert_p).write_text("old-cert", encoding="utf-8")
+            real_replace = os.replace
+            calls = {"n": 0}
+
+            def _fail_second_replace(src, dst):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise OSError("disk full")
+                return real_replace(src, dst)
+
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_ok_run), \
+                 mock.patch.object(tls_cert, "_restrict_private_key_permissions", return_value=True), \
+                 mock.patch.object(tls_cert, "_pem_cert_fingerprint", return_value="11223344"), \
+                 mock.patch.object(tls_cert.os, "replace", side_effect=_fail_second_replace):
+                with self.assertRaises(OSError):
+                    tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertEqual(Path(key_p).read_text(encoding="utf-8"), "old-key")
+            self.assertEqual(Path(cert_p).read_text(encoding="utf-8"), "old-cert")
+            self.assertEqual(list(Path(td).glob("*.tmp")), [])
+            self.assertEqual(list(Path(td).glob("*.bak")), [])
 
 
 if __name__ == "__main__":
