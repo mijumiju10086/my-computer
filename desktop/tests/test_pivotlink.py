@@ -3727,12 +3727,22 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertEqual(len(lim._hits), 3)
         # Existing tracked IP still allowed within per-IP quota
         self.assertTrue(lim.allow("10.0.0.1", now=1.4))
-        # After window expires, new IP is allowed again
-        self.assertTrue(lim.allow("10.0.0.4", now=12.0))
+        # Exact expiration boundary (ts - start == window_s) must be pruned when full
+        self.assertTrue(lim.allow("10.0.0.4", now=11.0))
+        self.assertNotIn("10.0.0.1", lim._hits)
+        # Non-positive limits fail closed
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_per_ip=0).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=0).allow("10.0.0.1", now=1.0))
 
-        # 3. LinkServer releases ctrl counter on auth buffer overflow and auth failure
+        # 3. LinkServer releases ctrl counter in exact overflow, auth-failure, timeout, and drop branches
         ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
         self.assertGreaterEqual(ls_ets.count("releaseCtrlConn();"), 5)
+        ov_idx = ls_ets.index("if (authBuf.length > 4096)")
+        self.assertIn("releaseCtrlConn();", ls_ets[ov_idx:ov_idx + 160])
+        err_idx = ls_ets.index("data: 'ERR\\n'")
+        self.assertIn("releaseCtrlConn();", ls_ets[max(0, err_idx - 100):err_idx + 40])
+        to_idx = ls_ets.index("const authTimer: number = setTimeout(")
+        self.assertIn("releaseCtrlConn();", ls_ets[to_idx:to_idx + 220])
 
         # 4. build_release.ps1 uses Get-Command -All -CommandType Application
         br_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
@@ -3770,6 +3780,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             cli.sendto(b"MYCOMPUTER_DISCOVER_V2 abc\xff123", ("127.0.0.1", bound_ports[0]))
             with self.assertRaises(socket.timeout):
                 cli.recvfrom(2048)
+            cli.settimeout(2.0)
             cli.sendto(b"MYCOMPUTER_DISCOVER_V2 strict_ok_7", ("127.0.0.1", bound_ports[0]))
             data, _ = cli.recvfrom(2048)
             resp = json.loads(data.decode("utf-8"))
