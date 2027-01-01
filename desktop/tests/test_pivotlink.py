@@ -3758,8 +3758,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=decimal.Decimal("sNaN")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=decimal.Decimal("1.0")).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=10**400).allow("10.0.0.1", now=1.0))
-        nf_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=2, max_tracked_ips=1)
-        for bad_now in (
+        bad_now_values = (
             float("nan"),
             float("inf"),
             float("-inf"),
@@ -3772,24 +3771,27 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             _BadFloat(1.0),
             decimal.Decimal("sNaN"),
             decimal.Decimal("1.0"),
-        ):
+        )
+        nf_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=2, max_tracked_ips=1)
+        for bad_now in bad_now_values:
             self.assertFalse(nf_lim.allow("10.0.0.1", now=bad_now))
         self.assertEqual(len(nf_lim._hits), 0)
-        # Full-table state preservation on invalid now
+        # Full-table state preservation on invalid now (symmetric negative coverage)
         self.assertTrue(nf_lim.allow("10.0.0.1", now=10.0))
         snapshot = dict(nf_lim._hits)
-        for bad_now in (
-            float("nan"),
-            float("inf"),
-            float("-inf"),
-            10**400,
-            True,
-            "12.0",
-            _BadFloat(12.0),
-            decimal.Decimal("sNaN"),
-        ):
+        for bad_now in bad_now_values:
             self.assertFalse(nf_lim.allow("10.0.0.2", now=bad_now))
         self.assertEqual(nf_lim._hits, snapshot)
+        # Huge finite float/int subtraction overflow does not raise OverflowError
+        ov_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
+        self.assertTrue(ov_lim.allow("10.0.0.1", now=-1e308))
+        self.assertTrue(ov_lim.allow("10.0.0.2", now=1e308))
+        self.assertFalse(ov_lim.allow("10.0.0.3", now=-1e308))
+        self.assertIn("10.0.0.2", ov_lim._hits)
+        ov_int_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
+        self.assertTrue(ov_int_lim.allow("10.0.0.1", now=-1e308))
+        self.assertTrue(ov_int_lim.allow("10.0.0.2", now=10**308))
+        self.assertIn("10.0.0.2", ov_int_lim._hits)
         # ULP boundary check: 1 ULP before expiration keeps entry; exact boundary prunes it
         ulp_lim = discovery_beacon._ProbeRateLimiter(window_s=1.0, max_per_ip=1, max_tracked_ips=1)
         self.assertTrue(ulp_lim.allow("10.0.0.1", now=100.0))

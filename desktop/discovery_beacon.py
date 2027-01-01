@@ -25,6 +25,7 @@ _RATE_MAX_TRACKED_IPS: int = 256
 
 
 def _is_finite_number(value: Any) -> bool:
+    """Return True only for exact built-in int/float (excluding bool/subclasses) that are finite."""
     if type(value) is int:
         try:
             return math.isfinite(value)
@@ -33,6 +34,15 @@ def _is_finite_number(value: Any) -> bool:
     if type(value) is float:
         return math.isfinite(value)
     return False
+
+
+def _is_within_window(now_ts: int | float, start_ts: int | float, window_s: int | float) -> bool:
+    """Return True if now_ts - start_ts < window_s without raising OverflowError on huge values."""
+    try:
+        delta = now_ts - start_ts
+    except OverflowError:
+        return now_ts < start_ts
+    return delta < window_s
 
 
 class _ProbeRateLimiter:
@@ -48,6 +58,7 @@ class _ProbeRateLimiter:
         self._hits: Dict[str, Tuple[float, int]] = {}
 
     def allow(self, ip: str, now: Optional[float] = None) -> bool:
+        """Check per-IP quota. Strictly requires exact built-in int limits and int/float window_s/now."""
         if (
             type(self.max_tracked_ips) is not int
             or type(self.max_per_ip) is not int
@@ -61,11 +72,11 @@ class _ProbeRateLimiter:
         if not _is_finite_number(ts):
             return False
         if ip not in self._hits and len(self._hits) >= self.max_tracked_ips:
-            self._hits = {k: v for k, v in self._hits.items() if (ts - v[0]) < self.window_s}
+            self._hits = {k: v for k, v in self._hits.items() if _is_within_window(ts, v[0], self.window_s)}
             if len(self._hits) >= self.max_tracked_ips:
                 return False
         rec = self._hits.get(ip)
-        if rec is None or (ts - rec[0]) >= self.window_s:
+        if rec is None or not _is_within_window(ts, rec[0], self.window_s):
             self._hits[ip] = (ts, 1)
             return True
         start_ts, count = rec
