@@ -97,22 +97,34 @@ def verify_discovery_payload(
       Returns (True, True) if valid, (False, False) if forged/expired/replayed/malformed.
     """
     proto_raw = payload.get("proto")
+    host = str(payload.get("host", "")).strip()
     if proto_raw is None:
-        return (True, False) if allow_legacy_v1 else (False, False)
+        if not allow_legacy_v1:
+            return False, False
+        if host and sender_ip and host != sender_ip:
+            return False, False
+        return True, False
     try:
         proto = int(proto_raw)
     except (TypeError, ValueError):
         return False, False
     if proto < 2:
-        return (True, False) if allow_legacy_v1 else (False, False)
+        if not allow_legacy_v1:
+            return False, False
+        if host and sender_ip and host != sender_ip:
+            return False, False
+        return True, False
     if str(payload.get("auth", "")).strip().lower() != DISCOVERY_AUTH_ALGO:
         return False, False
     sig = str(payload.get("sig", "")).strip().lower()
     nonce = str(payload.get("nonce", "")).strip()
-    if len(sig) != 64 or not nonce:
+    if len(sig) != 64 or not nonce or "\x00" in sig or "\x00" in nonce:
         return False, False
-    if expected_nonce is not None and not hmac.compare_digest(nonce, expected_nonce):
-        return False, False
+    if expected_nonce is not None:
+        if "\x00" in expected_nonce:
+            return False, False
+        if not hmac.compare_digest(nonce.encode("utf-8"), expected_nonce.encode("utf-8")):
+            return False, False
     try:
         ts = int(payload.get("ts"))
         port = int(payload.get("port"))
@@ -124,10 +136,9 @@ def verify_discovery_payload(
     service = str(payload.get("service", ""))
     version = str(payload.get("version", ""))
     # Sign/verify against exact payload `host` field (empty string allowed for HarmonyOS 19811 replies)
-    host = str(payload.get("host", "")).strip()
     canonical = discovery_canonical_string(service, version, host, port, ts, nonce)
     expected = hmac.new(get_discovery_key(key), canonical.encode("utf-8"), hashlib.sha256).hexdigest()
-    if hmac.compare_digest(expected, sig):
+    if hmac.compare_digest(expected.encode("utf-8"), sig.encode("utf-8")):
         return True, True
     return False, False
 

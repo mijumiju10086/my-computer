@@ -228,6 +228,8 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
     if not openssl_bin:
         raise RuntimeError("openssl binary not found")
     san = ",".join([f"IP:{ip}" for ip in ips] + ["DNS:localhost"])
+    key_tmp = key_path + ".tmp"
+    cert_tmp = cert_path + ".tmp"
     run_kwargs: dict = {
         "capture_output": True,
         "text": True,
@@ -237,38 +239,43 @@ def _generate_openssl(cert_path: str, key_path: str, ips: List[str]) -> str:
     }
     if os.name != "nt":
         run_kwargs["preexec_fn"] = lambda: os.umask(0o077)
-    res = subprocess.run(
-        [
-            openssl_bin,
-            "req",
-            "-x509",
-            "-newkey",
-            "rsa:2048",
-            "-nodes",
-            "-keyout",
-            key_path,
-            "-out",
-            cert_path,
-            "-days",
-            "3650",
-            "-subj",
-            "/CN=MyComputer-LAN",
-            "-addext",
-            f"subjectAltName={san}",
-        ],
-        **run_kwargs,
-    )
-    if res.returncode != 0:
-        raise RuntimeError(f"openssl cert gen failed: {res.stderr.strip()[:200]}")
-    if not _restrict_private_key_permissions(key_path):
-        for p_clean in (key_path, cert_path):
+    try:
+        res = subprocess.run(
+            [
+                openssl_bin,
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-keyout",
+                key_tmp,
+                "-out",
+                cert_tmp,
+                "-days",
+                "3650",
+                "-subj",
+                "/CN=MyComputer-LAN",
+                "-addext",
+                f"subjectAltName={san}",
+            ],
+            **run_kwargs,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"openssl cert gen failed: {res.stderr.strip()[:200]}")
+        if not _restrict_private_key_permissions(key_tmp):
+            raise PermissionError("failed to restrict TLS private key permissions (fail-closed)")
+        fp = _pem_cert_fingerprint(cert_tmp)
+        os.replace(key_tmp, key_path)
+        os.replace(cert_tmp, cert_path)
+        return fp
+    finally:
+        for p_clean in (key_tmp, cert_tmp):
             try:
                 if os.path.exists(p_clean):
                     os.unlink(p_clean)
             except OSError:
                 pass
-        raise PermissionError("failed to restrict TLS private key permissions (fail-closed)")
-    return _pem_cert_fingerprint(cert_path)
 
 
 def ensure_lan_tls_cert(

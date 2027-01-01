@@ -3139,7 +3139,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         hm_pkt = dict(hm_base, **hm_sig)
         self.assertEqual(
             win_net_utils.verify_discovery_payload(
-                hm_pkt, now_ts=now_ts, expected_nonce=probe_nonce
+                hm_pkt, sender_ip="192.168.1.77", now_ts=now_ts, expected_nonce=probe_nonce
             ),
             (True, True),
         )
@@ -3174,9 +3174,12 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
             key_p = str(Path(td) / "lan_server.key")
 
             def _fake_openssl_run(*args, **kwargs):
-                Path(cert_p).write_text("fake-cert", encoding="utf-8")
-                Path(key_p).write_text("fake-key", encoding="utf-8")
-                return subprocess.CompletedProcess(args[0], 0, stdout="", stderr="")
+                cmd = args[0]
+                k_out = cmd[cmd.index("-keyout") + 1]
+                c_out = cmd[cmd.index("-out") + 1]
+                Path(k_out).write_text("fake-key", encoding="utf-8")
+                Path(c_out).write_text("fake-cert", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
                  mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_openssl_run), \
@@ -3185,15 +3188,17 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
                     tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
             self.assertFalse(Path(cert_p).exists())
             self.assertFalse(Path(key_p).exists())
+            self.assertFalse(Path(cert_p + ".tmp").exists())
+            self.assertFalse(Path(key_p + ".tmp").exists())
 
         # H2: MyComputerInstaller.cs wraps both cmd.exe /c batch invocations in outer quotes
         inst_cs = (root / "desktop" / "MyComputerInstaller.cs").read_text(encoding="utf-8")
         self.assertIn('Arguments = "/c \\"" + batch.ToString() + "\\""', inst_cs)
         self.assertIn('Arguments = "/c \\"" + certCmd.ToString() + "\\""', inst_cs)
 
-        # L1: MyComputerTray.cs strictly checks wndPid == (uint)selfPid without cross-process title fallback
+        # L1: MyComputerTray.cs strictly checks wndPid == (uint)matchPid without cross-process title fallback
         tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
-        self.assertIn("wndPid == (uint)selfPid", tray_cs)
+        self.assertIn("wndPid == (uint)matchPid", tray_cs)
         self.assertNotIn("exactTitle", tray_cs)
 
         # L2 & M1: HarmonyOS setDisplayRotation NaN guard + Index.ets rotation wiring
@@ -3201,6 +3206,99 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("if (!Number.isFinite(rotationDeg))", ets_imu)
         idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
         self.assertIn("this.gyroTracker.setDisplayRotation(dispRot)", idx_ets)
+
+    def test_round42_audit_fixes(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+        from unittest import mock
+        import tls_cert
+        import win_net_utils
+
+        root = Path(__file__).resolve().parents[2]
+
+        # M1: Tray passes launched msedge PID to ApplyAppWindowIconAsync
+        tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("internal static void ApplyAppWindowIconAsync(int targetPid = 0)", tray_cs)
+        self.assertIn("ApplyAppWindowIconAsync(edgeProc != null ? edgeProc.Id : 0);", tray_cs)
+
+        # M2: Legacy v1 host spoofing rejected when host != sender_ip
+        now_ts = 1700000000
+        v1_spoof = {"service": "pivotlink", "version": "2.2.4", "host": "10.0.0.99", "port": 19810}
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(v1_spoof, sender_ip="192.168.1.50", now_ts=now_ts),
+            (False, False),
+        )
+        v1_match = dict(v1_spoof, host="192.168.1.50")
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(v1_match, sender_ip="192.168.1.50", now_ts=now_ts),
+            (True, False),
+        )
+        v1_empty = dict(v1_spoof, host="")
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(v1_empty, sender_ip="192.168.1.50", now_ts=now_ts),
+            (True, False),
+        )
+        lan_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LanDiscovery.ets").read_text(encoding="utf-8")
+        self.assertIn("protoNum < 2 && hostRaw.length > 0 && hostRaw !== info.remoteInfo.address", lan_ets)
+
+        # M3: Runtime display rotation listener registered and cleaned up in Index.ets
+        idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
+        self.assertIn("display.on('change', this.displayChangeCb)", idx_ets)
+        self.assertIn("display.off('change', this.displayChangeCb)", idx_ets)
+
+        # L2: compare_digest handles non-ASCII and null bytes safely without TypeError
+        sig_fields = win_net_utils.sign_discovery_payload("pivotlink", "2.2.4", "", 19810, ts=now_ts, nonce="aabbccdd11223344")
+        pkt = {"service": "pivotlink", "version": "2.2.4", "host": "", "port": 19810, **sig_fields}
+        bad_non_ascii_sig = dict(pkt, sig=("é" * 64))
+        self.assertEqual(win_net_utils.verify_discovery_payload(bad_non_ascii_sig, now_ts=now_ts), (False, False))
+        bad_null_nonce = dict(pkt, nonce="abc\x00def")
+        self.assertEqual(win_net_utils.verify_discovery_payload(bad_null_nonce, now_ts=now_ts), (False, False))
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(pkt, now_ts=now_ts, expected_nonce="éééé"),
+            (False, False),
+        )
+        self.assertEqual(
+            win_net_utils.verify_discovery_payload(pkt, now_ts=now_ts, expected_nonce="aabb\x00ccdd"),
+            (False, False),
+        )
+
+        # L3: openssl writes to .tmp atomically and cleans up on nonzero exit and fingerprint failure
+        with tempfile.TemporaryDirectory() as td:
+            cert_p = str(Path(td) / "lan_server.crt")
+            key_p = str(Path(td) / "lan_server.key")
+
+            def _fake_fail_run(*args, **kwargs):
+                cmd = args[0]
+                Path(cmd[cmd.index("-keyout") + 1]).write_text("partial-key", encoding="utf-8")
+                Path(cmd[cmd.index("-out") + 1]).write_text("partial-cert", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom")
+
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_fail_run):
+                with self.assertRaises(RuntimeError):
+                    tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertFalse(Path(key_p + ".tmp").exists())
+            self.assertFalse(Path(cert_p + ".tmp").exists())
+            self.assertFalse(Path(key_p).exists())
+            self.assertFalse(Path(cert_p).exists())
+
+            def _fake_ok_run(*args, **kwargs):
+                cmd = args[0]
+                Path(cmd[cmd.index("-keyout") + 1]).write_text("ok-key", encoding="utf-8")
+                Path(cmd[cmd.index("-out") + 1]).write_text("ok-cert", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with mock.patch.object(tls_cert.shutil, "which", return_value="openssl"), \
+                 mock.patch.object(tls_cert.subprocess, "run", side_effect=_fake_ok_run), \
+                 mock.patch.object(tls_cert, "_restrict_private_key_permissions", return_value=True), \
+                 mock.patch.object(tls_cert, "_pem_cert_fingerprint", side_effect=ValueError("bad cert")):
+                with self.assertRaises(ValueError):
+                    tls_cert._generate_openssl(cert_p, key_p, ["127.0.0.1"])
+            self.assertFalse(Path(key_p + ".tmp").exists())
+            self.assertFalse(Path(cert_p + ".tmp").exists())
+            self.assertFalse(Path(key_p).exists())
+            self.assertFalse(Path(cert_p).exists())
 
 
 if __name__ == "__main__":

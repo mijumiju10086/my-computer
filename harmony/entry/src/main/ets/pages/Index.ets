@@ -192,6 +192,7 @@ struct Index {
   @State padPortraitTextInput: string = '';
   private accelTracker: AccelMouseTracker = new AccelMouseTracker();
   private gyroTracker: GyroMouseTracker = new GyroMouseTracker();
+  private displayChangeCb: ((_id: number) => void) | null = null;
   private opticalEngineGen: number = 0;
   private opticalPausedByBg: boolean = false;
   private opticalLeftFingerId: number = -1;
@@ -2400,6 +2401,12 @@ struct Index {
     this.stopVolumeMouseKeys();
     this.accelTracker.stop();
     this.gyroTracker.stop();
+    if (this.displayChangeCb !== null) {
+      try {
+        display.off('change', this.displayChangeCb);
+      } catch (_offErr) {}
+      this.displayChangeCb = null;
+    }
     this.opticalRunning = false;
   }
 
@@ -2478,6 +2485,19 @@ struct Index {
       const dispRot: number = display.getDefaultDisplaySync().rotation * 90;
       this.gyroTracker.setDisplayRotation(dispRot);
     } catch (_rotErr) {}
+    if (this.displayChangeCb === null) {
+      this.displayChangeCb = (_id: number) => {
+        try {
+          const rotDeg: number = display.getDefaultDisplaySync().rotation * 90;
+          this.gyroTracker.setDisplayRotation(rotDeg);
+        } catch (_rotCbErr) {}
+      };
+      try {
+        display.on('change', this.displayChangeCb);
+      } catch (_onErr) {
+        this.displayChangeCb = null;
+      }
+    }
     const err: string = this.gyroTracker.start();
     if (err.length > 0) {
       this.opticalErrorText = err;

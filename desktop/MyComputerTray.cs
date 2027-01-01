@@ -253,9 +253,9 @@ namespace MyComputerApp
             return "";
         }
 
-        internal static void ApplyAppWindowIconAsync()
+        internal static void ApplyAppWindowIconAsync(int targetPid = 0)
         {
-            int selfPid = Process.GetCurrentProcess().Id;
+            int matchPid = targetPid > 0 ? targetPid : Process.GetCurrentProcess().Id;
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 try
@@ -273,7 +273,7 @@ namespace MyComputerApp
                             if (!IsWindowVisible(hWnd)) return true;
                             uint wndPid = 0;
                             GetWindowThreadProcessId(hWnd, out wndPid);
-                            if (wndPid == (uint)selfPid)
+                            if (wndPid == (uint)matchPid)
                             {
                                 SendMessage(hWnd, WM_SETICON, new IntPtr(1), _cachedBigIcon.Handle);
                                 SendMessage(hWnd, WM_SETICON, new IntPtr(0), _cachedSmallIcon.Handle);
@@ -541,13 +541,13 @@ namespace MyComputerApp
                 {
                     if (File.Exists(edge))
                     {
-                        Process.Start(new ProcessStartInfo
+                        Process edgeProc = Process.Start(new ProcessStartInfo
                         {
                             FileName = edge,
                             Arguments = edgeArgs,
                             UseShellExecute = false
                         });
-                        ApplyAppWindowIconAsync();
+                        ApplyAppWindowIconAsync(edgeProc != null ? edgeProc.Id : 0);
                         return;
                     }
                 }

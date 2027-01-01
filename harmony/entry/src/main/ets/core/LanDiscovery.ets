@@ -284,6 +284,9 @@ export class LanDiscovery {
       const portNum: number = Number(parsed['port'] ?? 19801) || 19801;
       const version: string = String(parsed['version'] ?? '');
       const protoNum: number = Number(parsed['proto'] ?? 1) || 1;
+      if (protoNum < 2 && hostRaw.length > 0 && hostRaw !== info.remoteInfo.address) {
+        return;
+      }
       let verified: boolean = false;
       if (protoNum >= 2) {
         const auth: string = String(parsed['auth'] ?? '').toLowerCase();
