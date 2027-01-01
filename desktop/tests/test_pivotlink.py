@@ -3730,19 +3730,24 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # Exact expiration boundary (ts - start == window_s) must be pruned when full
         self.assertTrue(lim.allow("10.0.0.4", now=11.0))
         self.assertNotIn("10.0.0.1", lim._hits)
-        # Non-positive limits fail closed
+        # Non-positive (zero and negative) limits & window fail closed
         self.assertFalse(discovery_beacon._ProbeRateLimiter(max_per_ip=0).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_per_ip=-1).allow("10.0.0.1", now=1.0))
         self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=0).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(max_tracked_ips=-2).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=0.0).allow("10.0.0.1", now=1.0))
+        self.assertFalse(discovery_beacon._ProbeRateLimiter(window_s=-1.0).allow("10.0.0.1", now=1.0))
 
         # 3. LinkServer releases ctrl counter in exact overflow, auth-failure, timeout, and drop branches
         ls_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
         self.assertGreaterEqual(ls_ets.count("releaseCtrlConn();"), 5)
         ov_idx = ls_ets.index("if (authBuf.length > 4096)")
-        self.assertIn("releaseCtrlConn();", ls_ets[ov_idx:ov_idx + 160])
-        err_idx = ls_ets.index("data: 'ERR\\n'")
-        self.assertIn("releaseCtrlConn();", ls_ets[max(0, err_idx - 100):err_idx + 40])
+        self.assertIn("releaseCtrlConn();", ls_ets[ov_idx:ls_ets.index("return;", ov_idx)])
+        err_marker = ls_ets.index("data: 'ERR\\n'")
+        err_else = ls_ets.rindex("} else {", 0, err_marker)
+        self.assertIn("releaseCtrlConn();", ls_ets[err_else:err_marker])
         to_idx = ls_ets.index("const authTimer: number = setTimeout(")
-        self.assertIn("releaseCtrlConn();", ls_ets[to_idx:to_idx + 220])
+        self.assertIn("releaseCtrlConn();", ls_ets[to_idx:ls_ets.index("}, 10000);", to_idx)])
 
         # 4. build_release.ps1 uses Get-Command -All -CommandType Application
         br_ps1 = (root / "scripts" / "build_release.ps1").read_text(encoding="utf-8")

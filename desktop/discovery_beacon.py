@@ -36,12 +36,11 @@ class _ProbeRateLimiter:
         self._hits: Dict[str, Tuple[float, int]] = {}
 
     def allow(self, ip: str, now: Optional[float] = None) -> bool:
-        if self.max_tracked_ips <= 0 or self.max_per_ip <= 0:
+        if self.max_tracked_ips <= 0 or self.max_per_ip <= 0 or self.window_s <= 0:
             return False
         ts = time.monotonic() if now is None else now
         if ip not in self._hits and len(self._hits) >= self.max_tracked_ips:
-            cutoff = ts - self.window_s
-            self._hits = {k: v for k, v in self._hits.items() if v[0] > cutoff}
+            self._hits = {k: v for k, v in self._hits.items() if (ts - v[0]) < self.window_s}
             if len(self._hits) >= self.max_tracked_ips:
                 return False
         rec = self._hits.get(ip)
