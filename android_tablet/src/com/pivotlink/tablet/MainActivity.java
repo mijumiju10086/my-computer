@@ -2036,23 +2036,36 @@ public class MainActivity extends Activity {
                         if (isDestroyed() || isFinishing()) {
                             return;
                         }
-                        // Fallback directly to PC SPP RFCOMM channel 4 when SDP cache lags
-                        try {
-                            sock = (BluetoothSocket) dev.getClass()
-                                    .getMethod("createRfcommSocket", int.class)
-                                    .invoke(dev, 4);
-                            if (sock == null) {
-                                throw new Exception("蓝牙通道 4 创建失败");
+                        // Fallback to common PC SPP RFCOMM channels when SDP cache lags
+                        int[] fallbackChannels = new int[] { 4, 5, 6, 3, 1 };
+                        Exception lastFallbackErr = null;
+                        for (int ch : fallbackChannels) {
+                            if (isDestroyed() || isFinishing()) {
+                                return;
                             }
-                            pendingBtSocket = sock;
-                            sock.connect();
-                        } catch (Exception fallbackErr) {
-                            if (sock != null) {
-                                try { sock.close(); } catch (Exception ignored) {}
-                                sock = null;
+                            BluetoothSocket cand = null;
+                            try {
+                                cand = (BluetoothSocket) dev.getClass()
+                                        .getMethod("createRfcommSocket", int.class)
+                                        .invoke(dev, ch);
+                                if (cand == null) {
+                                    continue;
+                                }
+                                pendingBtSocket = cand;
+                                cand.connect();
+                                sock = cand;
+                                lastFallbackErr = null;
+                                break;
+                            } catch (Exception fallbackErr) {
+                                lastFallbackErr = fallbackErr;
+                                if (cand != null) {
+                                    try { cand.close(); } catch (Exception ignored) {}
+                                }
+                                pendingBtSocket = null;
                             }
-                            pendingBtSocket = null;
-                            throw fallbackErr;
+                        }
+                        if (sock == null) {
+                            throw (lastFallbackErr != null ? lastFallbackErr : new Exception("蓝牙 RFCOMM 通道连接失败"));
                         }
                     }
                 }
@@ -2070,9 +2083,27 @@ public class MainActivity extends Activity {
                 out.flush();
 
                 BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-                String firstLine = br.readLine();
+                final java.util.concurrent.atomic.AtomicBoolean handshakeDone = new java.util.concurrent.atomic.AtomicBoolean(false);
+                final BluetoothSocket hsSock = sock;
+                Thread hsWatchdog = new Thread(() -> {
+                    try {
+                        Thread.sleep(5000);
+                        if (!handshakeDone.get()) {
+                            try { hsSock.close(); } catch (Exception ignored) {}
+                        }
+                    } catch (InterruptedException ignored) {}
+                }, "BtSppHandshakeWatchdog");
+                hsWatchdog.setDaemon(true);
+                hsWatchdog.start();
+                String firstLine;
+                try {
+                    firstLine = br.readLine();
+                } finally {
+                    handshakeDone.set(true);
+                    hsWatchdog.interrupt();
+                }
                 if (firstLine == null) {
-                    throw new Exception("电脑端蓝牙通道未响应");
+                    throw new Exception("电脑端蓝牙通道握手超时或未响应");
                 }
                 JSONObject resp = new JSONObject(firstLine);
                 if (!resp.optBoolean("ok", false)) {

@@ -2473,8 +2473,9 @@ async function refreshState() {
     const btBtn = document.getElementById('btToggleBtn');
     const offHint = document.getElementById('offlineBridgeHint');
     if (btBtn && d.btStatus) {
+      const btCnt = Number(d.btStatus.authenticatedClients || d.btStatus.connectedClients || 0);
       btBtn.textContent = d.btStatus.running
-        ? `蓝牙无网通道运行中 (CH ${d.btStatus.channel}) · 点击关闭`
+        ? `蓝牙无网通道运行中 (CH ${d.btStatus.channel}${btCnt > 0 ? ' · ' + btCnt + ' 台已连' : ''}) · 点击关闭`
         : '开启蓝牙无网通道（SPP 直连）';
     }
     if (d.kvmStatus) {
@@ -2493,7 +2494,10 @@ async function refreshState() {
         const parts = [];
         if (ks.harmonyReady) parts.push('鸿蒙键鼠就绪');
         if (ks.androidReady) parts.push('安卓键鼠就绪 (' + (ks.androidTarget || 'ADB') + ')');
-        if (d.btStatus && d.btStatus.running) parts.push('蓝牙无网通道 CH ' + d.btStatus.channel);
+        if (d.btStatus && d.btStatus.running) {
+          const btCnt = Number(d.btStatus.authenticatedClients || d.btStatus.connectedClients || 0);
+          parts.push('蓝牙无网通道 CH ' + d.btStatus.channel + (btCnt > 0 ? ` (${btCnt} 台已连)` : ''));
+        }
         offHint.textContent = parts.length ? ('扩展通道：' + parts.join(' · ')) : '';
       }
     }
@@ -2534,17 +2538,23 @@ async function refreshState() {
     const dropHintEl = document.getElementById('dropHintLabel');
     const tabs = Array.isArray(d.connectedTablets) ? d.connectedTablets : [];
     const onlineTotal = (d.paired && d.online ? 1 : 0) + tabs.filter(t => !!t.online).length;
+    const btClients = Number((d.btStatus && (d.btStatus.authenticatedClients || d.btStatus.connectedClients)) || 0);
+    const btOnly = onlineTotal === 0 && btClients > 0;
     window.__onlineDeviceCount = onlineTotal;
     document.querySelectorAll('button[data-repush="1"]').forEach(b => {
       b.disabled = onlineTotal === 0;
-      b.title = onlineTotal === 0 ? '当前无在线设备，暂不可重发' : '重新推送到在线设备';
+      b.title = btOnly ? '蓝牙直连不支持文件传输，需 Wi-Fi 或 USB 连接' : (onlineTotal === 0 ? '当前无在线设备，暂不可重发' : '重新推送到在线设备');
     });
-    if (connDot) connDot.className = onlineTotal > 0 ? 'pulse on' : 'pulse warn';
-    if (connBadge) connBadge.textContent = onlineTotal > 0 ? `${onlineTotal} 台设备在线` : '等待设备上线';
+    if (connDot) connDot.className = (onlineTotal > 0 || btOnly) ? 'pulse on' : 'pulse warn';
+    if (connBadge) {
+      connBadge.textContent = onlineTotal > 0
+        ? `${onlineTotal} 台设备在线${btClients > 0 ? ' · 含蓝牙' : ''}`
+        : (btOnly ? `蓝牙直连 (${btClients} 台 · 键鼠/剪贴板)` : '等待设备上线');
+    }
     if (cntEl) cntEl.textContent = '扫码或输入配对码';
     if (btnSendTop) {
       btnSendTop.disabled = onlineTotal === 0;
-      btnSendTop.title = onlineTotal === 0 ? '当前无在线设备，请先在右侧配对连接' : '选择文件发送到在线设备';
+      btnSendTop.title = btOnly ? '蓝牙直连不支持文件传输，请改用 Wi-Fi 或 USB' : (onlineTotal === 0 ? '当前无在线设备，请先在右侧配对连接' : '选择文件发送到在线设备');
     }
     const phoneOnline = !!(d.paired && d.online);
     if (!phoneOnline) window.__ringActive = false;
@@ -2553,7 +2563,7 @@ async function refreshState() {
     const btnRingStop = document.getElementById('btnHomeRingStop');
     if (btnRingStart) {
       btnRingStart.disabled = !phoneOnline;
-      btnRingStart.title = phoneOnline ? '向已配对手机发送响铃 / 震动查找提醒' : '手机未在线，暂不可查找';
+      btnRingStart.title = btOnly ? '蓝牙直连不支持远程响铃查找，需 Wi-Fi 局域网' : (phoneOnline ? '向已配对手机发送响铃 / 震动查找提醒' : '手机未在线，暂不可查找');
     }
     if (btnRingStop) {
       btnRingStop.disabled = !ringActive;
@@ -2563,16 +2573,18 @@ async function refreshState() {
       dropzoneEl.classList.toggle('is-disabled', onlineTotal === 0);
     }
     if (dropTitleEl) {
-      dropTitleEl.textContent = onlineTotal === 0
-        ? '当前无在线设备，暂不可发送文件'
-        : '拖入文件、点击选择，或直接粘贴截图';
+      dropTitleEl.textContent = btOnly
+        ? '蓝牙直连模式 · 仅支持键鼠与剪贴板（传文件需 Wi-Fi / USB）'
+        : (onlineTotal === 0 ? '当前无在线设备，暂不可发送文件' : '拖入文件、点击选择，或直接粘贴截图');
     }
     if (dropHintEl) {
       dropHintEl.textContent = onlineTotal === 0 ? '' : '拖拽 / 点击 / Ctrl+V';
     }
     const upSt = document.getElementById('uploadStatus');
     if (upSt && !upSt.dataset.busy) {
-      upSt.textContent = onlineTotal === 0 ? '请先在右侧扫码或输入 6 位配对码连接手机/平板' : '';
+      upSt.textContent = btOnly
+        ? '蓝牙无网通道已连接（不支持大文件传输与投屏反控）'
+        : (onlineTotal === 0 ? '请先在右侧扫码或输入 6 位配对码连接手机/平板' : '');
     }
     renderTransferList(Array.isArray(d.transfers) ? d.transfers : []);
     const clipPaused = !!d.clipboardPaused;
@@ -2598,7 +2610,13 @@ async function refreshState() {
     const cm = d.ctrlMode || 'usb';
     document.getElementById('btnModeUsb').className = cm === 'usb' ? 'btn sm primary' : 'btn sm';
     document.getElementById('btnModeWifi').className = cm === 'wifi' ? 'btn sm primary' : 'btn sm';
-    const trMap = { usb_tcp: 'USB 有线直连', wifi_udp: 'Wi-Fi UDP 极速', wifi_tcp: 'Wi-Fi 极速直连', offline: '未连接' };
+    const trMap = {
+      usb_tcp: 'USB 有线直连',
+      wifi_udp: 'Wi-Fi UDP 极速',
+      wifi_tcp: 'Wi-Fi 极速直连',
+      bluetooth: '蓝牙无网直连（键鼠/剪贴板）',
+      offline: '未连接',
+    };
     document.getElementById('ctrlTransportBadge').textContent = trMap[d.ctrlTransport] || '检测中';
 
     currentClipHistory = d.clipHistory || [];

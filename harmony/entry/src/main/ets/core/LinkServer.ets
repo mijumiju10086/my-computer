@@ -1003,6 +1003,12 @@ export class LinkServer {
     }
   }
 
+  private btCmdSender: ((cmdJson: string) => boolean) | null = null;
+
+  public setBtCommandSender(sender: ((cmdJson: string) => boolean) | null): void {
+    this.btCmdSender = sender;
+  }
+
   private emitFastMoveNow(dx: number, dy: number, forceTcp: boolean = false): void {
     if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
       return;
@@ -1010,7 +1016,9 @@ export class LinkServer {
     this.lastMoveSendMs = Date.now();
     const active: CtrlSession | null = this.getActiveCtrlSession();
     if (active === null && !this.remoteHmActive) {
-      // Drop offline move packets so reconnecting never replays stale queued moves
+      if (this.btCmdSender !== null) {
+        this.btCmdSender(`{"type":"move","dx":${dx},"dy":${dy}}`);
+      }
       return;
     }
     if (!forceTcp && active !== null && this.sendSignedUdp(active, `M ${dx} ${dy}`)) {
@@ -1035,6 +1043,9 @@ export class LinkServer {
     this.lastScrollSendMs = Date.now();
     const active: CtrlSession | null = this.getActiveCtrlSession();
     if (active === null && !this.remoteHmActive) {
+      if (this.btCmdSender !== null) {
+        this.btCmdSender(`{"type":"scroll","delta":${delta}}`);
+      }
       return;
     }
     if (active !== null && this.sendSignedUdp(active, `S ${delta}`)) {
@@ -1239,6 +1250,9 @@ export class LinkServer {
           this.removeCtrlSession(active.peerId);
         }
       }
+    }
+    if (this.btCmdSender !== null && this.btCmdSender(cmdJson)) {
+      return;
     }
     // Never leak commands into the legacy HTTP fallback queue if user explicitly selected a disconnected target
     if (this.activeCtrlPeerId.length > 0 && this.pcWaitPeerId.length > 0 && this.pcWaitPeerId !== this.activeCtrlPeerId) {

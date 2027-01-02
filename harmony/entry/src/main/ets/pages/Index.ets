@@ -261,7 +261,7 @@ struct Index {
       clearInterval(this.inputHeartbeatTimer);
     }
     this.inputHeartbeatTimer = setInterval(() => {
-      if (this.pcConnected && this.hasActiveHeldInputs()) {
+      if (this.isPcControlReady() && this.hasActiveHeldInputs()) {
         this.server.enqueuePcCommand('{"type":"heartbeat"}');
       }
     }, 1000);
@@ -434,6 +434,8 @@ struct Index {
     }
     this.ring.stopRing();
     this.uinput.disconnect();
+    this.server.setBtCommandSender(null);
+    this.btClient.setOnDisconnect(null);
     this.btClient.disconnect();
     this.discovery.stop();
     this.server.stop();
@@ -2144,6 +2146,35 @@ struct Index {
     }
   }
 
+  private isPcControlReady(): boolean {
+    return this.pcConnected || this.btConnected;
+  }
+
+  private pullPcClipboardOverBt(): void {
+    const tok: string = this.resolvePcAuthToken();
+    if (!this.btConnected || !this.btClient.isConnected() || tok.length === 0) {
+      this.statusMsg = '蓝牙通道未就绪';
+      return;
+    }
+    const ok: boolean = this.btClient.requestClipboard(tok);
+    this.statusMsg = ok ? '正在通过蓝牙拉取电脑剪贴板...' : '蓝牙发送失败，请重连';
+  }
+
+  private applyIncomingBtClipboard(txt: string): void {
+    if (txt.length === 0) {
+      this.statusMsg = '电脑剪贴板为空';
+      return;
+    }
+    this.lastClipboard = txt;
+    try {
+      const pb: pasteboard.SystemPasteboard = pasteboard.getSystemPasteboard();
+      const data: pasteboard.PasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, txt);
+      pb.setData(data).catch(() => {});
+    } catch (_e) {
+    }
+    this.statusMsg = `已通过蓝牙同步电脑剪贴板（${txt.length} 字）`;
+  }
+
   private refreshBtDevices(): void {
     this.btDevices = this.btClient.listPairedDevices();
     if (this.btDevices.length === 0) {
@@ -2162,11 +2193,25 @@ struct Index {
     }
     this.btBusy = true;
     this.statusMsg = `正在通过蓝牙 SPP 连接 ${dev.name}...`;
+    this.btClient.setOnDisconnect(() => {
+      this.btConnected = false;
+      this.btDeviceName = '';
+      this.server.setBtCommandSender(null);
+      this.statusMsg = '蓝牙无网通道已断开';
+    });
     this.btClient.setOnMessage((line: string) => {
       try {
         const obj = JSON.parse(line) as Record<string, Object>;
-        if (obj && obj['ok'] === true && typeof obj['text'] === 'string') {
-          this.statusMsg = '已通过蓝牙同步剪贴板';
+        if (!obj) {
+          return;
+        }
+        const mtype: string = typeof obj['type'] === 'string' ? String(obj['type']) : '';
+        if (mtype === 'clipboard_push' && typeof obj['text'] === 'string') {
+          this.applyIncomingBtClipboard(String(obj['text']));
+          return;
+        }
+        if (obj['ok'] === true && typeof obj['text'] === 'string') {
+          this.applyIncomingBtClipboard(String(obj['text']));
         }
       } catch (_e) {
       }
@@ -2176,11 +2221,19 @@ struct Index {
       if (res.startsWith('OK:')) {
         this.btConnected = true;
         this.btDeviceName = res.substring(3);
+        this.server.setBtCommandSender((cmdJson: string): boolean => {
+          const curTok: string = this.resolvePcAuthToken();
+          if (curTok.length === 0 || !this.btClient.isConnected()) {
+            return false;
+          }
+          return this.btClient.sendCmd(curTok, cmdJson);
+        });
         this.statusMsg = `蓝牙无网直连成功：${this.btDeviceName}`;
         this.hapticBubble('click');
       } else {
         this.btConnected = false;
         this.btDeviceName = '';
+        this.server.setBtCommandSender(null);
         this.statusMsg = res.substring(4);
       }
     } finally {
@@ -2189,6 +2242,8 @@ struct Index {
   }
 
   private disconnectBt(): void {
+    this.server.setBtCommandSender(null);
+    this.btClient.setOnDisconnect(null);
     this.btClient.disconnect();
     this.btConnected = false;
     this.btDeviceName = '';
@@ -2282,7 +2337,7 @@ struct Index {
       } catch (_e) {
       }
 
-      if (!this.pcConnected) {
+      if (!this.isPcControlReady()) {
         this.opticalPaused = true;
         this.opticalRunning = false;
         this.opticalStatusText = '未连接电脑';
@@ -2543,7 +2598,7 @@ struct Index {
   }
 
   private async startActiveMouseEngine(engine: 'accel' | 'gyro'): Promise<void> {
-    if (!this.pcConnected) {
+    if (!this.isPcControlReady()) {
       this.opticalEngine = engine;
       this.opticalTrackingOk = false;
       this.opticalRunning = false;
@@ -7509,16 +7564,16 @@ struct Index {
               .width(6)
               .height(6)
               .borderRadius(3)
-              .backgroundColor(this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.accentColor() : this.fgMuted()))
+              .backgroundColor(this.pcConnected ? this.okColor() : (this.btConnected ? '#6366F1' : (this.peerCount > 0 ? this.accentColor() : this.fgMuted())))
             Row()
               .width(18)
               .height(2)
-              .backgroundColor(this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.accentColor() : this.fgMuted()))
+              .backgroundColor(this.pcConnected ? this.okColor() : (this.btConnected ? '#6366F1' : (this.peerCount > 0 ? this.accentColor() : this.fgMuted())))
             Row()
               .width(6)
               .height(6)
               .borderRadius(3)
-              .border({ width: 1.6, color: this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.accentColor() : this.fgMuted()), radius: 3 })
+              .border({ width: 1.6, color: this.pcConnected ? this.okColor() : (this.btConnected ? '#6366F1' : (this.peerCount > 0 ? this.accentColor() : this.fgMuted())), radius: 3 })
               .backgroundColor(this.bgSurface())
           }
 
@@ -7893,14 +7948,16 @@ struct Index {
               .width(10)
               .height(10)
               .borderRadius(5)
-              .backgroundColor(this.pcConnected ? this.okColor() : (this.peerCount > 0 ? this.signalColor() : this.fgMuted()))
+              .backgroundColor(this.pcConnected ? this.okColor() : (this.btConnected ? '#6366F1' : (this.peerCount > 0 ? this.signalColor() : this.fgMuted())))
 
             Column({ space: 2 }) {
               Text(this.pcConnected
                 ? `当前已连接：${this.connectedPcName.length > 0 ? this.connectedPcName : (this.pairedPeers.length > 0 ? this.pairedPeers[this.pairedPeers.length - 1].name : 'Windows PC')}`
-                : (this.peerCount > 0
-                  ? `已配对（等待连接）：${this.connectedPcName.length > 0 ? this.connectedPcName : this.pairedPeers[this.pairedPeers.length - 1].name}`
-                  : '暂未连接设备'))
+                : (this.btConnected
+                  ? `蓝牙直连：${this.btDeviceName.length > 0 ? this.btDeviceName : 'Windows PC'}`
+                  : (this.peerCount > 0
+                    ? `已配对（等待连接）：${this.connectedPcName.length > 0 ? this.connectedPcName : this.pairedPeers[this.pairedPeers.length - 1].name}`
+                    : '暂未连接设备')))
                 .fontSize(14.5)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(this.fgInk())
@@ -7908,11 +7965,13 @@ struct Index {
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
               Text(this.pcConnected
                 ? `${this.getPeerHostLabel(this.getActivePeer()).length > 0 ? this.getPeerHostLabel(this.getActivePeer()) + ' · ' : ''}控制通道在线${this.connectedPeerIds.length > 1 ? ` · ${this.connectedPeerIds.length} 台设备在线` : ''}`
-                : (this.serverRunning
-                  ? (this.peerCount > 0 ? `${this.statusMsg}` : '点右上角「+ 添加设备」输入 6 位配对码')
-                  : `服务未就绪 · ${this.statusMsg}`))
+                : (this.btConnected
+                  ? '蓝牙 SPP 通道就绪 · 支持键鼠/手柄/剪贴板（不支持投屏反控与文件传输）'
+                  : (this.serverRunning
+                    ? (this.peerCount > 0 ? `${this.statusMsg}` : '点右上角「+ 添加设备」输入 6 位配对码')
+                    : `服务未就绪 · ${this.statusMsg}`)))
                 .fontSize(11.5)
-                .fontColor(this.pcConnected ? this.okColor() : this.fgMuted())
+                .fontColor(this.pcConnected ? this.okColor() : (this.btConnected ? '#6366F1' : this.fgMuted()))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
@@ -7968,6 +8027,24 @@ struct Index {
                   .maxLines(2)
               }.alignItems(HorizontalAlign.Start).layoutWeight(1)
 
+              if (this.btConnected) {
+                Button({ type: ButtonType.Capsule }) {
+                  Text('↓ 拉取')
+                    .fontSize(12)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor(this.fgInk())
+                }
+                .height(36)
+                .padding({ left: 11, right: 11 })
+                .margin({ right: 6 })
+                .backgroundColor(this.bgBtn())
+                .border({ width: 0.8, color: this.lineStrong(), radius: 18 })
+                .onClick(() => {
+                  this.hapticBubble('click');
+                  this.pullPcClipboardOverBt();
+                })
+              }
+
               PasteButton({
                 icon: PasteIconStyle.LINES,
                 text: PasteDescription.PASTE,
@@ -7985,8 +8062,15 @@ struct Index {
                       const txt: string = data.getPrimaryText();
                       if (txt && txt.length > 0) {
                         this.server.pushPhoneClipboard(txt);
+                        let btSent: boolean = false;
+                        if (this.btConnected && this.btClient.isConnected()) {
+                          const curTok: string = this.resolvePcAuthToken();
+                          if (curTok.length > 0) {
+                            btSent = this.btClient.sendClipboard(curTok, txt);
+                          }
+                        }
                         this.lastClipboard = txt;
-                        this.showTransferFeedback(true, '剪贴板已推送到电脑', txt);
+                        this.showTransferFeedback(true, btSent && !this.pcConnected ? '已通过蓝牙推送到电脑剪贴板' : '剪贴板已推送到电脑', txt);
                       } else {
                         this.statusMsg = '当前剪贴板无纯文本内容';
                       }

@@ -3957,10 +3957,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         self.assertIn("tray.log.1", tray_cs)
         self.assertIn("maxLogBytes = 2L * 1024L * 1024L", tray_cs)
 
-        # LOW-5: HarmonyOS startActiveMouseEngine checks pcConnected
+        # LOW-5: HarmonyOS startActiveMouseEngine checks isPcControlReady (pcConnected || btConnected)
         idx_ets = (root / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(encoding="utf-8")
         eng_idx = idx_ets.index("private async startActiveMouseEngine(")
-        self.assertIn("if (!this.pcConnected)", idx_ets[eng_idx:eng_idx + 200])
+        self.assertIn("if (!this.isPcControlReady())", idx_ets[eng_idx:eng_idx + 200])
 
     def test_round54_low1_udp_hmac_and_low2_split(self):
         import hashlib

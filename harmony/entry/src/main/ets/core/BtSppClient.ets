@@ -18,12 +18,17 @@ export class BtSppClient {
   private decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
   private readBuf: string = '';
   private onMessageCb: ((line: string) => void) | null = null;
+  private onDisconnectCb: (() => void) | null = null;
   private handshakeResolver: ((res: string) => void) | null = null;
   private handshakeTimer: number = -1;
   private readListener: ((data: ArrayBuffer) => void) | null = null;
 
   public setOnMessage(cb: ((line: string) => void) | null): void {
     this.onMessageCb = cb;
+  }
+
+  public setOnDisconnect(cb: (() => void) | null): void {
+    this.onDisconnectCb = cb;
   }
 
   public isSupported(): boolean {
@@ -211,6 +216,10 @@ export class BtSppClient {
     return this.sendRawLine(JSON.stringify({ token: token, type: 'clipboard', text: text }));
   }
 
+  public requestClipboard(token: string): boolean {
+    return this.sendRawLine(JSON.stringify({ token: token, type: 'clipboard_get' }));
+  }
+
   public sendCmd(token: string, cmdJson: string): boolean {
     return this.sendRawLine(`{"token":${JSON.stringify(token)},"type":"cmd","cmd":${cmdJson}}`);
   }
@@ -220,6 +229,7 @@ export class BtSppClient {
       clearTimeout(this.handshakeTimer);
       this.handshakeTimer = -1;
     }
+    const wasConnected: boolean = this.connected && this.handshakeResolver === null;
     this.handshakeResolver = null;
     const id: number = this.clientId;
     const listener = this.readListener;
@@ -238,6 +248,12 @@ export class BtSppClient {
       }
       try {
         socket.sppCloseClientSocket(id);
+      } catch (_e) {
+      }
+    }
+    if (wasConnected && this.onDisconnectCb !== null) {
+      try {
+        this.onDisconnectCb();
       } catch (_e) {
       }
     }

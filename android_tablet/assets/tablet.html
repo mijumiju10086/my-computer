@@ -650,6 +650,11 @@
       : '';
   }
   let authed = false;
+  let lanConnected = false;
+  let btSppConnected = false;
+  let btSppName = '';
+  let btShowOtherDevices = false;
+  const isBtOnlyMode = () => !!(btSppConnected && !lanConnected);
   let pcName = localStorage.getItem(KEY_PCNAME) || '';
   let currentScreen = 'home';
   let kbExpanded = true;
@@ -847,6 +852,7 @@
 
   $('btnOpenDeck').addEventListener('click', () => { vib(14); showScreen('deck'); });
   $('btnOpenScreen').addEventListener('click', () => {
+    if (isBtOnlyMode()) { showToast('蓝牙直连不支持投屏扩展，请改用 Wi-Fi 或 USB'); return; }
     if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
     vib(14);
     showScreen('display');
@@ -911,33 +917,46 @@
     __lastSentQuickText = String(txt || '').trim();
     syncQuickSendBtn();
   };
-  const syncOfflineLocks = (isConn, isWarn) => {
+  const syncOfflineLocks = (isConn, isWarn, isBtOnly) => {
     __isPcConn = !!isConn;
+    var btOnly = !!(isConn && isBtOnly);
     document.body.classList.toggle('is-offline', !isConn);
-    var ctrlIds = [
-      'btnOpenDeck', 'btnOpenScreen', 'btnOpenGamepad',
+    document.body.classList.toggle('is-bt-only', btOnly);
+    var btSupportedIds = [
+      'btnOpenDeck', 'btnOpenGamepad',
       'btnOpenFlyAccel', 'btnOpenFlyGyro',
       'typeInput',
-      'btnPullClip', 'btnPushClip', 'btnPullImgClip', 'btnPushImgClip', 'btnClipHistory',
+      'btnPullClip', 'btnPushClip'
+    ];
+    var lanOnlyIds = [
+      'btnOpenScreen',
+      'btnPullImgClip', 'btnPushImgClip', 'btnClipHistory',
       'btnPickPhoto', 'btnPickFile', 'btnRefreshFiles'
     ];
-    for (var i = 0; i < ctrlIds.length; i++) {
-      var el = $(ctrlIds[i]);
+    for (var i = 0; i < btSupportedIds.length; i++) {
+      var el = $(btSupportedIds[i]);
       if (el) el.disabled = !isConn;
+    }
+    for (var k = 0; k < lanOnlyIds.length; k++) {
+      var lanEl = $(lanOnlyIds[k]);
+      if (lanEl) {
+        lanEl.disabled = (!isConn) || btOnly;
+        lanEl.title = btOnly ? '蓝牙直连不支持此功能，请改用 Wi-Fi 局域网或 USB' : '';
+      }
     }
     syncQuickSendBtn();
     var foldBtns = document.querySelectorAll('#quickCtrlFold button');
     for (var j = 0; j < foldBtns.length; j++) foldBtns[j].disabled = !isConn;
     var ti = $('typeInput');
-    if (ti) ti.placeholder = isConn ? '输入文字直接键入电脑...' : '连接电脑后可直接键入文字...';
+    if (ti) ti.placeholder = isConn ? (btOnly ? '蓝牙直连：输入文字直接键入电脑...' : '输入文字直接键入电脑...') : '连接电脑后可直接键入文字...';
     var cp = $('clipPreview');
     if (cp && cp.classList.contains('is-empty')) {
       cp.textContent = isConn ? '暂无剪贴板记录' : '连接电脑后即可同步剪贴板';
     }
     var hl = $('clipHistoryList');
-    if (hl && !isConn) { hl.style.display = 'none'; hl.innerHTML = ''; }
+    if (hl && (!isConn || btOnly)) { hl.style.display = 'none'; hl.innerHTML = ''; }
     var fl = $('filesList');
-    if (fl) fl.setAttribute('data-empty-text', isConn ? '暂无传输记录，上传照片或文件后将显示在此处' : '连接电脑后可互传照片与文件');
+    if (fl) fl.setAttribute('data-empty-text', btOnly ? '蓝牙直连不支持文件互传，请改用 Wi-Fi 局域网或 USB' : (isConn ? '暂无传输记录，上传照片或文件后将显示在此处' : '连接电脑后可互传照片与文件'));
     var addBtn = $('btnAddPc');
     if (addBtn) addBtn.className = isConn ? 'btn ghost' : 'btn primary';
     var retryBtn = $('btnBannerRetry');
@@ -985,13 +1004,13 @@
     const banner = $('connBanner');
     dot.className = 'status-dot' + (state === 'ok' ? ' ok' : state === 'warn' ? ' warn' : '');
     const isBtText = typeof text === 'string' && text.includes('蓝牙');
-    if (state === 'ok' && (isBtText || (typeof btSppConnected !== 'undefined' && btSppConnected && !cleanBase(serverBase)))) {
+    if (state === 'ok' && (isBtText || isBtOnlyMode())) {
       $('connTitle').textContent = btSppName || pcName || '我的电脑';
-      $('statusText').textContent = '已连接 · 蓝牙无网通道（仅支持键鼠/剪贴板）';
+      $('statusText').textContent = '已连接 · 蓝牙无网通道（仅支持键鼠/手柄/剪贴板）';
       banner.style.borderColor = '#818cf8';
       $('homeSub').textContent = (btSppName || pcName || '电脑') + ' · 蓝牙无网直连';
       syncConnModeBadge('bt');
-      syncOfflineLocks(true, false);
+      syncOfflineLocks(true, false, true);
     } else if (state === 'ok') {
       const cleanU = cleanBase(serverBase);
       const hostPart = cleanU.replace(/^https?:\/\//, '');
@@ -1003,28 +1022,28 @@
       banner.style.borderColor = 'var(--ok)';
       $('homeSub').textContent = (pcName ? pcName + ' · ' : '') + '已连接 · ' + linkLabel;
       syncConnModeBadge('lan');
-      syncOfflineLocks(true, false);
+      syncOfflineLocks(true, false, false);
     } else if (state === 'warn') {
       $('connTitle').textContent = '已发现电脑（待配对）';
       $('statusText').textContent = text || '点击右上角「+ 添加电脑」输入 6 位配对码后解锁全部功能';
       banner.style.borderColor = 'var(--line-strong)';
       $('homeSub').textContent = '已发现电脑 · 点击右上角「+ 添加电脑」配对';
       syncConnModeBadge('warn');
-      syncOfflineLocks(false, true);
-    } else if (typeof btSppConnected !== 'undefined' && btSppConnected) {
+      syncOfflineLocks(false, true, false);
+    } else if (btSppConnected) {
       $('connTitle').textContent = '已连接：' + (btSppName || '电脑');
-      $('statusText').textContent = '蓝牙 SPP 无网直连 · 仅支持键鼠/剪贴板（不支持投屏反控）';
+      $('statusText').textContent = '蓝牙 SPP 无网直连 · 仅支持键鼠/手柄/剪贴板（不支持投屏反控）';
       banner.style.borderColor = '#818cf8';
       $('homeSub').textContent = (btSppName || '电脑') + ' · 蓝牙无网直连';
       syncConnModeBadge('bt');
-      syncOfflineLocks(true, false);
+      syncOfflineLocks(true, false, true);
     } else {
       $('connTitle').textContent = text || (pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
       $('statusText').textContent = '确认电脑端已启动后点「重连」或「+ 添加电脑」';
       banner.style.borderColor = 'var(--line-strong)';
       $('homeSub').textContent = '离线浏览模式 · 连接电脑后即可控制';
       syncConnModeBadge('offline');
-      syncOfflineLocks(false, false);
+      syncOfflineLocks(false, false, false);
     }
   };
 
@@ -1349,7 +1368,7 @@
     if (_detectInFlight) return authed;
     _detectInFlight = true;
     try {
-      if (quiet && typeof btSppConnected !== 'undefined' && btSppConnected) {
+      if (quiet && btSppConnected && !lanConnected) {
         authed = true;
         return true;
       }
@@ -1364,6 +1383,12 @@
         candidates.unshift(USB_TUNNEL_URL);
       }
       if (isFileProto && candidates.length === 0 && loadSavedPcs().length === 0) {
+        lanConnected = false;
+        if (btSppConnected) {
+          authed = true;
+          setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+          return true;
+        }
         authed = false;
         setStatus('off', '请先添加电脑地址与 6 位配对码');
         if (!quiet && !promptedAddPcOnce) {
@@ -1372,7 +1397,7 @@
         }
         return false;
       }
-      if (!quiet) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
+      if (!quiet && !btSppConnected) setStatus('off', pcName ? ('正在重连 ' + pcName + '...') : '正在连接电脑...');
 
       let firstReachable = null;
       for (const c of candidates) {
@@ -1385,6 +1410,7 @@
             if (upgraded) serverBase = upgraded;
             localStorage.setItem(KEY_URL, serverBase);
             $('serverUrlIn').value = serverBase;
+            lanConnected = true;
             authed = true;
             pcName = res.pcName || pcName || '我的电脑';
             localStorage.setItem(KEY_PCNAME, pcName);
@@ -1402,21 +1428,28 @@
       }
       if (firstReachable) {
         _connMissCount = 0;
+        lanConnected = false;
         serverBase = firstReachable.base;
         localStorage.setItem(KEY_URL, serverBase);
         $('serverUrlIn').value = serverBase;
+        if (btSppConnected) {
+          authed = true;
+          setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+          return true;
+        }
         authed = false;
         setStatus('warn', '点击右上角「+ 添加电脑」输入 6 位配对码');
         return false;
       }
-      if (quiet && authed) {
+      if (quiet && lanConnected) {
         _connMissCount += 1;
         if (_connMissCount < 2) {
           return true;
         }
       }
       _connMissCount = 0;
-      if (typeof btSppConnected !== 'undefined' && btSppConnected) {
+      lanConnected = false;
+      if (btSppConnected) {
         authed = true;
         setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
         return true;
@@ -1618,7 +1651,12 @@
       __cmdFailStreak = 0;
     } else {
       __cmdFailStreak++;
-      if (__cmdFailStreak === 3) {
+      if (__cmdFailStreak >= 2 && btSppConnected && lanConnected) {
+        lanConnected = false;
+        __cmdFailStreak = 0;
+        setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+        showToast('局域网不可达，已自动切换蓝牙无网通道');
+      } else if (__cmdFailStreak === 3) {
         showToast('指令发送失败 (' + (errMsg || ('HTTP ' + statusCode)) + ')，请检查局域网');
       }
     }
@@ -1635,10 +1673,11 @@
         }
         const batch = __cmdQueue.splice(0, 12);
         const body = batch.length === 1 ? JSON.stringify(batch[0]) : JSON.stringify({ cmds: batch });
-        if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
-          for (const item of batch) {
-            window.AndroidBridge.sendBluetoothJson(JSON.stringify({ token, type: 'cmd', cmd: item }));
-          }
+        if (isBtOnlyMode() && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+          const btPayload = batch.length === 1
+            ? JSON.stringify({ token, type: 'cmd', cmd: batch[0] })
+            : JSON.stringify({ token, type: 'cmds', cmds: batch });
+          window.AndroidBridge.sendBluetoothJson(btPayload);
           continue;
         }
         const url = apiUrl('/api/cmd');
@@ -1781,9 +1820,12 @@
   $('btnPullClip').addEventListener('click', async () => {
     if (!authed && !btSppConnected) { showToast('请先配对电脑'); return; }
     vib(10);
-    if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+    const sendBtClipGet = () => {
       window.AndroidBridge.sendBluetoothJson(JSON.stringify({ token, type: 'clipboard_get' }));
       showToast('已通过蓝牙请求电脑剪贴板');
+    };
+    if (isBtOnlyMode() && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+      sendBtClipGet();
       return;
     }
     try {
@@ -1795,7 +1837,15 @@
         const copied = txt ? await copyTextToDevice(txt) : false;
         showToast(txt ? (copied ? '已拉取并写入本机剪贴板' : '已拉取电脑剪贴板') : '电脑剪贴板为空');
       }
-    } catch (_) { showToast('拉取失败'); }
+    } catch (_) {
+      if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+        lanConnected = false;
+        setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+        sendBtClipGet();
+        return;
+      }
+      showToast('拉取失败');
+    }
   });
 
   $('btnPushClip').addEventListener('click', async () => {
@@ -1816,10 +1866,13 @@
     }
     if (!txt) txt = $('typeInput').value.trim();
     if (!txt) { showToast('剪贴板为空，可在上方输入框粘贴后点推送'); return; }
-    if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+    const sendBtClipPush = () => {
       window.AndroidBridge.sendBluetoothJson(JSON.stringify({ token, type: 'clipboard', text: txt }));
       $('clipPreview').textContent = txt;
       showToast('已通过蓝牙推送到电脑剪贴板');
+    };
+    if (isBtOnlyMode() && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+      sendBtClipPush();
       return;
     }
     try {
@@ -1830,7 +1883,15 @@
       }, 3000);
       $('clipPreview').textContent = txt;
       showToast('已推送到电脑剪贴板');
-    } catch (_) { showToast('推送失败'); }
+    } catch (_) {
+      if (btSppConnected && window.AndroidBridge && typeof window.AndroidBridge.sendBluetoothJson === 'function') {
+        lanConnected = false;
+        setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
+        sendBtClipPush();
+        return;
+      }
+      showToast('推送失败');
+    }
   });
 
   // v2.0.0: Cross-device image clipboard sync (via pinned native binary bridge on Android HTTPS or direct fetch)
@@ -1904,6 +1965,7 @@
   };
 
   $('btnPullImgClip').addEventListener('click', async () => {
+    if (isBtOnlyMode()) { showToast('蓝牙直连不支持图片剪贴板，请改用 Wi-Fi 或 USB'); return; }
     if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
     vib(10);
     try {
@@ -1919,6 +1981,7 @@
   });
 
   $('btnPushImgClip').addEventListener('click', () => {
+    if (isBtOnlyMode()) { showToast('蓝牙直连不支持图片剪贴板，请改用 Wi-Fi 或 USB'); return; }
     if (!authed) { showToast('请先通过 Wi-Fi 配对电脑'); return; }
     vib(10);
     $('clipImgPicker').click();
@@ -2068,9 +2131,6 @@
   });
 
   // v2.2.0: Zero-Wi-Fi Bluetooth SPP Client Bridge (Android native RFCOMM + PC-first sorting + last-PC memory)
-  let btSppConnected = false;
-  let btSppName = '';
-  let btShowOtherDevices = false;
   const connectBtDevice = (address, name) => {
     if (!token) {
       showToast('请先通过 Wi-Fi 配对电脑一次以生成安全凭证');
@@ -2098,8 +2158,9 @@
         homeBtBtn.style.borderColor = btSppConnected ? 'var(--ok)' : '';
         homeBtBtn.style.color = btSppConnected ? 'var(--ok)' : '';
       }
-      if (btSppConnected && !cleanBase(serverBase)) {
-        syncConnModeBadge('bt');
+      if (isBtOnlyMode()) {
+        authed = true;
+        setStatus('ok', `已连接 ${btSppName || '电脑'} · 蓝牙无网直连`);
       }
       if (lastRow) {
         const lastAddr = localStorage.getItem('mc_last_bt_addr') || '';
@@ -2176,12 +2237,20 @@
           localStorage.setItem('mc_last_bt_addr', String(st.address));
           localStorage.setItem('mc_last_bt_name', String(btSppName || st.address));
         }
-        setStatus('ok', `已连接 ${btSppName} · 蓝牙无网直连`);
+        if (!lanConnected) {
+          setStatus('ok', `已连接 ${btSppName} · 蓝牙无网直连`);
+        }
         showToast(`蓝牙无网通道已连接：${btSppName}`);
-      } else if (st.error) {
-        showToast('蓝牙连接失败：' + st.error);
       } else {
-        showToast('蓝牙无网通道已断开');
+        if (!lanConnected) {
+          authed = false;
+          setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
+        }
+        if (st.error) {
+          showToast('蓝牙连接失败：' + st.error);
+        } else {
+          showToast('蓝牙无网通道已断开');
+        }
       }
       refreshBluetoothSection();
     } catch (_) {}
@@ -2189,6 +2258,12 @@
   window.__onBtMessage = async (jsonStr) => {
     try {
       const msg = JSON.parse(jsonStr || '{}');
+      if (msg && msg.type === 'clipboard_push' && typeof msg.text === 'string') {
+        $('clipPreview').textContent = msg.text || '（电脑剪贴板为空）';
+        if (msg.text) await copyTextToDevice(msg.text);
+        showToast('电脑剪贴板已通过蓝牙同步');
+        return;
+      }
       if (msg && msg.ok && typeof msg.text === 'string') {
         $('clipPreview').textContent = msg.text || '（电脑剪贴板为空）';
         if (msg.text) await copyTextToDevice(msg.text);
@@ -2448,6 +2523,7 @@
     }
   };
   $('btnPickPhoto').addEventListener('click', () => {
+    if (isBtOnlyMode()) { showToast('蓝牙直连不支持传照片，请改用 Wi-Fi 或 USB'); return; }
     if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
     if (window.AndroidBridge && typeof window.AndroidBridge.uploadFilesNative === 'function') {
       $('uploadLog').textContent = '请在系统选择器中选择要发送的图片...';
@@ -2457,6 +2533,7 @@
     $('photoPicker').click();
   });
   $('btnPickFile').addEventListener('click', () => {
+    if (isBtOnlyMode()) { showToast('蓝牙直连不支持传文件，请改用 Wi-Fi 或 USB'); return; }
     if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
     if (window.AndroidBridge && typeof window.AndroidBridge.uploadFilesNative === 'function') {
       $('uploadLog').textContent = '请在系统选择器中选择要发送的文件...';

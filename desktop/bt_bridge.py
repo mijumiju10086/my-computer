@@ -159,6 +159,7 @@ class BluetoothSppServer:
         self._clients: int = 0
         self._sdp_state: Optional[tuple] = None
         self._sdp_registered: bool = False
+        self._authed_socks: set = set()
 
     def _log(self, msg: str) -> None:
         if self._on_log:
@@ -166,6 +167,29 @@ class BluetoothSppServer:
                 self._on_log(msg)
             except Exception as _exc:
                 _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+
+    def authenticated_client_count(self) -> int:
+        with self._lock:
+            return len(self._authed_socks)
+
+    def broadcast_clipboard(self, text: str) -> int:
+        if not text:
+            return 0
+        with self._lock:
+            if not self._running:
+                return 0
+            targets = list(self._authed_socks)
+        if not targets:
+            return 0
+        raw = (json.dumps({"type": "clipboard_push", "text": text}, ensure_ascii=False) + "\n").encode("utf-8")
+        sent = 0
+        for c in targets:
+            try:
+                c.sendall(raw)
+                sent += 1
+            except Exception as _exc:
+                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+        return sent
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
@@ -175,6 +199,7 @@ class BluetoothSppServer:
                 "running": self._running,
                 "channel": self._channel,
                 "connectedClients": self._clients,
+                "authenticatedClients": len(self._authed_socks),
                 "sdpRegistered": self._sdp_registered,
                 "sppUuid": SPP_UUID,
                 "error": self._error,
@@ -244,6 +269,7 @@ class BluetoothSppServer:
             conns = list(getattr(self, "_client_socks", set()))
             if hasattr(self, "_client_socks"):
                 self._client_socks.clear()
+            self._authed_socks.clear()
         _unregister_win32_spp_sdp(sdp_state)
         if s is not None:
             try:
@@ -330,9 +356,13 @@ class BluetoothSppServer:
                     tok = str(msg.get("token", "")).strip() or authed_token
                     if not tok or not self._verify_token(tok):
                         authed_token = ""
+                        with self._lock:
+                            self._authed_socks.discard(conn)
                         self._send(conn, {"ok": False, "error": "unauthorized"})
                         continue
                     authed_token = tok
+                    with self._lock:
+                        self._authed_socks.add(conn)
                     mtype = str(msg.get("type", ""))
                     if mtype == "ping":
                         self._send(conn, {"ok": True, "pcName": socket.gethostname()})
@@ -352,6 +382,16 @@ class BluetoothSppServer:
                         cmd_obj = msg.get("cmd")
                         ok = isinstance(cmd_obj, dict) and execute_pc_command(cmd_obj)
                         self._send(conn, {"ok": bool(ok)})
+                    elif mtype == "cmds":
+                        items = msg.get("cmds")
+                        if isinstance(items, list) and items:
+                            ok_any = False
+                            for item in items[:32]:
+                                if isinstance(item, dict) and execute_pc_command(item):
+                                    ok_any = True
+                            self._send(conn, {"ok": ok_any})
+                        else:
+                            self._send(conn, {"ok": False, "error": "invalid_cmds"})
                     else:
                         self._send(conn, {"ok": False, "error": "unknown_type"})
         except Exception as _exc:
@@ -362,6 +402,7 @@ class BluetoothSppServer:
             except Exception as _exc:
                 _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
             with self._lock:
+                self._authed_socks.discard(conn)
                 if hasattr(self, "_client_socks"):
                     self._client_socks.discard(conn)
                     self._clients = len(self._client_socks)

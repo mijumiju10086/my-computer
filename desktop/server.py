@@ -724,7 +724,8 @@ class AppState:
         if not self.auto_clipboard or self.is_clipboard_paused():
             return
         cli = self.client()
-        if not cli or not cli.token:
+        bt_ready = bool(BT_SERVER and BT_SERVER.authenticated_client_count() > 0)
+        if (not cli or not cli.token) and not bt_ready:
             return
         with self._clip_push_lock:
             self._clip_push_pending = text
@@ -740,16 +741,24 @@ class AppState:
                     if cur is None:
                         self._clip_push_running = False
                         return
-                c = self.client()
-                if not c or not c.token or not self.auto_clipboard or self.is_clipboard_paused():
+                if not self.auto_clipboard or self.is_clipboard_paused():
                     continue
-                try:
-                    res = c.push_clipboard(cur)
-                    if res.get("ok"):
-                        self.add_clip_history("pc_to_phone", cur)
-                        self.log(f"电脑 Ctrl+C 已自动同步到手机 ({len(cur)} 字)")
-                except Exception as _exc:
-                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+                lan_ok = False
+                c = self.client()
+                if c and c.token:
+                    try:
+                        res = c.push_clipboard(cur)
+                        if res.get("ok"):
+                            lan_ok = True
+                            self.add_clip_history("pc_to_phone", cur)
+                            self.log(f"电脑 Ctrl+C 已自动同步到手机 ({len(cur)} 字)")
+                    except Exception as _exc:
+                        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+                if BT_SERVER and BT_SERVER.authenticated_client_count() > 0:
+                    bt_sent = BT_SERVER.broadcast_clipboard(cur)
+                    if bt_sent > 0 and not lan_ok:
+                        self.add_clip_history("pc_to_bt", cur, device_name="蓝牙设备", device_type="bluetooth")
+                        self.log(f"电脑 Ctrl+C 已通过蓝牙同步到设备 ({len(cur)} 字)")
 
         threading.Thread(target=_drain_clip, name="ClipPushWorker", daemon=True).start()
 
@@ -1553,7 +1562,11 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                     "autoSendCopiedFiles": STATE.auto_send_copied_files,
                     "autoReceivePhoneFiles": STATE.auto_receive_phone_files,
                     "ctrlMode": STATE.ctrl_mode,
-                    "ctrlTransport": STATE.ctrl_transport,
+                    "ctrlTransport": (
+                        "bluetooth"
+                        if (STATE.ctrl_transport == "offline" and BT_SERVER and BT_SERVER.authenticated_client_count() > 0)
+                        else STATE.ctrl_transport
+                    ),
                     "clipHistory": clip_previews,
                     "receivedDir": RECEIVED_DIR,
                     "desktopDir": DESKTOP_DIR,
@@ -2458,13 +2471,17 @@ def main() -> None:
             f"[审计] {action} peer={peer_id or '-'} ip={cip or '-'} {detail}".strip()
         )
         t_info = tablet_server.start_tablet_server()
+        def _on_bt_clipboard(txt: str) -> None:
+            STATE.watcher.note_remote_text(txt)
+            STATE.add_clip_history("bt_to_pc", txt, device_name="蓝牙设备", device_type="bluetooth")
+            STATE.log(f"已通过蓝牙接收剪贴板 ({len(txt)} 字)")
         global BT_SERVER
         BT_SERVER = BluetoothSppServer(
             verify_token=lambda tok: bool(
                 (STATE.token and hmac.compare_digest(tok, STATE.token))
                 or tablet_server.TABLET_PEERS.verify_token(tok)
             ),
-            on_clipboard=STATE.watcher.note_remote_text,
+            on_clipboard=_on_bt_clipboard,
             on_log=STATE.log,
         )
         tablet_server.BT_STATUS_PROVIDER = BT_SERVER.status
