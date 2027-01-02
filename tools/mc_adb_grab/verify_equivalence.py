@@ -9,7 +9,7 @@ import struct
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 DEX = ROOT / "desktop" / "mc_adb_grab.dex"
 JAVA = ROOT / "tools" / "mc_adb_grab" / "McGrab.java"
-PINNED_SHA256 = "18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E"
+PINNED_SHA256 = "D1768ECA9E35843AD8CFE81ABB578B80C3493755ED0845B3839C2377D44EC9FB"
 
 
 def _uleb128(data: bytes, pos: int) -> tuple[int, int]:

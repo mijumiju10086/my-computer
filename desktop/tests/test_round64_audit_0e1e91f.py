@@ -1157,6 +1157,24 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("lastLogsKey", idx_src)
         self.assertIn("_mirrorReqSeq", idx_src)
 
+        # 9. Wave-4 fixes: HarmonyOS TLSSocketServer + TlsCertHelper, CI 40-char SHA pinning + dex/APK build, Uninstall.exe sync
+        tls_helper_ets = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "TlsCertHelper.ets").read_text(encoding="utf-8")
+        self.assertIn("export async function ensureSelfSignedTlsCert", tls_helper_ets)
+        link_ets = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("constructTLSSocketServerInstance()", link_ets)
+        self.assertIn("this.configureTls(DEFAULT_TLS_HTTP_PORT, bundle.certSha256)", link_ets)
+        self.assertIn("await this.startTlsServers(filesDir)", link_ets)
+
+        ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        uses_refs = re.findall(r"uses:\s*([^\s#]+)", ci_yml)
+        self.assertGreaterEqual(len(uses_refs), 4)
+        for ref in uses_refs:
+            self.assertRegex(ref, r"@[0-9a-f]{40}$", f"CI action not pinned to 40-char SHA: {ref}")
+        self.assertIn("Build & verify mc_adb_grab.dex and Android APK (unsigned)", ci_yml)
+
+        br_ps1 = (REPO_ROOT / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn('Rel = "Uninstall.exe"', br_ps1)
+
 
 if __name__ == "__main__":
     unittest.main()

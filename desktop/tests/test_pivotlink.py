@@ -3949,7 +3949,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # MEDIUM-5: THIRD_PARTY_NOTICES.md provenance hashes
         notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertIn("9238068C6288E05445381E7BFB111D71E1A554D44F5F9293D5156D181C83C066", notices)
-        self.assertIn("18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E", notices)
+        self.assertIn("D1768ECA9E35843AD8CFE81ABB578B80C3493755ED0845B3839C2377D44EC9FB", notices)
 
         # LOW-3: tray.log rotation in MyComputerTray.cs
         tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")
@@ -4555,10 +4555,10 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # M-07: dex SHA-256 pinning & provenance documentation
         root = Path(__file__).resolve().parent.parent.parent
         dex_sha = hashlib.sha256((root / "desktop" / "mc_adb_grab.dex").read_bytes()).hexdigest().upper()
-        self.assertEqual(dex_sha, "18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E")
+        self.assertEqual(dex_sha, "D1768ECA9E35843AD8CFE81ABB578B80C3493755ED0845B3839C2377D44EC9FB")
         notices = (root / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
         self.assertIn("McGrab.java", notices)
-        self.assertIn("D8 8.2.2-dev", notices)
+        self.assertIn("tools/mc_adb_grab/build.ps1", notices)
 
         # L-01 & M-02: privacy.html honest HarmonyOS LinkServer plaintext disclosure
         priv = (root / "docs" / "privacy.html").read_text(encoding="utf-8")

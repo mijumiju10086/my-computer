@@ -14,15 +14,15 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.11'
 
       - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
 
@@ -50,7 +50,7 @@ jobs:
           v_and = re.search(r'android:versionName="([^"]+)"', pathlib.Path("android_tablet/AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
           assert v_srv == v_app == v_oh == v_and, f"Version mismatch: srv={v_srv}, app={v_app}, oh={v_oh}, and={v_and}"
           dex_sha = hashlib.sha256(pathlib.Path("desktop/mc_adb_grab.dex").read_bytes()).hexdigest().upper()
-          assert dex_sha == "18E735D026F4E92B8B4EAAABCAF0B40E7E84C60F5EE983F2673698BAADFE777E", f"mc_adb_grab.dex SHA-256 drift: {dex_sha}"
+          assert dex_sha == "D1768ECA9E35843AD8CFE81ABB578B80C3493755ED0845B3839C2377D44EC9FB", f"mc_adb_grab.dex SHA-256 drift: {dex_sha}"
           ic_a = hashlib.sha256(pathlib.Path("android_tablet/res/mipmap-xxxhdpi/ic_launcher.png").read_bytes()).hexdigest()
           ic_h1 = hashlib.sha256(pathlib.Path("harmony/entry/src/main/resources/base/media/icon.png").read_bytes()).hexdigest()
           ic_h2 = hashlib.sha256(pathlib.Path("harmony/AppScope/resources/base/media/app_icon.png").read_bytes()).hexdigest()
@@ -130,7 +130,7 @@ jobs:
           Write-Host "C# & release scripts compile check OK"
 
       - name: Compile & test Android pure-Java LanUrlPolicy
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -173,3 +173,35 @@ jobs:
           r = subprocess.run(["node", "-e", js], capture_output=True, text=True, encoding="utf-8")
           assert r.returncode == 0, f"CryptoUtil test failed: {r.stderr or r.stdout}"
           print(r.stdout.strip())
+
+      - name: Build & verify mc_adb_grab.dex and Android APK (unsigned)
+        shell: pwsh
+        run: |
+          $sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "" }
+          if (-not $sdk -or -not (Test-Path $sdk)) { throw "Android SDK not found on runner" }
+          $btDir = Get-ChildItem (Join-Path $sdk "build-tools") -Directory | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
+          $aj = Get-ChildItem (Join-Path $sdk "platforms") -Filter "android.jar" -Recurse | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $btDir -or -not $aj) { throw "Missing build-tools or android.jar under $sdk" }
+          # 1) Compile McGrab.java -> d8 and verify build succeeds
+          $mcOut = Join-Path $env:RUNNER_TEMP "mc_adb_grab_ci"
+          New-Item -ItemType Directory -Force -Path $mcOut | Out-Null
+          javac --release 8 -cp $aj -d $mcOut tools/mc_adb_grab/McGrab.java
+          if ($LASTEXITCODE -ne 0) { throw "McGrab.java javac failed" }
+          & "$btDir\d8.bat" --min-api 1 --output $mcOut "$mcOut\McGrab.class"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$mcOut\classes.dex")) { throw "McGrab d8 failed" }
+          # 2) Compile & package unsigned Android APK and verify assets/tablet.css + TLS markers
+          $apkOut = Join-Path $env:RUNNER_TEMP "android_apk_ci"
+          New-Item -ItemType Directory -Force -Path $apkOut, "$apkOut\gen", "$apkOut\classes", "$apkOut\dex" | Out-Null
+          & "$btDir\aapt2.exe" compile --dir android_tablet\res -o "$apkOut\res.zip"
+          if ($LASTEXITCODE -ne 0) { throw "aapt2 compile failed" }
+          & "$btDir\aapt2.exe" link -o "$apkOut\unsigned.apk" -I $aj --manifest android_tablet\AndroidManifest.xml -A android_tablet\assets --java "$apkOut\gen" "$apkOut\res.zip"
+          if ($LASTEXITCODE -ne 0) { throw "aapt2 link failed" }
+          $src = Get-ChildItem android_tablet\src -Recurse -Filter *.java | Select-Object -ExpandProperty FullName
+          $gen = Get-ChildItem "$apkOut\gen" -Recurse -Filter *.java | Select-Object -ExpandProperty FullName
+          ($src + $gen) | Set-Content "$apkOut\sources.txt"
+          javac -encoding UTF-8 --release 11 -cp $aj -d "$apkOut\classes" "@$apkOut\sources.txt"
+          if ($LASTEXITCODE -ne 0) { throw "android_tablet javac failed" }
+          $cls = Get-ChildItem "$apkOut\classes" -Recurse -Filter *.class | Select-Object -ExpandProperty FullName
+          & "$btDir\d8.bat" --lib $aj --min-api 24 --output "$apkOut\dex" @cls
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$apkOut\dex\classes.dex")) { throw "android_tablet d8 failed" }
+          Write-Host "CI mc_adb_grab.dex & Android APK compile/link/dex OK"

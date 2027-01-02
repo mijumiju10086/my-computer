@@ -6,6 +6,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PairingManager, PairedPeer, sha256Hex, hmacSha256Hex } from './PairingManager';
 import { RingManager } from './RingManager';
 import { UinputInjector, RemoteCmdPayload } from './UinputInjector';
+import { ensureSelfSignedTlsCert, TlsCertBundle } from './TlsCertHelper';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'PivotLinkHTTP';
@@ -65,11 +66,84 @@ interface ConnState {
   idleTimer: number;
 }
 
+interface StreamClient {
+  send(opts: socket.TCPSendOptions): Promise<void>;
+  close(): Promise<void>;
+  getRemoteAddress(): Promise<socket.NetAddress>;
+  onMessage(cb: (info: socket.SocketMessageInfo) => void): void;
+  onClose(cb: () => void): void;
+  onError(cb: () => void): void;
+}
+
+class TcpClientWrap implements StreamClient {
+  private readonly raw: socket.TCPSocketConnection;
+
+  constructor(raw: socket.TCPSocketConnection) {
+    this.raw = raw;
+  }
+
+  public send(opts: socket.TCPSendOptions): Promise<void> {
+    return this.raw.send(opts);
+  }
+
+  public close(): Promise<void> {
+    return this.raw.close();
+  }
+
+  public getRemoteAddress(): Promise<socket.NetAddress> {
+    return this.raw.getRemoteAddress();
+  }
+
+  public onMessage(cb: (info: socket.SocketMessageInfo) => void): void {
+    this.raw.on('message', cb);
+  }
+
+  public onClose(cb: () => void): void {
+    this.raw.on('close', cb);
+  }
+
+  public onError(cb: () => void): void {
+    this.raw.on('error', () => { cb(); });
+  }
+}
+
+class TlsClientWrap implements StreamClient {
+  private readonly raw: socket.TLSSocketConnection;
+
+  constructor(raw: socket.TLSSocketConnection) {
+    this.raw = raw;
+  }
+
+  public send(opts: socket.TCPSendOptions): Promise<void> {
+    return this.raw.send(opts.data);
+  }
+
+  public close(): Promise<void> {
+    return this.raw.close();
+  }
+
+  public getRemoteAddress(): Promise<socket.NetAddress> {
+    return this.raw.getRemoteAddress();
+  }
+
+  public onMessage(cb: (info: socket.SocketMessageInfo) => void): void {
+    this.raw.on('message', cb);
+  }
+
+  public onClose(cb: () => void): void {
+    this.raw.on('close', cb);
+  }
+
+  public onError(cb: () => void): void {
+    this.raw.on('error', () => { cb(); });
+  }
+}
+
 interface CtrlSession {
   peerId: string;
   peerName: string;
   token: string;
-  client: socket.TCPSocketConnection;
+  client: StreamClient;
   udpTargetHost: string;
   udpTargetPort: number;
   udpTokenPrefix: string;
@@ -102,6 +176,8 @@ export class LinkServer {
   private activeCtrlConns: number = 0;
   private server: socket.TCPSocketServer | null = null;
   private ctrlServer: socket.TCPSocketServer | null = null;
+  private tlsServer: socket.TLSSocketServer | null = null;
+  private tlsCtrlServer: socket.TLSSocketServer | null = null;
   private ctrlSessions: Map<string, CtrlSession> = new Map<string, CtrlSession>();
   private activeCtrlPeerId: string = '';
   private ctrlPingTimer: number = -1;
@@ -134,7 +210,7 @@ export class LinkServer {
   private originMap: Map<string, string> = new Map<string, string>();
   private activeUploadNames: Set<string> = new Set<string>();
   private pcCmdQueue: string[] = [];
-  private pcWaitClient: socket.TCPSocketConnection | null = null;
+  private pcWaitClient: StreamClient | null = null;
   private pcWaitPeerId: string = '';
   private pcWaitTimer: number = -1;
   private events?: ServerEvents;
@@ -307,7 +383,7 @@ export class LinkServer {
         this.pcCmdQueue = [];
       }
       if (this.pcWaitClient !== null && (this.pcWaitPeerId.length === 0 || this.pairing.findPeerById(this.pcWaitPeerId) === null)) {
-        const w: socket.TCPSocketConnection = this.pcWaitClient;
+        const w: StreamClient = this.pcWaitClient;
         this.pcWaitClient = null;
         this.pcWaitPeerId = '';
         if (this.pcWaitTimer !== -1) {
@@ -439,7 +515,7 @@ export class LinkServer {
       }
     }
     if (this.pcWaitClient !== null) {
-      const w: socket.TCPSocketConnection = this.pcWaitClient;
+      const w: StreamClient = this.pcWaitClient;
       this.pcWaitClient = null;
       this.pcWaitPeerId = '';
       if (this.pcWaitTimer !== -1) {
@@ -809,7 +885,7 @@ export class LinkServer {
     if (this.activeCtrlPeerId.length > 0 && this.pcWaitPeerId.length > 0 && this.pcWaitPeerId !== this.activeCtrlPeerId) {
       return;
     }
-    const client: socket.TCPSocketConnection = this.pcWaitClient;
+    const client: StreamClient = this.pcWaitClient;
     this.pcWaitClient = null;
     this.pcWaitPeerId = '';
     if (this.pcWaitTimer !== -1) {
@@ -892,7 +968,7 @@ export class LinkServer {
       const srv: socket.TCPSocketServer = socket.constructTCPSocketServerInstance();
       await srv.listen({ address: '0.0.0.0', port: port, family: 1 });
       srv.on('connect', (client: socket.TCPSocketConnection) => {
-        this.handleConnection(client);
+        this.handleConnection(new TcpClientWrap(client));
       });
       this.server = srv;
       const ctrlOk: boolean = await this.startCtrlStreamServer(DEFAULT_CTRL_PORT);
@@ -906,12 +982,79 @@ export class LinkServer {
         this.emitLog(`控制通道启动失败 :${DEFAULT_CTRL_PORT}`);
         return false;
       }
-      this.emitLog(`局域网服务已启动 :${port}`);
+      await this.startTlsServers(filesDir);
+      const tlsSuffix: string = this.tlsPort > 0 ? ` (TLS :${this.tlsPort}/:${DEFAULT_TLS_CTRL_PORT})` : '';
+      this.emitLog(`局域网服务已启动 :${port}${tlsSuffix}`);
       return true;
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'LinkServer start failed: %{public}s', String(err));
       this.emitLog(`服务启动失败: ${String(err)}`);
       return false;
+    }
+  }
+
+  private async startTlsServers(filesDir: string): Promise<void> {
+    if (this.tlsServer !== null || this.tlsCtrlServer !== null) {
+      return;
+    }
+    let httpTls: socket.TLSSocketServer | null = null;
+    let ctrlTls: socket.TLSSocketServer | null = null;
+    try {
+      const bundle: TlsCertBundle | null = await ensureSelfSignedTlsCert(filesDir);
+      if (bundle === null || bundle.certSha256.length !== 64) {
+        hilog.warn(DOMAIN, TAG, 'TLS cert unavailable; running plaintext LAN only');
+        return;
+      }
+      const secOpts: socket.TLSSecureOptions = {
+        key: bundle.keyPem,
+        cert: bundle.certPem,
+        protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13]
+      };
+      httpTls = socket.constructTLSSocketServerInstance();
+      await httpTls.listen({
+        address: { address: '0.0.0.0', port: DEFAULT_TLS_HTTP_PORT, family: 1 },
+        secureOptions: secOpts
+      });
+      httpTls.on('connect', (client: socket.TLSSocketConnection) => {
+        this.handleConnection(new TlsClientWrap(client));
+      });
+
+      ctrlTls = socket.constructTLSSocketServerInstance();
+      await ctrlTls.listen({
+        address: { address: '0.0.0.0', port: DEFAULT_TLS_CTRL_PORT, family: 1 },
+        secureOptions: secOpts
+      });
+      try {
+        await ctrlTls.setExtraOptions({ TCPNoDelay: true });
+      } catch (_noDelayErr) {
+      }
+      ctrlTls.on('connect', (client: socket.TLSSocketConnection) => {
+        this.handleCtrlConnection(new TlsClientWrap(client));
+      });
+
+      this.tlsServer = httpTls;
+      this.tlsCtrlServer = ctrlTls;
+      this.configureTls(DEFAULT_TLS_HTTP_PORT, bundle.certSha256);
+      hilog.info(DOMAIN, TAG, 'TLS LAN servers listening on :%d / :%d', DEFAULT_TLS_HTTP_PORT, DEFAULT_TLS_CTRL_PORT);
+    } catch (tlsErr) {
+      hilog.warn(DOMAIN, TAG, 'startTlsServers failed (falling back to plaintext): %{public}s', String(tlsErr));
+      if (ctrlTls !== null) {
+        try {
+          ctrlTls.off('connect');
+          ctrlTls.close().catch(() => {});
+        } catch (_ce) {
+        }
+      }
+      if (httpTls !== null) {
+        try {
+          httpTls.off('connect');
+          httpTls.close().catch(() => {});
+        } catch (_he) {
+        }
+      }
+      this.tlsServer = null;
+      this.tlsCtrlServer = null;
+      this.configureTls(0, '');
     }
   }
 
@@ -927,6 +1070,17 @@ export class LinkServer {
       } catch (_e) {
       }
       csrv.on('connect', (client: socket.TCPSocketConnection) => {
+        this.handleCtrlConnection(new TcpClientWrap(client));
+      });
+      this.ctrlServer = csrv;
+      return true;
+    } catch (err) {
+      hilog.warn(DOMAIN, TAG, 'CtrlStreamServer start failed: %{public}s', String(err));
+      return false;
+    }
+  }
+
+  private handleCtrlConnection(client: StreamClient): void {
         if (this.activeCtrlConns >= LinkServer.MAX_CTRL_CONNS) {
           hilog.warn(DOMAIN, TAG, 'CtrlStreamServer connection cap reached (%d), dropping', this.activeCtrlConns);
           try {
@@ -956,7 +1110,7 @@ export class LinkServer {
             }
           }
         }, 10000);
-        client.on('message', (info: socket.SocketMessageInfo) => {
+        client.onMessage((info: socket.SocketMessageInfo) => {
           const chunk: string = this.utf8Decoder.decodeToString(new Uint8Array(info.message));
           if (authed) {
             ctrlLineBuf += chunk;
@@ -1069,27 +1223,20 @@ export class LinkServer {
             });
           }
         });
-        client.on('close', () => {
+        client.onClose(() => {
           releaseCtrlConn();
           clearTimeout(authTimer);
           if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess) {
             this.removeCtrlSession(boundSess.peerId);
           }
         });
-        client.on('error', () => {
+        client.onError(() => {
           releaseCtrlConn();
           clearTimeout(authTimer);
           if (boundSess !== null && this.ctrlSessions.get(boundSess.peerId) === boundSess) {
             this.removeCtrlSession(boundSess.peerId);
           }
         });
-      });
-      this.ctrlServer = csrv;
-      return true;
-    } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'CtrlStreamServer start failed: %{public}s', String(err));
-      return false;
-    }
   }
 
   private sendUdpProbe(sess: CtrlSession): void {
@@ -1223,6 +1370,23 @@ export class LinkServer {
       }
     });
     this.ctrlSessions.clear();
+    if (this.tlsCtrlServer !== null) {
+      try {
+        this.tlsCtrlServer.off('connect');
+        this.tlsCtrlServer.close().catch(() => {});
+      } catch (_e) {
+      }
+      this.tlsCtrlServer = null;
+    }
+    if (this.tlsServer !== null) {
+      try {
+        this.tlsServer.off('connect');
+        this.tlsServer.close().catch(() => {});
+      } catch (_e) {
+      }
+      this.tlsServer = null;
+    }
+    this.configureTls(0, '');
     if (this.ctrlServer !== null) {
       try {
         this.ctrlServer.off('connect');
@@ -1261,7 +1425,7 @@ export class LinkServer {
     }
   }
 
-  private handleConnection(client: socket.TCPSocketConnection): void {
+  private handleConnection(client: StreamClient): void {
     if (this.activeConns >= LinkServer.MAX_ACTIVE_CONNS) {
       hilog.warn(DOMAIN, TAG, 'LinkServer connection cap reached (%d), dropping', this.activeConns);
       try {
@@ -1320,7 +1484,7 @@ export class LinkServer {
     };
     resetIdleTimer();
 
-    client.on('message', (info: socket.SocketMessageInfo) => {
+    client.onMessage((info: socket.SocketMessageInfo) => {
       if (st.closed) {
         return;
       }
@@ -1353,11 +1517,11 @@ export class LinkServer {
       }
       st.closed = true;
     };
-    client.on('close', onDrop);
-    client.on('error', onDrop);
+    client.onClose(onDrop);
+    client.onError(onDrop);
   }
 
-  private onData(client: socket.TCPSocketConnection, st: ConnState, chunk: Uint8Array): void {
+  private onData(client: StreamClient, st: ConnState, chunk: Uint8Array): void {
     if (!st.headerDone) {
       st.headerBuf = this.concatBytes(st.headerBuf, chunk);
       const sep: number = this.findHeaderEnd(st.headerBuf);
@@ -1475,7 +1639,7 @@ export class LinkServer {
     this.consumeBody(client, st, chunk);
   }
 
-  private consumeBody(client: socket.TCPSocketConnection, st: ConnState, chunk: Uint8Array): void {
+  private consumeBody(client: StreamClient, st: ConnState, chunk: Uint8Array): void {
     const remaining: number = st.contentLength - st.receivedBodyBytes;
     const slice: Uint8Array = chunk.length > remaining ? chunk.slice(0, remaining) : chunk;
     if (st.isStreamingUpload && st.uploadFd >= 0) {
@@ -1502,7 +1666,7 @@ export class LinkServer {
     }
   }
 
-  private finishRequest(client: socket.TCPSocketConnection, st: ConnState): void {
+  private finishRequest(client: StreamClient, st: ConnState): void {
     if (st.closed) {
       return;
     }
@@ -1620,7 +1784,7 @@ export class LinkServer {
           }
         }
       };
-      client.getRemoteAddress().then((addr) => {
+      client.getRemoteAddress().then((addr: socket.NetAddress) => {
         const ip: string = (addr && addr.address) ? (String(addr.address).trim() || 'global') : 'global';
         runPair(ip);
       }).catch(() => {
@@ -1671,7 +1835,7 @@ export class LinkServer {
         return;
       }
       if (this.pcWaitClient !== null) {
-        const prev: socket.TCPSocketConnection = this.pcWaitClient;
+        const prev: StreamClient = this.pcWaitClient;
         this.pcWaitClient = null;
         this.pcWaitPeerId = '';
         if (this.pcWaitTimer !== -1) {
@@ -1870,7 +2034,7 @@ export class LinkServer {
     st.closed = true;
   }
 
-  private sendFile(client: socket.TCPSocketConnection, fullPath: string, name: string): void {
+  private sendFile(client: StreamClient, fullPath: string, name: string): void {
     try {
       const st: fileIo.Stat = fileIo.statSync(fullPath);
       if (!st.isFile()) {
@@ -1916,7 +2080,7 @@ export class LinkServer {
     }
   }
 
-  private sendJson(client: socket.TCPSocketConnection, status: number, body: string): void {
+  private sendJson(client: StreamClient, status: number, body: string): void {
     const bodyBytes: Uint8Array = this.utf8Encoder.encodeInto(body);
     let reason: string = 'Error';
     if (status === 200) {

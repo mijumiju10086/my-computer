@@ -350,6 +350,9 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         $syncMap.Add(@{ Src = $ApkPath; Rel = "desktop\ui\MyComputerTablet.apk" })
     }
     $syncMap.Add(@{ Src = $OutExe; Rel = "My Computer.exe" })
+    if (Test-Path $SetupExe) {
+        $syncMap.Add(@{ Src = $SetupExe; Rel = "Uninstall.exe" })
+    }
 
     $expectedHashes = [ordered]@{}
     foreach ($item in $syncMap) {
