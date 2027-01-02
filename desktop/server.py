@@ -1169,7 +1169,7 @@ class AppState:
             cli = self.client()
             if not cli or not cli.token or not self.online:
                 self.ctrl_transport = "offline"
-                time.sleep(0.5)
+                self._udp_stop_event.wait(0.5)
                 continue
             mode = self.ctrl_mode
             targets_to_try: List[tuple[str, bool]] = []

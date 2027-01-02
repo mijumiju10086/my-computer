@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -197,50 +198,134 @@ namespace MyComputerInstallerApp
             StopRunningInstances(installDir);
 
             Directory.CreateDirectory(installDir);
+            string fullRoot = Path.GetFullPath(installDir);
+            string trimmedRoot = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!fullRoot.EndsWith(Path.DirectorySeparatorChar.ToString()))
+                fullRoot += Path.DirectorySeparatorChar;
+            string runTag = Guid.NewGuid().ToString("N").Substring(0, 8);
+            string stagingDir = trimmedRoot + ".staging_" + runTag;
+            string backupDir = trimmedRoot + ".backup_" + runTag;
+            List<string> stagedRelFiles = new List<string>();
+            List<string> backedUpRelFiles = new List<string>();
+            List<string> newlyAddedRelFiles = new List<string>();
 
-            Assembly asm = Assembly.GetExecutingAssembly();
-            using (Stream payloadStream = asm.GetManifestResourceStream(PayloadResourceName))
+            try
             {
-                if (payloadStream == null)
-                    throw new InvalidOperationException("安装包内嵌资源缺失，请重新下载完整安装包。");
+                Directory.CreateDirectory(stagingDir);
+                string fullStaging = Path.GetFullPath(stagingDir);
+                if (!fullStaging.EndsWith(Path.DirectorySeparatorChar.ToString()))
+                    fullStaging += Path.DirectorySeparatorChar;
 
-                using (ZipArchive archive = new ZipArchive(payloadStream, ZipArchiveMode.Read))
+                Assembly asm = Assembly.GetExecutingAssembly();
+                using (Stream payloadStream = asm.GetManifestResourceStream(PayloadResourceName))
                 {
-                    int total = Math.Max(1, archive.Entries.Count);
-                    int done = 0;
-                    string fullRoot = Path.GetFullPath(installDir);
-                    if (!fullRoot.EndsWith(Path.DirectorySeparatorChar.ToString()))
-                        fullRoot += Path.DirectorySeparatorChar;
+                    if (payloadStream == null)
+                        throw new InvalidOperationException("安装包内嵌资源缺失，请重新下载完整安装包。");
 
-                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    using (ZipArchive archive = new ZipArchive(payloadStream, ZipArchiveMode.Read))
                     {
-                        string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
-                        string destPath = Path.GetFullPath(Path.Combine(installDir, rel));
-                        if (!destPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
-                            continue;
+                        int total = Math.Max(1, archive.Entries.Count);
+                        int done = 0;
 
-                        if (string.IsNullOrEmpty(entry.Name))
+                        foreach (ZipArchiveEntry entry in archive.Entries)
                         {
-                            Directory.CreateDirectory(destPath);
-                        }
-                        else
-                        {
-                            string parent = Path.GetDirectoryName(destPath);
-                            if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                            using (Stream src = entry.Open())
-                            using (FileStream dst = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                            string rel = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                            string stagePath = Path.GetFullPath(Path.Combine(stagingDir, rel));
+                            if (!stagePath.StartsWith(fullStaging, StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            string destCheck = Path.GetFullPath(Path.Combine(installDir, rel));
+                            if (!destCheck.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+                                continue;
+
+                            if (string.IsNullOrEmpty(entry.Name))
                             {
-                                src.CopyTo(dst);
+                                Directory.CreateDirectory(stagePath);
                             }
-                        }
-                        done++;
-                        if (onProgress != null && (done % 4 == 0 || done == total))
-                        {
-                            int pct = 10 + (int)(done * 75.0 / total);
-                            onProgress(pct, string.Format("正在释放文件 ({0}/{1})...", done, total));
+                            else
+                            {
+                                string parent = Path.GetDirectoryName(stagePath);
+                                if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+                                using (Stream src = entry.Open())
+                                using (FileStream dst = new FileStream(stagePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                                {
+                                    src.CopyTo(dst);
+                                }
+                                stagedRelFiles.Add(rel);
+                            }
+                            done++;
+                            if (onProgress != null && (done % 4 == 0 || done == total))
+                            {
+                                int pct = 10 + (int)(done * 55.0 / total);
+                                onProgress(pct, string.Format("正在校验并暂存文件 ({0}/{1})...", done, total));
+                            }
                         }
                     }
                 }
+
+                // Atomic commit with backup & rollback so an interrupted upgrade never leaves half-installed files
+                Directory.CreateDirectory(backupDir);
+                int commitTotal = Math.Max(1, stagedRelFiles.Count);
+                int committed = 0;
+                try
+                {
+                    foreach (string rel in stagedRelFiles)
+                    {
+                        string srcPath = Path.Combine(stagingDir, rel);
+                        string dstPath = Path.Combine(installDir, rel);
+                        string dstParent = Path.GetDirectoryName(dstPath);
+                        if (!string.IsNullOrEmpty(dstParent)) Directory.CreateDirectory(dstParent);
+
+                        if (File.Exists(dstPath))
+                        {
+                            string bakPath = Path.Combine(backupDir, rel);
+                            string bakParent = Path.GetDirectoryName(bakPath);
+                            if (!string.IsNullOrEmpty(bakParent)) Directory.CreateDirectory(bakParent);
+                            File.Copy(dstPath, bakPath, true);
+                            backedUpRelFiles.Add(rel);
+                            File.Copy(srcPath, dstPath, true);
+                        }
+                        else
+                        {
+                            File.Copy(srcPath, dstPath, true);
+                            newlyAddedRelFiles.Add(rel);
+                        }
+                        committed++;
+                        if (onProgress != null && (committed % 4 == 0 || committed == commitTotal))
+                        {
+                            int pct = 65 + (int)(committed * 20.0 / commitTotal);
+                            onProgress(pct, string.Format("正在写入安装目录 ({0}/{1})...", committed, commitTotal));
+                        }
+                    }
+                }
+                catch
+                {
+                    // Best-effort rollback of already-written files
+                    foreach (string rel in backedUpRelFiles)
+                    {
+                        try
+                        {
+                            string bakPath = Path.Combine(backupDir, rel);
+                            string dstPath = Path.Combine(installDir, rel);
+                            if (File.Exists(bakPath)) File.Copy(bakPath, dstPath, true);
+                        }
+                        catch { }
+                    }
+                    foreach (string rel in newlyAddedRelFiles)
+                    {
+                        try
+                        {
+                            string dstPath = Path.Combine(installDir, rel);
+                            if (File.Exists(dstPath)) File.Delete(dstPath);
+                        }
+                        catch { }
+                    }
+                    throw;
+                }
+            }
+            finally
+            {
+                try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true); } catch { }
+                try { if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true); } catch { }
             }
 
             string mainExe = Path.Combine(installDir, "My Computer.exe");
@@ -590,20 +675,20 @@ namespace MyComputerInstallerApp
                     string sysDir = ResolveSystemDirectory();
                     string certutilExe = Path.Combine(sysDir, "certutil.exe");
                     string cmdExe = Path.Combine(sysDir, "cmd.exe");
-                    StringBuilder certCmd = new StringBuilder();
+                    StringBuilder certCmd = new StringBuilder("set rc=0");
                     if (hasTrustedPub)
                     {
-                        certCmd.AppendFormat("\"{0}\" -delstore TrustedPublisher {1} >nul 2>&1", certutilExe, vddCertThumbprint);
+                        certCmd.AppendFormat(" & (\"{0}\" -delstore TrustedPublisher {1} >nul 2>&1 || set rc=1)", certutilExe, vddCertThumbprint);
                     }
                     if (hasRoot)
                     {
-                        if (certCmd.Length > 0) certCmd.Append(" & ");
-                        certCmd.AppendFormat("\"{0}\" -delstore Root {1} >nul 2>&1", certutilExe, vddCertThumbprint);
+                        certCmd.AppendFormat(" & (\"{0}\" -delstore Root {1} >nul 2>&1 || set rc=1)", certutilExe, vddCertThumbprint);
                     }
+                    certCmd.Append(" & exit /b !rc!");
                     using (Process p = Process.Start(new ProcessStartInfo
                     {
                         FileName = cmdExe,
-                        Arguments = "/c \"" + certCmd.ToString() + "\"",
+                        Arguments = "/v:on /c \"" + certCmd.ToString() + "\"",
                         Verb = "runas",
                         WindowStyle = ProcessWindowStyle.Hidden,
                         UseShellExecute = true

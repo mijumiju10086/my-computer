@@ -161,9 +161,18 @@ $obj | ConvertTo-Json -Compress
     except Exception:
         if old_cert is not None:
             try:
-                _atomic_write_text(cert_path, old_cert.decode("utf-8"))
+                _rb_tmp = f"{cert_path}.rb.{os.getpid()}.tmp"
+                with open(_rb_tmp, "wb") as _rf:
+                    _rf.write(old_cert)
+                os.replace(_rb_tmp, cert_path)
             except Exception as rb_exc:
                 _mc_logger.warning("rollback of %s failed after key write error: %s", cert_path, rb_exc)
+        else:
+            try:
+                if os.path.isfile(cert_path):
+                    os.unlink(cert_path)
+            except Exception as ul_exc:
+                _mc_logger.warning("cleanup of orphan %s failed after key write error: %s", cert_path, ul_exc)
         raise
     return hashlib.sha256(cert_der).hexdigest().upper()
 

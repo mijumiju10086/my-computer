@@ -397,7 +397,7 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
             $_.ProcessId -ne $PID -and $_.Name -ne 'powershell.exe' -and $_.Name -ne 'pwsh.exe' -and (
                 ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($instNorm, [System.StringComparison]::OrdinalIgnoreCase)) -or
-                ($_.CommandLine -and $_.CommandLine.IndexOf($instNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+                (($_.Name -in @('python.exe', 'pythonw.exe')) -and $_.CommandLine -and $_.CommandLine.IndexOf($instNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
             )
         } | ForEach-Object {
             Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue

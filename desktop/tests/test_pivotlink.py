@@ -3200,7 +3200,7 @@ if (-not (($after -band [System.IO.FileAttributes]::ReadOnly) -and ($after -band
         # H2: MyComputerInstaller.cs wraps both cmd.exe /c batch invocations in outer quotes
         inst_cs = (root / "desktop" / "MyComputerInstaller.cs").read_text(encoding="utf-8")
         self.assertIn('Arguments = "/c \\"" + batch.ToString() + "\\""', inst_cs)
-        self.assertIn('Arguments = "/c \\"" + certCmd.ToString() + "\\""', inst_cs)
+        self.assertIn('Arguments = "/v:on /c \\"" + certCmd.ToString() + "\\""', inst_cs)
 
         # L1: MyComputerTray.cs strictly checks wndPid == (uint)matchPid without cross-process title fallback
         tray_cs = (root / "desktop" / "MyComputerTray.cs").read_text(encoding="utf-8")

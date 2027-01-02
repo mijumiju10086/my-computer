@@ -136,8 +136,10 @@ def main() -> None:
         method: str = "GET",
         ctype: str = "application/json",
         timeout: int = 60,
+        retry_on_ambiguous_timeout: bool = True,
     ):
         last_err: Exception | None = None
+        retry_codes = (429, 502, 503, 504) if retry_on_ambiguous_timeout else (429, 503)
         for attempt in range(3):
             r = urllib.request.Request(
                 url,
@@ -160,14 +162,14 @@ def main() -> None:
                     body = exc.read(512).decode("utf-8", errors="replace").strip()
                 except Exception:
                     pass
-                if exc.code in (429, 502, 503, 504) and attempt < 2:
+                if exc.code in retry_codes and attempt < 2:
                     time.sleep(2.0 * (attempt + 1))
                     last_err = exc
                     continue
                 detail = f": {body}" if body else ""
                 raise RuntimeError(f"GitHub API request failed ({method} HTTP {exc.code}){detail}") from None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
-                if attempt < 2:
+                if retry_on_ambiguous_timeout and attempt < 2:
                     time.sleep(2.0 * (attempt + 1))
                     last_err = exc
                     continue
@@ -199,7 +201,7 @@ def main() -> None:
         with open(path, "rb") as fh:
             data = fh.read()
         up = rel["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(name, safe="")
-        a = req(up, data, "POST", "application/octet-stream", timeout=300)
+        a = req(up, data, "POST", "application/octet-stream", timeout=300, retry_on_ambiguous_timeout=False)
         print(name, "uploaded", a["size"])
 
 

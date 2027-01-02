@@ -1080,6 +1080,48 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("x-tablet-token", ls_src)
         self.assertIn("Too Many Requests", ls_src)
 
+        # 7. Wave-2 polish & upload/installer hardening behavioral checks
+        import shutil
+        import tablet_server
+        # Verify upload concurrency cap (429) and disk-space guard (507)
+        captured_up = []
+        h_up = object.__new__(tablet_server.TabletHandler)
+        h_up.path = "/api/upload?name=big.bin"
+        h_up.headers = {"Content-Length": "1048576"}
+        h_up.client_address = ("127.0.0.1", 50001)
+        h_up._authed = lambda screen_ticket_scope=None: True
+        h_up._check_origin = lambda: True
+        h_up._check_rate_limit = lambda: True
+        h_up._send_json = lambda code, obj: captured_up.append((code, obj))
+        # Exhaust all 4 upload semaphore slots -> 429
+        acquired_slots = 0
+        while tablet_server._UPLOAD_SEM.acquire(blocking=False):
+            acquired_slots += 1
+        try:
+            h_up.do_POST()
+            self.assertEqual(captured_up[-1][0], 429)
+            self.assertEqual(captured_up[-1][1].get("error"), "too_many_concurrent_uploads")
+        finally:
+            for _ in range(acquired_slots):
+                tablet_server._UPLOAD_SEM.release()
+        # Simulate low disk space -> 507
+        fake_usage = shutil._ntuple_diskusage(100 * 1024 * 1024, 99 * 1024 * 1024, 1024 * 1024)
+        with mock.patch.object(tablet_server.shutil, "disk_usage", return_value=fake_usage):
+            h_up.do_POST()
+        self.assertEqual(captured_up[-1][0], 507)
+        self.assertEqual(captured_up[-1][1].get("error"), "insufficient_storage")
+        # Installer staging/rollback & /v:on certutil exit tracking
+        inst_src2 = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
+        self.assertIn("stagingDir", inst_src2)
+        self.assertIn("backedUpRelFiles", inst_src2)
+        self.assertIn("/v:on /c", inst_src2)
+        # Docs include bluetoothInteraction
+        for doc_rel in ("docs/隐私政策.md", "docs/privacy.html"):
+            self.assertIn("bluetoothInteraction", (REPO_ROOT / doc_rel).read_text(encoding="utf-8"))
+        # upload_release.py non-idempotent POST protection
+        ur_src = (REPO_ROOT / "scripts" / "upload_release.py").read_text(encoding="utf-8")
+        self.assertIn("retry_on_ambiguous_timeout=False", ur_src)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -634,6 +634,10 @@ public class TabletPointerReceiver {
     public void disconnect() {
         wantRunning = false;
         connGen++;
+        Thread prev = workerThread;
+        if (prev != null) {
+            prev.interrupt();
+        }
         closeActiveSockets();
         connected = false;
         transport = "offline";

@@ -25,6 +25,7 @@ import math
 import os
 import re
 import secrets
+import shutil
 import socket
 import socketserver
 import subprocess
@@ -318,6 +319,10 @@ def _is_private_or_loopback_ip(ip_str: str) -> bool:
 
 _UPLOAD_PATH_LOCK = threading.Lock()
 _IN_FLIGHT_UPLOAD_PATHS: set[str] = set()
+
+
+_UPLOAD_SEM = threading.BoundedSemaphore(4)
+_UPLOAD_FREE_MARGIN_BYTES = 64 * 1024 * 1024
 
 
 def _release_upload_path(dest: str) -> None:
@@ -1920,52 +1925,70 @@ class TabletHandler(http.server.BaseHTTPRequestHandler):
                 self.close_connection = True
                 self._send_json(400, {"ok": False, "error": "chunked encoding not supported" if cl_err == "chunked" else "invalid size"})
                 return
-            dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name, reserve=True)
-            part_path = f"{dest}.{secrets.token_hex(4)}.part"
-            remaining = length
+            if not _UPLOAD_SEM.acquire(blocking=False):
+                self.close_connection = True
+                self._send_json(429, {"ok": False, "error": "too_many_concurrent_uploads"})
+                return
+            dest = ""
             try:
-                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
-            except OSError as _exc:
-                _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
-            try:
-                with open(part_path, "wb") as out:
-                    while remaining > 0:
-                        chunk = self.rfile.read(min(524288, remaining))
-                        if not chunk:
-                            break
-                        out.write(chunk)
-                        remaining -= len(chunk)
-                if remaining != 0:
+                try:
+                    os.makedirs(RECEIVED_DIR, exist_ok=True)
+                    free_bytes = shutil.disk_usage(RECEIVED_DIR).free
+                except OSError as _du_exc:
+                    _mc_logger.warning("disk_usage check failed for %s: %s", RECEIVED_DIR, _du_exc)
+                    free_bytes = None
+                if free_bytes is not None and free_bytes < length + _UPLOAD_FREE_MARGIN_BYTES:
+                    self.close_connection = True
+                    self._send_json(507, {"ok": False, "error": "insufficient_storage"})
+                    return
+                dest, clean = _safe_unique_upload_path(RECEIVED_DIR, raw_name, reserve=True)
+                part_path = f"{dest}.{secrets.token_hex(4)}.part"
+                remaining = length
+                try:
+                    self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 524288)
+                except OSError as _exc:
+                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+                try:
+                    with open(part_path, "wb") as out:
+                        while remaining > 0:
+                            chunk = self.rfile.read(min(524288, remaining))
+                            if not chunk:
+                                break
+                            out.write(chunk)
+                            remaining -= len(chunk)
+                    if remaining != 0:
+                        try:
+                            os.unlink(part_path)
+                        except OSError as _exc:
+                            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+                        self.close_connection = True
+                        self._send_json(400, {"ok": False, "error": "incomplete upload"})
+                        return
+                    os.replace(part_path, dest)
+                    peer_id = self._authed_peer_id()
+                    peer_name = _resolve_peer_name(peer_id)
+                    record_file_source(clean, peer_id, peer_name, device_type="tablet")
+                except Exception as e:
                     try:
-                        os.unlink(part_path)
+                        if os.path.exists(part_path):
+                            os.unlink(part_path)
                     except OSError as _exc:
                         _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
                     self.close_connection = True
-                    self._send_json(400, {"ok": False, "error": "incomplete upload"})
+                    cip = str(self.client_address[0] if self.client_address else "")
+                    try:
+                        upload_peer = self._authed_peer_id()
+                    except Exception:
+                        upload_peer = ""
+                    _audit_action("upload.error", upload_peer, cip, str(e))
+                    self._send_json(500, {"ok": False, "error": "upload_failed"})
                     return
-                os.replace(part_path, dest)
-                peer_id = self._authed_peer_id()
-                peer_name = _resolve_peer_name(peer_id)
-                record_file_source(clean, peer_id, peer_name, device_type="tablet")
-            except Exception as e:
-                try:
-                    if os.path.exists(part_path):
-                        os.unlink(part_path)
-                except OSError as _exc:
-                    _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
-                self.close_connection = True
-                cip = str(self.client_address[0] if self.client_address else "")
-                try:
-                    upload_peer = self._authed_peer_id()
-                except Exception:
-                    upload_peer = ""
-                _audit_action("upload.error", upload_peer, cip, str(e))
-                self._send_json(500, {"ok": False, "error": "upload_failed"})
+                self._send_json(200, {"ok": True, "saved": clean, "bytes": length, "remoteVerified": True})
                 return
             finally:
-                _release_upload_path(dest)
-            self._send_json(200, {"ok": True, "saved": clean, "bytes": length, "remoteVerified": True})
-            return
+                if dest:
+                    _release_upload_path(dest)
+                _UPLOAD_SEM.release()
 
         if path == "/api/screen/ticket":
             body = self._read_json()
