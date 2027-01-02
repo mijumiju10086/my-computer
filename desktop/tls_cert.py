@@ -160,13 +160,18 @@ $obj | ConvertTo-Json -Compress
         _atomic_write_text(key_path, _to_pem("RSA PRIVATE KEY", key_der), restrict_acl=True)
     except Exception:
         if old_cert is not None:
+            _rb_tmp = f"{cert_path}.rb.{os.getpid()}.tmp"
             try:
-                _rb_tmp = f"{cert_path}.rb.{os.getpid()}.tmp"
                 with open(_rb_tmp, "wb") as _rf:
                     _rf.write(old_cert)
                 os.replace(_rb_tmp, cert_path)
             except Exception as rb_exc:
                 _mc_logger.warning("rollback of %s failed after key write error: %s", cert_path, rb_exc)
+                try:
+                    if os.path.isfile(_rb_tmp):
+                        os.unlink(_rb_tmp)
+                except OSError as _tmp_exc:
+                    _mc_logger.debug("cleanup of %s failed: %s", _rb_tmp, _tmp_exc)
         else:
             try:
                 if os.path.isfile(cert_path):

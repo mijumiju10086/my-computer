@@ -217,37 +217,43 @@ def set_windows_clipboard_image_bytes(image_bytes: bytes) -> Tuple[bool, str]:
             if not hdib:
                 return False, "DIB 内存分配失败"
 
-            dib_ptr = kernel32.GlobalLock(hdib)
-            if not dib_ptr:
-                kernel32.GlobalFree(hdib)
-                return False, "锁定 DIB 内存失败"
-            ctypes.memmove(dib_ptr, ctypes.byref(bmi), ctypes.sizeof(BITMAPINFOHEADER))
-            hdc = user32.GetDC(None)
+            hdib_owned = True
             try:
-                rows = gdi32.GetDIBits(
-                    hdc, hbmp, 0, int(img_h.value),
-                    ctypes.c_void_p(dib_ptr + ctypes.sizeof(BITMAPINFOHEADER)),
-                    ctypes.byref(bmi), 0,
-                )
+                dib_ptr = kernel32.GlobalLock(hdib)
+                if not dib_ptr:
+                    return False, "锁定 DIB 内存失败"
+                try:
+                    ctypes.memmove(dib_ptr, ctypes.byref(bmi), ctypes.sizeof(BITMAPINFOHEADER))
+                    hdc = user32.GetDC(None)
+                    if not hdc:
+                        return False, "获取屏幕 DC 失败"
+                    try:
+                        rows = gdi32.GetDIBits(
+                            hdc, hbmp, 0, int(img_h.value),
+                            ctypes.c_void_p(dib_ptr + ctypes.sizeof(BITMAPINFOHEADER)),
+                            ctypes.byref(bmi), 0,
+                        )
+                    finally:
+                        user32.ReleaseDC(None, hdc)
+                finally:
+                    kernel32.GlobalUnlock(hdib)
+
+                if rows <= 0:
+                    return False, "读取 DIB 像素失败"
+
+                if not user32.OpenClipboard(None):
+                    return False, "系统剪贴板正被其他程序占用"
+                try:
+                    user32.EmptyClipboard()
+                    if not user32.SetClipboardData(CF_DIB, hdib):
+                        return False, "写入剪贴板失败"
+                    hdib_owned = False
+                    return True, f"已写入系统剪贴板 ({img_w.value}x{img_h.value})"
+                finally:
+                    user32.CloseClipboard()
             finally:
-                user32.ReleaseDC(None, hdc)
-            kernel32.GlobalUnlock(hdib)
-
-            if rows <= 0:
-                kernel32.GlobalFree(hdib)
-                return False, "读取 DIB 像素失败"
-
-            if not user32.OpenClipboard(None):
-                kernel32.GlobalFree(hdib)
-                return False, "系统剪贴板正被其他程序占用"
-            try:
-                user32.EmptyClipboard()
-                if not user32.SetClipboardData(CF_DIB, hdib):
+                if hdib_owned:
                     kernel32.GlobalFree(hdib)
-                    return False, "写入剪贴板失败"
-                return True, f"已写入系统剪贴板 ({img_w.value}x{img_h.value})"
-            finally:
-                user32.CloseClipboard()
         finally:
             if hbmp and hbmp.value:
                 gdi32.DeleteObject(hbmp)
@@ -262,9 +268,10 @@ def set_windows_clipboard_image_bytes(image_bytes: bytes) -> Tuple[bool, str]:
 
 
 class ClipboardHistoryStore:
-    def __init__(self, max_items: int = DEFAULT_MAX_ITEMS) -> None:
+    def __init__(self, max_items: int = DEFAULT_MAX_ITEMS, max_total_bytes: int = 32 * 1024 * 1024) -> None:
         self._lock = threading.Lock()
         self._max_items = max(5, min(50, int(max_items)))
+        self._max_total_bytes = max(MAX_IMAGE_BYTES, int(max_total_bytes))
         self._items: Deque[Dict[str, Any]] = deque(maxlen=self._max_items)
         self._blobs: Dict[str, bytes] = {}
 
@@ -272,6 +279,19 @@ class ClipboardHistoryStore:
         active_ids = {item["id"] for item in self._items}
         for stale in [k for k in self._blobs if k not in active_ids]:
             self._blobs.pop(stale, None)
+        total_bytes = sum(len(b) for b in self._blobs.values())
+        while total_bytes > self._max_total_bytes and len(self._blobs) > 1:
+            evicted = False
+            for idx in range(len(self._items) - 1, -1, -1):
+                it = self._items[idx]
+                if it.get("kind") == "image" and it["id"] in self._blobs:
+                    blob = self._blobs.pop(it["id"], b"")
+                    total_bytes -= len(blob)
+                    del self._items[idx]
+                    evicted = True
+                    break
+            if not evicted:
+                break
 
     def push_text(self, text: str, source: str = "pc") -> Optional[Dict[str, Any]]:
         if not isinstance(text, str):

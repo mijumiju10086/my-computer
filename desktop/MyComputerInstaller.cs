@@ -286,8 +286,8 @@ namespace MyComputerInstallerApp
                         }
                         else
                         {
-                            File.Copy(srcPath, dstPath, true);
                             newlyAddedRelFiles.Add(rel);
+                            File.Copy(srcPath, dstPath, true);
                         }
                         committed++;
                         if (onProgress != null && (committed % 4 == 0 || committed == commitTotal))
@@ -678,13 +678,13 @@ namespace MyComputerInstallerApp
                     StringBuilder certCmd = new StringBuilder("set rc=0");
                     if (hasTrustedPub)
                     {
-                        certCmd.AppendFormat(" & (\"{0}\" -delstore TrustedPublisher {1} >nul 2>&1 || set rc=1)", certutilExe, vddCertThumbprint);
+                        certCmd.AppendFormat("&(\"{0}\" -delstore TrustedPublisher {1} >nul 2>&1 || set rc=1)", certutilExe, vddCertThumbprint);
                     }
                     if (hasRoot)
                     {
-                        certCmd.AppendFormat(" & (\"{0}\" -delstore Root {1} >nul 2>&1 || set rc=1)", certutilExe, vddCertThumbprint);
+                        certCmd.AppendFormat("&(\"{0}\" -delstore Root {1} >nul 2>&1 || set rc=1)", certutilExe, vddCertThumbprint);
                     }
-                    certCmd.Append(" & exit /b !rc!");
+                    certCmd.Append("&exit /b !rc!");
                     using (Process p = Process.Start(new ProcessStartInfo
                     {
                         FileName = cmdExe,

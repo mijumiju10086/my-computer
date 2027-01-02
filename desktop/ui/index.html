@@ -2346,7 +2346,12 @@ async function fixFirewallRules() {
   }
 }
 
+let _statePollInFlight = false;
+let lastLogsKey = '';
+
 async function refreshState() {
+  if (_statePollInFlight) return;
+  _statePollInFlight = true;
   try {
     const r = await fetch('/api/state');
     if (r.status === 401 || r.status === 403) {
@@ -2607,7 +2612,11 @@ async function refreshState() {
       document.getElementById('fullClipList').innerHTML = renderClipCards(currentClipHistory, 0, activeClipDeviceFilter);
     }
 
-    document.getElementById('logs').innerHTML = (d.logs || []).map(x => `<div>${escapeHtml(x)}</div>`).join('') || '就绪。';
+    const newLogsKey = JSON.stringify(d.logs || []);
+    if (newLogsKey !== lastLogsKey) {
+      lastLogsKey = newLogsKey;
+      document.getElementById('logs').innerHTML = (d.logs || []).map(x => `<div>${escapeHtml(x)}</div>`).join('') || '就绪。';
+    }
   } catch (e) {
     _pollFailCount++;
     if (_pollFailCount >= 3) {
@@ -2619,6 +2628,8 @@ async function refreshState() {
         status.style.color = '#dc2626';
       }
     }
+  } finally {
+    _statePollInFlight = false;
   }
 }
 
@@ -3418,7 +3429,10 @@ function activeMirrorDeviceQuery() {
   return dev ? ('&device_id=' + encodeURIComponent(dev)) : '';
 }
 
+let _mirrorReqSeq = 0;
+
 async function refreshMirrorOnce() {
+  const mySeq = ++_mirrorReqSeq;
   const empty = document.getElementById('screenEmpty');
   const img = document.getElementById('phoneScreen');
   if (img && img.style.display === 'none' && empty) {
@@ -3427,8 +3441,10 @@ async function refreshMirrorOnce() {
   }
   try {
     const r = await fetch('/api/geek/screen?t=' + Date.now() + activeMirrorDeviceQuery());
+    if (mySeq !== _mirrorReqSeq || mirrorRunning) return false;
     if (!r.ok) {
       const err = await r.json().catch(() => ({}));
+      if (mySeq !== _mirrorReqSeq || mirrorRunning) return false;
       if (empty) { empty.textContent = err.error || '无法获取画面'; empty.style.display = 'block'; }
       if (img) img.style.display = 'none';
       return false;
@@ -3441,6 +3457,7 @@ async function refreshMirrorOnce() {
       if (typeof syncShellOrientation === 'function') syncShellOrientation();
     }
     const blob = await r.blob();
+    if (mySeq !== _mirrorReqSeq || mirrorRunning) return false;
     const oldUrl = img.dataset.objUrl;
     const url = URL.createObjectURL(blob);
     img.onerror = null;
@@ -3476,6 +3493,7 @@ function toggleMirrorLoop() {
     stopMirrorLoop();
     toast('已暂停实时画面预览');
   } else {
+    _mirrorReqSeq++;
     mirrorRunning = true;
     const btn = document.getElementById('btnMirrorToggle');
     if (btn) btn.textContent = '暂停实时刷新';

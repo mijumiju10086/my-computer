@@ -1122,6 +1122,41 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         ur_src = (REPO_ROOT / "scripts" / "upload_release.py").read_text(encoding="utf-8")
         self.assertIn("retry_on_ambiguous_timeout=False", ur_src)
 
+        # 8. Wave-3 deep-scan fixes: clipboard_history RAM cap & hdib try/finally, device_manager caps, index.html guards
+        import clipboard_history
+        import device_manager
+        import struct
+        # Build minimal valid PNG headers with distinct payloads to verify max_total_bytes eviction
+        def _fake_png(tag: bytes, size: int) -> bytes:
+            hdr = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", 10, 10) + b"\x08\x02\x00\x00\x00" + b"\x00\x00\x00\x00"
+            pad = (tag * ((size // len(tag)) + 1))[: max(0, size - len(hdr))]
+            return hdr + pad
+        store = clipboard_history.ClipboardHistoryStore(max_items=20, max_total_bytes=clipboard_history.MAX_IMAGE_BYTES + 1024)
+        for i in range(4):
+            ent, msg = store.push_image(_fake_png(f"IMG{i}".encode(), 2 * 1024 * 1024), source="tablet")
+            self.assertIsNotNone(ent, msg)
+        self.assertLessEqual(sum(len(b) for b in store._blobs.values()), store._max_total_bytes)
+        clip_src = (DESKTOP_DIR / "clipboard_history.py").read_text(encoding="utf-8")
+        self.assertIn("hdib_owned = False", clip_src)
+        self.assertIn("if not hdc:", clip_src)
+
+        # DeviceManager: empty revoke ignored, _revoked_ids & _devices bounded
+        dm = device_manager.DeviceManager()
+        self.assertFalse(dm.revoke_device("")["ok"])
+        self.assertFalse(dm.is_revoked(""))
+        for i in range(device_manager.DeviceManager.MAX_REVOKED_IDS + 20):
+            dm.revoke_device(f"rev-{i}")
+        self.assertLessEqual(len(dm._revoked_ids), device_manager.DeviceManager.MAX_REVOKED_IDS)
+        for i in range(device_manager.DeviceManager.MAX_DEVICES + 10):
+            dm.register_or_touch(f"dev-{i}", name=f"D{i}")
+        self.assertLessEqual(len(dm._devices), device_manager.DeviceManager.MAX_DEVICES)
+
+        # index.html: polling in-flight guard, logs dirty-check, mirror sequence guard
+        idx_src = (DESKTOP_DIR / "ui" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("_statePollInFlight", idx_src)
+        self.assertIn("lastLogsKey", idx_src)
+        self.assertIn("_mirrorReqSeq", idx_src)
+
 
 if __name__ == "__main__":
     unittest.main()

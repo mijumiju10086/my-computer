@@ -34,10 +34,13 @@ def infer_transport_from_ip(remote_ip: str, hint: str = "") -> str:
 
 
 class DeviceManager:
+    MAX_DEVICES = 64
+    MAX_REVOKED_IDS = 256
+
     def __init__(self, on_revoke: Optional[Callable[[str], None]] = None) -> None:
         self._lock = threading.Lock()
         self._devices: Dict[str, Dict[str, Any]] = {}
-        self._revoked_ids: set[str] = set()
+        self._revoked_ids: Dict[str, None] = {}
         self._on_revoke = on_revoke
 
     def register_or_touch(
@@ -58,7 +61,7 @@ class DeviceManager:
             if did in self._revoked_ids:
                 if not allow_unrevoke:
                     return {"deviceId": did, "revoked": True}
-                self._revoked_ids.discard(did)
+                self._revoked_ids.pop(did, None)
             existing = self._devices.get(did)
             if existing:
                 if name and not existing.get("alias"):
@@ -82,6 +85,9 @@ class DeviceManager:
                 "lastSeen": now_ms,
                 "revoked": False,
             }
+            if len(self._devices) >= self.MAX_DEVICES:
+                oldest_did = min(self._devices, key=lambda k: self._devices[k].get("lastSeen", 0))
+                self._devices.pop(oldest_did, None)
             self._devices[did] = rec
             return dict(rec)
 
@@ -96,10 +102,15 @@ class DeviceManager:
             return {"ok": True, "device": dict(rec)}
 
     def revoke_device(self, device_id: str) -> Dict[str, Any]:
-        did = (device_id or "").strip()
+        did = (device_id or "").strip()[:64]
+        if not did:
+            return {"ok": False, "error": "设备不存在或已解绑"}
         with self._lock:
             rec = self._devices.pop(did, None)
-            self._revoked_ids.add(did)
+            self._revoked_ids.pop(did, None)
+            self._revoked_ids[did] = None
+            while len(self._revoked_ids) > self.MAX_REVOKED_IDS:
+                self._revoked_ids.pop(next(iter(self._revoked_ids)), None)
         if self._on_revoke is not None:
             try:
                 self._on_revoke(did)
