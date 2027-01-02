@@ -244,9 +244,12 @@ def _probe_network_profile_sync() -> str:
 
 def _start_net_profile_monitor() -> None:
     global _net_profile_started
-    if _net_profile_started or os.name != "nt":
+    if os.name != "nt":
         return
-    _net_profile_started = True
+    with _net_profile_lock:
+        if _net_profile_started:
+            return
+        _net_profile_started = True
 
     def _worker() -> None:
         while True:

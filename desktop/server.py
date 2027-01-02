@@ -1165,7 +1165,7 @@ class AppState:
         """Ultra-low-latency persistent TCP_NODELAY NDJSON stream (port 19813) + Wi-Fi UDP 19814 fast-path."""
         import subprocess
         _fport_last = 0.0
-        while True:
+        while not self._udp_stop_event.is_set():
             cli = self.client()
             if not cli or not cli.token or not self.online:
                 self.ctrl_transport = "offline"

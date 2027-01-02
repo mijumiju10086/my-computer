@@ -5,6 +5,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -102,18 +103,33 @@ namespace MyComputerInstallerApp
 
         internal static void StopRunningInstances(string installDir)
         {
+            string normDir = string.IsNullOrEmpty(installDir)
+                ? ""
+                : Path.GetFullPath(installDir).TrimEnd('\\') + "\\";
             try
             {
                 foreach (Process p in Process.GetProcessesByName("My Computer"))
                 {
-                    try { p.Kill(); p.WaitForExit(2000); } catch { }
+                    try
+                    {
+                        if (!string.IsNullOrEmpty(normDir))
+                        {
+                            string exe = p.MainModule != null ? p.MainModule.FileName : "";
+                            if (!string.IsNullOrEmpty(exe) && !exe.StartsWith(normDir, StringComparison.OrdinalIgnoreCase))
+                            {
+                                continue;
+                            }
+                        }
+                        p.Kill();
+                        p.WaitForExit(2000);
+                    }
+                    catch { }
                 }
             }
             catch { }
 
-            if (!string.IsNullOrEmpty(installDir))
+            if (!string.IsNullOrEmpty(normDir))
             {
-                string normDir = Path.GetFullPath(installDir).TrimEnd('\\') + "\\";
                 foreach (string procName in new[] { "pythonw", "python" })
                 {
                     try
@@ -566,14 +582,15 @@ namespace MyComputerInstallerApp
                 }
                 catch { }
             }
-            if (hasTrustedPub || hasRoot)
+            string certWarn = "";
+            if (!string.IsNullOrEmpty(vddCertThumbprint) && (hasTrustedPub || hasRoot))
             {
                 try
                 {
                     string sysDir = ResolveSystemDirectory();
                     string certutilExe = Path.Combine(sysDir, "certutil.exe");
                     string cmdExe = Path.Combine(sysDir, "cmd.exe");
-                    System.Text.StringBuilder certCmd = new System.Text.StringBuilder();
+                    StringBuilder certCmd = new StringBuilder();
                     if (hasTrustedPub)
                     {
                         certCmd.AppendFormat("\"{0}\" -delstore TrustedPublisher {1} >nul 2>&1", certutilExe, vddCertThumbprint);
@@ -592,15 +609,32 @@ namespace MyComputerInstallerApp
                         UseShellExecute = true
                     }))
                     {
-                        if (p != null) p.WaitForExit(15000);
+                        if (p != null)
+                        {
+                            if (!p.WaitForExit(15000))
+                            {
+                                certWarn = "虚拟显示器测试证书清理超时，请手动检查系统证书存储。";
+                            }
+                            else if (p.ExitCode != 0)
+                            {
+                                certWarn = "虚拟显示器测试证书清理返回非零状态，请以管理员身份核对证书存储。";
+                            }
+                        }
                     }
                 }
-                catch { }
+                catch
+                {
+                    certWarn = "未能清理虚拟显示器测试证书（可能已取消 UAC 授权）。";
+                }
             }
 
             if (!silent)
             {
-                MessageBox.Show("My Computer 已成功卸载。", "卸载完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                string doneMsg = string.IsNullOrEmpty(certWarn)
+                    ? "My Computer 已成功卸载。"
+                    : "My Computer 已卸载，但证书清理提示：" + certWarn;
+                MessageBox.Show(doneMsg, "卸载完成", MessageBoxButtons.OK,
+                    string.IsNullOrEmpty(certWarn) ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
             }
 
             // Defer directory self-removal until after cert cleanup and modal dialog finish,
@@ -651,7 +685,7 @@ namespace MyComputerInstallerApp
                         {
                             FileName = Path.Combine(sysDirUninst, "cmd.exe"),
                             Arguments = string.Format(
-                                "/c for /l %i in (1,1,5) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\" & if not exist \"{0}\" exit /b 0)",
+                                "/c for /l %i in (1,1,10) do (ping -n 2 127.0.0.1 >nul & rmdir /s /q \"{0}\" & if not exist \"{0}\" exit /b 0)",
                                 fullDir),
                             CreateNoWindow = true,
                             UseShellExecute = false
@@ -660,7 +694,7 @@ namespace MyComputerInstallerApp
                 }
                 catch { }
             }
-            return (silent && !string.IsNullOrEmpty(fwWarn)) ? 2 : 0;
+            return (silent && (!string.IsNullOrEmpty(fwWarn) || !string.IsNullOrEmpty(certWarn))) ? 2 : 0;
         }
 
         private class InstallerForm : Form

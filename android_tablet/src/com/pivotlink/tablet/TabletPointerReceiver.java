@@ -574,6 +574,11 @@ public class TabletPointerReceiver {
                             ed.putInt(KEY_TLS_PORT, advTlsPort)
                                     .putString(KEY_TLS_SHA256, advTlsFp)
                                     .putBoolean(KEY_TLS_LOCKED, true);
+                        } else if (prefs.getBoolean(KEY_TLS_LOCKED, false)
+                                && host.equals(prefs.getString(KEY_HOST, ""))) {
+                            lastError = "拒绝明文降级：该设备已锁定 TLS 证书指纹，请先解除配对再重新配对";
+                            emitStatus();
+                            return;
                         } else {
                             ed.remove(KEY_TLS_PORT)
                                     .remove(KEY_TLS_SHA256)
@@ -642,6 +647,10 @@ public class TabletPointerReceiver {
     private synchronized void startConnect(final String host, final String token) {
         wantRunning = true;
         final int myGen = ++connGen;
+        Thread prev = workerThread;
+        if (prev != null) {
+            prev.interrupt();
+        }
         closeActiveSockets();
         emitStatus();
         workerThread = new Thread(new Runnable() {
@@ -675,6 +684,7 @@ public class TabletPointerReceiver {
             emitStatus();
             return;
         }
+        long backoffMs = 1000L;
         while (wantRunning && myGen == connGen) {
             Socket tcp = null;
             DatagramSocket udp = null;
@@ -692,13 +702,20 @@ public class TabletPointerReceiver {
                 if (useTlsCtrl && pinnedSha.length() == 64) {
                     javax.net.ssl.SSLSocketFactory sf = buildPinnedSocketFactory(pinnedSha);
                     Socket rawTcp = new Socket();
-                    rawTcp.connect(new InetSocketAddress(host, PHONE_TLS_CTRL_PORT), 2500);
-                    javax.net.ssl.SSLSocket sslTcp = (javax.net.ssl.SSLSocket) sf.createSocket(
-                            rawTcp, host, PHONE_TLS_CTRL_PORT, true);
-                    sslTcp.setTcpNoDelay(true);
-                    sslTcp.setSoTimeout(3000);
-                    sslTcp.startHandshake();
-                    tcp = sslTcp;
+                    try {
+                        rawTcp.connect(new InetSocketAddress(host, PHONE_TLS_CTRL_PORT), 2500);
+                        javax.net.ssl.SSLSocket sslTcp = (javax.net.ssl.SSLSocket) sf.createSocket(
+                                rawTcp, host, PHONE_TLS_CTRL_PORT, true);
+                        sslTcp.setTcpNoDelay(true);
+                        sslTcp.setSoTimeout(3000);
+                        sslTcp.startHandshake();
+                        tcp = sslTcp;
+                    } catch (Exception tlsEx) {
+                        if (tcp == null) {
+                            try { rawTcp.close(); } catch (Exception ignored) {}
+                        }
+                        throw tlsEx;
+                    }
                 } else {
                     if (useTlsCtrl) {
                         throw new SecurityException("TLS control port locked but certificate fingerprint missing");
@@ -792,12 +809,13 @@ public class TabletPointerReceiver {
                     }
                 }
                 boolean errChanged = (prevErr == null ? "" : prevErr).equals(lastError == null ? "" : lastError) == false;
-                if (wasConnected || !wantRunning || errChanged) {
+                if (myGen == connGen && (wasConnected || !wantRunning || errChanged)) {
                     emitStatus();
                 }
             }
             if (wantRunning && myGen == connGen) {
-                try { Thread.sleep(1000L); } catch (InterruptedException ignored) {}
+                backoffMs = wasConnected ? 1000L : Math.min(backoffMs * 2L, 10000L);
+                try { Thread.sleep(backoffMs); } catch (InterruptedException ignored) {}
             }
         }
     }

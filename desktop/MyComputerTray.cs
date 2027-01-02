@@ -1087,6 +1087,7 @@ namespace MyComputerApp
                                 if (!_serverProc.HasExited)
                                 {
                                     _serverProc.Kill();
+                                    _serverProc.WaitForExit(1500);
                                 }
                             }
                             catch

@@ -1345,6 +1345,7 @@ export class LinkServer {
       this.cleanupUpload(st, false);
       if (this.pcWaitClient === client) {
         this.pcWaitClient = null;
+        this.pcWaitPeerId = '';
         if (this.pcWaitTimer !== -1) {
           clearTimeout(this.pcWaitTimer);
           this.pcWaitTimer = -1;
@@ -1932,10 +1933,14 @@ export class LinkServer {
       reason = 'Length Required';
     } else if (status === 413) {
       reason = 'Payload Too Large';
+    } else if (status === 429) {
+      reason = 'Too Many Requests';
     } else if (status === 431) {
       reason = 'Request Header Fields Too Large';
     } else if (status === 500) {
       reason = 'Internal Server Error';
+    } else if (status === 503) {
+      reason = 'Service Unavailable';
     }
     const resp: string =
       `HTTP/1.1 ${status} ${reason}\r\n` +
@@ -1951,7 +1956,10 @@ export class LinkServer {
   }
 
   private extractAuthToken(st: ConnState): string {
-    return st.headers.get('x-mycomputer-token') ?? st.headers.get('x-pivotlink-token') ?? '';
+    return st.headers.get('x-mycomputer-token')
+      ?? st.headers.get('x-pivotlink-token')
+      ?? st.headers.get('x-tablet-token')
+      ?? '';
   }
 
   private isAuthorized(st: ConnState): boolean {

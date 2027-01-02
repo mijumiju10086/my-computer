@@ -34,32 +34,39 @@ $ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
 if (Test-Path $ApkPath) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $apkStaleReason = $null
-    $zip = [System.IO.Compression.ZipFile]::OpenRead($ApkPath)
+    $zip = $null
     try {
-        $htmlEntry = $zip.GetEntry("assets/tablet.html")
-        $cssEntry = $zip.GetEntry("assets/tablet.css")
-        if (-not $cssEntry) {
-            $apkStaleReason = "APK missing assets/tablet.css (built before CSS split)"
-        } elseif (-not $htmlEntry) {
-            $apkStaleReason = "APK missing assets/tablet.html"
-        } else {
-            $sha256 = [System.Security.Cryptography.SHA256]::Create()
-            try {
-                $hs = $htmlEntry.Open()
-                try { $apkHtmlHash = ([System.BitConverter]::ToString($sha256.ComputeHash($hs)) -replace '-', '') } finally { $hs.Dispose() }
-                $cs = $cssEntry.Open()
-                try { $apkCssHash = ([System.BitConverter]::ToString($sha256.ComputeHash($cs)) -replace '-', '') } finally { $cs.Dispose() }
-            } finally {
-                $sha256.Dispose()
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($ApkPath)
+    } catch [System.IO.InvalidDataException] {
+        $apkStaleReason = "APK is unreadable/corrupt zip"
+    }
+    if ($zip) {
+        try {
+            $htmlEntry = $zip.GetEntry("assets/tablet.html")
+            $cssEntry = $zip.GetEntry("assets/tablet.css")
+            if (-not $cssEntry) {
+                $apkStaleReason = "APK missing assets/tablet.css (built before CSS split)"
+            } elseif (-not $htmlEntry) {
+                $apkStaleReason = "APK missing assets/tablet.html"
+            } else {
+                $sha256 = [System.Security.Cryptography.SHA256]::Create()
+                try {
+                    $hs = $htmlEntry.Open()
+                    try { $apkHtmlHash = ([System.BitConverter]::ToString($sha256.ComputeHash($hs)) -replace '-', '') } finally { $hs.Dispose() }
+                    $cs = $cssEntry.Open()
+                    try { $apkCssHash = ([System.BitConverter]::ToString($sha256.ComputeHash($cs)) -replace '-', '') } finally { $cs.Dispose() }
+                } finally {
+                    $sha256.Dispose()
+                }
+                if ($apkHtmlHash -ne $h1) {
+                    $apkStaleReason = "APK assets/tablet.html SHA256 ($apkHtmlHash) != source ($h1)"
+                } elseif ($apkCssHash -ne $hc1) {
+                    $apkStaleReason = "APK assets/tablet.css SHA256 ($apkCssHash) != source ($hc1)"
+                }
             }
-            if ($apkHtmlHash -ne $h1) {
-                $apkStaleReason = "APK assets/tablet.html SHA256 ($apkHtmlHash) != source ($h1)"
-            } elseif ($apkCssHash -ne $hc1) {
-                $apkStaleReason = "APK assets/tablet.css SHA256 ($apkCssHash) != source ($hc1)"
-            }
+        } finally {
+            $zip.Dispose()
         }
-    } finally {
-        $zip.Dispose()
     }
     if ($apkStaleReason) {
         if (-not $AllowStaleApk) {
@@ -145,8 +152,8 @@ New-Item -ItemType Directory -Path (Join-Path $StageDir "desktop\ui") -Force | O
 
 Copy-Item $OutExe $StageDir
 Copy-Item (Join-Path $Root "README.md") $StageDir
-if (Test-Path (Join-Path $Root "启动 My Computer.bat")) {
-    Copy-Item (Join-Path $Root "启动 My Computer.bat") $StageDir
+Get-ChildItem -LiteralPath $Root -File -Filter "*My Computer.bat" -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $StageDir -Force
 }
 
 Get-ChildItem (Join-Path $Root "desktop") -Filter "*.py" | Copy-Item -Destination (Join-Path $StageDir "desktop")
@@ -385,6 +392,18 @@ if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
         $runningTray | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Milliseconds 400
     }
+    try {
+        $instNorm = [System.IO.Path]::GetFullPath($InstalledDir).TrimEnd('\') + '\'
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.ProcessId -ne $PID -and $_.Name -ne 'powershell.exe' -and $_.Name -ne 'pwsh.exe' -and (
+                ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($instNorm, [System.StringComparison]::OrdinalIgnoreCase)) -or
+                ($_.CommandLine -and $_.CommandLine.IndexOf($instNorm, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+            )
+        } | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Start-Sleep -Milliseconds 300
+    } catch { }
 
     try {
         Assert-NoReparsePointInPath -targetPath $InstalledDir -rootBoundary $null

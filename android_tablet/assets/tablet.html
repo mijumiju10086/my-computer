@@ -3505,13 +3505,6 @@
     }
   };
 
-  window.addEventListener('online', () => {
-    if (dispRunning && !dispPaused && !document.hidden) {
-      dispReconnectAttempts = 0;
-      restartActiveDisplay();
-    }
-  });
-
   const startMjpegStream = async () => {
     stopCanvasStream();
     stopMjpegStream();
@@ -4586,7 +4579,6 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) detectAndAuth(true);
   });
-  window.addEventListener('online', () => detectAndAuth(true));
   const KEY_BG_THEME = 'mc_tablet_bg_theme';
   const BG_PRESETS = [
     { id: 'aurora', name: '极光靛蓝', color1: '#4F46E5', color2: '#4F46E5', color3: '#0f172a', angle: 135 },
@@ -4758,6 +4750,7 @@
     const ok = await detectAndAuth(true);
     pullTabletBgThemeDirect();
     if (ok && dispRunning && !dispPaused && !document.hidden) {
+      dispReconnectAttempts = 0;
       dispTicket = '';
       await fetchScreenTicket();
       restartActiveDisplay();

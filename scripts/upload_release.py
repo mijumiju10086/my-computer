@@ -6,6 +6,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,6 +53,12 @@ def verify_checksums_file(dist_dir: pathlib.Path, asset_names: list[str]) -> Non
         if len(parts) != 2:
             raise RuntimeError(f"Malformed SHA256SUMS line: {raw_line}")
         digest, name = parts[0].upper(), parts[1].strip().lstrip("*")
+        if not re.fullmatch(r"[0-9A-F]{64}", digest):
+            raise RuntimeError(f"Invalid SHA256 digest in SHA256SUMS.txt for {name}: {digest}")
+        if "/" in name or "\\" in name or ".." in name or pathlib.Path(name).name != name:
+            raise RuntimeError(f"Invalid asset name in SHA256SUMS.txt: {name}")
+        if name in entries:
+            raise RuntimeError(f"Duplicate entry in SHA256SUMS.txt: {name}")
         entries[name] = digest
     expected_non_sum = [n for n in asset_names if n != "SHA256SUMS.txt"]
     missing = [n for n in expected_non_sum if n not in entries]
@@ -123,23 +130,49 @@ def main() -> None:
 
     tok = _get_token()
 
-    def req(url: str, data: bytes | None = None, method: str = "GET", ctype: str = "application/json"):
-        r = urllib.request.Request(
-            url,
-            data=data,
-            method=method,
-            headers={
-                "Authorization": "Bearer " + tok,
-                "Accept": "application/vnd.github+json",
-                "Content-Type": ctype,
-            },
-        )
-        try:
-            with urllib.request.urlopen(r, timeout=60) as resp:
-                raw = resp.read()
-                return json.loads(raw.decode("utf-8")) if raw else {}
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"GitHub API request failed ({method} HTTP {exc.code})") from None
+    def req(
+        url: str,
+        data: bytes | None = None,
+        method: str = "GET",
+        ctype: str = "application/json",
+        timeout: int = 60,
+    ):
+        last_err: Exception | None = None
+        for attempt in range(3):
+            r = urllib.request.Request(
+                url,
+                data=data,
+                method=method,
+                headers={
+                    "Authorization": "Bearer " + tok,
+                    "Accept": "application/vnd.github+json",
+                    "Content-Type": ctype,
+                    "User-Agent": "MyComputer-Release-Uploader",
+                },
+            )
+            try:
+                with urllib.request.urlopen(r, timeout=timeout) as resp:
+                    raw = resp.read()
+                    return json.loads(raw.decode("utf-8")) if raw else {}
+            except urllib.error.HTTPError as exc:
+                body = ""
+                try:
+                    body = exc.read(512).decode("utf-8", errors="replace").strip()
+                except Exception:
+                    pass
+                if exc.code in (429, 502, 503, 504) and attempt < 2:
+                    time.sleep(2.0 * (attempt + 1))
+                    last_err = exc
+                    continue
+                detail = f": {body}" if body else ""
+                raise RuntimeError(f"GitHub API request failed ({method} HTTP {exc.code}){detail}") from None
+            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+                if attempt < 2:
+                    time.sleep(2.0 * (attempt + 1))
+                    last_err = exc
+                    continue
+                raise RuntimeError(f"GitHub API network error ({method}): {exc}") from None
+        raise RuntimeError(f"GitHub API request failed ({method}): {last_err}")
 
     rel = req(f"https://api.github.com/repos/mijumiju10086/my-computer/releases/tags/v{ver}")
     existing_by_name = {a["name"]: a for a in rel.get("assets", [])}
@@ -166,7 +199,7 @@ def main() -> None:
         with open(path, "rb") as fh:
             data = fh.read()
         up = rel["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(name, safe="")
-        a = req(up, data, "POST", "application/octet-stream")
+        a = req(up, data, "POST", "application/octet-stream", timeout=300)
         print(name, "uploaded", a["size"])
 
 

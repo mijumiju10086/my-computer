@@ -148,8 +148,23 @@ $obj | ConvertTo-Json -Compress
         ]
     )
     key_der = b"\x30" + _der_len(len(seq)) + seq
+    old_cert = None
+    try:
+        if os.path.isfile(cert_path):
+            with open(cert_path, "rb") as _cf:
+                old_cert = _cf.read()
+    except OSError:
+        old_cert = None
     _atomic_write_text(cert_path, _to_pem("CERTIFICATE", cert_der))
-    _atomic_write_text(key_path, _to_pem("RSA PRIVATE KEY", key_der), restrict_acl=True)
+    try:
+        _atomic_write_text(key_path, _to_pem("RSA PRIVATE KEY", key_der), restrict_acl=True)
+    except Exception:
+        if old_cert is not None:
+            try:
+                _atomic_write_text(cert_path, old_cert.decode("utf-8"))
+            except Exception as rb_exc:
+                _mc_logger.warning("rollback of %s failed after key write error: %s", cert_path, rb_exc)
+        raise
     return hashlib.sha256(cert_der).hexdigest().upper()
 
 
@@ -348,7 +363,8 @@ def ensure_lan_tls_cert(
         except Exception as _exc:
             _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
         return cert_path, key_path, fp
-    except Exception:
+    except Exception as _exc:
+        _mc_logger.warning("ensure_lan_tls_cert failed: %s: %s", type(_exc).__name__, _exc)
         return None, None, ""
 
 
@@ -359,5 +375,6 @@ def build_tls_server_context(cert_path: str, key_path: str) -> Optional[ssl.SSLC
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
         return ctx
-    except Exception:
+    except Exception as _exc:
+        _mc_logger.warning("build_tls_server_context failed: %s: %s", type(_exc).__name__, _exc)
         return None

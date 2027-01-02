@@ -960,7 +960,8 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         # M-5: MyComputerInstaller.cs runs certutil & MessageBox BEFORE cmd rmdir self-delete
         inst_src = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
         self.assertLess(inst_src.index("certutil.exe"), inst_src.index("rmdir /s /q"))
-        self.assertLess(inst_src.index('MessageBox.Show("My Computer 已成功卸载。"'), inst_src.index("rmdir /s /q"))
+        self.assertLess(inst_src.index('"My Computer 已成功卸载。"'), inst_src.index("rmdir /s /q"))
+        self.assertLess(inst_src.index("MessageBox.Show(doneMsg"), inst_src.index("rmdir /s /q"))
 
         # H-2: build_release.ps1 SHA256SUMS uses release asset names & omits ../My Computer.exe
         br_src = (REPO_ROOT / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
@@ -968,6 +969,116 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("MyComputer-v$Version-harmony-release.zip", br_src)
         self.assertNotIn("../My Computer.exe", br_src)
         self.assertIn("AllowStaleApk", br_src)
+
+    def test_0f30c69_subagent_audit_regressions(self) -> None:
+        import hashlib
+        import importlib.util
+        import json
+        import re
+        import subprocess
+        import lan_client
+        import win_net_utils
+
+        # 1. upload_release.py: reject duplicate entries, non-64-hex digests, and path traversal
+        spec = importlib.util.spec_from_file_location("upload_release_v2", REPO_ROOT / "scripts" / "upload_release.py")
+        ur = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ur)
+        good_hash = hashlib.sha256(b"payload").hexdigest().upper()
+        with tempfile.TemporaryDirectory() as tmp:
+            td = pathlib.Path(tmp)
+            (td / "a.zip").write_bytes(b"payload")
+            # Duplicate entry rejected
+            (td / "SHA256SUMS.txt").write_text(f"{good_hash}  a.zip\n{good_hash}  a.zip\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Duplicate"):
+                ur.verify_checksums_file(td, ["a.zip", "SHA256SUMS.txt"])
+            # Non-64-hex digest rejected
+            (td / "SHA256SUMS.txt").write_text("NOT_A_HEX_HASH  a.zip\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Invalid SHA256"):
+                ur.verify_checksums_file(td, ["a.zip", "SHA256SUMS.txt"])
+            # Path traversal rejected
+            (td / "SHA256SUMS.txt").write_text(f"{good_hash}  ../a.zip\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Invalid asset name"):
+                ur.verify_checksums_file(td, ["../a.zip", "SHA256SUMS.txt"])
+
+        # 2. upload_release.py: verify_git_release_state against temporary git repo
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = pathlib.Path(tmp)
+            git_env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+            subprocess.check_call(["git", "init", "-q"], cwd=str(repo), env=git_env)
+            (repo / "f.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.check_call(["git", "add", "f.txt"], cwd=str(repo), env=git_env)
+            subprocess.check_call(["git", "commit", "-q", "-m", "init"], cwd=str(repo), env=git_env)
+            # Missing tag fails
+            with self.assertRaisesRegex(RuntimeError, "does not exist"):
+                ur.verify_git_release_state(repo, "9.9.9")
+            # Matching tag on clean repo succeeds
+            subprocess.check_call(["git", "tag", "v9.9.9"], cwd=str(repo), env=git_env)
+            ur.verify_git_release_state(repo, "9.9.9")
+            # Dirty working tree fails
+            (repo / "f.txt").write_text("dirty\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "not clean"):
+                ur.verify_git_release_state(repo, "9.9.9")
+            # Commit ahead of tag fails
+            subprocess.check_call(["git", "add", "f.txt"], cwd=str(repo), env=git_env)
+            subprocess.check_call(["git", "commit", "-q", "-m", "v2"], cwd=str(repo), env=git_env)
+            with self.assertRaisesRegex(RuntimeError, "does not match tag"):
+                ur.verify_git_release_state(repo, "9.9.9")
+
+        # 3. Privacy policy parity: every declared Android <uses-permission> & HarmonyOS permission must appear in both docs
+        manifest_xml = (REPO_ROOT / "android_tablet" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        android_perms = sorted(set(re.findall(r'<uses-permission[^>]+android:name="(android\.permission\.[A-Z0-9_]+)"', manifest_xml)))
+        self.assertGreaterEqual(len(android_perms), 8)
+        mod_json = json.loads((REPO_ROOT / "harmony" / "entry" / "src" / "main" / "module.json5").read_text(encoding="utf-8"))
+        harmony_perms = sorted({p["name"] for p in mod_json["module"].get("requestPermissions", [])})
+        self.assertGreaterEqual(len(harmony_perms), 7)
+        for doc_rel in ("docs/隐私政策.md", "docs/privacy.html"):
+            doc_text = (REPO_ROOT / doc_rel).read_text(encoding="utf-8")
+            for perm in android_perms + harmony_perms:
+                self.assertIn(perm, doc_text, f"{perm} missing from {doc_rel}")
+
+        # 4. tablet.html: only a single window 'online' listener (no duplicate detectAndAuth race)
+        tablet_html = (DESKTOP_DIR / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"addEventListener\(\s*['\"]online['\"]", tablet_html)), 1)
+
+        # 5. lan_client.py: _request_json caps oversized response bodies at 2 MiB
+        class OversizedResp:
+            status = 200
+
+            def read(self, n=-1):
+                return b"x" * (2 * 1024 * 1024 + 1) if n < 0 else b"x" * n
+
+        class FakeConn:
+            def request(self, *a, **kw):
+                pass
+
+            def getresponse(self):
+                return OversizedResp()
+
+            def close(self):
+                pass
+
+        cli = lan_client.PivotLinkClient("192.168.1.9", 19810, token="tok")
+        with mock.patch.object(cli, "_open_conn", return_value=FakeConn()):
+            res = cli._request_json("GET", "/api/ping")
+        self.assertFalse(res.get("ok"))
+        self.assertEqual(res.get("error"), "response_too_large")
+
+        # 6. Concurrency, TLS & installer/tray hardening invariants
+        self.assertTrue(hasattr(win_net_utils, "_net_profile_lock"))
+        inst_src = (DESKTOP_DIR / "MyComputerInstaller.cs").read_text(encoding="utf-8")
+        self.assertIn("MainModule.FileName", inst_src)
+        self.assertIn("certWarn", inst_src)
+        tray_src = (DESKTOP_DIR / "MyComputerTray.cs").read_text(encoding="utf-8")
+        self.assertIn("_serverProc.WaitForExit(1500)", tray_src)
+        br_src = (REPO_ROOT / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("InvalidDataException", br_src)
+        self.assertIn("*My Computer.bat", br_src)
+        tpr_src = (REPO_ROOT / "android_tablet" / "src" / "com" / "pivotlink" / "tablet" / "TabletPointerReceiver.java").read_text(encoding="utf-8")
+        self.assertIn("myGen == connGen", tpr_src)
+        self.assertIn("backoffMs", tpr_src)
+        ls_src = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
+        self.assertIn("x-tablet-token", ls_src)
+        self.assertIn("Too Many Requests", ls_src)
 
 
 if __name__ == "__main__":

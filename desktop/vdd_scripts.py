@@ -218,11 +218,14 @@ function Rollback-ImportedCerts {{
         try {{
             $st = New-Object System.Security.Cryptography.X509Certificates.X509Store($sn, 'LocalMachine')
             $st.Open('ReadWrite')
-            $matches = $st.Certificates | Where-Object {{ $_.Thumbprint -eq $importedCert.Thumbprint }}
-            foreach ($mc in $matches) {{
-                $st.Remove($mc)
+            try {{
+                $matches = $st.Certificates | Where-Object {{ $_.Thumbprint -eq $importedCert.Thumbprint }}
+                foreach ($mc in $matches) {{
+                    $st.Remove($mc)
+                }}
+            }} finally {{
+                $st.Close()
             }}
-            $st.Close()
             Log "Rolled back signer cert from LocalMachine\\$sn"
         }} catch {{
             $allOk = $false

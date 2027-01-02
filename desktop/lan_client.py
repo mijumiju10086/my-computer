@@ -187,7 +187,10 @@ class PivotLinkClient:
                 headers["Content-Length"] = str(len(body_bytes))
             conn.request(method, path, body=body_bytes if body_bytes else None, headers=headers)
             resp = conn.getresponse()
-            raw = resp.read().decode("utf-8", errors="replace")
+            raw_bytes = resp.read(2 * 1024 * 1024 + 1)
+            if len(raw_bytes) > 2 * 1024 * 1024:
+                return {"ok": False, "error": "response_too_large", "_http_status": resp.status}
+            raw = raw_bytes.decode("utf-8", errors="replace")
             try:
                 data = json.loads(raw) if raw else {}
             except json.JSONDecodeError:
