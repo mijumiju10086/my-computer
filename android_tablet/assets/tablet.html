@@ -1483,8 +1483,22 @@
       return false;
     }
   };
+  const isIosClient = () => {
+    try {
+      if (window.__MC_IOS__) return true;
+      return /iPhone|iPad|iPod/i.test(String(navigator.userAgent || ''));
+    } catch (_) {
+      return false;
+    }
+  };
   const getClientDeviceType = () => {
     if (getClientQueryHint() === 'harmony_tablet') return 'harmony_tablet';
+    if (isIosClient()) {
+      const isTab = (window.AndroidBridge && typeof window.AndroidBridge.isTabletDevice === 'function')
+        ? !!window.AndroidBridge.isTabletDevice()
+        : /iPad/i.test(String(navigator.userAgent || ''));
+      return isTab ? 'ios_tablet' : 'ios_phone';
+    }
     return isAndroidPhoneClient() ? 'android_phone' : 'android_tablet';
   };
   const getDefaultDeviceName = () => {
@@ -1495,6 +1509,9 @@
         if (m) return m;
       }
     } catch (_) {}
+    if (isIosClient()) {
+      return getClientDeviceType() === 'ios_tablet' ? 'iPad' : 'iPhone';
+    }
     return isAndroidPhoneClient() ? 'Android 手机' : 'Android 平板';
   };
   $('serverUrlIn').value = serverBase;
@@ -5575,7 +5592,7 @@
             if (elBtnPause) { elBtnPause.textContent = '暂停'; elBtnPause.classList.remove('active'); }
           }
         } else {
-          setFlyErr('当前浏览器环境不支持原生传感器，请使用安卓或鸿蒙 App');
+          setFlyErr('当前浏览器环境不支持原生传感器，请使用安卓、鸿蒙或 iOS App');
           flyPaused = true;
           flyRecalibPendingTs = 0;
           if (elStatus) elStatus.textContent = '未检测到原生传感器桥接';

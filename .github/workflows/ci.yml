@@ -48,7 +48,12 @@ jobs:
           v_app = re.search(r'"versionName"\s*:\s*"([^"]+)"', pathlib.Path("harmony/AppScope/app.json5").read_text(encoding="utf-8")).group(1)
           v_oh = re.search(r'"version"\s*:\s*"([^"]+)"', pathlib.Path("harmony/entry/oh-package.json5").read_text(encoding="utf-8")).group(1)
           v_and = re.search(r'android:versionName="([^"]+)"', pathlib.Path("android_tablet/AndroidManifest.xml").read_text(encoding="utf-8")).group(1)
-          assert v_srv == v_app == v_oh == v_and, f"Version mismatch: srv={v_srv}, app={v_app}, oh={v_oh}, and={v_and}"
+          v_ios = re.search(r'<key>CFBundleShortVersionString</key>\s*<string>([^<]+)</string>', pathlib.Path("ios/MyComputeriOS/Info.plist").read_text(encoding="utf-8")).group(1)
+          assert v_srv == v_app == v_oh == v_and == v_ios, f"Version mismatch: srv={v_srv}, app={v_app}, oh={v_oh}, and={v_and}, ios={v_ios}"
+          hi_a = hashlib.sha256(pathlib.Path("ios/MyComputeriOS/Resources/Web/tablet.html").read_bytes()).hexdigest()
+          hi_c = hashlib.sha256(pathlib.Path("ios/MyComputeriOS/Resources/Web/tablet.css").read_bytes()).hexdigest()
+          assert hi_a == ha, f"ios tablet.html mismatch: desktop={ha} vs ios={hi_a}"
+          assert hi_c == hca, f"ios tablet.css mismatch: desktop={hca} vs ios={hi_c}"
           dex_sha = hashlib.sha256(pathlib.Path("desktop/mc_adb_grab.dex").read_bytes()).hexdigest().upper()
           assert dex_sha == "D1768ECA9E35843AD8CFE81ABB578B80C3493755ED0845B3839C2377D44EC9FB", f"mc_adb_grab.dex SHA-256 drift: {dex_sha}"
           ic_a = hashlib.sha256(pathlib.Path("android_tablet/res/mipmap-xxxhdpi/ic_launcher.png").read_bytes()).hexdigest()
@@ -58,7 +63,7 @@ jobs:
           ic_d1 = hashlib.sha256(pathlib.Path("desktop/ui/icon.png").read_bytes()).hexdigest()
           ic_d2 = hashlib.sha256(pathlib.Path("docs/icon.png").read_bytes()).hexdigest()
           assert ic_d1 == ic_d2, f"Desktop/docs icon mismatch: {ic_d1} vs {ic_d2}"
-          print(f"tablet.html/css parity, icon parity, dex pin, version ({v_srv}) & redlines OK ({ha[:16]})")
+          print(f"tablet.html/css parity (desktop/android/ios), icon parity, dex pin, version ({v_srv}) & redlines OK ({ha[:16]})")
 
       - name: Verify inline JS syntax across HTML pages
         shell: python
@@ -243,3 +248,25 @@ jobs:
           '@
           python -c $ciVerifyPy
           if ($LASTEXITCODE -ne 0) { throw "CI dex/APK unpack verification failed" }
+
+  ios-build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project and compile unsigned iOS Simulator build
+        working-directory: ios
+        run: |
+          xcodegen generate
+          xcodebuild \
+            -project MyComputeriOS.xcodeproj \
+            -scheme MyComputeriOS \
+            -destination 'generic/platform=iOS Simulator' \
+            -configuration Release \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build

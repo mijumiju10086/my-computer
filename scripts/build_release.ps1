@@ -31,6 +31,19 @@ if ($hc1 -ne $hc2) {
 }
 Write-Host "  tablet.css SHA256: $hc1"
 
+$IosWebDir = Join-Path $Root "ios\MyComputeriOS\Resources\Web"
+if (Test-Path (Join-Path $Root "ios\MyComputeriOS")) {
+    New-Item -ItemType Directory -Force -Path $IosWebDir | Out-Null
+    Copy-Item -Path $SrcTablet -Destination (Join-Path $IosWebDir "tablet.html") -Force
+    Copy-Item -Path $SrcTabletCss -Destination (Join-Path $IosWebDir "tablet.css") -Force
+    $hi1 = (Get-FileHash (Join-Path $IosWebDir "tablet.html") -Algorithm SHA256).Hash
+    $hi2 = (Get-FileHash (Join-Path $IosWebDir "tablet.css") -Algorithm SHA256).Hash
+    if ($hi1 -ne $h1 -or $hi2 -ne $hc1) {
+        throw "iOS tablet.html/tablet.css hash mismatch after sync!"
+    }
+    Write-Host "  iOS Web resources synced OK"
+}
+
 $ApkPath = Join-Path $Root "android_tablet\build\MyComputerTablet.apk"
 if (Test-Path $ApkPath) {
     Add-Type -AssemblyName System.IO.Compression.FileSystem

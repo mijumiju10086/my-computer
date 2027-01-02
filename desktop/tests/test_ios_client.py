@@ -1,0 +1,85 @@
+import hashlib
+import os
+import pathlib
+import plistlib
+import re
+import unittest
+
+DESKTOP_DIR = pathlib.Path(__file__).resolve().parent.parent
+REPO_ROOT = DESKTOP_DIR.parent
+IOS_DIR = REPO_ROOT / "ios"
+IOS_APP_DIR = IOS_DIR / "MyComputeriOS"
+
+
+class IosClientRegressionTests(unittest.TestCase):
+    def test_ios_project_and_info_plist_security_and_permissions(self) -> None:
+        proj_yml = (IOS_DIR / "project.yml").read_text(encoding="utf-8")
+        self.assertIn('TARGETED_DEVICE_FAMILY: "1,2"', proj_yml)
+        self.assertIn("SUPPORTS_MACCATALYST: NO", proj_yml)
+        self.assertIn("SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO", proj_yml)
+
+        with open(IOS_APP_DIR / "Info.plist", "rb") as f:
+            plist = plistlib.load(f)
+
+        srv_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        v_srv = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', srv_src).group(1)
+        self.assertEqual(plist["CFBundleShortVersionString"], v_srv)
+
+        self.assertTrue(plist.get("NSLocalNetworkUsageDescription"))
+        self.assertIn("_mycomputer._tcp", plist.get("NSBonjourServices", []))
+        self.assertTrue(plist.get("NSMotionUsageDescription"))
+        self.assertTrue(plist.get("NSCameraUsageDescription"))
+
+        ats = plist.get("NSAppTransportSecurity", {})
+        self.assertTrue(ats.get("NSAllowsLocalNetworking"))
+        self.assertFalse(ats.get("NSAllowsArbitraryLoads", False))
+
+    def test_ios_web_resources_parity_and_device_type_detection(self) -> None:
+        for fname in ("tablet.html", "tablet.css"):
+            src = (DESKTOP_DIR / "ui" / fname).read_bytes()
+            ios_copy = (IOS_APP_DIR / "Resources" / "Web" / fname).read_bytes()
+            self.assertEqual(
+                hashlib.sha256(src).hexdigest(),
+                hashlib.sha256(ios_copy).hexdigest(),
+                f"ios/MyComputeriOS/Resources/Web/{fname} out of sync with desktop/ui/{fname}",
+            )
+
+        html = (DESKTOP_DIR / "ui" / "tablet.html").read_text(encoding="utf-8")
+        self.assertIn("window.__MC_IOS__", html)
+        self.assertIn("return isTab ? 'ios_tablet' : 'ios_phone';", html)
+
+    def test_ios_redlines_iphone_only_flymouse_no_bt_spp_and_tls_pinning(self) -> None:
+        fly_swift = (IOS_APP_DIR / "Sources" / "FlyMouseEngine.swift").read_text(encoding="utf-8")
+        self.assertIn("UIDevice.current.userInterfaceIdiom == .phone", fly_swift)
+        self.assertIn("飞鼠功能仅支持 iPhone，iPad 不可用", fly_swift)
+
+        bridge_swift = (IOS_APP_DIR / "Sources" / "WebBridgeScript.swift").read_text(encoding="utf-8")
+        self.assertIn("window.__MC_IOS__ = true;", bridge_swift)
+        self.assertNotIn("listBluetoothDevices", bridge_swift)
+        self.assertNotIn("connectBluetoothAsync", bridge_swift)
+        self.assertNotIn("setVolumeMouseMode", bridge_swift)
+
+        tls_swift = (IOS_APP_DIR / "Sources" / "PinnedSessionManager.swift").read_text(encoding="utf-8")
+        self.assertIn("SHA256.hash(data: der)", tls_swift)
+        self.assertIn("tls_downgrade_blocked", tls_swift)
+        self.assertIn("blocked_non_lan_url", tls_swift)
+
+        disc_swift = (IOS_APP_DIR / "Sources" / "LanDiscoveryManager.swift").read_text(encoding="utf-8")
+        self.assertIn("MYCOMPUTER_DISCOVER_V2", disc_swift)
+        self.assertIn("pivotlink-discovery-v2", disc_swift)
+        self.assertIn("HMAC<SHA256>", disc_swift)
+
+        vc_swift = (IOS_APP_DIR / "Sources" / "WebViewController.swift").read_text(encoding="utf-8")
+        self.assertIn("mediaTypesRequiringUserActionForPlayback = .all", vc_swift)
+        self.assertIn("window.__onNativePause", vc_swift)
+
+    def test_ci_has_macos_ios_build_job(self) -> None:
+        ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("ios-build:", ci)
+        self.assertIn("runs-on: macos-15", ci)
+        self.assertIn("xcodegen generate", ci)
+        self.assertIn("CODE_SIGNING_ALLOWED=NO", ci)
+
+
+if __name__ == "__main__":
+    unittest.main()
