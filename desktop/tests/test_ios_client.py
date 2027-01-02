@@ -91,11 +91,15 @@ class IosClientRegressionTests(unittest.TestCase):
         self.assertIn("stopAccessingSecurityScopedResource()", tls_swift)
         self.assertIn("func downloadFile(", tls_swift)
         self.assertIn("func nativeFetchBinary(", tls_swift)
+        self.assertIn("empty_binary_response", tls_swift)
+        self.assertIn("http_\\(status): \\(detail)", tls_swift)
 
         disc_swift = (IOS_APP_DIR / "Sources" / "LanDiscoveryManager.swift").read_text(encoding="utf-8")
         self.assertIn("MYCOMPUTER_DISCOVER_V2", disc_swift)
         self.assertIn("pivotlink-discovery-v2", disc_swift)
         self.assertIn("HMAC<SHA256>", disc_swift)
+        self.assertIn("resendInterval: TimeInterval = 0.30", disc_swift)
+        self.assertIn("sendProbePacket()", disc_swift)
 
     def test_ios_native_file_qr_and_strict_navigation_policy(self) -> None:
         vc_swift = (IOS_APP_DIR / "Sources" / "WebViewController.swift").read_text(encoding="utf-8")

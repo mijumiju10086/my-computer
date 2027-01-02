@@ -326,7 +326,13 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
             let timeoutMs = (payload["timeoutMs"] as? Int) ?? 12000
             let headers = parseHeadersJson(headersJson)
             sessionManager.nativeFetchBinary(urlString: url, method: method, headers: headers, base64Body: base64Body, timeoutMs: timeoutMs) { [weak self] status, ok, b64Out, err in
-                let resObj: [String: Any] = ["status": status, "ok": ok, "base64": b64Out, "error": err]
+                let isSuccess = ok && (200...299).contains(status)
+                let resObj: [String: Any] = [
+                    "status": status,
+                    "ok": isSuccess,
+                    "base64": isSuccess ? b64Out : "",
+                    "error": isSuccess ? "" : (err.isEmpty ? "http_\(status)" : err)
+                ]
                 guard let data = try? JSONSerialization.data(withJSONObject: resObj),
                       let raw = String(data: data, encoding: .utf8) else { return }
                 let idLit = WebBridgeScript.jsStringLiteral(reqId)

@@ -67,7 +67,7 @@ final class LanDiscoveryManager {
         _ = setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, socklen_t(MemoryLayout<Int32>.size))
         _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
 
-        var tv = timeval(tv_sec: 0, tv_usec: 350_000)
+        var tv = timeval(tv_sec: 0, tv_usec: 150_000)
         _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
 
         let nonce = Self.randomHexNonce(bytes: 8)
@@ -80,17 +80,29 @@ final class LanDiscoveryManager {
         bcastAddr.sin_port = Self.discoveryPort.bigEndian
         bcastAddr.sin_addr = in_addr(s_addr: INADDR_BROADCAST)
 
-        withUnsafePointer(to: &bcastAddr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
-                _ = sendto(fd, probeBytes, probeBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+        func sendProbePacket() {
+            withUnsafePointer(to: &bcastAddr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    _ = sendto(fd, probeBytes, probeBytes.count, 0, sa, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
             }
         }
 
-        let deadline = Date().addingTimeInterval(1.6)
+        // Brief settle before first broadcast + periodic 300ms re-broadcast across the timeout window
+        // so iOS 14+ Local Network permission prompts or single-packet UDP drops do not yield empty [].
+        Thread.sleep(forTimeInterval: 0.05)
+        let startTs = Date()
+        let deadline = startTs.addingTimeInterval(2.1)
+        let resendInterval: TimeInterval = 0.30
+        var lastSendTs = Date.distantPast
         var recvBuf = [UInt8](repeating: 0, count: 2048)
-        var changed = false
 
         while Date() < deadline {
+            let now = Date()
+            if now.timeIntervalSince(lastSendTs) >= resendInterval {
+                sendProbePacket()
+                lastSendTs = now
+            }
             var srcAddr = sockaddr_in()
             var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
             let n = withUnsafeMutablePointer(to: &srcAddr) { ptr -> Int in
@@ -105,19 +117,19 @@ final class LanDiscoveryManager {
             let senderIp = String(cString: ipBuf)
             let data = Data(recvBuf[0..<n])
             if let pc = Self.parseAndVerifyPacket(data, senderIp: senderIp, expectedNonce: nonce) {
+                var didChange = false
                 lock.lock()
                 if foundByHost[pc.host] != pc {
                     foundByHost[pc.host] = pc
-                    changed = true
+                    didChange = true
                 }
                 lock.unlock()
-            }
-        }
-
-        if changed {
-            let snapshot = currentPcs()
-            DispatchQueue.main.async { [weak self] in
-                self?.onDiscoveredUpdate?(snapshot)
+                if didChange {
+                    let snapshot = currentPcs()
+                    DispatchQueue.main.async { [weak self] in
+                        self?.onDiscoveredUpdate?(snapshot)
+                    }
+                }
             }
         }
     }

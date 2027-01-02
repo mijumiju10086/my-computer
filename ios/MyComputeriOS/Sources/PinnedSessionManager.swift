@@ -188,9 +188,25 @@ final class PinnedSessionManager: NSObject, URLSessionDelegate {
                 completion(0, false, "", "invalid_http_response")
                 return
             }
-            let ok = (200...299).contains(httpResp.statusCode)
-            let b64Out = (ok && data != nil) ? (data!.base64EncodedString()) : ""
-            completion(httpResp.statusCode, ok, b64Out, ok ? "" : "http_\(httpResp.statusCode)")
+            let status = httpResp.statusCode
+            let ok = (200...299).contains(status)
+            if ok {
+                guard let payload = data else {
+                    completion(status, false, "", "empty_binary_response")
+                    return
+                }
+                completion(status, true, payload.base64EncodedString(), "")
+            } else {
+                var detail = ""
+                if let d = data, !d.isEmpty, let txt = String(data: d, encoding: .utf8) {
+                    let trimmed = txt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        detail = String(trimmed.prefix(200))
+                    }
+                }
+                let errMsg = detail.isEmpty ? "http_\(status)" : "http_\(status): \(detail)"
+                completion(status, false, "", errMsg)
+            }
         }
         task.resume()
     }
