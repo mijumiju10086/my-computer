@@ -161,6 +161,8 @@ struct Index {
   @State hmPeerPin: string = '';
   @State hmPeerName: string = '';
   @State hmPeerToken: string = '';
+  private hmPeerTlsPort: number = 0;
+  private hmPeerTlsSha256: string = '';
   @State hmPeerBusy: boolean = false;
   @State hmPeerMsg: string = '';
   @State hmPeerFiles: SharedFileItem[] = [];
@@ -558,6 +560,8 @@ struct Index {
         const savedHmHost: string = String(this.themePrefs.getSync('hmPeerHost', '') ?? '');
         const savedHmName: string = String(this.themePrefs.getSync('hmPeerName', '') ?? '');
         const savedHmTok: string = String(this.themePrefs.getSync('hmPeerToken', '') ?? '');
+        const savedHmTlsPort: number = Number(this.themePrefs.getSync('hmPeerTlsPort', 0) ?? 0);
+        const savedHmTlsSha256: string = String(this.themePrefs.getSync('hmPeerTlsSha256', '') ?? '');
         if (savedHmHost.length > 0) {
           this.hmPeerHost = savedHmHost;
         }
@@ -566,6 +570,10 @@ struct Index {
         }
         if (savedHmTok.length > 0) {
           this.hmPeerToken = savedHmTok;
+        }
+        if (Number.isFinite(savedHmTlsPort) && savedHmTlsPort > 0 && savedHmTlsPort <= 65535 && savedHmTlsSha256.length === 64) {
+          this.hmPeerTlsPort = Math.floor(savedHmTlsPort);
+          this.hmPeerTlsSha256 = savedHmTlsSha256.toLowerCase();
         }
         const savedRingSilent: boolean = Boolean(this.themePrefs.getSync('ringSilentDefault', false));
         this.ringSilentDefault = savedRingSilent;
@@ -1583,6 +1591,17 @@ struct Index {
           this.hmPeerHost = hostOnly;
           this.hmPeerToken = parsed.token;
           this.hmPeerName = (parsed.device && parsed.device.length > 0) ? parsed.device : hostOnly;
+          const advTlsPort: number = typeof parsed.tlsPort === 'number' ? Math.floor(parsed.tlsPort) : 0;
+          const advTlsFp: string = typeof parsed.tlsCertSha256 === 'string'
+            ? parsed.tlsCertSha256.replace(/[^a-fA-F0-9]/g, '').toLowerCase()
+            : '';
+          if (advTlsPort > 0 && advTlsPort <= 65535 && advTlsFp.length === 64) {
+            this.hmPeerTlsPort = advTlsPort;
+            this.hmPeerTlsSha256 = advTlsFp;
+          } else {
+            this.hmPeerTlsPort = 0;
+            this.hmPeerTlsSha256 = '';
+          }
           this.hmPeerPin = '';
           this.hmPeerMsg = `已直连：${this.hmPeerName}`;
           if (this.themePrefs) {
@@ -1590,6 +1609,8 @@ struct Index {
               this.themePrefs.putSync('hmPeerHost', this.hmPeerHost);
               this.themePrefs.putSync('hmPeerName', this.hmPeerName);
               this.themePrefs.putSync('hmPeerToken', this.hmPeerToken);
+              this.themePrefs.putSync('hmPeerTlsPort', this.hmPeerTlsPort);
+              this.themePrefs.putSync('hmPeerTlsSha256', this.hmPeerTlsSha256);
               this.themePrefs.flush();
             } catch (_pe) {
             }
@@ -1614,15 +1635,19 @@ struct Index {
 
   private disconnectHarmonyPeer(): void {
     this.hmControlActive = false;
-    this.server.setRemoteHarmonyControl('', '', false);
+    this.server.setRemoteHarmonyControl('', '', false, 0, '');
     this.hmPeerToken = '';
     this.hmPeerName = '';
+    this.hmPeerTlsPort = 0;
+    this.hmPeerTlsSha256 = '';
     this.hmPeerFiles = [];
     this.hmPeerMsg = '已断开鸿蒙直连';
     if (this.themePrefs) {
       try {
         this.themePrefs.putSync('hmPeerToken', '');
         this.themePrefs.putSync('hmPeerName', '');
+        this.themePrefs.putSync('hmPeerTlsPort', 0);
+        this.themePrefs.putSync('hmPeerTlsSha256', '');
         this.themePrefs.flush();
       } catch (_pe) {
       }
@@ -1686,7 +1711,13 @@ struct Index {
       return;
     }
     this.hmControlActive = !this.hmControlActive;
-    this.server.setRemoteHarmonyControl(this.hmPeerHost, this.hmPeerToken, this.hmControlActive);
+    this.server.setRemoteHarmonyControl(
+      this.hmPeerHost,
+      this.hmPeerToken,
+      this.hmControlActive,
+      this.hmPeerTlsPort,
+      this.hmPeerTlsSha256
+    );
     if (this.hmControlActive) {
       this.hmPeerMsg = `已开启触控板/键盘遥控鸿蒙电脑 (${this.hmPeerName || this.hmPeerHost})`;
       this.showSettings = false;

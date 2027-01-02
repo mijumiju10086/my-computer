@@ -1157,13 +1157,20 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("lastLogsKey", idx_src)
         self.assertIn("_mirrorReqSeq", idx_src)
 
-        # 9. Wave-4 fixes: HarmonyOS TLSSocketServer + TlsCertHelper, CI 40-char SHA pinning + dex/APK build, Uninstall.exe sync
+        # 9. Wave-4/5 fixes: HarmonyOS TLSSocketServer + strict TLS enforcement, PC TLS ctrl channel, CI dex/APK verification, HarmonyOS staleness gate
         tls_helper_ets = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "TlsCertHelper.ets").read_text(encoding="utf-8")
         self.assertIn("export async function ensureSelfSignedTlsCert", tls_helper_ets)
         link_ets = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(encoding="utf-8")
         self.assertIn("constructTLSSocketServerInstance()", link_ets)
-        self.assertIn("this.configureTls(DEFAULT_TLS_HTTP_PORT, bundle.certSha256)", link_ets)
+        self.assertIn("this.configureTls(DEFAULT_TLS_HTTP_PORT, bundle.certSha256, DEFAULT_TLS_CTRL_PORT)", link_ets)
         self.assertIn("await this.startTlsServers(filesDir)", link_ets)
+        self.assertIn("readonly isTls: boolean;", link_ets)
+        self.assertIn("ERR TLS_REQUIRED\\n", link_ets)
+        self.assertIn("error: 'tls_required'", link_ets)
+        self.assertIn("unauthInfo['tlsRequired'] = false;", link_ets)
+        self.assertIn("postRemoteHarmonyCmdPinnedTls", link_ets)
+        self.assertIn("constructTLSSocketInstance()", link_ets)
+        self.assertIn("getRemoteCertificate()", link_ets)
 
         ci_yml = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         uses_refs = re.findall(r"uses:\s*([^\s#]+)", ci_yml)
@@ -1171,9 +1178,84 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         for ref in uses_refs:
             self.assertRegex(ref, r"@[0-9a-f]{40}$", f"CI action not pinned to 40-char SHA: {ref}")
         self.assertIn("Build & verify mc_adb_grab.dex and Android APK (unsigned)", ci_yml)
+        self.assertIn("python tools/mc_adb_grab/verify_equivalence.py", ci_yml)
+        self.assertIn("zf.writestr('classes.dex', apk_dex)", ci_yml)
+        self.assertIn("assets/tablet.css", ci_yml)
+        self.assertIn("TLS control port locked", ci_yml)
 
         br_ps1 = (REPO_ROOT / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
         self.assertIn('Rel = "Uninstall.exe"', br_ps1)
+        self.assertIn("[switch]$AllowStaleHarmony", br_ps1)
+        self.assertIn("Stale or missing HarmonyOS release package detected", br_ps1)
+
+    def test_wave5_pinned_tls_ctrl_socket_behavior(self) -> None:
+        """HIGH-3 behavioral test: connect_pinned_tls_socket enforces SHA-256 pinning and rejects wrong/empty fingerprints."""
+        import socket as _sock
+        import ssl as _ssl
+        import tempfile
+        import threading
+        import lan_client
+        import tls_cert
+
+        with tempfile.TemporaryDirectory() as td:
+            cert_path, key_path, fp = tls_cert.ensure_lan_tls_cert(td, ["127.0.0.1"])
+            self.assertEqual(len(fp), 64)
+            srv_ctx = _ssl.SSLContext(_ssl.PROTOCOL_TLS_SERVER)
+            srv_ctx.minimum_version = _ssl.TLSVersion.TLSv1_2
+            srv_ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+
+            srv = _sock.socket(_sock.AF_INET, _sock.SOCK_STREAM)
+            srv.setsockopt(_sock.SOL_SOCKET, _sock.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            srv.listen(4)
+            srv.settimeout(3.0)
+
+            received: list[str] = []
+
+            def _accept_loop() -> None:
+                for _ in range(2):
+                    try:
+                        conn, _ = srv.accept()
+                    except OSError:
+                        break
+                    try:
+                        with srv_ctx.wrap_socket(conn, server_side=True) as tls_c:
+                            tls_c.settimeout(2.0)
+                            data = tls_c.recv(1024).decode("utf-8", errors="replace").strip()
+                            if data:
+                                received.append(data)
+                                tls_c.sendall(b"OK\n")
+                    except Exception:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+
+            t = threading.Thread(target=_accept_loop, daemon=True)
+            t.start()
+            try:
+                # 1) Empty/malformed fingerprint rejected before connecting
+                with self.assertRaises(_ssl.SSLError):
+                    lan_client.connect_pinned_tls_socket("127.0.0.1", port, "", timeout=2.0)
+                # 2) Valid matching fingerprint succeeds and exchanges AUTH/OK
+                with lan_client.connect_pinned_tls_socket("127.0.0.1", port, fp, timeout=2.0) as cs:
+                    cs.sendall(b"AUTH tok123 UDP=OFF\n")
+                    reply = cs.recv(64).decode("utf-8").strip()
+                    self.assertEqual(reply, "OK")
+                # 3) Mismatched fingerprint fails closed with SSLError
+                wrong_fp = ("0" if fp[0] != "0" else "1") + fp[1:]
+                with self.assertRaises(_ssl.SSLError):
+                    lan_client.connect_pinned_tls_socket("127.0.0.1", port, wrong_fp, timeout=2.0)
+            finally:
+                srv.close()
+                t.join(timeout=2.0)
+            self.assertEqual(received, ["AUTH tok123 UDP=OFF"])
+
+        # Verify server.py wires CTRL_TLS_STREAM_PORT (19816) and connect_pinned_tls_socket in _pc_control_loop
+        srv_src = (DESKTOP_DIR / "server.py").read_text(encoding="utf-8")
+        self.assertIn("CTRL_TLS_STREAM_PORT = 19816", srv_src)
+        self.assertIn("connect_pinned_tls_socket(connect_host, ctrl_port, tls_fp", srv_src)
 
 
 if __name__ == "__main__":

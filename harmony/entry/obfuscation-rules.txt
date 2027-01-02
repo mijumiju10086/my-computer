@@ -50,6 +50,7 @@ ringing
 ringSilentDefault
 uinputReady
 tlsPort
+tlsCtrlPort
 tlsCertSha256
 tlsRequired
 fails

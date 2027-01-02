@@ -26,6 +26,48 @@ from typing import Any, Callable, Dict, List, Optional
 DISCOVERY_PORT = 19811
 DEFAULT_HTTP_PORT = 19810
 DEFAULT_TLS_PORT = 19815
+DEFAULT_TLS_CTRL_PORT = 19816
+
+
+def connect_pinned_tls_socket(
+    host: str,
+    port: int,
+    expected_sha256: str,
+    timeout: float = 2.0,
+) -> ssl.SSLSocket:
+    """Open a TCP_NODELAY TLS 1.2+ socket pinning the peer leaf certificate SHA-256."""
+    norm_fp = expected_sha256.strip().upper().replace(":", "").replace(" ", "")
+    if len(norm_fp) != 64 or not all(ch in "0123456789ABCDEF" for ch in norm_fp):
+        raise ssl.SSLError("invalid or missing pinned TLS certificate fingerprint")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    raw = socket.create_connection((host, int(port)), timeout=timeout)
+    try:
+        raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        raw.settimeout(timeout)
+        tls_sock = ctx.wrap_socket(raw, server_hostname=host)
+    except Exception:
+        try:
+            raw.close()
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+        raise
+    try:
+        der = tls_sock.getpeercert(binary_form=True)
+        if not der:
+            raise ssl.SSLError("peer certificate missing")
+        actual = hashlib.sha256(der).hexdigest().upper()
+        if not hmac.compare_digest(actual, norm_fp):
+            raise ssl.SSLError(f"peer certificate fingerprint mismatch ({actual[:12]} != {norm_fp[:12]})")
+        return tls_sock
+    except Exception:
+        try:
+            tls_sock.close()
+        except Exception as _exc:
+            _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+        raise
 
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
@@ -126,6 +168,7 @@ class PivotLinkClient:
         tls_cert_sha256: str = "",
         require_tls: bool = False,
         on_tls_info: Optional[Callable[[int, str], None]] = None,
+        tls_ctrl_port: int = 0,
     ) -> None:
         from phone_tls_state import normalize_tls_fingerprint, normalize_tls_port
 
@@ -134,6 +177,7 @@ class PivotLinkClient:
         self.token = token.strip()
         self.timeout = timeout
         self.tls_port = normalize_tls_port(tls_port)
+        self.tls_ctrl_port = normalize_tls_port(tls_ctrl_port)
         self.tls_cert_sha256 = normalize_tls_fingerprint(tls_cert_sha256)
         self.require_tls = bool(require_tls)
         self.tls_locked = bool(self.tls_port > 0 and self.tls_cert_sha256)
@@ -150,11 +194,16 @@ class PivotLinkClient:
         from phone_tls_state import normalize_tls_fingerprint, normalize_tls_port
 
         adv_port = normalize_tls_port(info.get("tlsPort"))
+        adv_ctrl_port = normalize_tls_port(info.get("tlsCtrlPort"))
         adv_fp = normalize_tls_fingerprint(info.get("tlsCertSha256"))
         if adv_port > 0 and adv_fp:
             if self.tls_locked and self.tls_cert_sha256 and not hmac.compare_digest(self.tls_cert_sha256, adv_fp):
                 raise ssl.SSLError("peer advertised unexpected TLS fingerprint change")
             self.tls_port = adv_port
+            if adv_ctrl_port > 0:
+                self.tls_ctrl_port = adv_ctrl_port
+            elif self.tls_ctrl_port <= 0:
+                self.tls_ctrl_port = DEFAULT_TLS_CTRL_PORT
             self.tls_cert_sha256 = adv_fp
             self.tls_locked = True
             if self._on_tls_info is not None:

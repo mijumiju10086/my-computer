@@ -4,6 +4,7 @@ import { pasteboard, batteryInfo } from '@kit.BasicServicesKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { PairingManager, PairedPeer, sha256Hex, hmacSha256Hex } from './PairingManager';
+import { sha256Bytes } from './CryptoUtil';
 import { RingManager } from './RingManager';
 import { UinputInjector, RemoteCmdPayload } from './UinputInjector';
 import { ensureSelfSignedTlsCert, TlsCertBundle } from './TlsCertHelper';
@@ -67,6 +68,7 @@ interface ConnState {
 }
 
 interface StreamClient {
+  readonly isTls: boolean;
   send(opts: socket.TCPSendOptions): Promise<void>;
   close(): Promise<void>;
   getRemoteAddress(): Promise<socket.NetAddress>;
@@ -76,6 +78,7 @@ interface StreamClient {
 }
 
 class TcpClientWrap implements StreamClient {
+  public readonly isTls: boolean = false;
   private readonly raw: socket.TCPSocketConnection;
 
   constructor(raw: socket.TCPSocketConnection) {
@@ -108,6 +111,7 @@ class TcpClientWrap implements StreamClient {
 }
 
 class TlsClientWrap implements StreamClient {
+  public readonly isTls: boolean = true;
   private readonly raw: socket.TLSSocketConnection;
 
   constructor(raw: socket.TLSSocketConnection) {
@@ -189,6 +193,9 @@ export class LinkServer {
   private uinput: UinputInjector | null = null;
   private remoteHmHost: string = '';
   private remoteHmToken: string = '';
+  private remoteHmTlsPort: number = 0;
+  private remoteHmTlsSha256: string = '';
+  private remoteHmTlsLocked: boolean = false;
   private remoteHmActive: boolean = false;
   private remoteHmMoveDx: number = 0;
   private remoteHmMoveDy: number = 0;
@@ -215,21 +222,36 @@ export class LinkServer {
   private pcWaitTimer: number = -1;
   private events?: ServerEvents;
   private tlsPort: number = 0;
+  private tlsCtrlPort: number = 0;
   private tlsCertSha256: string = '';
+  private tlsRequired: boolean = false;
 
-  public configureTls(port: number, certSha256: string): void {
+  public configureTls(port: number, certSha256: string, ctrlPort: number = DEFAULT_TLS_CTRL_PORT): void {
     const cleanFp: string = (certSha256 || '').replace(/[^a-fA-F0-9]/g, '').toLowerCase();
-    if (port > 0 && port <= 65535 && cleanFp.length === 64) {
+    const normCtrl: number = (ctrlPort > 0 && ctrlPort <= 65535) ? Math.floor(ctrlPort) : 0;
+    if (port > 0 && port <= 65535 && normCtrl > 0 && cleanFp.length === 64) {
       this.tlsPort = Math.floor(port);
+      this.tlsCtrlPort = normCtrl;
       this.tlsCertSha256 = cleanFp;
+      this.tlsRequired = true;
     } else {
       this.tlsPort = 0;
+      this.tlsCtrlPort = 0;
       this.tlsCertSha256 = '';
+      this.tlsRequired = false;
     }
+  }
+
+  public isTlsActive(): boolean {
+    return this.tlsRequired && this.tlsPort > 0 && this.tlsCtrlPort > 0 && this.tlsCertSha256.length === 64;
   }
 
   public getTlsPort(): number {
     return this.tlsPort;
+  }
+
+  public getTlsCtrlPort(): number {
+    return this.tlsCtrlPort;
   }
 
   public getTlsCertSha256(): string {
@@ -240,15 +262,38 @@ export class LinkServer {
     this.uinput = injector;
   }
 
-  public setRemoteHarmonyControl(host: string, token: string, enabled: boolean): void {
-    this.remoteHmHost = host.trim();
+  public setRemoteHarmonyControl(
+    host: string,
+    token: string,
+    enabled: boolean,
+    tlsPort: number = 0,
+    tlsCertSha256: string = ''
+  ): void {
+    const normHost: string = host.trim();
+    if (normHost !== this.remoteHmHost) {
+      this.remoteHmTlsPort = 0;
+      this.remoteHmTlsSha256 = '';
+      this.remoteHmTlsLocked = false;
+    }
+    this.remoteHmHost = normHost;
     this.remoteHmToken = token.trim();
+    const cleanFp: string = (tlsCertSha256 || '').replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+    if (tlsPort > 0 && tlsPort <= 65535 && cleanFp.length === 64) {
+      this.remoteHmTlsPort = Math.floor(tlsPort);
+      this.remoteHmTlsSha256 = cleanFp;
+      this.remoteHmTlsLocked = true;
+    }
     this.remoteHmActive = enabled && this.remoteHmHost.length > 0 && this.remoteHmToken.length > 0;
     if (!this.remoteHmActive) {
       this.remoteHmMoveDx = 0;
       this.remoteHmMoveDy = 0;
       this.remoteHmCmdQueue = [];
       this.remoteHmCmdInFlight = false;
+      if (this.remoteHmHost.length === 0) {
+        this.remoteHmTlsPort = 0;
+        this.remoteHmTlsSha256 = '';
+        this.remoteHmTlsLocked = false;
+      }
     }
   }
 
@@ -256,7 +301,138 @@ export class LinkServer {
     return this.remoteHmActive;
   }
 
+  private constantTimeHexEqual(a: string, b: string): boolean {
+    if (a.length !== b.length || a.length === 0) {
+      return false;
+    }
+    let diff: number = 0;
+    for (let i = 0; i < a.length; i++) {
+      diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    }
+    return diff === 0;
+  }
+
+  private bytesToHexLower(bytes: Uint8Array): string {
+    const hexChars: string = '0123456789abcdef';
+    let out: string = '';
+    for (let i = 0; i < bytes.length; i++) {
+      const b: number = bytes[i];
+      out += hexChars.charAt((b >> 4) & 0x0f) + hexChars.charAt(b & 0x0f);
+    }
+    return out;
+  }
+
+  private extractCertDerBytes(raw: Uint8Array): Uint8Array {
+    if (raw.length === 0) {
+      return raw;
+    }
+    // Check if PEM-encoded ("-----BEGIN")
+    if (raw[0] === 0x2d && raw.length > 40) {
+      const text: string = this.utf8Decoder.decodeToString(raw);
+      const body: string = text
+        .replace(/-----BEGIN[^-]+-----/g, '')
+        .replace(/-----END[^-]+-----/g, '')
+        .replace(/\s+/g, '');
+      if (body.length > 0) {
+        try {
+          const b64: util.Base64Helper = new util.Base64Helper();
+          return b64.decodeSync(body);
+        } catch (_e) {
+          return new Uint8Array(0);
+        }
+      }
+    }
+    return raw;
+  }
+
+  private async postRemoteHarmonyCmdPinnedTls(cmdJson: string): Promise<number> {
+    const host: string = this.remoteHmHost;
+    const port: number = this.remoteHmTlsPort;
+    const expectedFp: string = this.remoteHmTlsSha256;
+    const token: string = this.remoteHmToken;
+    if (host.length === 0 || port <= 0 || expectedFp.length !== 64 || token.length === 0) {
+      return 0;
+    }
+    const tlsSock: socket.TLSSocket = socket.constructTLSSocketInstance();
+    let statusCode: number = 0;
+    try {
+      await tlsSock.bind({ address: '0.0.0.0', port: 0, family: 1 });
+      await tlsSock.connect({
+        address: { address: host, port: port, family: 1 },
+        secureOptions: {
+          protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13]
+        },
+        skipRemoteValidation: true
+      });
+      const remoteCert = await tlsSock.getRemoteCertificate();
+      if (!remoteCert || !remoteCert.data || remoteCert.data.length === 0) {
+        throw new Error('remote Harmony TLS cert missing');
+      }
+      const derBytes: Uint8Array = this.extractCertDerBytes(remoteCert.data);
+      const actualFp: string = derBytes.length > 0 ? this.bytesToHexLower(sha256Bytes(derBytes)) : '';
+      if (!this.constantTimeHexEqual(actualFp, expectedFp)) {
+        throw new Error('remote Harmony TLS cert fingerprint mismatch');
+      }
+      const bodyBytes: Uint8Array = this.utf8Encoder.encodeInto(cmdJson);
+      const reqStr: string =
+        `POST /api/cmd HTTP/1.1\r\n` +
+        `Host: ${host}:${port}\r\n` +
+        `Content-Type: application/json\r\n` +
+        `X-MyComputer-Token: ${token}\r\n` +
+        `Content-Length: ${bodyBytes.length}\r\n` +
+        `Connection: close\r\n\r\n` +
+        cmdJson;
+      statusCode = await new Promise<number>((resolve) => {
+        let settled: boolean = false;
+        let respBuf: string = '';
+        const finish = (code: number): void => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(code);
+          }
+        };
+        const timer: number = setTimeout(() => { finish(0); }, 1500);
+        tlsSock.on('message', (info: socket.SocketMessageInfo) => {
+          respBuf += this.utf8Decoder.decodeToString(new Uint8Array(info.message));
+          const nl: number = respBuf.indexOf('\r\n');
+          if (nl > 0) {
+            const m: RegExpMatchArray | null = respBuf.substring(0, nl).match(/HTTP\/\d\.\d\s+(\d{3})/);
+            finish(m ? parseInt(m[1], 10) : 200);
+          }
+        });
+        tlsSock.on('close', () => { finish(statusCode); });
+        tlsSock.on('error', () => { finish(0); });
+        tlsSock.send(reqStr).catch(() => { finish(0); });
+      });
+    } finally {
+      try {
+        tlsSock.off('message');
+        tlsSock.off('close');
+        tlsSock.off('error');
+        tlsSock.close().catch(() => {});
+      } catch (_ce) {
+      }
+    }
+    return statusCode;
+  }
+
   private postRemoteHarmonyCmd(cmdJson: string, onDone?: () => void, retriesLeft: number = 0): void {
+    if (this.remoteHmTlsLocked || (this.remoteHmTlsPort > 0 && this.remoteHmTlsSha256.length === 64)) {
+      // Never downgrade to plaintext http:// once remote Harmony peer TLS is locked
+      this.postRemoteHarmonyCmdPinnedTls(cmdJson).then((code: number) => {
+        if ((code === 0 || code >= 500) && retriesLeft > 0 && this.remoteHmActive) {
+          this.postRemoteHarmonyCmd(cmdJson, onDone, retriesLeft - 1);
+        } else if (onDone) {
+          onDone();
+        }
+      }).catch(() => {
+        if (onDone) {
+          onDone();
+        }
+      });
+      return;
+    }
     const req: http.HttpRequest = http.createHttp();
     let shouldRetry: boolean = false;
     req.request(`http://${this.remoteHmHost}:${DEFAULT_HTTP_PORT}/api/cmd`, {
@@ -270,7 +446,24 @@ export class LinkServer {
       connectTimeout: 1200,
       readTimeout: 1500
     }).then((resp: http.HttpResponse) => {
-      if (resp.responseCode >= 500 && retriesLeft > 0 && this.remoteHmActive) {
+      if (resp.responseCode === 426) {
+        try {
+          const parsed: Record<string, Object> = JSON.parse(String(resp.result ?? '{}')) as Record<string, Object>;
+          const advPort: number = typeof parsed['tlsPort'] === 'number' ? Math.floor(parsed['tlsPort'] as number) : 0;
+          const advFp: string = typeof parsed['tlsCertSha256'] === 'string'
+            ? (parsed['tlsCertSha256'] as string).replace(/[^a-fA-F0-9]/g, '').toLowerCase()
+            : '';
+          if (advPort > 0 && advPort <= 65535 && advFp.length === 64) {
+            this.remoteHmTlsPort = advPort;
+            this.remoteHmTlsSha256 = advFp;
+            this.remoteHmTlsLocked = true;
+            if (retriesLeft > 0 && this.remoteHmActive) {
+              shouldRetry = true;
+            }
+          }
+        } catch (_pe) {
+        }
+      } else if (resp.responseCode >= 500 && retriesLeft > 0 && this.remoteHmActive) {
         shouldRetry = true;
       }
     }).catch(() => {
@@ -971,6 +1164,14 @@ export class LinkServer {
         this.handleConnection(new TcpClientWrap(client));
       });
       this.server = srv;
+      const tlsOk: boolean = await this.startTlsServers(filesDir);
+      if (tlsOk) {
+        this.emitLog(`局域网服务已启动 :${port} (TLS 强制 :${this.tlsPort}/:${this.tlsCtrlPort}，明文控制端口已停用)`);
+        return true;
+      }
+      // TLS startup failed: explicitly mark tlsRequired=false (never claim TLS locked) before opening legacy ctrl port
+      this.configureTls(0, '', 0);
+      this.emitLog('警告：TLS 服务启动失败，已明确宣告 tlsRequired=false');
       const ctrlOk: boolean = await this.startCtrlStreamServer(DEFAULT_CTRL_PORT);
       if (!ctrlOk) {
         try {
@@ -982,9 +1183,7 @@ export class LinkServer {
         this.emitLog(`控制通道启动失败 :${DEFAULT_CTRL_PORT}`);
         return false;
       }
-      await this.startTlsServers(filesDir);
-      const tlsSuffix: string = this.tlsPort > 0 ? ` (TLS :${this.tlsPort}/:${DEFAULT_TLS_CTRL_PORT})` : '';
-      this.emitLog(`局域网服务已启动 :${port}${tlsSuffix}`);
+      this.emitLog(`局域网服务已启动 :${port} (tlsRequired=false)`);
       return true;
     } catch (err) {
       hilog.error(DOMAIN, TAG, 'LinkServer start failed: %{public}s', String(err));
@@ -993,17 +1192,18 @@ export class LinkServer {
     }
   }
 
-  private async startTlsServers(filesDir: string): Promise<void> {
-    if (this.tlsServer !== null || this.tlsCtrlServer !== null) {
-      return;
+  private async startTlsServers(filesDir: string): Promise<boolean> {
+    if (this.tlsServer !== null && this.tlsCtrlServer !== null && this.isTlsActive()) {
+      return true;
     }
     let httpTls: socket.TLSSocketServer | null = null;
     let ctrlTls: socket.TLSSocketServer | null = null;
     try {
       const bundle: TlsCertBundle | null = await ensureSelfSignedTlsCert(filesDir);
       if (bundle === null || bundle.certSha256.length !== 64) {
-        hilog.warn(DOMAIN, TAG, 'TLS cert unavailable; running plaintext LAN only');
-        return;
+        hilog.error(DOMAIN, TAG, 'TLS cert unavailable; tlsRequired=false');
+        this.configureTls(0, '', 0);
+        return false;
       }
       const secOpts: socket.TLSSecureOptions = {
         key: bundle.keyPem,
@@ -1034,10 +1234,11 @@ export class LinkServer {
 
       this.tlsServer = httpTls;
       this.tlsCtrlServer = ctrlTls;
-      this.configureTls(DEFAULT_TLS_HTTP_PORT, bundle.certSha256);
+      this.configureTls(DEFAULT_TLS_HTTP_PORT, bundle.certSha256, DEFAULT_TLS_CTRL_PORT);
       hilog.info(DOMAIN, TAG, 'TLS LAN servers listening on :%d / :%d', DEFAULT_TLS_HTTP_PORT, DEFAULT_TLS_CTRL_PORT);
+      return true;
     } catch (tlsErr) {
-      hilog.warn(DOMAIN, TAG, 'startTlsServers failed (falling back to plaintext): %{public}s', String(tlsErr));
+      hilog.error(DOMAIN, TAG, 'startTlsServers failed (tlsRequired=false): %{public}s', String(tlsErr));
       if (ctrlTls !== null) {
         try {
           ctrlTls.off('connect');
@@ -1054,7 +1255,8 @@ export class LinkServer {
       }
       this.tlsServer = null;
       this.tlsCtrlServer = null;
-      this.configureTls(0, '');
+      this.configureTls(0, '', 0);
+      return false;
     }
   }
 
@@ -1081,6 +1283,20 @@ export class LinkServer {
   }
 
   private handleCtrlConnection(client: StreamClient): void {
+        if (this.isTlsActive() && !client.isTls) {
+          hilog.warn(DOMAIN, TAG, 'Rejected plaintext control connection while TLS is active');
+          try {
+            client.send({ data: 'ERR TLS_REQUIRED\n' }).finally(() => {
+              client.close().catch(() => {});
+            });
+          } catch (_rejErr) {
+            try {
+              client.close().catch(() => {});
+            } catch (_ce2) {
+            }
+          }
+          return;
+        }
         if (this.activeCtrlConns >= LinkServer.MAX_CTRL_CONNS) {
           hilog.warn(DOMAIN, TAG, 'CtrlStreamServer connection cap reached (%d), dropping', this.activeCtrlConns);
           try {
@@ -1594,6 +1810,18 @@ export class LinkServer {
       st.contentLength = parsedCl;
 
       if (st.method === 'POST' && st.path === '/api/files/upload') {
+        if (this.isTlsActive() && !client.isTls) {
+          this.sendJson(client, 426, JSON.stringify({
+            ok: false,
+            error: 'tls_required',
+            tlsPort: this.tlsPort,
+            tlsCtrlPort: this.tlsCtrlPort,
+            tlsCertSha256: this.tlsCertSha256,
+            tlsRequired: true
+          }));
+          st.closed = true;
+          return;
+        }
         if (!this.isAuthorized(st)) {
           this.sendJson(client, 401, '{"ok":false,"error":"unauthorized"}');
           st.closed = true;
@@ -1707,12 +1935,28 @@ export class LinkServer {
           'service': 'pivotlink',
           'version': '2.2.4'
         };
-        if (this.tlsPort > 0 && this.tlsCertSha256.length === 64) {
+        if (this.isTlsActive()) {
           unauthInfo['tlsPort'] = this.tlsPort;
+          unauthInfo['tlsCtrlPort'] = this.tlsCtrlPort;
           unauthInfo['tlsCertSha256'] = this.tlsCertSha256;
           unauthInfo['tlsRequired'] = true;
+        } else {
+          unauthInfo['tlsRequired'] = false;
         }
         this.sendJson(client, 200, JSON.stringify(unauthInfo));
+        st.closed = true;
+        return;
+      }
+      if (this.isTlsActive() && !client.isTls) {
+        this.sendJson(client, 200, JSON.stringify({
+          ok: true,
+          service: 'pivotlink',
+          version: '2.2.4',
+          tlsPort: this.tlsPort,
+          tlsCtrlPort: this.tlsCtrlPort,
+          tlsCertSha256: this.tlsCertSha256,
+          tlsRequired: true
+        }));
         st.closed = true;
         return;
       }
@@ -1729,10 +1973,13 @@ export class LinkServer {
         'ringSilentDefault': this.ring.getDefaultSilent(),
         'uinputReady': this.uinput !== null ? this.uinput.isConnected() : false
       };
-      if (this.tlsPort > 0 && this.tlsCertSha256.length === 64) {
+      if (this.isTlsActive()) {
         authInfo['tlsPort'] = this.tlsPort;
+        authInfo['tlsCtrlPort'] = this.tlsCtrlPort;
         authInfo['tlsCertSha256'] = this.tlsCertSha256;
         authInfo['tlsRequired'] = true;
+      } else {
+        authInfo['tlsRequired'] = false;
       }
       this.sendJson(client, 200, JSON.stringify(authInfo));
       st.closed = true;
@@ -1766,12 +2013,13 @@ export class LinkServer {
           if (this.events) {
             this.events.onPeerCountChange(this.pairing.getPeers().length);
           }
-          if (this.tlsPort > 0 && this.tlsCertSha256.length === 64) {
+          if (this.isTlsActive()) {
             this.sendJson(client, 200, JSON.stringify({
               ok: true,
               token: peer.token,
               device: this.deviceName,
               tlsPort: this.tlsPort,
+              tlsCtrlPort: this.tlsCtrlPort,
               tlsCertSha256: this.tlsCertSha256,
               tlsRequired: true
             }));
@@ -1779,7 +2027,8 @@ export class LinkServer {
             this.sendJson(client, 200, JSON.stringify({
               ok: true,
               token: peer.token,
-              device: this.deviceName
+              device: this.deviceName,
+              tlsRequired: false
             }));
           }
         }
@@ -1790,6 +2039,19 @@ export class LinkServer {
       }).catch(() => {
         runPair('global');
       });
+      return;
+    }
+
+    if (this.isTlsActive() && !client.isTls) {
+      this.sendJson(client, 426, JSON.stringify({
+        ok: false,
+        error: 'tls_required',
+        tlsPort: this.tlsPort,
+        tlsCtrlPort: this.tlsCtrlPort,
+        tlsCertSha256: this.tlsCertSha256,
+        tlsRequired: true
+      }));
+      st.closed = true;
       return;
     }
 
@@ -2097,6 +2359,8 @@ export class LinkServer {
       reason = 'Length Required';
     } else if (status === 413) {
       reason = 'Payload Too Large';
+    } else if (status === 426) {
+      reason = 'Upgrade Required';
     } else if (status === 429) {
       reason = 'Too Many Requests';
     } else if (status === 431) {

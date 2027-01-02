@@ -358,6 +358,7 @@ def _get_windows_desktop_dir() -> str:
 DESKTOP_DIR = _get_windows_desktop_dir()
 CTRL_STREAM_PORT = 19813
 CTRL_UDP_PORT = 19814
+CTRL_TLS_STREAM_PORT = 19816
 
 
 class AppState:
@@ -381,6 +382,7 @@ class AppState:
         self._ctrl_state_lock = threading.Lock()
         self._udp_stop_event = threading.Event()
         self.phone_tls_port: int = 0
+        self.phone_tls_ctrl_port: int = 0
         self.phone_tls_cert_sha256: str = ""
         self.phone_tls_locked: bool = False
         self._phone_tls_host: str = ""
@@ -548,13 +550,9 @@ class AppState:
             self.auto_clipboard = bool(cfg.get("auto_clipboard", True))
             self.auto_send_copied_files = bool(cfg.get("auto_send_copied_files", False))
             self.auto_receive_phone_files = bool(cfg.get("auto_receive_phone_files", True))
-            from phone_tls_state import load_phone_tls_fields
-            (
-                self.phone_tls_port,
-                self.phone_tls_cert_sha256,
-                self.phone_tls_locked,
-                self._phone_tls_host,
-            ) = load_phone_tls_fields(cfg)
+            from phone_tls_state import load_phone_tls_fields, normalize_tls_port
+            self.phone_tls_port, self.phone_tls_cert_sha256, self.phone_tls_locked, self._phone_tls_host = load_phone_tls_fields(cfg)
+            self.phone_tls_ctrl_port = normalize_tls_port(cfg.get("phone_tls_ctrl_port", 0)) if self.phone_tls_locked else 0
             cm = str(cfg.get("ctrl_mode", "usb")).lower()
             self.ctrl_mode = cm if cm in ("usb", "wifi") else "usb"
             # Seamless migration: encrypt legacy plaintext token into %LOCALAPPDATA%\MyComputer\config.json
@@ -588,14 +586,8 @@ class AppState:
             "ctrl_mode": self.ctrl_mode,
         }
         from phone_tls_state import dump_phone_tls_fields
-        cfg.update(
-            dump_phone_tls_fields(
-                self.phone_tls_port,
-                self.phone_tls_cert_sha256,
-                self.phone_tls_locked,
-                self._phone_tls_host,
-            )
-        )
+        cfg.update(dump_phone_tls_fields(self.phone_tls_port, self.phone_tls_cert_sha256, self.phone_tls_locked, self._phone_tls_host))
+        cfg["phone_tls_ctrl_port"] = int(self.phone_tls_ctrl_port) if self.phone_tls_locked and self.phone_tls_ctrl_port > 0 else 0
         return cfg
 
     def write_config_dict(self, cfg: dict[str, Any]) -> None:
@@ -649,20 +641,15 @@ class AppState:
             _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _apply_phone_tls_locked(
-        self, host: str, tls_port: int, cert_sha256: str, *, allow_host_change: bool = False
+        self, host: str, tls_port: int, cert_sha256: str, *, allow_host_change: bool = False, tls_ctrl_port: int = 0
     ) -> None:
-        from phone_tls_state import check_or_lock_phone_tls
-
+        from phone_tls_state import check_or_lock_phone_tls, normalize_tls_port
         cur_host = self._phone_tls_host.strip() if (not allow_host_change or self._phone_tls_host.strip() == host.strip()) else ""
-        (
-            self.phone_tls_port,
-            self.phone_tls_cert_sha256,
-            self.phone_tls_locked,
-            self._phone_tls_host,
-        ) = check_or_lock_phone_tls(
-            cur_host, self.phone_tls_port, self.phone_tls_cert_sha256, self.phone_tls_locked,
-            host, tls_port, cert_sha256,
+        self.phone_tls_port, self.phone_tls_cert_sha256, self.phone_tls_locked, self._phone_tls_host = check_or_lock_phone_tls(
+            cur_host, self.phone_tls_port, self.phone_tls_cert_sha256, self.phone_tls_locked, host, tls_port, cert_sha256
         )
+        norm_ctrl = normalize_tls_port(tls_ctrl_port)
+        self.phone_tls_ctrl_port = norm_ctrl if norm_ctrl > 0 else (self.phone_tls_ctrl_port or CTRL_TLS_STREAM_PORT)
 
     def _update_phone_tls(self, host: str, tls_port: int, cert_sha256: str) -> None:
         with self.lock:
@@ -675,13 +662,8 @@ class AppState:
                 _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _reset_phone_tls_locked(self) -> bool:
-        had_tls = bool(
-            self.phone_tls_locked or self.phone_tls_port or self.phone_tls_cert_sha256 or self._phone_tls_host
-        )
-        self.phone_tls_port = 0
-        self.phone_tls_cert_sha256 = ""
-        self.phone_tls_locked = False
-        self._phone_tls_host = ""
+        had_tls = bool(self.phone_tls_locked or self.phone_tls_port or self.phone_tls_ctrl_port or self.phone_tls_cert_sha256 or self._phone_tls_host)
+        self.phone_tls_port, self.phone_tls_ctrl_port, self.phone_tls_cert_sha256, self.phone_tls_locked, self._phone_tls_host = 0, 0, "", False, ""
         return had_tls
 
     def reset_phone_tls(self, save: bool = False) -> None:
@@ -702,21 +684,11 @@ class AppState:
             port = self.port
             token = self.token
             if self._phone_tls_host.strip() and self._phone_tls_host.strip() != host:
-                self.phone_tls_port = 0
-                self.phone_tls_cert_sha256 = ""
-                self.phone_tls_locked = False
-                self._phone_tls_host = ""
-            tls_port = self.phone_tls_port
-            tls_fp = self.phone_tls_cert_sha256
-            tls_req = self.phone_tls_locked
+                self._reset_phone_tls_locked()
+            tls_port, tls_ctrl_port, tls_fp, tls_req = self.phone_tls_port, self.phone_tls_ctrl_port, self.phone_tls_cert_sha256, self.phone_tls_locked
         return PivotLinkClient(
-            host,
-            port,
-            token,
-            tls_port=tls_port,
-            tls_cert_sha256=tls_fp,
-            require_tls=tls_req,
-            on_tls_info=lambda p, fp, h=host: self._update_phone_tls(h, p, fp),
+            host, port, token, tls_port=tls_port, tls_cert_sha256=tls_fp,
+            require_tls=tls_req, on_tls_info=lambda p, fp, h=host: self._update_phone_tls(h, p, fp), tls_ctrl_port=tls_ctrl_port,
         )
 
     def is_clipboard_paused(self) -> bool:
@@ -927,6 +899,7 @@ class AppState:
                                                 roam_cli.tls_port,
                                                 roam_cli.tls_cert_sha256,
                                                 allow_host_change=True,
+                                                tls_ctrl_port=roam_cli.tls_ctrl_port,
                                             )
                                         except ValueError as _exc:
                                             _mc_logger.warning("roaming TLS pin mismatch blocked: %s", _exc)
@@ -1162,15 +1135,28 @@ class AppState:
                         _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
 
     def _pc_control_loop(self) -> None:
-        """Ultra-low-latency persistent TCP_NODELAY NDJSON stream (port 19813) + Wi-Fi UDP 19814 fast-path."""
+        """Ultra-low-latency persistent TCP_NODELAY NDJSON stream (TLS 19816 when locked, else 19813) + Wi-Fi UDP 19814 fast-path."""
         import subprocess
+        from lan_client import connect_pinned_tls_socket
         _fport_last = 0.0
+        _fport_port = 0
         while not self._udp_stop_event.is_set():
             cli = self.client()
             if not cli or not cli.token or not self.online:
                 self.ctrl_transport = "offline"
                 self._udp_stop_event.wait(0.5)
                 continue
+            with self.lock:
+                tls_locked = bool(self.phone_tls_locked)
+                tls_fp = self.phone_tls_cert_sha256
+                tls_ctrl_port = int(self.phone_tls_ctrl_port or CTRL_TLS_STREAM_PORT)
+            if tls_locked and not tls_fp:
+                # Fail closed: TLS is locked but fingerprint is missing; never downgrade to plaintext 19813
+                self.ctrl_transport = "offline"
+                self._udp_stop_event.wait(0.6)
+                continue
+            use_tls = bool(tls_locked and tls_fp)
+            ctrl_port = tls_ctrl_port if use_tls else CTRL_STREAM_PORT
             mode = self.ctrl_mode
             targets_to_try: List[tuple[str, bool]] = []
             if mode == "usb":
@@ -1180,14 +1166,15 @@ class AppState:
                     usb_t = usb_targets[0] if usb_targets else None
                     if hdc_path and usb_t:
                         now = time.time()
-                        if now - _fport_last > 15.0:
+                        if (now - _fport_last > 15.0) or (_fport_port != ctrl_port):
                             subprocess.run(
-                                [hdc_path, "-t", usb_t, "fport", f"tcp:{CTRL_STREAM_PORT}", f"tcp:{CTRL_STREAM_PORT}"],
+                                [hdc_path, "-t", usb_t, "fport", f"tcp:{ctrl_port}", f"tcp:{ctrl_port}"],
                                 capture_output=True,
                                 timeout=3,
                                 creationflags=0x08000000 if os.name == "nt" else 0,
                             )
                             _fport_last = now
+                            _fport_port = ctrl_port
                         targets_to_try.append(("127.0.0.1", True))
                 except Exception as _exc:
                     _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
@@ -1203,8 +1190,11 @@ class AppState:
                     s: Optional[socket.socket] = None
                     rf = None
                     try:
-                        s = socket.create_connection((connect_host, CTRL_STREAM_PORT), timeout=2.0)
-                        s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        if use_tls:
+                            s = connect_pinned_tls_socket(connect_host, ctrl_port, tls_fp, timeout=2.0)
+                        else:
+                            s = socket.create_connection((connect_host, ctrl_port), timeout=2.0)
+                            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                         # Keep 2.0s timeout during AUTH handshake so stalled peers never hang the thread
                         s.settimeout(2.0)
                         if is_usb:
@@ -1871,7 +1861,7 @@ class PivotLinkHandler(http.server.BaseHTTPRequestHandler):
                         STATE.port = port
                         STATE.token = cli.token
                         if cli.tls_locked:
-                            STATE._apply_phone_tls_locked(host, cli.tls_port, cli.tls_cert_sha256)
+                            STATE._apply_phone_tls_locked(host, cli.tls_port, cli.tls_cert_sha256, tls_ctrl_port=cli.tls_ctrl_port)
                         tls_locked_now = bool(STATE.phone_tls_locked)
                         STATE.device_name = str(res.get("device", host))
                         STATE.online = True

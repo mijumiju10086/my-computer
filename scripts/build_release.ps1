@@ -1,6 +1,7 @@
 param(
     [switch]$NoSyncInstalled,
-    [switch]$AllowStaleApk
+    [switch]$AllowStaleApk,
+    [switch]$AllowStaleHarmony
 )
 
 $ErrorActionPreference = "Stop"
@@ -308,6 +309,53 @@ if (Test-Path $ApkPath) {
 }
 $harmonyZipName = "MyComputer-v$Version-harmony-release.zip"
 $harmonyZipDist = Join-Path $DistDir $harmonyZipName
+$harmonyStaleReason = $null
+if (-not (Test-Path $harmonyZipDist)) {
+    $harmonyStaleReason = "HarmonyOS release zip missing at $harmonyZipDist"
+} else {
+    $hmZipTimeUtc = (Get-Item $harmonyZipDist).LastWriteTimeUtc
+    $hmSrcDirs = @(
+        (Join-Path $Root "harmony\entry\src"),
+        (Join-Path $Root "harmony\AppScope")
+    )
+    $newestSrc = $null
+    foreach ($d in $hmSrcDirs) {
+        if (Test-Path $d) {
+            $cand = Get-ChildItem -Path $d -Recurse -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($cand -and ((-not $newestSrc) -or ($cand.LastWriteTimeUtc -gt $newestSrc.LastWriteTimeUtc))) {
+                $newestSrc = $cand
+            }
+        }
+    }
+    if ($newestSrc -and ($newestSrc.LastWriteTimeUtc -gt $hmZipTimeUtc)) {
+        $harmonyStaleReason = "HarmonyOS source ($($newestSrc.Name), $($newestSrc.LastWriteTimeUtc.ToString('u'))) is newer than $harmonyZipName ($($hmZipTimeUtc.ToString('u')))"
+    }
+    if (-not $harmonyStaleReason) {
+        try {
+            $gitTsRaw = (& git -C $Root log -1 --format=%ct -- harmony 2>$null | Select-Object -First 1)
+            if ($gitTsRaw -and ($gitTsRaw.Trim() -match '^\d+$')) {
+                $gitCommitUtc = [System.DateTimeOffset]::FromUnixTimeSeconds([int64]$gitTsRaw.Trim()).UtcDateTime
+                if ($gitCommitUtc -gt $hmZipTimeUtc) {
+                    $harmonyStaleReason = "Latest harmony/ git commit ($($gitCommitUtc.ToString('u'))) is newer than $harmonyZipName ($($hmZipTimeUtc.ToString('u')))"
+                }
+            }
+        } catch {
+        }
+    }
+    $unsignedHap = Join-Path $Root "harmony\entry\build\default\outputs\default\entry-default-unsigned.hap"
+    if ((-not $harmonyStaleReason) -and (Test-Path $unsignedHap)) {
+        $hapUtc = (Get-Item $unsignedHap).LastWriteTimeUtc
+        if ($hapUtc -gt $hmZipTimeUtc) {
+            $harmonyStaleReason = "Unsigned HAP ($($hapUtc.ToString('u'))) is newer than signed $harmonyZipName ($($hmZipTimeUtc.ToString('u')))"
+        }
+    }
+}
+if ($harmonyStaleReason) {
+    if (-not $AllowStaleHarmony) {
+        throw "Stale or missing HarmonyOS release package detected: $harmonyStaleReason. Rebuild & sign via harmony\build.ps1 -Release (fix harmony\.sign\sign-config.json5 in DevEco Studio if signing fails) or pass -AllowStaleHarmony for desktop/Android-only local builds."
+    }
+    Write-Warning "ALLOWING STALE HARMONYOS PACKAGE (-AllowStaleHarmony): $harmonyStaleReason"
+}
 if (Test-Path $harmonyZipDist) {
     $fh = (Get-FileHash -Path $harmonyZipDist -Algorithm SHA256).Hash
     $sumEntries += "$fh  $harmonyZipName"

@@ -78,6 +78,10 @@ export interface HarmonyPairResp {
   token?: string;
   device?: string;
   error?: string;
+  tlsPort?: number;
+  tlsCtrlPort?: number;
+  tlsCertSha256?: string;
+  tlsRequired?: boolean;
 }
 
 export interface HarmonyClipResp {

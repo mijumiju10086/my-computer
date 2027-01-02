@@ -182,14 +182,16 @@ jobs:
           $btDir = Get-ChildItem (Join-Path $sdk "build-tools") -Directory | Sort-Object Name -Descending | Select-Object -First 1 -ExpandProperty FullName
           $aj = Get-ChildItem (Join-Path $sdk "platforms") -Filter "android.jar" -Recurse | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (-not $btDir -or -not $aj) { throw "Missing build-tools or android.jar under $sdk" }
-          # 1) Compile McGrab.java -> d8 and verify build succeeds
+          # 1) Verify committed desktop/mc_adb_grab.dex via verify_equivalence.py AND compile McGrab.java -> d8 and compare
+          python tools/mc_adb_grab/verify_equivalence.py
+          if ($LASTEXITCODE -ne 0) { throw "verify_equivalence.py failed" }
           $mcOut = Join-Path $env:RUNNER_TEMP "mc_adb_grab_ci"
           New-Item -ItemType Directory -Force -Path $mcOut | Out-Null
           javac --release 8 -cp $aj -d $mcOut tools/mc_adb_grab/McGrab.java
           if ($LASTEXITCODE -ne 0) { throw "McGrab.java javac failed" }
           & "$btDir\d8.bat" --min-api 1 --output $mcOut "$mcOut\McGrab.class"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$mcOut\classes.dex")) { throw "McGrab d8 failed" }
-          # 2) Compile & package unsigned Android APK and verify assets/tablet.css + TLS markers
+          # 2) Compile & package unsigned Android APK (including classes.dex)
           $apkOut = Join-Path $env:RUNNER_TEMP "android_apk_ci"
           New-Item -ItemType Directory -Force -Path $apkOut, "$apkOut\gen", "$apkOut\classes", "$apkOut\dex" | Out-Null
           & "$btDir\aapt2.exe" compile --dir android_tablet\res -o "$apkOut\res.zip"
@@ -204,4 +206,40 @@ jobs:
           $cls = Get-ChildItem "$apkOut\classes" -Recurse -Filter *.class | Select-Object -ExpandProperty FullName
           & "$btDir\d8.bat" --lib $aj --min-api 24 --output "$apkOut\dex" @cls
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$apkOut\dex\classes.dex")) { throw "android_tablet d8 failed" }
-          Write-Host "CI mc_adb_grab.dex & Android APK compile/link/dex OK"
+          # 3) Inject classes.dex into unsigned.apk, compare freshly built McGrab dex vs committed desktop/mc_adb_grab.dex, and unpack-verify APK assets + TLS markers
+          $env:CI_MC_DEX = "$mcOut\classes.dex"
+          $env:CI_APK_DEX = "$apkOut\dex\classes.dex"
+          $env:CI_UNSIGNED_APK = "$apkOut\unsigned.apk"
+          $ciVerifyPy = @'
+          import hashlib, os, pathlib, sys, zipfile
+          sys.path.insert(0, 'tools/mc_adb_grab')
+          from verify_equivalence import extract_dex_strings
+          built_dex = pathlib.Path(os.environ['CI_MC_DEX']).read_bytes()
+          committed_dex = pathlib.Path('desktop/mc_adb_grab.dex').read_bytes()
+          assert built_dex.startswith(b'dex\n') and committed_dex.startswith(b'dex\n'), 'invalid dex header'
+          built_strs = extract_dex_strings(built_dex)
+          committed_strs = extract_dex_strings(committed_dex)
+          required_mc = {'/system/bin/screencap', 'ARGB_8888', 'JPEG', 'captureOnce', 'createBitmap', 'compress'}
+          assert required_mc.issubset(built_strs), f'built dex missing tokens: {required_mc - built_strs}'
+          missing_in_committed = (built_strs & required_mc) - committed_strs
+          assert not missing_in_committed, f'committed desktop/mc_adb_grab.dex drifted from McGrab.java: {missing_in_committed}'
+          apk_path = pathlib.Path(os.environ['CI_UNSIGNED_APK'])
+          apk_dex = pathlib.Path(os.environ['CI_APK_DEX']).read_bytes()
+          with zipfile.ZipFile(apk_path, 'a', compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.writestr('classes.dex', apk_dex)
+          with zipfile.ZipFile(apk_path, 'r') as zf:
+              names = set(zf.namelist())
+              for req in ('classes.dex', 'assets/tablet.html', 'assets/tablet.css'):
+                  assert req in names, f'unsigned.apk missing {req}'
+              for rel_apk, rel_src in (('assets/tablet.html', 'desktop/ui/tablet.html'), ('assets/tablet.css', 'desktop/ui/tablet.css')):
+                  h_apk = hashlib.sha256(zf.read(rel_apk)).hexdigest()
+                  h_src = hashlib.sha256(pathlib.Path(rel_src).read_bytes()).hexdigest()
+                  assert h_apk == h_src, f'{rel_apk} hash mismatch vs {rel_src}'
+              dex_blob = zf.read('classes.dex')
+              assert dex_blob.startswith(b'dex\n') and len(dex_blob) > 10000, 'invalid APK classes.dex'
+              for marker in (b'TLS control port locked', b'TLS downgraded or fingerprint missing', b'PHONE_TLS_CTRL_PORT', b'TabletPointerReceiver', b'openPhoneHttpConnection'):
+                  assert marker in dex_blob, f'APK classes.dex missing TLS marker: {marker!r}'
+          print('CI mc_adb_grab.dex equivalence + unsigned.apk (classes.dex + tablet.html/css + TLS markers) OK')
+          '@
+          python -c $ciVerifyPy
+          if ($LASTEXITCODE -ne 0) { throw "CI dex/APK unpack verification failed" }
