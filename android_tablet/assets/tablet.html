@@ -970,9 +970,12 @@
     }
     var homeBtBtn = $('btnHomeBt');
     if (homeBtBtn) {
-      var hasBtBridge = !!(window.AndroidBridge && typeof window.AndroidBridge.listBluetoothDevices === 'function');
-      homeBtBtn.disabled = (!isConn) && (!hasBtBridge);
-      homeBtBtn.className = isConn ? 'btn sm' : 'btn sm subtle';
+      var isIos = !!(window.__MC_IOS__ || /iPhone|iPad|iPod/i.test(String(navigator.userAgent || '')));
+      var hasBtBridge = !isIos && !!(window.AndroidBridge && typeof window.AndroidBridge.listBluetoothDevices === 'function');
+      homeBtBtn.style.display = isIos ? 'none' : '';
+      homeBtBtn.hidden = isIos;
+      homeBtBtn.disabled = isIos || ((!isConn) && (!hasBtBridge));
+      if (!isIos) homeBtBtn.className = isConn ? 'btn sm' : 'btn sm subtle';
     }
   };
   (function() {
@@ -1491,6 +1494,11 @@
       return false;
     }
   };
+  const hasBtSppSupport = () => !isIosClient() && !!(window.AndroidBridge && typeof window.AndroidBridge.listBluetoothDevices === 'function' && typeof window.AndroidBridge.connectBluetoothAsync === 'function');
+  const hasVolumeMouseSupport = () => !isIosClient() && !!(window.AndroidBridge && typeof window.AndroidBridge.setVolumeMouseMode === 'function');
+  if (isIosClient()) {
+    ['btnHomeBt', 'btSppSection', 'btnCollapseMouseBtns', 'mouseBtnsCollapsedPill', 'flyCollapseBtn'].forEach((id) => { const el = $(id); if (el) { el.style.display = 'none'; el.hidden = true; } });
+  }
   const getClientDeviceType = () => {
     if (getClientQueryHint() === 'harmony_tablet') return 'harmony_tablet';
     if (isIosClient()) {
@@ -2173,6 +2181,7 @@
 
   // v2.2.0: Zero-Wi-Fi Bluetooth SPP Client Bridge (Android native RFCOMM + PC-first sorting + last-PC memory)
   const connectBtDevice = (address, name) => {
+    if (!hasBtSppSupport()) { showToast('当前设备不支持经典蓝牙 SPP 直连，请使用局域网 Wi-Fi 连接'); return; }
     let authArg = token;
     if (!authArg) {
       let pin = ($('pinInput') && $('pinInput').value || '').trim().replace(/\D/g, '');
@@ -2192,8 +2201,10 @@
   };
   const refreshBluetoothSection = () => {
     const sec = $('btSppSection');
-    if (!sec || !window.AndroidBridge || typeof window.AndroidBridge.listBluetoothDevices !== 'function') return;
-    sec.style.display = 'block';
+    const homeBtBtn = $('btnHomeBt');
+    if (!hasBtSppSupport()) { if (sec) { sec.style.display = 'none'; sec.hidden = true; } if (homeBtBtn) { homeBtBtn.style.display = 'none'; homeBtBtn.hidden = true; homeBtBtn.disabled = true; } return; }
+    if (!sec) return;
+    sec.hidden = false; sec.style.display = 'block';
     const listEl = $('btDevicesList');
     const lastRow = $('btLastPcRow');
     const disBtn = $('btnBtDisconnect');
@@ -3051,6 +3062,11 @@
     } catch (_) {}
   };
   const setMouseBtnsCollapsed = (collapsed) => {
+    if (!hasVolumeMouseSupport()) {
+      mouseBtnsCollapsed = false; document.body.classList.remove('mouse-btns-collapsed');
+      ['btnCollapseMouseBtns', 'mouseBtnsCollapsedPill'].forEach((id) => { const el = $(id); if (el) { el.style.display = 'none'; el.hidden = true; } });
+      return;
+    }
     mouseBtnsCollapsed = !!collapsed;
     document.body.classList.toggle('mouse-btns-collapsed', mouseBtnsCollapsed);
     volLeftActive = false;
@@ -5537,6 +5553,7 @@
     }
 
     function updateFlyTitles() {
+      if (!hasVolumeMouseSupport()) flyBtnsCollapsed = false;
       if (elTitle) {
         if (flyEngine === 'accel') {
           elTitle.textContent = '位移飞鼠';
@@ -5554,8 +5571,12 @@
       if (elLeftBtn) elLeftBtn.style.display = flyBtnsCollapsed ? 'none' : 'flex';
       if (elRightBtn) elRightBtn.style.display = flyBtnsCollapsed ? 'none' : 'flex';
       if (elCollapseBtn) {
-        elCollapseBtn.textContent = flyBtnsCollapsed ? '音量−左 · 音量+右 · 展开左右键 ▴' : '▾ 折叠左右键（改用音量键：下左 / 上右）';
-        elCollapseBtn.classList.toggle('vol-active', flyBtnsCollapsed && (flyVolLeftDown || flyVolRightDown));
+        if (!hasVolumeMouseSupport()) { elCollapseBtn.style.display = 'none'; elCollapseBtn.hidden = true; }
+        else {
+          elCollapseBtn.style.display = ''; elCollapseBtn.hidden = false;
+          elCollapseBtn.textContent = flyBtnsCollapsed ? '音量−左 · 音量+右 · 展开左右键 ▴' : '▾ 折叠左右键（改用音量键：下左 / 上右）';
+          elCollapseBtn.classList.toggle('vol-active', flyBtnsCollapsed && (flyVolLeftDown || flyVolRightDown));
+        }
       }
       if (elBtnsRow) {
         elBtnsRow.classList.toggle('collapsed', flyBtnsCollapsed);
@@ -5807,6 +5828,7 @@
 
     if (elCollapseBtn) {
       elCollapseBtn.addEventListener('click', function() {
+        if (!hasVolumeMouseSupport()) return;
         vib(10);
         flyBtnsCollapsed = !flyBtnsCollapsed;
         releaseFlyButtons();

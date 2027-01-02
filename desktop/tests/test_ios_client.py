@@ -60,6 +60,11 @@ class IosClientRegressionTests(unittest.TestCase):
         self.assertIn("window.__onFilePickResult", html)
         self.assertIn("mycomputer:\\/\\/pair", html)
         self.assertIn("window.AndroidBridge.scanQr()", html)
+        # iOS unsupported UI guards: hide Classic Bluetooth SPP & hardware volume-key mouse controls
+        self.assertIn("hasBtSppSupport", html)
+        self.assertIn("hasVolumeMouseSupport", html)
+        self.assertIn("['btnHomeBt', 'btSppSection', 'btnCollapseMouseBtns', 'mouseBtnsCollapsedPill', 'flyCollapseBtn']", html)
+        self.assertIn("当前设备不支持经典蓝牙 SPP 直连", html)
 
     def test_ios_redlines_iphone_only_flymouse_no_bt_spp_and_tls_pinning(self) -> None:
         fly_swift = (IOS_APP_DIR / "Sources" / "FlyMouseEngine.swift").read_text(encoding="utf-8")
