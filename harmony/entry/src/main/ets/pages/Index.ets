@@ -2187,12 +2187,15 @@ struct Index {
       return;
     }
     const tok: string = this.resolvePcAuthToken();
-    if (tok.length === 0) {
-      this.statusMsg = '请先通过 Wi-Fi 配对电脑一次以生成安全凭证';
+    const pin: string = this.pcPinInput.trim();
+    if (tok.length === 0 && !/^\d{6}$/.test(pin)) {
+      this.statusMsg = '首次无网蓝牙直连请先在下方输入电脑端 6 位配对码';
       return;
     }
     this.btBusy = true;
-    this.statusMsg = `正在通过蓝牙 SPP 连接 ${dev.name}...`;
+    this.statusMsg = tok.length > 0
+      ? `正在通过蓝牙 SPP 连接 ${dev.name}...`
+      : `正在通过蓝牙配对并连接 ${dev.name}...`;
     this.btClient.setOnDisconnect(() => {
       this.btConnected = false;
       this.btDeviceName = '';
@@ -2217,10 +2220,33 @@ struct Index {
       }
     });
     try {
-      const res: string = await this.btClient.connect(dev.address, dev.name, tok);
-      if (res.startsWith('OK:')) {
+      const devLabel: string = deviceInfo.marketName || this.defaultHarmonyDeviceName();
+      const res: string = await this.btClient.connect(dev.address, dev.name, tok, pin, devLabel);
+      if (res.startsWith('OK_PAIR:') || res.startsWith('OK:')) {
+        let connectedPcName: string = dev.name;
+        if (res.startsWith('OK_PAIR:')) {
+          const body: string = res.substring(8);
+          const sep: number = body.indexOf(':');
+          const issuedTok: string = sep >= 0 ? body.substring(0, sep).trim() : body.trim();
+          connectedPcName = sep >= 0 && body.substring(sep + 1).trim().length > 0
+            ? body.substring(sep + 1).trim()
+            : dev.name;
+          if (issuedTok.length > 0) {
+            this.pcOutboundToken = issuedTok;
+            this.pcPinInput = '';
+            try {
+              if (this.themePrefs) {
+                this.themePrefs.putSync('pcOutboundToken', issuedTok);
+                this.themePrefs.flush();
+              }
+            } catch (_pe) {
+            }
+          }
+        } else {
+          connectedPcName = res.substring(3);
+        }
         this.btConnected = true;
-        this.btDeviceName = res.substring(3);
+        this.btDeviceName = connectedPcName;
         this.server.setBtCommandSender((cmdJson: string): boolean => {
           const curTok: string = this.resolvePcAuthToken();
           if (curTok.length === 0 || !this.btClient.isConnected()) {
@@ -6544,10 +6570,30 @@ struct Index {
 
               Text(this.btConnected
                 ? `✓ 蓝牙已连接：${this.btDeviceName}（SPP 通道就绪，不支持投屏反控）`
-                : '无 Wi-Fi 时可用：先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。')
+                : '无 Wi-Fi/AP 隔离时可用：先在系统蓝牙中配对电脑，并在电脑端开启「蓝牙无网通道」。')
                 .fontSize(12)
                 .fontColor(this.btConnected ? this.okColor() : this.fgSub())
                 .width('100%')
+
+              if (!this.btConnected && this.resolvePcAuthToken().length === 0) {
+                Row({ space: 8 }) {
+                  Text('首次配对码')
+                    .fontSize(12)
+                    .fontColor(this.fgSub())
+                  TextInput({ placeholder: '输入电脑端 6 位配对码', text: this.pcPinInput })
+                    .type(InputType.Number)
+                    .maxLength(6)
+                    .fontSize(13)
+                    .height(34)
+                    .layoutWeight(1)
+                    .backgroundColor(this.bgInset())
+                    .borderRadius(8)
+                    .onChange((v: string) => {
+                      this.pcPinInput = v.replace(/\D/g, '').slice(0, 6);
+                    })
+                }
+                .width('100%')
+              }
 
               if (this.btDevices.length > 0) {
                 Flex({ wrap: FlexWrap.Wrap }) {

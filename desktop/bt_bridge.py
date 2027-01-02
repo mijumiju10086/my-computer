@@ -146,10 +146,12 @@ class BluetoothSppServer:
         verify_token: Callable[[str], bool],
         on_clipboard: Optional[Callable[[str], None]] = None,
         on_log: Optional[Callable[[str], None]] = None,
+        pair_with_pin: Optional[Callable[[str, str, str], Dict[str, Any]]] = None,
     ) -> None:
         self._verify_token = verify_token
         self._on_clipboard = on_clipboard
         self._on_log = on_log
+        self._pair_with_pin = pair_with_pin
         self._lock = threading.Lock()
         self._sock: Optional[socket.socket] = None
         self._running: bool = False
@@ -353,6 +355,31 @@ class BluetoothSppServer:
                         continue
                     if not isinstance(msg, dict):
                         continue
+                    mtype = str(msg.get("type", ""))
+                    if mtype == "pair":
+                        if not self._pair_with_pin:
+                            self._send(conn, {"ok": False, "error": "pair_unsupported"})
+                            continue
+                        pin = str(msg.get("pin", "")).strip()
+                        dev_name = str(msg.get("deviceName", "")).strip()[:64] or "蓝牙设备"
+                        dev_type = str(msg.get("deviceType", "")).strip()[:24] or "phone"
+                        try:
+                            pres = self._pair_with_pin(pin, dev_name, dev_type) or {}
+                        except Exception as _pe:
+                            pres = {"ok": False, "error": str(_pe)}
+                        if pres.get("ok") and pres.get("token"):
+                            authed_token = str(pres["token"]).strip()
+                            with self._lock:
+                                self._authed_socks.add(conn)
+                            self._send(conn, {
+                                "ok": True,
+                                "token": authed_token,
+                                "deviceId": str(pres.get("deviceId", "")),
+                                "pcName": socket.gethostname(),
+                            })
+                        else:
+                            self._send(conn, {"ok": False, "error": str(pres.get("error") or "配对码错误，请核对电脑端 6 位配对码")})
+                        continue
                     tok = str(msg.get("token", "")).strip() or authed_token
                     if not tok or not self._verify_token(tok):
                         authed_token = ""
@@ -363,7 +390,6 @@ class BluetoothSppServer:
                     authed_token = tok
                     with self._lock:
                         self._authed_socks.add(conn)
-                    mtype = str(msg.get("type", ""))
                     if mtype == "ping":
                         self._send(conn, {"ok": True, "pcName": socket.gethostname()})
                     elif mtype == "clipboard":

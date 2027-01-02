@@ -2249,3 +2249,30 @@ def start_tablet_server() -> Dict[str, Any]:
         }
     except Exception as e:
         return {"ok": False, "error": str(e), "url": f"http://{lan_ip}:{TABLET_PORT}", "pin": TABLET_PEERS.pin}
+
+
+def pair_over_bluetooth(pin: str, device_name: str = "", device_type: str = "phone") -> Dict[str, Any]:
+    """Rate-limited in-band Bluetooth SPP 6-digit PIN pairing for AP-isolated networks."""
+    bt_key = "bluetooth:spp"
+    allowed, retry_after = PAIR_RATE_LIMITER.allow(bt_key)
+    if not allowed:
+        return {"ok": False, "error": f"配对请求过于频繁，请 {retry_after} 秒后重试", "retryAfter": retry_after}
+    token, peer_id, err_msg = TABLET_PEERS.pair_with_id_result(
+        str(pin or "").strip(),
+        str(device_name or "").strip() or "蓝牙设备",
+        client_ip=bt_key,
+    )
+    if not token:
+        return {"ok": False, "error": err_msg or "配对码错误，请核对电脑端显示的 6 位数字"}
+    PAIR_RATE_LIMITER.reset(bt_key)
+    try:
+        DEVICE_MANAGER.register_or_touch(
+            device_id=peer_id,
+            name=str(device_name or "").strip() or "蓝牙设备",
+            device_type=str(device_type or "phone").strip() or "phone",
+            remote_ip=bt_key,
+            allow_unrevoke=True,
+        )
+    except Exception as _exc:
+        _mc_logger.debug("suppressed %s: %s", type(_exc).__name__, _exc)
+    return {"ok": True, "token": token, "deviceId": peer_id}

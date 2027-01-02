@@ -2483,6 +2483,7 @@ def main() -> None:
             ),
             on_clipboard=_on_bt_clipboard,
             on_log=STATE.log,
+            pair_with_pin=tablet_server.pair_over_bluetooth,
         )
         tablet_server.BT_STATUS_PROVIDER = BT_SERVER.status
         # Auto-start Bluetooth SPP listener in background so PC is always ready for zero-Wi-Fi connections

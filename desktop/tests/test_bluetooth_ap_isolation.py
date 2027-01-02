@@ -151,6 +151,68 @@ class BluetoothApIsolationTests(unittest.TestCase):
         # Multi-channel fallback and handshake watchdog in MainActivity.java
         self.assertIn("int[] fallbackChannels = new int[] { 4, 5, 6, 3, 1 };", ma)
         self.assertIn("BtSppHandshakeWatchdog", ma)
+        # Wave 2: Android in-band PIN pairing & disconnect state reset
+        self.assertIn('token.startsWith("PIN:")', ma)
+        self.assertIn('handshake.put("type", "pair")', ma)
+        self.assertIn('obj.put("token", issuedToken)', ma)
+        self.assertIn("authArg = 'PIN:' + pin;", th)
+        self.assertIn("localStorage.setItem(KEY_TOKEN, token);", th)
+        self.assertIn("lanConnected = false;", th)
+        self.assertIn("detectAndAuth(true);", th)
+        self.assertIn("蓝牙直连不支持文件列表，请改用 Wi-Fi 或 USB", th)
+
+    def test_bt_bridge_inband_pin_pairing_and_harmony_handshake_guard(self) -> None:
+        import bt_bridge
+
+        issued_tokens = set()
+        executed = []
+
+        def fake_pair(pin: str, dev_name: str, dev_type: str):
+            if pin != "123456":
+                return {"ok": False, "error": "invalid_pin"}
+            tok = "bt_issued_tok_99"
+            issued_tokens.add(tok)
+            return {"ok": True, "token": tok, "deviceId": "dev_bt_1"}
+
+        srv = bt_bridge.BluetoothSppServer(
+            verify_token=lambda t: t in issued_tokens,
+            pair_with_pin=fake_pair,
+        )
+        srv._running = True
+
+        bad_pair = json.dumps({"type": "pair", "pin": "000000", "deviceName": "Mate80"}).encode("utf-8") + b"\n"
+        good_pair = json.dumps({"type": "pair", "pin": "123456", "deviceName": "Mate80"}).encode("utf-8") + b"\n"
+        follow_cmd = json.dumps({"type": "cmd", "cmd": {"type": "click", "button": "left"}}).encode("utf-8") + b"\n"
+
+        sock = _MockBtSock([bad_pair, good_pair, follow_cmd])
+        with mock.patch.object(bt_bridge, "execute_pc_command", side_effect=lambda c: executed.append(c) or True):
+            srv._handle_client(sock, "11:22:33:44:55:66")
+
+        replies = [json.loads(b.decode("utf-8")) for b in sock.sent]
+        self.assertFalse(replies[0]["ok"])
+        self.assertEqual(replies[0]["error"], "invalid_pin")
+        self.assertTrue(replies[1]["ok"])
+        self.assertEqual(replies[1]["token"], "bt_issued_tok_99")
+        self.assertEqual(replies[1]["deviceId"], "dev_bt_1")
+        self.assertTrue(replies[2]["ok"])
+        self.assertEqual(len(executed), 1)
+        self.assertEqual(executed[0]["type"], "click")
+
+        # Verify server.py wires pair_with_pin and HarmonyOS handshakeCompleted guard + OK_PAIR persistence
+        with open(os.path.join(DESKTOP_DIR, "server.py"), "r", encoding="utf-8") as f:
+            srv_src = f.read()
+        self.assertIn("pair_with_pin=tablet_server.pair_over_bluetooth", srv_src)
+
+        with open(os.path.join(REPO_ROOT, "harmony", "entry", "src", "main", "ets", "core", "BtSppClient.ets"), "r", encoding="utf-8") as f:
+            bt_ets = f.read()
+        self.assertIn("private handshakeCompleted: boolean = false;", bt_ets)
+        self.assertIn("const wasConnected: boolean = this.connected && this.handshakeCompleted;", bt_ets)
+        self.assertIn("OK_PAIR:${issuedTok}:${pcName}", bt_ets)
+
+        with open(os.path.join(REPO_ROOT, "harmony", "entry", "src", "main", "ets", "pages", "Index.ets"), "r", encoding="utf-8") as f:
+            idx_ets = f.read()
+        self.assertIn("res.startsWith('OK_PAIR:')", idx_ets)
+        self.assertIn("this.themePrefs.putSync('pcOutboundToken', issuedTok);", idx_ets)
 
 
 if __name__ == "__main__":

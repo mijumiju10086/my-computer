@@ -1945,6 +1945,10 @@ public class MainActivity extends Activity {
     }
 
     private void notifyBtState(final boolean connected, final String name, final String address, final String error) {
+        notifyBtState(connected, name, address, error, "");
+    }
+
+    private void notifyBtState(final boolean connected, final String name, final String address, final String error, final String issuedToken) {
         if (webView == null) return;
         try {
             JSONObject obj = new JSONObject();
@@ -1952,6 +1956,9 @@ public class MainActivity extends Activity {
             obj.put("name", name != null ? name : "");
             obj.put("address", address != null ? address : "");
             obj.put("error", error != null ? error : "");
+            if (issuedToken != null && !issuedToken.isEmpty()) {
+                obj.put("token", issuedToken);
+            }
             final String jsArg = JSONObject.quote(obj.toString());
             runOnUiThread(() -> {
                 if (webView != null) {
@@ -2075,10 +2082,17 @@ public class MainActivity extends Activity {
                 }
                 OutputStream out = sock.getOutputStream();
                 InputStream in = sock.getInputStream();
-                JSONObject ping = new JSONObject();
-                ping.put("token", token != null ? token : "");
-                ping.put("type", "ping");
-                byte[] pingBytes = (ping.toString() + "\n").getBytes(StandardCharsets.UTF_8);
+                JSONObject handshake = new JSONObject();
+                if (token != null && token.startsWith("PIN:")) {
+                    handshake.put("type", "pair");
+                    handshake.put("pin", token.substring(4).trim());
+                    handshake.put("deviceName", Build.MODEL != null && !Build.MODEL.isEmpty() ? Build.MODEL : "Android");
+                    handshake.put("deviceType", "phone");
+                } else {
+                    handshake.put("token", token != null ? token : "");
+                    handshake.put("type", "ping");
+                }
+                byte[] pingBytes = (handshake.toString() + "\n").getBytes(StandardCharsets.UTF_8);
                 out.write(pingBytes);
                 out.flush();
 
@@ -2108,9 +2122,15 @@ public class MainActivity extends Activity {
                 JSONObject resp = new JSONObject(firstLine);
                 if (!resp.optBoolean("ok", false)) {
                     String err = resp.optString("error", "认证失败");
-                    throw new Exception("unauthorized".equals(err) ? "设备未配对或凭证无效，请先通过 Wi-Fi 配对一次" : err);
+                    if ("invalid_pin".equals(err)) {
+                        throw new Exception("配对码错误，请核对电脑端 6 位配对码");
+                    } else if ("pair_rate_limited".equals(err)) {
+                        throw new Exception("配对尝试过多，请稍后再试");
+                    }
+                    throw new Exception("unauthorized".equals(err) ? "设备未配对或凭证无效，请输入电脑端 6 位配对码完成蓝牙配对" : err);
                 }
                 String pcName = resp.optString("pcName", devName);
+                String issuedToken = resp.optString("token", "");
                 synchronized (btLock) {
                     pendingBtSocket = null;
                     btSocket = sock;
@@ -2120,7 +2140,7 @@ public class MainActivity extends Activity {
                     btDeviceAddress = address.trim();
                 }
                 btConnecting.set(false);
-                notifyBtState(true, pcName, address.trim(), "");
+                notifyBtState(true, pcName, address.trim(), "", issuedToken);
 
                 // Reader loop for responses (e.g. clipboard_get)
                 String line;

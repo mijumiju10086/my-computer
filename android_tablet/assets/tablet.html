@@ -2132,13 +2132,22 @@
 
   // v2.2.0: Zero-Wi-Fi Bluetooth SPP Client Bridge (Android native RFCOMM + PC-first sorting + last-PC memory)
   const connectBtDevice = (address, name) => {
-    if (!token) {
-      showToast('请先通过 Wi-Fi 配对电脑一次以生成安全凭证');
-      return;
+    let authArg = token;
+    if (!authArg) {
+      let pin = ($('pinInput') && $('pinInput').value || '').trim().replace(/\D/g, '');
+      if (!/^\d{6}$/.test(pin)) {
+        const entered = window.prompt('首次无网蓝牙直连，请输入电脑端 6 位配对码：', '') || '';
+        pin = entered.trim().replace(/\D/g, '');
+      }
+      if (!/^\d{6}$/.test(pin)) {
+        showToast('请输入有效的 6 位配对码以完成首次蓝牙配对');
+        return;
+      }
+      authArg = 'PIN:' + pin;
     }
     vib(12);
-    showToast('正在通过蓝牙 SPP 连接 ' + (name || address) + '...');
-    window.AndroidBridge.connectBluetoothAsync(address, token);
+    showToast((authArg.startsWith('PIN:') ? '正在通过蓝牙配对并连接 ' : '正在通过蓝牙 SPP 连接 ') + (name || address) + '...');
+    window.AndroidBridge.connectBluetoothAsync(address, authArg);
   };
   const refreshBluetoothSection = () => {
     const sec = $('btSppSection');
@@ -2232,6 +2241,10 @@
       btSppConnected = !!st.connected;
       btSppName = st.name || '';
       if (btSppConnected) {
+        if (st.token && typeof st.token === 'string' && st.token.trim()) {
+          token = st.token.trim();
+          localStorage.setItem(KEY_TOKEN, token);
+        }
         authed = true;
         if (st.address) {
           localStorage.setItem('mc_last_bt_addr', String(st.address));
@@ -2242,14 +2255,16 @@
         }
         showToast(`蓝牙无网通道已连接：${btSppName}`);
       } else {
-        if (!lanConnected) {
-          authed = false;
-          setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
-        }
+        lanConnected = false;
+        authed = false;
+        setStatus('off', pcName ? ('未连接（上次：' + pcName + '）') : '未连接电脑');
         if (st.error) {
           showToast('蓝牙连接失败：' + st.error);
         } else {
           showToast('蓝牙无网通道已断开');
+        }
+        if (typeof detectAndAuth === 'function') {
+          detectAndAuth(true);
         }
       }
       refreshBluetoothSection();
@@ -2436,7 +2451,14 @@
       });
     } catch (_) {}
   };
-  $('btnRefreshFiles').addEventListener('click', () => { vib(10); loadFiles(); });
+  $('btnRefreshFiles').addEventListener('click', () => {
+    vib(10);
+    if (isBtOnlyMode()) {
+      showToast('蓝牙直连不支持文件列表，请改用 Wi-Fi 或 USB');
+      return;
+    }
+    loadFiles();
+  });
 
   let __uploadingToPc = false;
   const uploadSingleFileXhr = (targetUrl, file, idx, total) => new Promise((resolve) => {

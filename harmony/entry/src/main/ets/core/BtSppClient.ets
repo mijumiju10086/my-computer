@@ -21,6 +21,7 @@ export class BtSppClient {
   private onDisconnectCb: (() => void) | null = null;
   private handshakeResolver: ((res: string) => void) | null = null;
   private handshakeTimer: number = -1;
+  private handshakeCompleted: boolean = false;
   private readListener: ((data: ArrayBuffer) => void) | null = null;
 
   public setOnMessage(cb: ((line: string) => void) | null): void {
@@ -124,16 +125,37 @@ export class BtSppClient {
         clearTimeout(this.handshakeTimer);
         this.handshakeTimer = -1;
       }
+      let errMsg: string = 'ERR:蓝牙握手认证失败，请检查配对码或重新配对';
       try {
         const obj = JSON.parse(line) as Record<string, Object>;
         if (obj && obj['ok'] === true) {
-          resFn(`OK:${this.connectedName}`);
+          this.handshakeCompleted = true;
+          const pcName: string = typeof obj['pcName'] === 'string' && String(obj['pcName']).trim().length > 0
+            ? String(obj['pcName']).trim()
+            : this.connectedName;
+          this.connectedName = pcName;
+          const issuedTok: string = typeof obj['token'] === 'string' ? String(obj['token']).trim() : '';
+          if (issuedTok.length > 0) {
+            resFn(`OK_PAIR:${issuedTok}:${pcName}`);
+          } else {
+            resFn(`OK:${pcName}`);
+          }
           return;
+        }
+        if (obj && typeof obj['error'] === 'string') {
+          const code: string = String(obj['error']);
+          if (code === 'invalid_pin') {
+            errMsg = 'ERR:配对码错误，请核对电脑端 6 位配对码';
+          } else if (code === 'pair_rate_limited') {
+            errMsg = 'ERR:配对尝试过多，请稍后再试';
+          } else if (code === 'unauthorized') {
+            errMsg = 'ERR:设备凭证已失效，请输入电脑端 6 位配对码重新配对';
+          }
         }
       } catch (_e) {
       }
       this.disconnect();
-      resFn('ERR:蓝牙握手认证失败，请重新 Wi-Fi 配对');
+      resFn(errMsg);
       return;
     }
     if (this.onMessageCb !== null) {
@@ -144,7 +166,7 @@ export class BtSppClient {
     }
   }
 
-  public connect(address: string, name: string, token: string): Promise<string> {
+  public connect(address: string, name: string, token: string, pin: string = '', deviceName: string = ''): Promise<string> {
     return new Promise<string>(async (resolve) => {
       if (!this.isSupported()) {
         resolve('ERR:当前设备不支持蓝牙 SPP');
@@ -166,6 +188,7 @@ export class BtSppClient {
       }
       this.clientId = sockId;
       this.connected = true;
+      this.handshakeCompleted = false;
       this.connectedName = name.length > 0 ? name : address;
       this.connectedAddr = address;
       this.readBuf = '';
@@ -182,8 +205,27 @@ export class BtSppClient {
         }
       }, 4000);
 
-      const pingLine: string = JSON.stringify({ token: token, type: 'ping' }) + '\n';
-      const ok: boolean = this.sendRawLine(pingLine);
+      let handshakeLine: string = '';
+      if (token.trim().length > 0) {
+        handshakeLine = JSON.stringify({ token: token.trim(), type: 'ping' }) + '\n';
+      } else if (/^\d{6}$/.test(pin.trim())) {
+        handshakeLine = JSON.stringify({
+          type: 'pair',
+          pin: pin.trim(),
+          deviceName: deviceName.trim().length > 0 ? deviceName.trim() : 'HarmonyOS',
+          deviceType: 'phone'
+        }) + '\n';
+      } else {
+        if (this.handshakeTimer >= 0) {
+          clearTimeout(this.handshakeTimer);
+          this.handshakeTimer = -1;
+        }
+        this.handshakeResolver = null;
+        this.disconnect();
+        resolve('ERR:首次无网蓝牙直连请输入 6 位配对码');
+        return;
+      }
+      const ok: boolean = this.sendRawLine(handshakeLine);
       if (!ok) {
         if (this.handshakeTimer >= 0) {
           clearTimeout(this.handshakeTimer);
@@ -229,8 +271,9 @@ export class BtSppClient {
       clearTimeout(this.handshakeTimer);
       this.handshakeTimer = -1;
     }
-    const wasConnected: boolean = this.connected && this.handshakeResolver === null;
+    const wasConnected: boolean = this.connected && this.handshakeCompleted;
     this.handshakeResolver = null;
+    this.handshakeCompleted = false;
     const id: number = this.clientId;
     const listener = this.readListener;
     this.clientId = -1;
