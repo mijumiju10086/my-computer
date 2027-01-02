@@ -376,6 +376,27 @@ if (Test-Path $harmonyZipDist) {
 Write-Utf8NoBomAtomic -targetPath $ChecksumsPath -content (($sumEntries -join "`n") + "`n")
 Write-Host "  SHA256SUMS written atomically (UTF-8 no BOM + fsync): $ChecksumsPath ($($sumEntries.Count) entries)"
 
+# Archive any stray/legacy top-level files in dist/ so only the current 4 packages + SHA256SUMS.txt remain
+$AllowedDistFiles = @(
+    "MyComputer-v$Version-win64.zip",
+    "MyComputer-Setup-v$Version-win64.exe",
+    "MyComputer-v$Version-android.apk",
+    "MyComputer-v$Version-harmony-release.zip",
+    "SHA256SUMS.txt"
+)
+$ArchiveDir = Join-Path $DistDir "archive"
+$strayDistFiles = Get-ChildItem -LiteralPath $DistDir -File | Where-Object { $AllowedDistFiles -notcontains $_.Name }
+if ($strayDistFiles) {
+    if (-not (Test-Path -LiteralPath $ArchiveDir)) {
+        New-Item -ItemType Directory -Path $ArchiveDir -Force | Out-Null
+    }
+    foreach ($sf in $strayDistFiles) {
+        $dstArchive = Join-Path $ArchiveDir $sf.Name
+        Move-Item -LiteralPath $sf.FullName -Destination $dstArchive -Force
+        Write-Host "  Archived stray dist file: $($sf.Name) -> dist/archive/"
+    }
+}
+
 $InstalledDir = Join-Path $env:LOCALAPPDATA "Programs\MyComputer"
 if ((-not $NoSyncInstalled) -and (Test-Path $InstalledDir)) {
     Write-Host "[Sync] Updating installed app directory with full staging & rollback: $InstalledDir"

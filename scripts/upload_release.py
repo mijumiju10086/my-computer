@@ -64,6 +64,9 @@ def verify_checksums_file(dist_dir: pathlib.Path, asset_names: list[str]) -> Non
     missing = [n for n in expected_non_sum if n not in entries]
     if missing:
         raise RuntimeError(f"SHA256SUMS.txt missing entries: {', '.join(missing)}")
+    extra = [n for n in entries if n not in expected_non_sum]
+    if extra:
+        raise RuntimeError(f"SHA256SUMS.txt contains unwhitelisted entries: {', '.join(sorted(extra))}")
     for name in expected_non_sum:
         fp = dist_dir / name
         if not fp.is_file():
@@ -75,6 +78,18 @@ def verify_checksums_file(dist_dir: pathlib.Path, asset_names: list[str]) -> Non
         actual = h.hexdigest().upper()
         if actual != entries[name]:
             raise RuntimeError(f"SHA256 mismatch for {name}: expected {entries[name]}, got {actual}")
+
+
+def verify_dist_hygiene(dist_dir: pathlib.Path, allowed_names: list[str]) -> None:
+    if not dist_dir.is_dir():
+        raise RuntimeError(f"Missing dist directory: {dist_dir}")
+    allowed_set = set(allowed_names)
+    stray = sorted(p.name for p in dist_dir.iterdir() if p.is_file() and p.name not in allowed_set)
+    if stray:
+        raise RuntimeError(
+            "dist/ contains stray or legacy files outside the release whitelist "
+            f"(move them to dist/archive/): {', '.join(stray)}"
+        )
 
 
 def verify_git_release_state(root: pathlib.Path, ver: str) -> None:
@@ -126,7 +141,9 @@ def main() -> None:
     ]
     if not args.skip_git_check:
         verify_git_release_state(ROOT, ver)
-    verify_checksums_file(dist_dir, [name for name, _ in assets])
+    asset_names = [name for name, _ in assets]
+    verify_dist_hygiene(dist_dir, asset_names)
+    verify_checksums_file(dist_dir, asset_names)
 
     tok = _get_token()
 

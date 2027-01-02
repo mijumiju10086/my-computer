@@ -1306,6 +1306,75 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
                 f"{sig} must not hardcode plaintext http://${{this.hmPeerHost}}",
             )
 
+    def test_dist_hygiene_and_upload_release_whitelist(self) -> None:
+        """Pre-release audit MEDIUM: dist/ hygiene whitelist + build_release archival + upload_release gate."""
+        import hashlib
+        import importlib.util
+        import pathlib
+        import tempfile
+
+        spec = importlib.util.spec_from_file_location("upload_release_hygiene", REPO_ROOT / "scripts" / "upload_release.py")
+        ur = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ur)
+
+        ver = ur._read_version()
+        allowed = [
+            f"MyComputer-v{ver}-win64.zip",
+            f"MyComputer-Setup-v{ver}-win64.exe",
+            f"MyComputer-v{ver}-android.apk",
+            f"MyComputer-v{ver}-harmony-release.zip",
+            "SHA256SUMS.txt",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            td = pathlib.Path(tmp)
+            (td / "archive").mkdir()
+            (td / "archive" / "old.zip").write_bytes(b"old")
+            lines = []
+            for name in allowed:
+                if name == "SHA256SUMS.txt":
+                    continue
+                (td / name).write_bytes(name.encode("utf-8"))
+                lines.append(f"{hashlib.sha256(name.encode('utf-8')).hexdigest().upper()}  {name}")
+            (td / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            # Clean dist passes both hygiene and checksum gates
+            ur.verify_dist_hygiene(td, allowed)
+            ur.verify_checksums_file(td, allowed)
+
+            # Stray old-version zip or .app/.hap must be rejected
+            stray = td / "MyComputer-v2.2.3-win64.zip"
+            stray.write_bytes(b"stale")
+            with self.assertRaises(RuntimeError):
+                ur.verify_dist_hygiene(td, allowed)
+            stray.unlink()
+
+            stray_hap = td / "entry-default-signed.hap"
+            stray_hap.write_bytes(b"hap")
+            with self.assertRaises(RuntimeError):
+                ur.verify_dist_hygiene(td, allowed)
+            stray_hap.unlink()
+
+            # Extra unwhitelisted entry in SHA256SUMS.txt must be rejected
+            extra_hash = hashlib.sha256(b"extra").hexdigest().upper()
+            (td / "SHA256SUMS.txt").write_text(
+                "\n".join(lines + [f"{extra_hash}  MyComputer-v2.2.3-win64.zip"]) + "\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError):
+                ur.verify_checksums_file(td, allowed)
+
+        # Static checks on build_release.ps1 and upload_release.py
+        build_ps1 = (REPO_ROOT / "scripts" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("$AllowedDistFiles", build_ps1)
+        self.assertIn("Archived stray dist file", build_ps1)
+        upload_py = (REPO_ROOT / "scripts" / "upload_release.py").read_text(encoding="utf-8")
+        self.assertIn("verify_dist_hygiene(dist_dir, asset_names)", upload_py)
+
+        # Live repo dist/ hygiene gate when SHA256SUMS.txt exists
+        repo_dist = REPO_ROOT / "dist"
+        if (repo_dist / "SHA256SUMS.txt").is_file():
+            ur.verify_dist_hygiene(repo_dist, allowed)
+
 
 if __name__ == "__main__":
     unittest.main()
