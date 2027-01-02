@@ -29,6 +29,12 @@ export interface ClipboardSnapshot {
   seq: number;
 }
 
+export interface PinnedTlsHttpResponse {
+  responseCode: number;
+  text: string;
+  bodyBytes: ArrayBuffer;
+}
+
 interface PairRequest {
   pin?: string;
   name?: string;
@@ -415,6 +421,213 @@ export class LinkServer {
       }
     }
     return statusCode;
+  }
+
+  private findHttpHeaderEnd(buf: Uint8Array): number {
+    for (let i = 0; i + 3 < buf.length; i++) {
+      if (buf[i] === 0x0d && buf[i + 1] === 0x0a && buf[i + 2] === 0x0d && buf[i + 3] === 0x0a) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  private concatChunks(chunks: Uint8Array[], totalLen: number): Uint8Array {
+    const out: Uint8Array = new Uint8Array(totalLen);
+    let offset: number = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      out.set(chunks[i], offset);
+      offset += chunks[i].length;
+    }
+    return out;
+  }
+
+  public async requestPinnedTlsHttp(
+    host: string,
+    port: number,
+    expectedFp: string,
+    method: string,
+    path: string,
+    token: string,
+    extraHeaders: Record<string, string>,
+    body: string | ArrayBuffer | null,
+    timeoutMs: number = 5000,
+    expectBinary: boolean = false
+  ): Promise<PinnedTlsHttpResponse> {
+    const cleanHost: string = host.trim();
+    const cleanPort: number = Math.floor(port);
+    const cleanFp: string = (expectedFp || '').replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+    const cleanToken: string = token.trim();
+    if (cleanHost.length === 0 || cleanPort <= 0 || cleanPort > 65535 || cleanFp.length !== 64 || cleanToken.length === 0) {
+      throw new Error('invalid pinned TLS request parameters');
+    }
+    const tlsSock: socket.TLSSocket = socket.constructTLSSocketInstance();
+    try {
+      await tlsSock.bind({ address: '0.0.0.0', port: 0, family: 1 });
+      await tlsSock.connect({
+        address: { address: cleanHost, port: cleanPort, family: 1 },
+        secureOptions: {
+          protocols: [socket.Protocol.TLSv12, socket.Protocol.TLSv13]
+        },
+        skipRemoteValidation: true
+      });
+      const remoteCert = await tlsSock.getRemoteCertificate();
+      if (!remoteCert || !remoteCert.data || remoteCert.data.length === 0) {
+        throw new Error('remote Harmony TLS cert missing');
+      }
+      const derBytes: Uint8Array = this.extractCertDerBytes(remoteCert.data);
+      const actualFp: string = derBytes.length > 0 ? this.bytesToHexLower(sha256Bytes(derBytes)) : '';
+      if (!this.constantTimeHexEqual(actualFp, cleanFp)) {
+        throw new Error('remote Harmony TLS cert fingerprint mismatch');
+      }
+
+      let bodyBytes: Uint8Array | null = null;
+      if (typeof body === 'string') {
+        bodyBytes = this.utf8Encoder.encodeInto(body);
+      } else if (body instanceof ArrayBuffer) {
+        bodyBytes = new Uint8Array(body);
+      }
+
+      let headerLines: string =
+        `${method} ${path} HTTP/1.1\r\n` +
+        `Host: ${cleanHost}:${cleanPort}\r\n` +
+        `X-MyComputer-Token: ${cleanToken}\r\n`;
+      const headerKeys: string[] = Object.keys(extraHeaders);
+      for (let i = 0; i < headerKeys.length; i++) {
+        const k: string = headerKeys[i];
+        headerLines += `${k}: ${extraHeaders[k]}\r\n`;
+      }
+      if (bodyBytes !== null) {
+        headerLines += `Content-Length: ${bodyBytes.length}\r\n`;
+      }
+      headerLines += `Connection: close\r\n\r\n`;
+
+      const respPromise: Promise<PinnedTlsHttpResponse> = new Promise<PinnedTlsHttpResponse>((resolve, reject) => {
+        let settled: boolean = false;
+        const chunks: Uint8Array[] = [];
+        let totalLen: number = 0;
+        let headerEnd: number = -1;
+        let statusCode: number = 0;
+        let contentLen: number = -1;
+        let timer: number = 0;
+
+        const buildResult = (): PinnedTlsHttpResponse => {
+          const all: Uint8Array = this.concatChunks(chunks, totalLen);
+          const hEnd: number = headerEnd >= 0 ? headerEnd : this.findHttpHeaderEnd(all);
+          if (hEnd < 0) {
+            return { responseCode: statusCode, text: '', bodyBytes: new ArrayBuffer(0) };
+          }
+          const headerText: string = this.utf8Decoder.decodeToString(all.subarray(0, hEnd));
+          if (statusCode === 0) {
+            const firstNl: number = headerText.indexOf('\r\n');
+            const statusLine: string = firstNl > 0 ? headerText.substring(0, firstNl) : headerText;
+            const sm: RegExpMatchArray | null = statusLine.match(/HTTP\/\d\.\d\s+(\d{3})/);
+            statusCode = sm ? parseInt(sm[1], 10) : 0;
+          }
+          const bodyStart: number = hEnd + 4;
+          const bodyEnd: number = (contentLen >= 0 && bodyStart + contentLen <= all.length)
+            ? (bodyStart + contentLen)
+            : all.length;
+          const slice: Uint8Array = all.slice(bodyStart, bodyEnd);
+          const bodyBuf: ArrayBuffer = slice.buffer.slice(slice.byteOffset, slice.byteOffset + slice.byteLength);
+          const text: string = expectBinary ? '' : this.utf8Decoder.decodeToString(slice);
+          return { responseCode: statusCode, text: text, bodyBytes: bodyBuf };
+        };
+
+        const finishOk = (): void => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(buildResult());
+          }
+        };
+
+        const finishErr = (err: Error): void => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(err);
+          }
+        };
+
+        const resetTimer = (): void => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            finishErr(new Error('pinned TLS HTTP timeout'));
+          }, timeoutMs > 0 ? timeoutMs : 5000);
+        };
+
+        resetTimer();
+        tlsSock.on('message', (info: socket.SocketMessageInfo) => {
+          if (settled) {
+            return;
+          }
+          resetTimer();
+          const part: Uint8Array = new Uint8Array(info.message);
+          if (part.length === 0) {
+            return;
+          }
+          chunks.push(part);
+          totalLen += part.length;
+          if (headerEnd < 0) {
+            const merged: Uint8Array = this.concatChunks(chunks, totalLen);
+            const idx: number = this.findHttpHeaderEnd(merged);
+            if (idx >= 0) {
+              headerEnd = idx;
+              const hText: string = this.utf8Decoder.decodeToString(merged.subarray(0, idx));
+              const firstNl: number = hText.indexOf('\r\n');
+              const statusLine: string = firstNl > 0 ? hText.substring(0, firstNl) : hText;
+              const sm: RegExpMatchArray | null = statusLine.match(/HTTP\/\d\.\d\s+(\d{3})/);
+              statusCode = sm ? parseInt(sm[1], 10) : 0;
+              const clm: RegExpMatchArray | null = hText.match(/\r\nContent-Length:\s*(\d+)/i);
+              if (clm) {
+                contentLen = parseInt(clm[1], 10);
+              }
+            }
+          }
+          if (headerEnd >= 0 && contentLen >= 0 && totalLen >= headerEnd + 4 + contentLen) {
+            finishOk();
+          }
+        });
+        tlsSock.on('close', () => {
+          if (totalLen > 0) {
+            finishOk();
+          } else {
+            finishErr(new Error('pinned TLS socket closed without response'));
+          }
+        });
+        tlsSock.on('error', () => {
+          finishErr(new Error('pinned TLS socket error'));
+        });
+
+        const sendAll = async (): Promise<void> => {
+          await tlsSock.send(headerLines);
+          if (bodyBytes !== null && bodyBytes.length > 0) {
+            const chunkSize: number = 65536;
+            for (let off = 0; off < bodyBytes.length; off += chunkSize) {
+              const end: number = Math.min(off + chunkSize, bodyBytes.length);
+              const sub: Uint8Array = bodyBytes.subarray(off, end);
+              const buf: ArrayBuffer = sub.buffer.slice(sub.byteOffset, sub.byteOffset + sub.byteLength);
+              await tlsSock.send(buf);
+              resetTimer();
+            }
+          }
+        };
+        sendAll().catch((se: Object) => {
+          finishErr(new Error(`pinned TLS send failed: ${String(se)}`));
+        });
+      });
+
+      return await respPromise;
+    } finally {
+      try {
+        tlsSock.off('message');
+        tlsSock.off('close');
+        tlsSock.off('error');
+        tlsSock.close().catch(() => {});
+      } catch (_ce) {
+      }
+    }
   }
 
   private postRemoteHarmonyCmd(cmdJson: string, onDone?: () => void, retriesLeft: number = 0): void {

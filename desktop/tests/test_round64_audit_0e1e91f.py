@@ -1257,6 +1257,55 @@ class TestRound64Audit0e1e91f(unittest.TestCase):
         self.assertIn("CTRL_TLS_STREAM_PORT = 19816", srv_src)
         self.assertIn("connect_pinned_tls_socket(connect_host, ctrl_port, tls_fp", srv_src)
 
+    def test_wave6_harmony_peer_direct_endpoints_pinned_tls(self) -> None:
+        """Wave 6 MEDIUM fix: all 6 Harmony-to-Harmony direct endpoints route via pinned TLS + 426 upgrade."""
+        ls_src = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "core" / "LinkServer.ets").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("export interface PinnedTlsHttpResponse", ls_src)
+        self.assertIn("public async requestPinnedTlsHttp(", ls_src)
+        req_idx = ls_src.index("public async requestPinnedTlsHttp(")
+        req_body = ls_src[req_idx:req_idx + 4500]
+        self.assertIn("getRemoteCertificate()", req_body)
+        self.assertIn("constantTimeHexEqual(actualFp, cleanFp)", req_body)
+        self.assertLess(
+            req_body.index("constantTimeHexEqual(actualFp, cleanFp)"),
+            req_body.index("X-MyComputer-Token:"),
+        )
+
+        idx_src = (REPO_ROOT / "harmony" / "entry" / "src" / "main" / "ets" / "pages" / "Index.ets").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("private async requestHarmonyPeer(", idx_src)
+        helper_idx = idx_src.index("private async requestHarmonyPeer(")
+        ring_idx = idx_src.index("private async ringHarmonyPeer(")
+        helper_body = idx_src[helper_idx:ring_idx]
+        self.assertIn("this.hmPeerTlsPort > 0 && this.hmPeerTlsSha256.length === 64", helper_body)
+        self.assertIn("this.server.requestPinnedTlsHttp(", helper_body)
+        self.assertIn("resp.responseCode === 426", helper_body)
+        self.assertIn("refreshHarmonyPeerTlsFromInfo()", helper_body)
+
+        # None of the 6 Harmony peer business methods may hardcode plaintext http://${this.hmPeerHost}
+        six_methods = [
+            "private async ringHarmonyPeer(",
+            "private async pullHarmonyPeerClipboard(",
+            "private async pushHarmonyPeerClipboard(",
+            "private async refreshHarmonyPeerFiles(",
+            "private async downloadHarmonyPeerFile(",
+            "private async sendFileToHarmonyPeer(",
+        ]
+        end_marker = idx_src.index("private refreshBtDevices(")
+        for i, sig in enumerate(six_methods):
+            start = idx_src.index(sig)
+            end = idx_src.index(six_methods[i + 1]) if i + 1 < len(six_methods) else end_marker
+            body = idx_src[start:end]
+            self.assertIn("this.requestHarmonyPeer(", body, f"{sig} must use requestHarmonyPeer")
+            self.assertNotIn(
+                "http://${this.hmPeerHost}",
+                body,
+                f"{sig} must not hardcode plaintext http://${{this.hmPeerHost}}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

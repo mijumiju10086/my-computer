@@ -14,7 +14,7 @@ import { PairingManager, PairedPeer } from '../core/PairingManager';
 import { RingManager } from '../core/RingManager';
 import { KeepAliveManager } from '../core/KeepAliveManager';
 import { LanDiscovery, DiscoveredPc } from '../core/LanDiscovery';
-import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT } from '../core/LinkServer';
+import { LinkServer, SharedFileItem, DEFAULT_HTTP_PORT, PinnedTlsHttpResponse } from '../core/LinkServer';
 import { BtSppClient, BtDeviceItem } from '../core/BtSppClient';
 import { UinputInjector, UinputStatus } from '../core/UinputInjector';
 import { AccelMouseTracker, GyroMouseTracker, ImuMouseTelemetry } from '../core/ImuMouseTracker';
@@ -1727,28 +1727,171 @@ struct Index {
     }
   }
 
+  private persistHarmonyPeerTls(port: number, fp: string): boolean {
+    const cleanPort: number = Math.floor(port);
+    const cleanFp: string = (fp || '').replace(/[^a-fA-F0-9]/g, '').toLowerCase();
+    if (cleanPort <= 0 || cleanPort > 65535 || cleanFp.length !== 64) {
+      return false;
+    }
+    this.hmPeerTlsPort = cleanPort;
+    this.hmPeerTlsSha256 = cleanFp;
+    if (this.themePrefs) {
+      try {
+        this.themePrefs.putSync('hmPeerTlsPort', this.hmPeerTlsPort);
+        this.themePrefs.putSync('hmPeerTlsSha256', this.hmPeerTlsSha256);
+        this.themePrefs.flush();
+      } catch (_pe) {
+      }
+    }
+    if (this.hmControlActive) {
+      this.server.setRemoteHarmonyControl(
+        this.hmPeerHost,
+        this.hmPeerToken,
+        this.hmControlActive,
+        this.hmPeerTlsPort,
+        this.hmPeerTlsSha256
+      );
+    }
+    return true;
+  }
+
+  private async refreshHarmonyPeerTlsFromInfo(): Promise<boolean> {
+    if (this.hmPeerHost.length === 0) {
+      return false;
+    }
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/info`, {
+        method: http.RequestMethod.GET,
+        usingProxy: false,
+        connectTimeout: 2500,
+        readTimeout: 3000
+      });
+      if (resp.responseCode === 200) {
+        const parsed: Record<string, Object> = JSON.parse(String(resp.result ?? '{}')) as Record<string, Object>;
+        const advPort: number = typeof parsed['tlsPort'] === 'number' ? Math.floor(parsed['tlsPort'] as number) : 0;
+        const advFp: string = typeof parsed['tlsCertSha256'] === 'string' ? (parsed['tlsCertSha256'] as string) : '';
+        return this.persistHarmonyPeerTls(advPort, advFp);
+      }
+    } catch (_e) {
+    } finally {
+      req.destroy();
+    }
+    return false;
+  }
+
+  private async requestHarmonyPeer(
+    method: http.RequestMethod,
+    path: string,
+    extraHeaders: Record<string, string>,
+    body: string | ArrayBuffer | null,
+    connectTimeoutMs: number = 4000,
+    readTimeoutMs: number = 5000,
+    expectBinary: boolean = false
+  ): Promise<PinnedTlsHttpResponse> {
+    const methodStr: string = method === http.RequestMethod.POST ? 'POST' : 'GET';
+    if (this.hmPeerTlsPort > 0 && this.hmPeerTlsSha256.length === 64) {
+      // Never downgrade to plaintext 19810 once Harmony peer TLS is pinned/locked
+      return await this.server.requestPinnedTlsHttp(
+        this.hmPeerHost,
+        this.hmPeerTlsPort,
+        this.hmPeerTlsSha256,
+        methodStr,
+        path,
+        this.hmPeerToken,
+        extraHeaders,
+        body,
+        readTimeoutMs,
+        expectBinary
+      );
+    }
+    const req: http.HttpRequest = http.createHttp();
+    try {
+      const reqHeaders: Record<string, string> = {
+        'X-MyComputer-Token': this.hmPeerToken
+      };
+      const keys: string[] = Object.keys(extraHeaders);
+      for (let i = 0; i < keys.length; i++) {
+        const k: string = keys[i];
+        reqHeaders[k] = extraHeaders[k];
+      }
+      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}${path}`, {
+        method: method,
+        header: reqHeaders,
+        extraData: body !== null ? body : undefined,
+        expectDataType: expectBinary ? http.HttpDataType.ARRAY_BUFFER : http.HttpDataType.STRING,
+        usingProxy: false,
+        connectTimeout: connectTimeoutMs,
+        readTimeout: readTimeoutMs
+      });
+      if (resp.responseCode === 426) {
+        let upgraded: boolean = false;
+        try {
+          let bodyText: string = '';
+          if (typeof resp.result === 'string') {
+            bodyText = resp.result;
+          } else if (resp.result instanceof ArrayBuffer) {
+            const bytes: Uint8Array = new Uint8Array(resp.result);
+            const lim: number = Math.min(bytes.length, 4096);
+            for (let bi = 0; bi < lim; bi++) {
+              bodyText += String.fromCharCode(bytes[bi]);
+            }
+          }
+          if (bodyText.length > 0) {
+            const parsed: Record<string, Object> = JSON.parse(bodyText) as Record<string, Object>;
+            const advPort: number = typeof parsed['tlsPort'] === 'number' ? Math.floor(parsed['tlsPort'] as number) : 0;
+            const advFp: string = typeof parsed['tlsCertSha256'] === 'string' ? (parsed['tlsCertSha256'] as string) : '';
+            upgraded = this.persistHarmonyPeerTls(advPort, advFp);
+          }
+        } catch (_pe) {
+        }
+        if (!upgraded) {
+          upgraded = await this.refreshHarmonyPeerTlsFromInfo();
+        }
+        if (upgraded && this.hmPeerTlsPort > 0 && this.hmPeerTlsSha256.length === 64) {
+          return await this.server.requestPinnedTlsHttp(
+            this.hmPeerHost,
+            this.hmPeerTlsPort,
+            this.hmPeerTlsSha256,
+            methodStr,
+            path,
+            this.hmPeerToken,
+            extraHeaders,
+            body,
+            readTimeoutMs,
+            expectBinary
+          );
+        }
+      }
+      if (expectBinary) {
+        const buf: ArrayBuffer = resp.result instanceof ArrayBuffer ? resp.result : new ArrayBuffer(0);
+        return { responseCode: resp.responseCode, text: '', bodyBytes: buf };
+      }
+      return { responseCode: resp.responseCode, text: String(resp.result ?? ''), bodyBytes: new ArrayBuffer(0) };
+    } finally {
+      req.destroy();
+    }
+  }
+
   private async ringHarmonyPeer(action: string): Promise<void> {
     if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0 || this.hmPeerBusy) {
       return;
     }
     this.hmPeerBusy = true;
-    const req: http.HttpRequest = http.createHttp();
     try {
-      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/ring`, {
-        method: http.RequestMethod.POST,
-        header: {
-          'Content-Type': 'application/json',
-          'X-MyComputer-Token': this.hmPeerToken
-        },
-        extraData: JSON.stringify({
+      const resp: PinnedTlsHttpResponse = await this.requestHarmonyPeer(
+        http.RequestMethod.POST,
+        '/api/ring',
+        { 'Content-Type': 'application/json' },
+        JSON.stringify({
           action: action,
           duration: 25,
           silent: this.ringSilentDefault
         }),
-        usingProxy: false,
-        connectTimeout: 3500,
-        readTimeout: 4500
-      });
+        3500,
+        4500,
+        false
+      );
       if (resp.responseCode === 200) {
         this.hmPeerMsg = action === 'stop'
           ? '已停止对方响铃查找'
@@ -1760,7 +1903,6 @@ struct Index {
     } catch (_e) {
       this.hmPeerMsg = '无法连接对方鸿蒙设备';
     } finally {
-      req.destroy();
       this.hmPeerBusy = false;
     }
   }
@@ -1771,17 +1913,18 @@ struct Index {
     }
     this.hmPeerBusy = true;
     this.hmPeerMsg = '正在拉取对方剪贴板...';
-    const req: http.HttpRequest = http.createHttp();
     try {
-      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/clipboard/latest`, {
-        method: http.RequestMethod.GET,
-        header: { 'X-MyComputer-Token': this.hmPeerToken },
-        usingProxy: false,
-        connectTimeout: 4000,
-        readTimeout: 5000
-      });
+      const resp: PinnedTlsHttpResponse = await this.requestHarmonyPeer(
+        http.RequestMethod.GET,
+        '/api/clipboard/latest',
+        {},
+        null,
+        4000,
+        5000,
+        false
+      );
       if (resp.responseCode === 200) {
-        const parsed: HarmonyClipResp = JSON.parse(String(resp.result ?? '{}')) as HarmonyClipResp;
+        const parsed: HarmonyClipResp = JSON.parse(resp.text || '{}') as HarmonyClipResp;
         const txt: string = parsed.text ?? '';
         if (txt.length === 0) {
           this.hmPeerMsg = '对方剪贴板为空';
@@ -1802,7 +1945,6 @@ struct Index {
     } catch (_e) {
       this.hmPeerMsg = '无法连接对方鸿蒙设备';
     } finally {
-      req.destroy();
       this.hmPeerBusy = false;
     }
   }
@@ -1813,7 +1955,6 @@ struct Index {
     }
     this.hmPeerBusy = true;
     this.hmPeerMsg = '正在发送本机剪贴板...';
-    const req: http.HttpRequest = http.createHttp();
     try {
       let txt: string = this.lastClipboard;
       try {
@@ -1829,17 +1970,15 @@ struct Index {
         this.hmPeerMsg = '本机剪贴板为空';
         return;
       }
-      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/clipboard`, {
-        method: http.RequestMethod.POST,
-        header: {
-          'X-MyComputer-Token': this.hmPeerToken,
-          'Content-Type': 'application/json'
-        },
-        extraData: JSON.stringify({ text: txt }),
-        usingProxy: false,
-        connectTimeout: 4000,
-        readTimeout: 5000
-      });
+      const resp: PinnedTlsHttpResponse = await this.requestHarmonyPeer(
+        http.RequestMethod.POST,
+        '/api/clipboard',
+        { 'Content-Type': 'application/json' },
+        JSON.stringify({ text: txt }),
+        4000,
+        5000,
+        false
+      );
       if (resp.responseCode === 200) {
         this.hmPeerMsg = `已发送到对方剪贴板（${txt.length} 字）`;
         this.hapticBubble('click');
@@ -1851,7 +1990,6 @@ struct Index {
     } catch (_e) {
       this.hmPeerMsg = '无法连接对方鸿蒙设备';
     } finally {
-      req.destroy();
       this.hmPeerBusy = false;
     }
   }
@@ -1860,17 +1998,18 @@ struct Index {
     if (this.hmPeerHost.length === 0 || this.hmPeerToken.length === 0) {
       return;
     }
-    const req: http.HttpRequest = http.createHttp();
     try {
-      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/list`, {
-        method: http.RequestMethod.GET,
-        header: { 'X-MyComputer-Token': this.hmPeerToken },
-        usingProxy: false,
-        connectTimeout: 4000,
-        readTimeout: 5000
-      });
+      const resp: PinnedTlsHttpResponse = await this.requestHarmonyPeer(
+        http.RequestMethod.GET,
+        '/api/files/list',
+        {},
+        null,
+        4000,
+        5000,
+        false
+      );
       if (resp.responseCode === 200) {
-        const parsed: HarmonyFilesResp = JSON.parse(String(resp.result ?? '{}')) as HarmonyFilesResp;
+        const parsed: HarmonyFilesResp = JSON.parse(resp.text || '{}') as HarmonyFilesResp;
         this.hmPeerFiles = Array.isArray(parsed.files) ? parsed.files : [];
         this.hmPeerMsg = this.hmPeerFiles.length > 0
           ? `对方共有 ${this.hmPeerFiles.length} 个共享文件`
@@ -1882,8 +2021,6 @@ struct Index {
       }
     } catch (_e) {
       this.hmPeerMsg = '无法连接对方鸿蒙设备';
-    } finally {
-      req.destroy();
     }
   }
 
@@ -1893,23 +2030,23 @@ struct Index {
     }
     this.hmPeerBusy = true;
     this.hmPeerMsg = `正在下载：${name}`;
-    const req: http.HttpRequest = http.createHttp();
     let dstFile: fileIo.File | null = null;
     try {
       const enc: string = encodeURIComponent(name);
-      const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/download?name=${enc}`, {
-        method: http.RequestMethod.GET,
-        header: { 'X-MyComputer-Token': this.hmPeerToken },
-        expectDataType: http.HttpDataType.ARRAY_BUFFER,
-        usingProxy: false,
-        connectTimeout: 5000,
-        readTimeout: 60000
-      });
-      if (resp.responseCode === 200 && resp.result instanceof ArrayBuffer) {
+      const resp: PinnedTlsHttpResponse = await this.requestHarmonyPeer(
+        http.RequestMethod.GET,
+        `/api/files/download?name=${enc}`,
+        {},
+        null,
+        5000,
+        60000,
+        true
+      );
+      if (resp.responseCode === 200 && resp.bodyBytes.byteLength >= 0) {
         const cleanName: string = name.replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').trim() || `file_${Date.now()}`;
         const dest: string = `${this.server.getFilesDir()}/${cleanName}`;
         dstFile = await fileIo.open(dest, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
-        await fileIo.write(dstFile.fd, resp.result);
+        await fileIo.write(dstFile.fd, resp.bodyBytes);
         this.sharedFiles = this.server.listFiles();
         this.server.notifyFilesChanged();
         this.hmPeerMsg = `已下载到本地共享目录：${cleanName}`;
@@ -1926,7 +2063,6 @@ struct Index {
         } catch (_ce) {
         }
       }
-      req.destroy();
       this.hmPeerBusy = false;
     }
   }
@@ -1953,7 +2089,6 @@ struct Index {
         }
         this.hmPeerMsg = `正在发送 (${i + 1}/${uris.length})：${fname}`;
         let srcFile: fileIo.File | null = null;
-        const req: http.HttpRequest = http.createHttp();
         try {
           srcFile = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
           const stat: fileIo.Stat = await fileIo.stat(srcFile.fd);
@@ -1971,18 +2106,18 @@ struct Index {
             }
             off += n;
           }
-          const resp: http.HttpResponse = await req.request(`http://${this.hmPeerHost}:${DEFAULT_HTTP_PORT}/api/files/upload`, {
-            method: http.RequestMethod.POST,
-            header: {
-              'X-MyComputer-Token': this.hmPeerToken,
+          const resp: PinnedTlsHttpResponse = await this.requestHarmonyPeer(
+            http.RequestMethod.POST,
+            '/api/files/upload',
+            {
               'X-Filename': encodeURIComponent(fname),
               'Content-Type': 'application/octet-stream'
             },
-            extraData: buf,
-            usingProxy: false,
-            connectTimeout: 5000,
-            readTimeout: 60000
-          });
+            buf,
+            5000,
+            60000,
+            false
+          );
           if (resp.responseCode >= 200 && resp.responseCode < 300) {
             okCount++;
           }
@@ -1994,7 +2129,6 @@ struct Index {
             } catch (_ce) {
             }
           }
-          req.destroy();
         }
       }
       this.hmPeerMsg = okCount === uris.length

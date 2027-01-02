@@ -1021,7 +1021,8 @@ class PivotLinkIntegrationTest(unittest.TestCase):
                         req_count += 1
                         window = "\n".join(lines[i : i + 18])
                         self.assertIn("usingProxy: false", window, f"{fn}:L{i+1} missing usingProxy: false")
-        self.assertGreaterEqual(req_count, 12)
+        # 6 Harmony peer endpoints were consolidated into requestHarmonyPeer (pinned TLS + 426 fallback)
+        self.assertGreaterEqual(req_count, 8)
 
         with open(os.path.join(ets_root, "core", "UinputInjector.ets"), "r", encoding="utf-8") as f:
             ui_ets = f.read()
