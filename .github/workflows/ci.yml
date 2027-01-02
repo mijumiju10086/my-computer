@@ -256,17 +256,25 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: which xcodegen || brew install xcodegen
 
-      - name: Generate Xcode project and compile unsigned iOS Simulator build
+      - name: Generate Xcode project and compile unsigned iOS build
         working-directory: ios
         run: |
           xcodegen generate
           xcodebuild \
             -project MyComputeriOS.xcodeproj \
             -scheme MyComputeriOS \
-            -destination 'generic/platform=iOS Simulator' \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
             -configuration Release \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             build
+          APP_DIR="build/Build/Products/Release-iphoneos/MyComputeriOS.app"
+          test -d "$APP_DIR"
+          test -f "$APP_DIR/Info.plist"
+          test -f "$APP_DIR/MyComputeriOS"
+          test -f "$APP_DIR/Web/tablet.html"
+          test -f "$APP_DIR/Web/tablet.css"
+          echo "Verified built iOS app bundle at $APP_DIR"

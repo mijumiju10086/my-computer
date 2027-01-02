@@ -39,10 +39,7 @@
 	<key>NSMotionUsageDescription</key>
 	<string>用于 iPhone 空中飞鼠（测试）功能，通过陀螺仪与加速度计控制 Windows 电脑光标。</string>
 	<key>UILaunchScreen</key>
-	<dict>
-		<key>UIColorName</key>
-		<string></string>
-	</dict>
+	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
 		<string>arm64</string>

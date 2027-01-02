@@ -148,6 +148,181 @@ final class PinnedSessionManager: NSObject, URLSessionDelegate {
         task.resume()
     }
 
+    func nativeFetchBinary(
+        urlString: String,
+        method: String,
+        headers: [String: String],
+        base64Body: String?,
+        timeoutMs: Int,
+        completion: @escaping (_ status: Int, _ ok: Bool, _ base64: String, _ error: String) -> Void
+    ) {
+        guard LanUrlPolicy.isAllowedLanHttpUrl(urlString), let url = URL(string: urlString) else {
+            completion(0, false, "", "blocked_non_lan_url")
+            return
+        }
+        let host = (url.host ?? "").lowercased()
+        let scheme = (url.scheme ?? "").lowercased()
+        let path = url.path
+        if scheme == "http" && isHostTlsLocked(host) && path != "/api/info" && path != "/api/pair" {
+            completion(0, false, "", "tls_downgrade_blocked")
+            return
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = method.isEmpty ? "GET" : method.uppercased()
+        req.timeoutInterval = max(2.0, min(120.0, Double(timeoutMs) / 1000.0))
+        for (k, v) in headers {
+            if k.lowercased() == "host" || k.lowercased() == "content-length" { continue }
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        if let b64 = base64Body, !b64.isEmpty, req.httpMethod != "GET" && req.httpMethod != "HEAD" {
+            req.httpBody = Data(base64Encoded: b64)
+        }
+
+        let task = session.dataTask(with: req) { data, response, err in
+            if let err = err {
+                completion(0, false, "", err.localizedDescription)
+                return
+            }
+            guard let httpResp = response as? HTTPURLResponse else {
+                completion(0, false, "", "invalid_http_response")
+                return
+            }
+            let ok = (200...299).contains(httpResp.statusCode)
+            let b64Out = (ok && data != nil) ? (data!.base64EncodedString()) : ""
+            completion(httpResp.statusCode, ok, b64Out, ok ? "" : "http_\(httpResp.statusCode)")
+        }
+        task.resume()
+    }
+
+    func uploadFile(
+        baseUrl: String,
+        token: String,
+        fileUrl: URL,
+        completion: @escaping (_ ok: Bool, _ status: Int, _ error: String) -> Void
+    ) {
+        let trimmedBase = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        let fname = fileUrl.lastPathComponent.isEmpty ? "file.bin" : fileUrl.lastPathComponent
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#")
+        let encodedName = fname.addingPercentEncoding(withAllowedCharacters: allowed) ?? fname
+        let targetStr = "\(trimmedBase)/api/upload?name=\(encodedName)"
+        guard LanUrlPolicy.isAllowedLanHttpUrl(targetStr), let url = URL(string: targetStr) else {
+            completion(false, 0, "blocked_non_lan_url")
+            return
+        }
+        let host = (url.host ?? "").lowercased()
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "http" && isHostTlsLocked(host) {
+            completion(false, 0, "tls_downgrade_blocked")
+            return
+        }
+
+        let hasAccess = fileUrl.startAccessingSecurityScopedResource()
+        defer {
+            if hasAccess { fileUrl.stopAccessingSecurityScopedResource() }
+        }
+        let fileData: Data
+        do {
+            fileData = try Data(contentsOf: fileUrl, options: [.mappedIfSafe])
+        } catch {
+            completion(false, 0, "read_file_failed: \(error.localizedDescription)")
+            return
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 300.0
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Tablet-Token")
+            req.setValue(token, forHTTPHeaderField: "X-MyComputer-Token")
+        }
+
+        let task = session.uploadTask(with: req, from: fileData) { data, response, err in
+            if let err = err {
+                completion(false, 0, err.localizedDescription)
+                return
+            }
+            guard let httpResp = response as? HTTPURLResponse else {
+                completion(false, 0, "invalid_http_response")
+                return
+            }
+            let status = httpResp.statusCode
+            guard (200...299).contains(status) else {
+                completion(false, status, "HTTP \(status)")
+                return
+            }
+            if let data = data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let okFlag = obj["ok"] as? Bool, !okFlag {
+                let msg = (obj["error"] as? String) ?? "server_rejected"
+                completion(false, status, msg)
+                return
+            }
+            completion(true, status, "")
+        }
+        task.resume()
+    }
+
+    func downloadFile(
+        urlString: String,
+        token: String,
+        filename: String,
+        completion: @escaping (_ localUrl: URL?, _ error: String) -> Void
+    ) {
+        guard LanUrlPolicy.isAllowedLanHttpUrl(urlString), let url = URL(string: urlString) else {
+            completion(nil, "blocked_non_lan_url")
+            return
+        }
+        let host = (url.host ?? "").lowercased()
+        let scheme = (url.scheme ?? "").lowercased()
+        if scheme == "http" && isHostTlsLocked(host) {
+            completion(nil, "tls_downgrade_blocked")
+            return
+        }
+
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 180.0
+        if !token.isEmpty {
+            req.setValue(token, forHTTPHeaderField: "X-Tablet-Token")
+            req.setValue(token, forHTTPHeaderField: "X-MyComputer-Token")
+        }
+
+        let safeName = (filename as NSString).lastPathComponent
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+        let finalName = safeName.isEmpty ? "download.bin" : safeName
+
+        let task = session.downloadTask(with: req) { tempUrl, response, err in
+            if let err = err {
+                completion(nil, err.localizedDescription)
+                return
+            }
+            guard let httpResp = response as? HTTPURLResponse,
+                  (200...299).contains(httpResp.statusCode),
+                  let tempUrl = tempUrl else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                completion(nil, "HTTP \(code)")
+                return
+            }
+            let dst = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mc_dl_\(UUID().uuidString)_\(finalName)")
+            do {
+                if FileManager.default.fileExists(atPath: dst.path) {
+                    try FileManager.default.removeItem(at: dst)
+                }
+                try FileManager.default.moveItem(at: tempUrl, to: dst)
+                completion(dst, "")
+            } catch {
+                completion(nil, error.localizedDescription)
+            }
+        }
+        task.resume()
+    }
+
     func sendCmd(
         urlString: String,
         token: String,

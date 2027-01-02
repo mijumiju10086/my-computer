@@ -15,6 +15,7 @@ final class FlyMouseEngine {
     }()
 
     private var running = false
+    private var paused = false
     private var engineMode = "gyro"
     private var dpiScale: Double = 1.0
     private var invertAxes = false
@@ -48,6 +49,15 @@ final class FlyMouseEngine {
 
     func setInvertAxes(_ invert: Bool) {
         invertAxes = invert
+    }
+
+    func setPaused(_ value: Bool) {
+        paused = value
+        if !value {
+            accDx = 0
+            accDy = 0
+            lastSampleTs = 0
+        }
     }
 
     func notifyClickImpulse() {
@@ -115,6 +125,10 @@ final class FlyMouseEngine {
     }
 
     private func processSample(rx: Double, rz: Double, now: TimeInterval) {
+        if paused {
+            lastSampleTs = now
+            return
+        }
         if calibSamples < 25 {
             calibSumX += rx
             calibSumZ += rz

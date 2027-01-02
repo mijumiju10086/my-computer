@@ -1,6 +1,8 @@
 import Foundation
 
 /// Generates the WKUserScript shim injected at document start to bridge tablet.html with native iOS APIs.
+/// Pre-populates synchronous device/capability state (__MC_IOS_DEVICE_TYPE__, isTablet, hasFlyMouse) at document start,
+/// and routes async native actions (fetch, binary fetch, upload, download, QR scan, fly-mouse) via iosBridge + callbacks.
 /// Intentionally omits Bluetooth SPP and hardware volume-button remapping (unsupported on iOS) so no dead UI appears.
 enum WebBridgeScript {
     static func build(
@@ -14,13 +16,16 @@ enum WebBridgeScript {
         let clipLit = jsStringLiteral(initialClipboard)
         let discLit = jsStringLiteral(initialDiscoveredJson)
         let tabletLit = isTablet ? "true" : "false"
+        let deviceTypeLit = jsStringLiteral(isTablet ? "ios_tablet" : "ios_phone")
         let flyLit = (!isTablet && hasFlyMouseSensors) ? "true" : "false"
 
         return """
         (function() {
           window.__MC_IOS__ = true;
+          window.__MC_IOS_DEVICE_TYPE__ = \(deviceTypeLit);
           var _state = {
             deviceModel: \(modelLit),
+            deviceType: \(deviceTypeLit),
             isTablet: \(tabletLit),
             hasFlyMouse: \(flyLit),
             clipboard: \(clipLit),
@@ -28,6 +33,19 @@ enum WebBridgeScript {
           };
           window.__iosUpdateCache = function(key, val) {
             _state[key] = val;
+          };
+          window.__onIosBridgeResult = function(action, payloadJson) {
+            try {
+              var data = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : (payloadJson || {});
+              if (action === 'clipboard' && typeof data.text === 'string') {
+                _state.clipboard = data.text;
+              } else if (action === 'discovered' && typeof data.json === 'string') {
+                _state.discoveredJson = data.json;
+              }
+              if (typeof window.__onIosBridgeEvent === 'function') {
+                window.__onIosBridgeEvent(action, data);
+              }
+            } catch (_) {}
           };
           function post(action, payload) {
             try {
@@ -41,6 +59,7 @@ enum WebBridgeScript {
           }
           window.AndroidBridge = {
             getDeviceModel: function() { return _state.deviceModel; },
+            getDeviceType: function() { return _state.deviceType; },
             isTabletDevice: function() { return !!_state.isTablet; },
             hasFlyMouseSensors: function() { return !_state.isTablet && !!_state.hasFlyMouse; },
             vibrate: function(ms) { post('vibrate', { ms: Number(ms || 12) }); },
@@ -55,6 +74,7 @@ enum WebBridgeScript {
             },
             scanPcs: function() { post('scanPcs', {}); },
             getDiscoveredPcs: function() { return _state.discoveredJson || '[]'; },
+            scanQr: function() { post('scanQr', {}); },
             nativeFetchAsync: function(reqId, url, method, headersJson, body, timeoutMs) {
               post('nativeFetchAsync', {
                 reqId: String(reqId || ''),
@@ -63,6 +83,37 @@ enum WebBridgeScript {
                 headersJson: String(headersJson || ''),
                 body: body === undefined || body === null ? null : String(body),
                 timeoutMs: Number(timeoutMs || 2500)
+              });
+            },
+            nativeFetchBinaryAsync: function(reqId, url, method, headersJson, base64Body, timeoutMs) {
+              post('nativeFetchBinaryAsync', {
+                reqId: String(reqId || ''),
+                url: String(url || ''),
+                method: String(method || 'GET'),
+                headersJson: String(headersJson || ''),
+                base64Body: String(base64Body || ''),
+                timeoutMs: Number(timeoutMs || 12000)
+              });
+            },
+            uploadFilesNative: function(serverUrl, token, imagesOnly) {
+              post('uploadFilesNative', {
+                serverUrl: String(serverUrl || ''),
+                token: String(token || ''),
+                imagesOnly: !!imagesOnly
+              });
+            },
+            sendFile: function(serverUrl, token, imagesOnly) {
+              post('uploadFilesNative', {
+                serverUrl: String(serverUrl || ''),
+                token: String(token || ''),
+                imagesOnly: !!imagesOnly
+              });
+            },
+            downloadFile: function(url, token, filename) {
+              post('downloadFile', {
+                url: String(url || ''),
+                token: String(token || ''),
+                filename: String(filename || 'download.bin')
               });
             },
             sendCmd: function(url, token, body) {
@@ -90,6 +141,7 @@ enum WebBridgeScript {
               return '';
             },
             stopFlyMouse: function() { post('stopFlyMouse', {}); },
+            setFlyMousePaused: function(paused) { post('setFlyMousePaused', { paused: !!paused }); },
             setFlyMouseDpi: function(dpi) { post('setFlyMouseDpi', { dpi: Number(dpi || 1.0) }); },
             setFlyMouseInvertAxes: function(inv) { post('setFlyMouseInvertAxes', { invert: !!inv }); },
             recalibrateFlyMouse: function() { post('recalibrateFlyMouse', {}); },

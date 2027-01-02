@@ -1494,6 +1494,12 @@
   const getClientDeviceType = () => {
     if (getClientQueryHint() === 'harmony_tablet') return 'harmony_tablet';
     if (isIosClient()) {
+      const preType = String(
+        window.__MC_IOS_DEVICE_TYPE__ ||
+        (window.AndroidBridge && typeof window.AndroidBridge.getDeviceType === 'function' ? window.AndroidBridge.getDeviceType() : '') ||
+        ''
+      ).trim();
+      if (preType === 'ios_tablet' || preType === 'ios_phone') return preType;
       const isTab = (window.AndroidBridge && typeof window.AndroidBridge.isTabletDevice === 'function')
         ? !!window.AndroidBridge.isTabletDevice()
         : /iPad/i.test(String(navigator.userAgent || ''));
@@ -2085,6 +2091,15 @@
         if (ip) hostPort = ip.includes(':') ? ip : `${ip}:${port}`;
         pin = String(obj.pin || '').trim();
       } catch (_) {}
+    } else if (/^mycomputer:\/\/pair/i.test(text)) {
+      try {
+        const qIdx = text.indexOf('?');
+        const qs = qIdx >= 0 ? new URLSearchParams(text.slice(qIdx + 1)) : null;
+        const ip = String((qs && (qs.get('host') || qs.get('ip'))) || '').trim();
+        const port = String((qs && qs.get('port')) || '19801').trim();
+        if (ip) hostPort = ip.includes(':') ? ip : `${ip}:${port}`;
+        pin = String((qs && qs.get('pin')) || '').trim();
+      } catch (_) {}
     } else {
       const hm = text.match(/^https?:\/\/([^/?#]+)/i);
       if (hm && hm[1]) hostPort = hm[1].trim();
@@ -2111,10 +2126,19 @@
     return true;
   };
 
+  window.__onQrResult = (raw) => {
+    const ok = handleScannedQrText(raw);
+    if (!ok) showToast('未识别到有效的局域网配对二维码');
+  };
+
   $('btnCloseQrScan').addEventListener('click', stopQrScan);
   $('qrScanModal').addEventListener('click', (e) => { if (e.target === $('qrScanModal')) stopQrScan(); });
   $('btnScanQr').addEventListener('click', async () => {
     vib(10);
+    if (window.AndroidBridge && typeof window.AndroidBridge.scanQr === 'function') {
+      window.AndroidBridge.scanQr();
+      return;
+    }
     if (!('BarcodeDetector' in window) || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       showToast('当前设备浏览器不支持原生扫码，请直接输入 6 位配对码');
       return;
@@ -2561,6 +2585,47 @@
       __uploadingToPc = false;
     }
   };
+  window.__onFilePickResult = (jsonStr) => {
+    try {
+      const res = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : (jsonStr || {});
+      const phase = String(res.phase || '');
+      if (phase === 'cancelled') {
+        $('uploadLog').textContent = '';
+        return;
+      }
+      if (phase === 'progress') {
+        const idx = Number(res.index || 1);
+        const total = Number(res.total || 1);
+        const fname = String(res.filename || '');
+        const prefix = total > 1 ? `[${idx}/${total}] ` : '';
+        $('uploadLog').textContent = `${prefix}正在上传 ${fname}...`;
+        return;
+      }
+      if (phase === 'done') {
+        const okCnt = Number(res.okCount || 0);
+        const total = Number(res.total || 0);
+        const err = String(res.error || '');
+        if (okCnt === total && total > 0) {
+          $('uploadLog').textContent = `已完成 ${okCnt}/${total} 个文件传输（电脑已确认保存）`;
+          showToast(`已发送 ${okCnt} 个文件到电脑`);
+        } else if (okCnt === 0) {
+          $('uploadLog').textContent = `上传失败（0/${total}）：${err || '未知错误'}`;
+          showToast(`上传失败：${err || '未知错误'}`);
+        } else {
+          $('uploadLog').textContent = `传输完成：成功 ${okCnt}/${total} 个（失败：${err || '部分失败'}）`;
+          showToast(`已发送 ${okCnt}/${total} 个文件，${total - okCnt} 个失败`);
+        }
+        loadFiles();
+        return;
+      }
+      if (phase === 'download_done') {
+        showToast('已保存/分享文件: ' + String(res.filename || ''));
+      } else if (phase === 'download_error') {
+        showToast('下载失败：' + String(res.error || '请检查网络连接'));
+      }
+    } catch (_) {}
+  };
+
   $('btnPickPhoto').addEventListener('click', () => {
     if (isBtOnlyMode()) { showToast('蓝牙直连不支持传照片，请改用 Wi-Fi 或 USB'); return; }
     if (!authed) { showToast('请先点击右上角「+ 添加电脑」配对'); return; }
